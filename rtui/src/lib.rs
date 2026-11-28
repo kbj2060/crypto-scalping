@@ -21,6 +21,7 @@ pub mod rem;
 pub mod mc;
 pub mod mt;
 pub mod opt;
+pub mod ovl;
 pub mod news;
 pub mod acc;
 pub mod s1;
@@ -334,6 +335,7 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
+        let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, &self.feed.asset, now, &measure); // 차트 겹침 + «지표 방향» 판(ovl.rs)
         let g = &sc.g;
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
         self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr }); // 8589 fpProfileSpan[1]

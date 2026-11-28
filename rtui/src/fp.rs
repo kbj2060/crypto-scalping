@@ -110,7 +110,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    fn add(&mut self, name: &'static str, mut v: Vec<Prim>) {
+    pub(crate) fn add(&mut self, name: &'static str, mut v: Vec<Prim>) {
         let s = self.prims.len();
         self.prims.append(&mut v);
         self.groups.push((name, s, self.prims.len()));
@@ -131,7 +131,7 @@ fn axis_ticks(min: f64, max: f64, target: f64) -> Vec<f64> {
 }
 
 /// 1970-01-01 부터 날 수 → (월, 일) (fmtDateTick 앞 «M/D » -- 하루 넘는 창)
-fn month_day(days: i64) -> (i64, i64) {
+pub(crate) fn month_day(days: i64) -> (i64, i64) {
     let z = days + 719_468;
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;

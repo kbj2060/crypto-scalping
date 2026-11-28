@@ -26,6 +26,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, Mc, Acct, Srl, L
     /** 왼쪽 위 «지표 방향» 판(dirb.rs): /api/situation */ Situation,
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
     /** Account 카드(acc.rs): /api/binance-account · /api/cycle-path */ AccAcct, AccPath,
+    /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
     /** Macro Trend(mt.rs): /api/macro-trend · macro-today · treasury-futures?h=24 · xyz100 · macro-calendar */ MtTrend, MtToday, MtTreas, MtXyz, MtCal, /** Option 카드(opt.rs) */ Gex, Smile }
 
 /// 145 FOOTPRINT_POLL_MS · 148 FOOTPRINT_STALE_BARS · 38 CANDLE_HISTORY_POLL_MS · 1680 CHART_MAX_CANDLES · 4400 FAST_PRICE_MIN_INTERVAL_MS · 2224 FOOTPRINT_RENDER_MIN_INTERVAL_MS · 6638 FP_WEEK_REFRESH_MS
@@ -231,6 +232,7 @@ impl Feed {
         self.maybe_week(now, want_week);
         self.maybe_history(now);
         self.maybe_liq(now);
+        crate::ovl::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); // 차트 겹침(SMA50·스윙·지표 방향 판)
     }
     /// 3240 refreshLiquidation5mSignal(60초 · 신호 응답이 성공해야 이력을 묻는다) + 3206 refreshLiquidation5mTail(2초 · 전량이 먼저 있어야)
     pub fn maybe_liq(&mut self, now: f64) {

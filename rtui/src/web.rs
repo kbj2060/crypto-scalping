@@ -75,6 +75,7 @@ pub fn on_get(kind: &str, body: Option<String>) {
         },
         "Gex" => c.feed.on_gex(body.as_deref(), date_now()),
         "Smile" => c.feed.on_smile(body.as_deref()),
+        "OvlTrend" | "OvlSwing" | "OvlSit" => { crate::ovl::on_get(kind, body.as_deref()); c.feed.dirty = true; }
         "Situation" => { crate::dirb::on_get(body.as_deref()); c.feed.dirty = true; }
         "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
         "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body.as_deref()); c.feed.dirty = true; }
