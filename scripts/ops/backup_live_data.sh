@@ -12,6 +12,9 @@
 #
 # 실패를 조용히 넘기지 않는다: 결과는 data/live/ops_watchdog/backup_status.json 에 남고 감시기(check_backup)가 읽는다.
 #
+# BACKUP_DEV=0 이면 dev 사본을 보내지 않고 결과에서도 뺀다(2026-11-29 사용자 결정, dev 디스크 부족).
+#   그동안 cold(orderflow·lake·splits)는 6TB 원본 한 벌뿐이다.
+#
 # Usage: run daily from cron:
 #   0 4 * * * cd /home/llewyn/crypto-scalping && /bin/bash scripts/ops/backup_live_data.sh >> logs/backup_live_data_cron.log 2>&1
 set -uo pipefail
@@ -100,7 +103,10 @@ if [[ -f "$HOSTS_CONF" ]]; then
   source "$HOSTS_CONF"
   IFS='|' read -r DEV_SSH _ DEV_CONDA DEV_ENV <<< "${HOSTS[dev]:-}"
 fi
-if [[ -n "${DEV_SSH:-}" ]]; then
+if [[ "${BACKUP_DEV:-1}" == 0 ]]; then
+  dev=""
+  log "dev backup disabled (BACKUP_DEV=0)"
+elif [[ -n "${DEV_SSH:-}" ]]; then
   DEV_HOST="${DEV_SSH%:*}"; DEV_PORT="${DEV_SSH##*:}"
   DEV_DEST="${BACKUP_DEV_DEST:-backups/crypto-scalping-server}"   # dev 홈 기준, 저장소 밖(워크트리 복제 방지)
   DEV_PY="$DEV_CONDA/envs/$DEV_ENV/bin/python"
@@ -141,6 +147,7 @@ else
   log "dev backup skipped: HOSTS[dev] missing in $HOSTS_CONF"
 fi
 
-printf '{"finished_at": %s, "targets": {"hot_6tb": %s, "dev": %s}}\n' \
-  "$(date +%s)" "$hot_6tb" "$dev" > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
-[[ "$hot_6tb" == 0 && "$dev" == 0 ]]
+targets="\"hot_6tb\": $hot_6tb"
+[[ -n "$dev" ]] && targets+=", \"dev\": $dev"
+printf '{"finished_at": %s, "targets": {%s}}\n' "$(date +%s)" "$targets" > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
+[[ "$hot_6tb" == 0 && "${dev:-0}" == 0 ]]

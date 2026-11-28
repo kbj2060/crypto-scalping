@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import random
 import re
 import sqlite3
@@ -164,8 +165,10 @@ def main() -> int:
             return 0 if res["ok"] else 1
     else:
         hot = run(DEFAULT_ROOT, kinds=("sqlite", "duckdb", "crontab"))
-        dev = dev_check()
-        res = {"finished_at": time.time(), "ok": hot["ok"] and dev["ok"], "hot_6tb": hot, "dev": dev}
+        res = {"finished_at": time.time(), "ok": hot["ok"], "hot_6tb": hot}
+        if os.environ.get("BACKUP_DEV", "1") != "0":    # backup_live_data.sh 와 같은 스위치
+            res["dev"] = dev_check()
+            res["ok"] = hot["ok"] and res["dev"]["ok"]
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(res, ensure_ascii=False, indent=1))

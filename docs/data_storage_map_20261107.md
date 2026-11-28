@@ -61,6 +61,7 @@ ext4 실사용 96GB 인데 vhdx 가 157GB 다. 압축은 통째로 빈 블록만
 | hot (`data/live`, `data/hot` 사본, 그 밖의 `data/`) | NVMe·루트 | 6TB `crypto-scalping-backups` | dev |
 | cold (`orderflow`·`lake`·`splits`) | 6TB | dev | 없음 |
 
+- 🔴**2026-11-29 dev 사본 중단**(사용자 결정, dev 디스크 부족): 서버 crontab 의 백업·복원 시험에 `BACKUP_DEV=0`. cold 는 6TB 원본 한 벌뿐이고 hot 의 사본은 6TB 하나다. 위 표의 «dev» 칸은 다시 켤 때의 구성이다.
 - 제외: `data/hot`(온라인 백업 API 사본을 보낸다) · `tmp` · `test` · `binance_vision`(다시 받을 수 있다) · `raster`(14일 보존) · 진행 중 시각 파일 `.bt`/`.jsonl` · `*.wal`.
 - 🔴cold 의 사본은 dev 하나다(11-07 D: 사본 삭제, 사용자 결정). 원시 호가는 다시 받을 수 없으니 6TB·dev 가 함께 잘못되면 잃는다.
 - `--delete` 를 안 쓴다. 사본은 늘기만 한다.
