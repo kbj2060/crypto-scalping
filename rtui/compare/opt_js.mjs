@@ -70,6 +70,29 @@ const inputs = [
       gex: { available: true, currencies: { ETH: { options: opt({ recorded_at_utc: new Date(N - 22 * 60e3).toISOString(), strikes: { week: ladder(3090, 25, 30), front_exp_ms: EXP0 } }), opt_hist: {} } },
              block_trades: { available: true, by_coin: { ETH: [ETHB[2]] }, flow_by_coin: { ETH: flow(25, false, false) } } } }),
 ];
+// 주식(CBOE · o.src) 판 -- renderOptions eq 갈래 · optEqKpiHtml · optFlowTodayHtml · optEqFlowSvg. 숫자는 전부 지어낸 값.
+const D = 86400e3, ET0 = Date.UTC(2026, 10, 17, 14, 30);   // 11-17 09:30 EST(UTC−5)
+const eqSeries = (t0, n, k) => Array.from({ length: n }, (_, i) => [t0 + i * 600e3, Math.round(k * 4e6 * Math.sqrt(i + 1) * (1 + 0.2 * rnd())), Math.round(k * 3e6 * Math.sqrt(i + 1) * (1 + 0.3 * rnd()))]);
+const eqOpt = (o) => opt({ src: "CBOE", index: 38.05, dvol: null, iv30: 92.4, rv7: 71.2, cm: {}, surface: {}, recorded_at_utc: new Date(N - 7 * 60e3).toISOString(),
+  expiries: [{ exp_ms: EXP0 + 2 * D + 12 * H, call_oi_usd: 41e6, put_oi_usd: 33e6, pain: 37, pc: 0.81, atm_iv: 95.1 }, { exp_ms: EXP0 + 9 * D + 12 * H, call_oi_usd: 22e6, put_oi_usd: 19e6, pain: 36, pc: 0.9, atm_iv: 90.2 }],
+  strikes: { week: ladder(38, 0.5, 30), front_exp_ms: EXP0 + 2 * D }, ...o });
+const top5 = [[N - 9 * H, 4.21e6, Date.UTC(2026, 10, 20, 21), "C", 40, 12345.4, 3.41, 18.2e6], [N - 10 * H, 2.9e6, Date.UTC(2027, 0, 15, 21), "P", 35, 8000, 3.625, 9.71e6],
+  [0, 1.2e6, Date.UTC(2026, 10, 27, 21), "C", 38.5, 950, 12.6, null], [N - 11 * H - 5 * 60e3, 0.88e6, Date.UTC(2026, 11, 18, 21), "P", 30, 2200, 4, 3.3e6],
+  [N - 12 * H, 0.61e6, Date.UTC(2026, 10, 20, 21), "C", 45, 4100, 1.49, 1.1e6], [N - 13 * H, 0.5e6, Date.UTC(2026, 10, 20, 21), "C", 46, 100, 0.5, 0.2e6]];
+const eqS = (o) => S({ asset: "soxl", ...o });
+inputs.push(
+  // 7 SOXL 다 있음: 거래량·평소 배수 · 풋/콜 막대 · 롱감마 플립 + · 레벨 3+3 · 큰 체결 5(명목만 하나 · 내년 만기 · 시각 없음) · 누적 곡선(앞날 23:30 EST 점은 빠짐)
+  eqS({ price: 38.12, gex: { available: true, currencies: { SOXL: { options: eqOpt({ flow_today: { call: [182340, 61.2e6], put: [96120, 40.9e6], top: top5 }, vol_norm: { days: 20, avg: 201234, ratio: 1.3842 },
+    gamma: { regime: "long", flip: 36.5, flip_pct: -4.25, net: 12.4e6 }, gex: { pos: [[40, 8.8e6], [42, 3.1e6], [45, 0.92e6]], neg: [[35, -6.1e6], [33, -1.4e6], [30, -0.21e6]] },
+    flow_series: [[ET0 - 10 * H, 9e6, 7e6], [ET0 - 5.5 * H, 1e6, 2e6], ...eqSeries(ET0, 40, 1)] }) } }, block_trades: { available: true, by_coin: {}, flow_by_coin: {} } } }),
+  // 8 SOXL 장외: 거래 0(풋/콜 칸 없음) · 숏감마 플립 없음 · 레벨 없음 · 큰 체결 없음 · 곡선 1점 · 3시간 묵은 값 · 갱신 지연 · 다음 만기 지남(만기 없음)
+  eqS({ gex: { error: "gex 503", available: true, currencies: { SOXL: { options: eqOpt({ recorded_at_utc: new Date(N - 3 * H - 2 * 60e3).toISOString(), expiries: [{ exp_ms: N - H, call_oi_usd: 1e6, put_oi_usd: 1e6, pain: 37, pc: 1, atm_iv: 90 }],
+    flow_today: { call: [0, 0], put: [0, 0], top: [] }, gamma: { regime: "short", flip: null, flip_pct: null, net: -3.4e6 }, flow_series: [[ET0, 1e6, 1e6]] }) } }, block_trades: {} } }),
+  // 9 SNDK: 평소 기준 쌓는 중 · 콜만(풋 0 → 막대 12 하한 · 명목 풋/콜 0.00) · 감마 국면 없음 · 레벨만 · 큰 체결 하나 · 여름(EDT) 곡선(앞날 23:30 EDT 빠짐 · 00:30 EDT 남음) · 고정만기 심리
+  S({ asset: "sndk", price: 512.4, gex: { available: true, currencies: { SNDK: { options: eqOpt({ index: 510.2, iv30: 71.0, rv7: null, cm: { 7: { atm: 70.2, rr: 2.1, bf: 0.3 }, 30: { atm: 68.4 } },
+    strikes: { week: ladder(512, 5, 40), front_exp_ms: EXP0 }, flow_today: { call: [5000, 2.2e6], put: [0, 0], top: [top5[1]] }, vol_norm: null, gamma: null,
+    gex: { pos: [[520, 1.2e6]], neg: [] }, flow_series: [[Date.UTC(2026, 6, 15, 3, 30), 5e6, 5e6], [Date.UTC(2026, 6, 15, 4, 30), 1e5, 2e5], ...eqSeries(Date.UTC(2026, 6, 15, 13, 30), 30, 0.3)] }) } }, block_trades: { available: true } } }),
+);
 fs.writeFileSync(here + "fixture/opt_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.SRC_OUT || here + "fixture/opt_src.json", JSON.stringify(body) + "\n");
 console.log("입력", inputs.length, "함수 묶음", body.length, "글자");
