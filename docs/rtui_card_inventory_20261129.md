@@ -18,9 +18,9 @@
 | 지표 단추·팝업 | renderMarketCtx(#fpLineSwitch) | (상태) | ⛔ 입력 | 단추 |
 | 풋프린트 차트(칸·캔들·델타·POC·축·알약) | renderCandleSvg | /api/footprint · /api/market-history · /api/footprint-week · @trade | ✅ 기본 | 1420×880 |
 | 차트 레인 · 프로파일 · 스택 · 미완 경매 · 호버 · 청산 동그라미 | renderCandleSvg | 같은 것 · /api/liquidation-5m-* | ✅ | (위 안) |
-| 차트 겹침 선(VWAP·EMA·스윙·OB·FVG 등) · 지표 표식 | renderCandleSvg · renderDirMarks · renderObFvg | 5분봉(/api/market-history · 1주일) · /api/swing-lines 등 -- 표식은 dirCalc 가 캔들로 계산(/api/dir-signals 안 씀) | ⬜ · 차트 카드 몫: «지표 방향» 판 줄(fpBoard.rows·cond = SMA50 일봉 추세 · 스윙 구조 돌파·«넘으면/깨면» · OB·FVG · 뉴욕 개장 돌파·CCI·RSI2·RSI 다이버전스)도 여기서 채운다 → dirb::Row·Cond 로 넘김 | (위 안) |
+| 차트 겹침 선(VWAP·EMA·스윙·OB·FVG 등) · 지표 표식 | renderCandleSvg · renderDirMarks · renderObFvg | 5분봉(chartFull · 1주일) · /api/trend 60초 · /api/swing-lines 60초 -- 표식은 dirCalc 가 캔들로 계산(/api/dir-signals 안 씀) | 🟡 풋프린트 차트 위(11-29 일곱째 · rtui/src/ovl.rs): 일봉 SMA50 · 1h·30m 큰 스윙 선·구조 돌파 알약 · dirCalc 표식(뉴욕 개장 범위 30·60분 · CCI 1h · RSI2 눌림) + 그것으로 «지표 방향» 판 줄·조건 채움. 남음 = OB·FVG(renderObFvg) · 세션 VWAP·추세 veto · 기본 끔 선(EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림) · 선 이름 꼬리표 칸 · 툴팁 | (위 안) |
 | 차트 «레벨 5분» 표식 | renderSrLean | /api/sr-lean | ⬜ | (위 안) |
-| 왼쪽 위 «지표 방향» 판 | renderDirBoard · dirReadNow · dirReadH · dirTri | /api/situation(read · ETH 만 · 1초) + 판 줄은 차트 표식이 채움 | 🟡 `?card=dirb` (11-29 넷째 · 그리기 전부 · 줄 채우기 = 차트 카드 몫이라 실자료는 «지금 읽기»만) | 268×(줄 수) |
+| 왼쪽 위 «지표 방향» 판 | renderDirBoard · dirReadNow · dirReadH · dirTri | /api/situation(read · ETH 만 · 1초) + 판 줄은 차트 표식이 채움 | 🟡 `?card=dirb` (11-29 넷째 · 그리기 전부) + 풋프린트 차트 위 판 = 줄·조건 채움(11-29 일곱째 · ovl.rs · OB·FVG 줄만 빠짐) | 268×(줄 수) |
 | 주문 상태 줄 | renderManualWait(#ordStat) | /api/manual-entry/status | ⛔ 주문 경로 · 보류 | 줄 |
 | 오른쪽 칸 ①② 게이지 | renderMarketCtx(.mc-strip-wall) | /api/market-context | ✅ `?card=mc` | 460×128 |
 | 오른쪽 칸 1초 수급 | renderSupply1s | /rt supply | ✅ `?card=s1` | 460×330 |
@@ -45,7 +45,7 @@
 | Account 카드(잔고·곡선·순환·통계·달력) | renderSnapshotAccountCore · renderCycleCard | /api/binance-account · /api/cycle-path | ✅ `?card=acc` (머리 아래 본문 · 카드 머리 순자산 줄·요약 알약·강제 조회 단추는 밖) | 1872×934 |
 | Account 메모 · 오답노트 | (acctNote·acctWrong) | /api/acct-notes · /api/acct-wrong | ⛔ 입력 | 탭 안 |
 
-남은 칸: ⬜ 5 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 3(봉 단추 · Option -- 주식 판·내 선 빼고 · 지표 방향 판 -- 줄 채우기 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 24줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
+남은 칸: ⬜ 4 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 4(봉 단추 · Option -- 주식 판·내 선 빼고 · 지표 방향 판 -- OB·FVG 줄 빼고 · 차트 겹침 -- OB·FVG·VWAP·기본 끔 선 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 24줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
 11-29 둘째 정답지: compare/fc_js.mjs(원본 fcRowHtml 을 가짜 전역에서 · 지어낸 입력 8장) → compare/fc_layout.py(원본 styles.css · 헤드리스 크로미움 1920 · 폭 404 에서 글·상자·선 자리와 색을 잼) → `fc::t::js_parity`(645개 전부 하나씩 짝 · 높이 같음). 안 옮김: 칸 툴팁 · «?» 설명 팝업(단추 모양만).
 11-29 둘째 고침: 오른쪽이 글만(«쌓는 중»)인 줄 높이 30 → 27(`srl::height` -- 원본 실측 27).
 첫째(15분·1시간 예측)에 고침: 같은 칸 그리기(srl.rs scene)의 가로 자리 -- 넓은 화면 `#mcBody.mc-cmp .fc-c { gap: 2px }`·`.fc-t > .d4g` 가로 여백 0 을 놓쳐 «레벨 5분» 게이지·막대가 4~10px 어긋나 있었다(헤드리스 크로미움 실측으로 확인 · 시험 `srl::t::layout`).
@@ -64,3 +64,6 @@ Macro Trend(11-29): ⬜ 20 → 18 · ✅ 12줄. `?card=mt` = mt.rs(renderMacroTr
 11-29 여섯째 Account 카드(`?card=acc` · rtui/src/acc.rs): 곡선 칸(기간 칩 오늘·1주·1개월·전체 · 오늘 0~24시 svg · 누적 실현 계단 + 풀별 선 + 낙폭 + 최악 3건 svg) · 오른쪽 기둥(순자산/오늘 손익 · 풀 비중 막대 · 풀 줄 증거금·가용·지갑·미실현·손절 없음 · 승률·최대 낙폭) · 아래 탭 순환(여러 순환 탭 · 머리 · 타일 6 · 체결·평단·첫 진입 svg · 체결 칩 한 줄) · 성과 통계(풀별 막대 카드) · 달력·복기(달 넘김 · 주 합 · 고른 날 거래 목록 · 아래 알림 줄). 누르기 = 기간 칩 · 탭 · 순환 탭 · ‹ › · 날(보기만).
 정답지: compare/acc_layout.py 하나 = 원본 계좌 구역 함수 20개를 잘라 진짜 #acctCard 틀(index.html)·원본 styles.css 로 헤드리스 크로미움 1920(html.fit1)에서 그대로 돌림(순환 칸은 원본처럼 그린 뒤 잰 나머지로 한 번 더) · 지어낸 계좌 15장(두 풀·통합·USDC 하나·불러오지 못함·빈 원장·34체결·잘린 순환·income·지난달·고른 날 …) → `acc::t::js_parity`(글·칠·테·윤곽·안쪽 고리·::before 점·::after 선·자르기 상자 1717개 + svg 수 6995개 1e-6). 양성 대조 compare/acc_mut.sh(JS 9 · CSS 6 · Rust 5).
 안 옮김: 카드 머리 · 메모 칸·오답노트(⛔ 입력 -- 오답노트 탭은 모양만 · 메모 자리는 비움) · 툴팁 · 호버·초점 테 · 기간 칩·탭 기억(localStorage) · 좁은 화면. 상태는 공용 줄을 안 고치려 acc.rs 스레드 지역(news.rs 와 같은 꼴). 계좌 값은 정답지에 전부 지어낸 값(실제 응답 안 받음).
+11-29 일곱째 풋프린트 차트 겹침(rtui/src/ovl.rs · 데스크톱 2단 · 지표 스위치 기본값): renderCandleSvg «③ 일봉 SMA50 · 1h·30m 큰 스윙» 조각(SMA50 날 바뀜 수직 · 전날 종가 기준 위/아래 · 스윙 선 알려진 봉부터 · 마감 대기 진하게 · 구조 돌파 알약) · renderDirMarks(dirCalc 통째 -- 뉴욕 개장 범위 상자·목표선·반대선·꼬리표 · CCI 1h · RSI2 눌림 삼각형·알약 · 판 자리·서로 비키기) · 판 줄·조건 → dirb::board 를 차트 위 왼쪽에. 층 = 겹침 선 → 돌파 알약 → #dirmk → 판(장면 묶음 ovl_lines·ovl_pills·dirmk·board). 자료 = 원본과 같은 주소·주기(/api/trend?asset= 60초 · /api/swing-lines?asset= 60초 · 4코인만 · 실패면 마지막 정상값 · /api/situation 1초 ETH 만 · 숨으면 안 물음).
+정답지: compare/ovl_js.mjs(원본 DIRCALC 묶음 · SMA50·스윙 조각 · renderDirMarks · dirPill · fpBoardBox 등을 가짜 전역·가짜 DOM 에서 그대로 · 지어낸 5분봉 두 벌(잔잔·구멍 2 / 큰 흔들림·구멍 38) × 14장 = 5분·30분·1시간 창 · 지나간 창 · 추세 없음 · 좁은 플롯 · 지금 읽기 · 마감 대기 · SOXL · 분 밖 돌파 시각 · 뉴욕 개장 창이 판 자리와 겹침) → `ovl::t::js_parity` 사건 전부 1e-9 · 판 줄·조건 같음 · svg 요소 차례·수·글·색 · 자리 1e-6. 양성 대조 compare/ovl_mut.sh = 원본 변이 24/24 잡음(계산 8 · 판 줄 8 · 그림 8).
+안 옮김: 오더블록·FVG(renderObFvg · 판 줄 포함) · 세션 VWAP·추세 veto · «레벨 5분» 표식(renderSrLean) · 기본 끔 선 · 선 이름 꼬리표 칸(fpNotes·색 눈금) · 툴팁 · 스위치·선 모양 설정 · 판 접기. ⛔ 주문 선·대기선·손절선. 상태는 공용 줄을 안 고치려 ovl.rs 스레드 지역.
