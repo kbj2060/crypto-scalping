@@ -16,15 +16,19 @@ const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // �
 // ── 지어낸 5분봉 1주일+(2026-10-28 ~ 11-04 UTC -- 뉴욕 서머타임 끝(11-01)을 걸친다) · 구멍 2곳(묶음 버림 갈래) ──
 let seed = 12345;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
-const T0 = 1793145600, c5 = [];
-let p = 3000;
-for (let i = 0; i < 2300; i++) {
-  const o = p, drift = Math.sin(i / 90) * 2.2;
-  p = Math.round((p + drift + (rnd() - 0.5) * 9) * 100) / 100;
-  const h = Math.round((Math.max(o, p) + rnd() * 4) * 100) / 100, l = Math.round((Math.min(o, p) - rnd() * 4) * 100) / 100;
-  if (i === 700 || i === 1501) continue;
-  c5.push({ time: T0 + i * 300, open: o, high: h, low: l, close: p });
-}
+const T0 = 1793145600;
+const gen = (sd, amp, hole) => {   // 지어낸 5분봉 2300개(구멍 = hole(i) 참) -- 두 벌: 잔잔한 것 · 크게 흔들리고 구멍 많은 것
+  seed = sd; const out = []; let p = 3000;
+  for (let i = 0; i < 2300; i++) {
+    const o = p, drift = Math.sin(i / 90) * 2.2 * amp / 9;
+    p = Math.round((p + drift + (rnd() - 0.5) * amp) * 100) / 100;
+    const h = Math.round((Math.max(o, p) + rnd() * 4) * 100) / 100, l = Math.round((Math.min(o, p) - rnd() * 4) * 100) / 100;
+    if (hole(i)) continue;
+    out.push({ time: T0 + i * 300, open: o, high: h, low: l, close: p });
+  }
+  return out;
+};
+const c5 = gen(12345, 9, (i) => i === 700 || i === 1501), c5b = gen(777, 16, (i) => i % 61 === 7 && i < 2290);
 const agg = (bars, M) => { const B = []; for (const c of bars) { const T = c.time - (c.time % M), b = B[B.length - 1]; if (!b || b.time !== T) B.push({ ...c, time: T }); else { b.high = Math.max(b.high, c.high); b.low = Math.min(b.low, c.low); b.close = c.close; } } return B; };
 const DAY = 86400e3, tEnd = c5[c5.length - 1].time * 1000;
 const sma = (k, cc) => Array.from({ length: 9 }, (_, i) => ({ t: Math.floor(tEnd / DAY) * DAY - (8 - i) * DAY, v: 2990 + i * 6 + k, ...(cc ? { c: cc + i } : {}) }));
@@ -41,6 +45,16 @@ const cases = [
   { tfK: 1, n: 144, endAt: 0, cw: 480, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 3001.2 },
   { tfK: 6, n: 200, endAt: 0, sit, trend: { ok: true, sma50: sma(9) }, swing: swing(), price: 3062 },
   { tfK: 1, n: 288, endAt: 0, trend: { ok: true, sma50: sma(0) }, swing: null, price: 2930, asset: "soxl" },
+  // 둘째 벌(c5b): 구멍 많음 · 큰 흔들림 · 돌파 시각이 분 눈금 밖(measDur 반올림) · 판 자리와 겹치는 알약(위로 몰린 가격 축)
+  { src: c5b, tfK: 1, n: 120, endAt: 0, trend: { ok: true, sma50: sma(40, 3100) }, swing: swing({ "1h": { hi: { price: 3061.5, known_t: tEnd - 30 * 3600e3 }, lo: { price: 2931.25, known_t: tEnd - 20 * 3600e3 }, last_break: { t: tEnd - 70 * 60e3 - 50e3, dir: -1, level: 3012.4 } } }), price: 3001.2 },
+  { src: c5b, tfK: 12, n: 168, endAt: 0, sit, trend: { ok: true, sma50: sma(-60, 2900) }, swing: swing(), price: 2990, ypad: [-400, 40] },
+  { src: c5b, tfK: 6, n: 96, endAt: 150, sit, trend: { ok: true, sma50: sma(0) }, swing: swing(), price: 3001.2, ypad: [-150, 20] },
+  { src: c5b, tfK: 1, n: 288, endAt: 37, trend: { ok: false }, swing: null, price: 0, ypad: [-80, 10] },
+  // 창 = 뉴욕 개장(10-29 13:30 UTC = 450번째 봉)부터 14봉 → 꼬리표·알약이 판 자리(왼쪽 위)와 겹쳐 비킨다
+  { tfK: 1, n: 14, endAt: 1834, trend: { ok: false }, swing: null, price: 0, ypad: [-20, 3] },
+  { tfK: 1, n: 12, endAt: 1827, trend: { ok: false }, swing: null, price: 0, ypad: [-140, 0] },
+  { tfK: 1, n: 20, endAt: 1828, trend: { ok: false }, swing: null, price: 0, ypad: [-60, 2] },
+  { src: c5b, tfK: 12, n: 100, endAt: 600, trend: { ok: true, sma50: sma(9) }, swing: null, price: 0, cw: 500 },
 ];
 const mkEl = (tag) => ({ tag, attrs: {}, kids: [], textContent: "", style: {}, classList: { add() {} },
   setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
@@ -65,8 +79,8 @@ const flat = (e, out = []) => {
 };
 const inputs = [], outs = [];
 for (const k of cases) {
-  const full = c5.slice(0, c5.length - k.endAt), tfb = k.tfK === 1 ? full : agg(full, k.tfK * 300), bars = tfb.slice(-k.n);
-  const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = Math.min(...bars.map((b) => b.low)) - 12, hi = Math.max(...bars.map((b) => b.high)) + 9;
+  const src = k.src || c5, full = src.slice(0, src.length - k.endAt), tfb = k.tfK === 1 ? full : agg(full, k.tfK * 300), bars = tfb.slice(-k.n);
+  const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
   const slot = cw / k.n, ySpan = Math.max(hi - lo, 1e-5), nowMs = full[full.length - 1].time * 1000 + 40e3, asset = k.asset || "eth";
   const svg = mkEl("svg"); svg.id = "candleSvgSnapshot";
   const fpBoard = { rows: [], cond: [], top: 6 };
