@@ -14,7 +14,7 @@ pub enum Source { Poll, Push }
 /// 주소 한 곳. api = 같은 출처 앞붙이("" = 지금 페이지 출처) · trade_ws = {sym} 자리에 소문자 심볼 · hub = rtcore 허브("/" 로 시작하면 접착이 지금 페이지 출처의 ws(s):// 로 바꾼다)
 pub struct Urls { pub api: String, pub trade_ws: String, pub hub: String }
 impl Default for Urls {
-    fn default() -> Self { Self { api: String::new(), trade_ws: "wss://fstream.binance.com/ws/{sym}@trade".into(), hub: "/rt".into() } }
+    fn default() -> Self { Self { api: String::new(), trade_ws: "wss://fstream.binance.com/public/ws/{sym}@trade".into(), hub: "/rt".into() } }
 }
 
 /// 부르는 쪽이 할 일(웹 접착이 fetch·WebSocket 으로 바꾼다 · 응답은 on_* 로 되돌려 준다)

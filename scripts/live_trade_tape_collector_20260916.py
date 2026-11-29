@@ -65,7 +65,7 @@ HOT_TAPE_DB = ROOT / "data" / "hot" / "binance_tape.sqlite"
 BUCKETS = {"ethusdt": 0.1, "btcusdt": 1.0, "solusdt": 0.01, "xrpusdt": 0.0001, "hypeusdt": 0.001,
            "zecusdt": 0.05, "sndkusdt": 0.05,   # 2026-11-01 ZEC·SNDK(TradFi 주식) -- 가격의 0.4bp 쯤
            "soxlusdt": 0.01, "skhynixusdt": 0.1, "muusdt": 0.05}   # 2026-11-13 SKHYNIX $938 · MU $796 -- ~1bp(OKX 틱 SKHYNIX 0.1 과 맞춤)   # 2026-11-02 SOXL $80.8 -- 틱 0.01 이 이미 1.2bp 라 틱이 곧 칸
-WS_URL = "wss://fstream.binance.com/ws/{symbol}@trade"
+WS_URL = "wss://fstream.binance.com/public/ws/{symbol}@trade"
 KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
 AGG_TRADES_URL = "https://fapi.binance.com/fapi/v1/aggTrades"
 # 2026-10-01 저장 재설계 4d: 현물 테이프(전엔 대시보드가 data/live/trade_tape_spot*.duckdb 에 썼다). 현물은 @aggTrade(이미 주문 단위,

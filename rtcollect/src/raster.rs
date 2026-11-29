@@ -16,7 +16,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-pub const WS: &str = "wss://fstream.binance.com/ws/{symbol}@depth@500ms";
+pub const WS: &str = "wss://fstream.binance.com/public/ws/{symbol}@depth@500ms";
 pub const SNAPSHOT: &str = "https://fapi.binance.com/fapi/v1/depth?symbol={SYMBOL}&limit=1000";
 pub const BIN_SIZE: f64 = 0.5; // 기본값(OF_BIN_SIZE)
 pub const N_BINS: usize = 240; // 기본값(OF_N_BINS)

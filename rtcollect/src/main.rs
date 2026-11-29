@@ -114,7 +114,7 @@ async fn run_binance() {
     let syms = list("TAPE_SYMBOL", "ethusdt", false);
     let market = env_s("TAPE_MARKET", "futures");
     let (url, file, rest) = match market.as_str() {
-        "futures" => ("wss://fstream.binance.com/ws/{symbol}@trade", "binance_tape.sqlite", "https://fapi.binance.com/fapi/v1"),
+        "futures" => ("wss://fstream.binance.com/public/ws/{symbol}@trade", "binance_tape.sqlite", "https://fapi.binance.com/fapi/v1"),
         "spot" => ("wss://stream.binance.com:9443/ws/{symbol}@aggTrade", "binance_spot_tape.sqlite", "https://api.binance.com/api/v3"),
         m => die(2, &format!("TAPE_MARKET={m} -- futures|spot")),
     };

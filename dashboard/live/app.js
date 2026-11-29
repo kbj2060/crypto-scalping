@@ -4574,7 +4574,7 @@ function ensurePriceWs() {
   //   가격 WS 는 document.hidden 이면 닫히므로(바로 위 want), 다른 탭 갔다 오면 매번 그랬다.
   footprintLive.since = Infinity;
   try {
-    const ws = new WebSocket(`wss://fstream.binance.com/ws/${symbol}@trade`);
+    const ws = new WebSocket(`wss://fstream.binance.com/public/ws/${symbol}@trade`);
     priceWs = ws;
     ws.onmessage = (ev) => {
       try {
