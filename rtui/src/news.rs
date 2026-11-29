@@ -564,9 +564,12 @@ impl Store {
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 /// ?card=news 로 켠다(web.rs start)
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
-pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
+pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) && crate::cur(crate::slot::NEWS) }
+/// 한 화면(page.rs): 기사 목록 상자(카드 기준 · 휠 = 목록) · 넘칠 게 없으면 None(휠 = 페이지)
+pub fn list_rect() -> Option<[f64; 4]> { ST.with(|s| s.borrow().as_ref().filter(|st| st.list_h > st.list[3]).map(|st| st.list)) }
 /// Feed::tick 의 이 카드 몫 -- 켜져 있으면 true(다른 받기는 안 한다)
 pub fn tick(now: f64, hidden: bool, api: &str, asset: &str, out: &mut Vec<Req>) -> bool {
+    if !crate::cur(crate::slot::NEWS) { return false; }
     ST.with(|s| s.borrow_mut().as_mut().map(|st| st.tick(now, hidden, api, asset, out)).is_some())
 }
 /// web.rs on_get 의 이 카드 몫

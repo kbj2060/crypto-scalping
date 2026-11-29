@@ -19,7 +19,7 @@ const GEX_POLL_MS: f64 = 60_000.0; // 1599
 
 /// 이 카드의 받아 둔 자료(feed::Feed::opt) -- on = 이 카드만 띄운다 · gex = /api/gex · smile = 코인 → /api/opt-smile · at·px = /api/gex 가 온 시각·그때 허브 가격(원본은 그때 다시 그린다)
 #[derive(Default)]
-pub struct Io { pub on: bool, pub gex: Option<Value>, pub smile: HashMap<String, Value>, pub at: f64, pub px: Option<f64>, pub asked: f64 }
+pub struct Io { pub on: bool, pub gex: Option<Value>, pub smile: HashMap<String, Value>, pub at: f64, pub px: Option<f64>, pub asked: f64, /** 아래 줄 그림 배율(0 = .9 -- 한 화면 page.rs 는 원본 실측 1) */ pub ck: f64 }
 impl Io { pub fn due(&mut self, now: f64) -> bool { if now - self.asked < GEX_POLL_MS { return false; } self.asked = now; true } }
 
 impl crate::feed::Feed {

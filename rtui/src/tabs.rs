@@ -75,13 +75,15 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
 
 // ── 페이지 ──
 #[derive(Default)]
-struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)> }
+struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)>, /** 한 화면(page.rs): 줄 왼쪽 위 = 차트 상자 + 이것(없으면 차트 바로 위 ROW) */ off: Option<[f32; 2]> }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
-pub fn on() -> bool { ST.with(|s| s.borrow().on) }
+pub fn on() -> bool { ST.with(|s| s.borrow().on) && crate::cur(crate::slot::MAIN) }
 /// 시험(compare/liqv_e2e.py): 보기·봉 단추 자리 · 이름(View:liq · Win:M5 · More)
 pub fn test_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().hits.clone()) }
 /// 혼자 뜨는 풋프린트 페이지(?card 없음 · 비교 캡처 아님)에서 켠다 -- 차트 상자를 줄 높이만큼 내린다
 pub fn enable(ch: &mut crate::Chart) { ST.with(|s| s.borrow_mut().on = true); ch.origin.y += ROW as f32; }
+/// 한 화면(page.rs): 줄 자리를 차트 상자 왼쪽 위에서 (dx, dy) -- 차트 상자는 그대로
+pub fn place(dx: f32, dy: f32) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = true; s.off = Some([dx, dy]); }); }
 
 /// 1975 setChartWindow(12, k) + 1990 chartPanReset · 일봉 끄기(fp_daily.js 1146)
 fn set_window(ch: &mut crate::Chart, k: i64, m1: bool, now: f64) {
@@ -103,7 +105,7 @@ fn set_window(ch: &mut crate::Chart, k: i64, m1: bool, now: f64) {
 pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     use eframe::egui::{Id, LayerId, Order, vec2};
     let p = ui.ctx().layer_painter(LayerId::new(Order::Foreground, Id::unique("rtui_tabs")));
-    let o = ch.origin - vec2(0.0, ROW as f32);
+    let o = ch.origin + ST.with(|s| s.borrow().off).map_or(vec2(0.0, -ROW as f32), |d| vec2(d[0], d[1]));
     let measure = |s: &str, z: f64, wt: u16, _mono: bool| crate::draw::measure(&p, s, z, wt);
     let daily = crate::fpd::on();
     let on = if daily { Some(if crate::fpd::period() == "4h" { Win::H4 } else { Win::D1 }) }
@@ -144,7 +146,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     if let Some(w) = &out.win { draw(w, out.thumbs[1], out.view_w + GAP); }
     if !daily && view != "bubble" && view != "liq" { return false; }
     let r = ui.ctx().content_rect();
-    let (w, h) = ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64);
+    let (w, h) = if ch.fill { ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64) } else { (ch.cfg.w_all, ch.cfg.h_all) }; // 한 화면 = 차트 상자
     let pa = ui.painter();
     if ch.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, ch.bg); }
     let at = ch.origin;
