@@ -11,12 +11,17 @@ extern "C" {
     fn now() -> f64;
     #[wasm_bindgen(js_namespace = Date, js_name = now)]
     fn date_now() -> f64;
+    /// at = 카드 차례(한 화면 page.rs · 혼자 뜨는 페이지 = 0) -- 접착은 응답·소켓 글을 같은 차례로 돌려준다
     #[wasm_bindgen(js_namespace = window)]
-    fn rtui_io(reqs: &str);
+    fn rtui_io(reqs: &str, at: u32);
 }
 
 thread_local! {
     static CH: RefCell<Option<Rc<RefCell<Chart>>>> = Default::default();
+    /// 한 화면(?card 없이 · page.rs) -- 있으면 CH 대신(차례 0 = 풋프린트)
+    static PG: RefCell<Option<Rc<RefCell<crate::page::Page>>>> = Default::default();
+    /// 첫 장(performance.now): [아무 그림, 풋프린트 차트] -- compare/page_onepage.py 첫 그림 시간
+    static FIRST: RefCell<[f64; 2]> = const { RefCell::new([f64::NAN; 2]) };
     static CTX: RefCell<Option<Context>> = Default::default();
     /// 마지막으로 그린 장면 -- JSON 은 하네스가 scene() 을 부를 때만 만든다(매 프레임 만들면 프레임당 3~4ms: rtui/bench 측정)
     static LAST: RefCell<Option<(fp::Scene, Option<hover::Hover>)>> = Default::default();
@@ -24,18 +29,42 @@ thread_local! {
     static LAT: RefCell<(Vec<f64>, Vec<f64>)> = Default::default();
 }
 
-fn with<R>(f: impl FnOnce(&mut Chart) -> R) -> Option<R> {
+fn with<R>(f: impl FnOnce(&mut Chart) -> R) -> Option<R> { with_at(0, f) }
+/// 차례 at 카드(한 화면) · 혼자 뜨는 페이지는 늘 그 카드 하나
+fn with_at<R>(at: usize, f: impl FnOnce(&mut Chart) -> R) -> Option<R> {
+    if let Some(pg) = PG.with(|p| p.borrow().clone()) {
+        let mut pg = pg.borrow_mut();
+        let r = f(&mut pg.cards.get_mut(at)?.ch);
+        flush_page(&mut pg);
+        return Some(r);
+    }
     let ch = CH.with(|c| c.borrow().clone())?;
     let r = f(&mut ch.borrow_mut());
-    flush(&mut ch.borrow_mut());
+    flush(&mut ch.borrow_mut(), 0);
+    Some(r)
+}
+fn with_page<R>(f: impl FnOnce(&mut crate::page::Page) -> R) -> Option<R> {
+    let pg = PG.with(|p| p.borrow().clone())?;
+    let mut pg = pg.borrow_mut();
+    let r = f(&mut pg);
+    flush_page(&mut pg);
     Some(r)
 }
 /// 쌓인 할 일을 접착에 넘기고, 그릴 것이 바뀌었으면 다시 그리기를 부른다(바뀐 게 없으면 egui 는 프레임을 안 돈다)
-fn flush(ch: &mut Chart) {
+fn flush(ch: &mut Chart, at: u32) {
     crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale)
-    let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string()); } // 지표·코인·알림·메모 할 일(inp.rs)
-    if !ch.feed.out.is_empty() { rtui_io(&serde_json::to_string(&std::mem::take(&mut ch.feed.out)).unwrap()); }
+    let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 지표·코인·알림·메모 할 일(inp.rs)
+    if !ch.feed.out.is_empty() { rtui_io(&serde_json::to_string(&std::mem::take(&mut ch.feed.out)).unwrap(), at); }
     if ch.feed.take_dirty() { CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
+}
+/// 한 화면: 카드마다 -- 허브 소켓은 주인 카드만 연다(나머지 카드의 소켓 할 일은 버린다 · 글은 page.on_hub 가 나눠 준다)
+fn flush_page(pg: &mut crate::page::Page) {
+    for i in 0..pg.cards.len() {
+        let own = pg.owns_ws(i);
+        let ch = &mut pg.cards[i].ch;
+        if !own { ch.feed.out.retain(|r| matches!(r, feed::Req::Get { .. })); }
+        flush(ch, i as u32);
+    }
 }
 
 /// 마지막으로 그린 장면(JSON) -- 비교 하네스
@@ -45,12 +74,16 @@ pub fn scene() -> Option<String> { LAST.with(|l| l.borrow().as_ref().map(|(sc, h
 #[wasm_bindgen]
 pub fn state() -> Option<String> { with(|c| c.state_json().to_string()) }
 #[wasm_bindgen]
-pub fn tick(hidden: bool) { with(|c| { let w = c.view.want_week(); c.feed.tick(date_now(), hidden, w) }); }
+pub fn tick(hidden: bool) {
+    if with_page(|p| p.tick(date_now(), hidden)).is_some() { return; }
+    with(|c| { let w = c.view.want_week(); c.feed.tick(date_now(), hidden, w) });
+}
 /// kind = "Footprint" | "History" | "Week" | "LiqSig" | "Liq" | "LiqTail" · body = 응답 글자(실패면 null)
+/// at = 물은 카드 차례(한 화면 · 없으면 0)
 #[wasm_bindgen]
-pub fn on_get(kind: &str, body: Option<String>) {
+pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
     if crate::inp::with(|s| s.stale(kind)) { return; } // 코인을 바꾸기 전에 나간 응답(inp.rs)
-    with(|c| match kind {
+    with_at(at.unwrap_or(0) as usize, |c| match kind {
         k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
         "Footprint" => c.feed.on_footprint(body.as_deref()),
         "History" => c.feed.on_history(body.as_deref(), date_now()),
@@ -97,12 +130,19 @@ pub fn on_get(kind: &str, body: Option<String>) {
         _ => {}
     });
 }
+/// at = 소켓을 연 카드 차례(한 화면 · 허브 주인이면 가격 줄을 나눠 준다)
 #[wasm_bindgen]
-pub fn on_ws(text: &str) {
+pub fn on_ws(text: &str, at: Option<u32>) {
+    let at = at.unwrap_or(0) as usize;
+    if with_page(|p| if at == p.hub() { p.on_hub(text, date_now()) } else if let Some(c) = p.cards.get_mut(at) { c.ch.feed.on_ws(text, date_now()) }).is_some() { return; }
     with(|c| c.feed.on_ws(text, date_now()));
 }
 #[wasm_bindgen]
-pub fn on_ws_close() { with(|c| c.feed.on_ws_close()); }
+pub fn on_ws_close(at: Option<u32>) {
+    let at = at.unwrap_or(0) as usize;
+    if with_page(|p| if at == p.hub() { p.on_hub_close() } else if let Some(c) = p.cards.get_mut(at) { c.ch.feed.on_ws_close() }).is_some() { return; }
+    with(|c| c.feed.on_ws_close());
+}
 /// rtcore 밀기 자리(아직 연결 없음 -- rtcore/src/proto.rs Footprint JSON)
 #[wasm_bindgen]
 pub fn on_push(json: &str) -> Result<(), JsValue> {
@@ -133,7 +173,8 @@ pub fn inp_push(json: &str) { let v: serde_json::Value = serde_json::from_str(js
 /// 시험(compare/inp_e2e.py · liqv_e2e.py): 누르기 자리 JSON {inp, acc, tabs: [[x,y,w,h,이름]..], liqv: [[x,y,w,h,이름,눌림]..], note, wr: [[x,y,w,h]]} -- 화면 px
 #[wasm_bindgen]
 pub fn test_hits() -> String {
-    let o = CH.with(|c| c.borrow().as_ref().map(|c| c.borrow().origin)).unwrap_or(pos2(0.0, 0.0));
+    let o = PG.with(|p| p.borrow().as_ref().and_then(|p| p.borrow().cards.iter().find(|c| c.k == crate::page::K::Acc).map(|c| c.ch.origin)))
+        .or_else(|| CH.with(|c| c.borrow().as_ref().map(|c| c.borrow().origin))).unwrap_or(pos2(0.0, 0.0));
     let row = |r: [f64; 4], n: String| serde_json::json!([r[0], r[1], r[2], r[3], n]);
     let (inp, rects, push) = crate::inp::with(|s| (s.hits.iter().map(|(r, h)| row(*r, crate::inp::hit_name(h))).collect::<Vec<_>>(), s.rects,
         serde_json::json!({"step": s.push.step, "perm": s.push.perm, "supported": s.push.supported, "reg": s.push.reg, "sub": s.push.sub, "busy": s.push.busy, "main": format!("{:?}", s.main()), "result": s.push.result.0})));
@@ -156,11 +197,61 @@ impl eframe::App for WebApp {
         let t0 = now();
         let mut ch = self.0.borrow_mut();
         let r = ch.ui(ui, date_now());
-        flush(&mut ch);
+        flush(&mut ch, 0);
         if r.is_some() { LAST.with(|l| *l.borrow_mut() = r); }
         let t1 = now();
         LAT.with(|l| { let mut l = l.borrow_mut(); l.0.push(t1); l.1.push(t1 - t0); });
     }
+}
+
+struct PageApp(Rc<RefCell<crate::page::Page>>);
+impl eframe::App for PageApp {
+    fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { Color32::from_rgb(0x1a, 0x1f, 0x27).to_normalized_gamma_f32() }
+    fn ui(&mut self, ui: &mut egui::Ui, _f: &mut eframe::Frame) {
+        let t0 = now();
+        let mut pg = self.0.borrow_mut();
+        let r = pg.ui(ui, date_now());
+        flush_page(&mut pg);
+        let t1 = now();
+        FIRST.with(|f| { let mut f = f.borrow_mut(); if f[0].is_nan() { f[0] = t1; } if f[1].is_nan() && r.is_some() { f[1] = t1; } });
+        if r.is_some() { LAST.with(|l| *l.borrow_mut() = r); }
+        LAT.with(|l| { let mut l = l.borrow_mut(); l.0.push(t1); l.1.push(t1 - t0); });
+    }
+}
+/// 측정: 첫 장 시각(performance.now) [아무 그림, 풋프린트 차트] -- 아직이면 NaN
+#[wasm_bindgen]
+pub fn first_paint() -> Vec<f64> { FIRST.with(|f| f.borrow().to_vec()) }
+/// 시험(compare/page_layout.py): 지난 장에 그린 카드 상자(페이지 px · 흐름 0) + 누르기 자리(tabs · inp -- 화면 px) + 흐름
+#[wasm_bindgen]
+pub fn page_boxes() -> String {
+    let (b, y) = PG.with(|p| p.borrow().as_ref().map(|p| { let p = p.borrow(); (p.drawn.clone(), p.y) })).unwrap_or_default();
+    let inp: Vec<_> = crate::inp::with(|s| s.hits.iter().map(|(r, h)| serde_json::json!([r[0], r[1] + y, r[2], r[3], crate::inp::hit_name(h)])).collect());
+    let tabs: Vec<_> = crate::tabs::test_hits().into_iter().map(|(r, n)| serde_json::json!([r[0], r[1] + y, r[2], r[3], n])).collect();
+    serde_json::json!({"y": y, "boxes": b.into_iter().map(|(n, r)| (n.to_string(), serde_json::json!(r))).collect::<serde_json::Map<_, _>>(), "inp": inp, "tabs": tabs}).to_string()
+}
+/// 시험: 흐름을 바로(페이지 px)
+#[wasm_bindgen]
+pub fn page_scroll(y: f64) { with_page(|p| { p.y = y.max(0.0); }); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
+
+/// 한 화면(?card 없이 -- page.rs): 창 = 1920×1080 데스크톱 배치 · 카드 열하나가 제 주소로 받는다(같은 주소 한 번 = 접착) · api·ws·hub = start 와 같다
+#[wasm_bindgen]
+pub async fn start_page(canvas_id: String, asset: String, tz: i32, api: String, ws: String, hub: String) -> Result<(), JsValue> {
+    use eframe::wasm_bindgen::JsCast;
+    let mut urls = feed::Urls::default();
+    if !api.is_empty() { urls.api = api; }
+    if !ws.is_empty() { urls.trade_ws = ws; }
+    if !hub.is_empty() { urls.hub = hub; }
+    let pg = crate::page::Page::new(&asset, &urls, tz as i64, date_now()).ok_or_else(|| JsValue::from_str("흐름 코인이 아니다(app.js FLOW_ASSETS)"))?;
+    let pg = Rc::new(RefCell::new(pg));
+    PG.with(|p| *p.borrow_mut() = Some(pg.clone()));
+    let canvas = eframe::web_sys::window().unwrap().document().unwrap().get_element_by_id(&canvas_id).unwrap()
+        .dyn_into::<eframe::web_sys::HtmlCanvasElement>()?;
+    eframe::WebRunner::new().start(canvas, eframe::WebOptions::default(), Box::new(move |cc| {
+        cc.egui_ctx.set_fonts(draw::fonts());
+        draw::canvas_like(&cc.egui_ctx);
+        CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
+        Ok(Box::new(PageApp(pg)))
+    })).await
 }
 
 /// asset = ?asset= · (x, y) = 상자 왼쪽 위 · w·h = viewBox(0 이면 창에 맞춤) · tz = getTimezoneOffset · bg = 0xRRGGBB(0xFFFFFFFF 투명)

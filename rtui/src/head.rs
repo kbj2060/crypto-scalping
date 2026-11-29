@@ -276,7 +276,7 @@ impl Store {
 }
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store { at: [f64::NEG_INFINITY; 3], ..Default::default() })); }
-pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
+pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) && crate::cur(crate::slot::HEAD) }
 pub fn tick(now: f64, hidden: bool, api: &str, out: &mut Vec<Req>) { ST.with(|s| if let Some(st) = s.borrow_mut().as_mut() { st.tick(now, hidden, api, out); }); }
 pub fn on_get(kind: &str, body: Option<&str>, now: f64) {
     let k = match kind { "HeadState" => Kind::HeadState, "HeadAlert" => Kind::HeadAlert, _ => Kind::HeadSpk };
