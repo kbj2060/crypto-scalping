@@ -252,7 +252,7 @@ pub fn page_boxes() -> String {
 }
 /// 시험: 흐름을 바로(페이지 px)
 #[wasm_bindgen]
-pub fn page_scroll(y: f64) { with_page(|p| { p.y = y.max(0.0); }); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
+pub fn page_scroll(y: f64) { with_page(|p| { p.y = y.max(0.0); p.goal = None; }); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 
 /// 한 화면(?card 없이 -- page.rs): 창 = 1920×1080 데스크톱 배치 · 카드 열하나가 제 주소로 받는다(같은 주소 한 번 = 접착) · api·ws·hub = start 와 같다
 #[wasm_bindgen]

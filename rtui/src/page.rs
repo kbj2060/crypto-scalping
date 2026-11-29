@@ -102,7 +102,7 @@ pub struct Page {
     /// 지난 장에 그린 상자(page_boxes -- 흐름 0 기준)
     pub drawn: Vec<(&'static str, [f64; 4])>,
     /// 카드 고정(html.fp-lock -- 기본 켬: 페이지 휠·키보드 막음 · 차트 줌은 그대로) · 부드러운 이동 목표(레일 railGo · 잠금 scrollIntoView)
-    pub lock: bool, goal: Option<f64>,
+    pub lock: bool, pub goal: Option<f64>,
     /// 지금 창의 자리(매 장 content_rect 로)
     pub l: L,
 }

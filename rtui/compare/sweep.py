@@ -162,8 +162,8 @@ def run(br, name, vw, vh, d):
     js, rt = Side(br, "js", lw, lh, d * z, 1.0), Side(br, "rt", vw, vh, d, z)
     # ── 자리: rtui 누르기 상자·카드가 창 안 · 원본 상자와 같은 자리 ──
     pb, th = json.loads(rt.pg.evaluate("rtui.page_boxes()")), json.loads(rt.pg.evaluate("rtui.test_hits()"))
-    res["rt_zoom"] = pb["z"]
-    if abs(pb["z"] - z) > 0.01: res["layout"].append(f"확대 비율 {pb['z']} ≠ 기대 {z:.3f}")
+    res["rt_zoom"] = pb.get("z", 1.0)
+    if abs(pb.get("z", 1.0) - z) > 0.01: res["layout"].append(f"확대 비율 {pb.get('z')} ≠ 기대 {z:.3f}")
     for hname, arr in (("inp", th["inp"]), ("tabs", th["tabs"])):
         for hx in arr:
             if hx[0] < -1 or hx[1] < -1 or (hx[0] + hx[2]) * z > vw + 1 or (hx[1] + hx[3]) * z > vh + 1: res["layout"].append(f"{hname} {hx[4]} 창 밖 {[round(v) for v in hx[:4]]}")
@@ -218,9 +218,10 @@ def run(br, name, vw, vh, d):
         s.pg.evaluate("window.__wp = null; (document.getElementById('c') || window).addEventListener('wheel', (e) => { if (e.ctrlKey) window.__wp = e.defaultPrevented; })")   # rtui = 캔버스에 뒤로 단 처리기(eframe 이 전파를 멈춘다)
         s.pg.mouse.move(px * s.z, py * s.z); s.pg.keyboard.down("Control"); s.pg.mouse.wheel(0, -100); s.pg.keyboard.up("Control"); s.pg.wait_for_timeout(300)
     res["gestures"].append({"g": "Ctrl+휠 막음(브라우저 확대)", "js": js.pg.evaluate("window.__wp"), "rt": rt.pg.evaluate("window.__wp")})
-    rt.pg.mouse.move(2, 400 * z); rt.pg.keyboard.press("Control+Equal"); rt.pg.wait_for_timeout(400)
-    zz = json.loads(rt.pg.evaluate("rtui.page_boxes()"))["z"]
-    res["gestures"].append({"g": "Ctrl+= 뒤 egui 확대 비율", "js": None, "rt": zz})
+    # Ctrl+=: 헤드리스 키로는 브라우저 확대가 안 일어난다 -- 화면이 통째로 바뀌면 egui 자체 확대(브라우저 확대와 겹쳐 두 번 커지던 것)
+    rt.pg.mouse.move(2, 400 * z)
+    zr = rt.act(lambda pg, z: pg.keyboard.press("Control+Equal"), 900)
+    res["gestures"].append({"g": "Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)", "js": None, "rt": list(zr)})
     rt.pg.keyboard.press("Control+Minus"); rt.pg.wait_for_timeout(300)
 
     if CARDS:   # 카드 넷: 레일로 가서(두 화면 같은 흐름) 그 안 전부
@@ -256,7 +257,7 @@ with sync_playwright() as p:
         g = {x["g"]: x for x in r["gestures"]}
         gmiss = [k for k, x in g.items() if isinstance(x["js"], list) and react(x["js"]) and not react(x["rt"])]
         wheel_blocked = g["Ctrl+휠 막음(브라우저 확대)"]["rt"] is True
-        zoom_bad = abs(g["Ctrl+= 뒤 egui 확대 비율"]["rt"] - r["z"]) > 0.01
+        zoom_bad = g["Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)"]["rt"][0] > 20000
         rows.append((name, len(r["clicks"]), sum(react(c["js"]) for c in r["clicks"]), len(miss), len(r["layout"]), gmiss, wheel_blocked, zoom_bad))
         print(f"{name}: 누름 {len(r['clicks'])} · 원본 반응 {rows[-1][2]} · rtui 반응 없음 {len(miss)}(+ 미이식 {len(miss0) - len(miss)}) · 자리 문제 {len(r['layout'])} · 몸짓 반응 없음 {gmiss} · Ctrl+휠 막음 {wheel_blocked} · Ctrl+= 확대 {zoom_bad} · {time.time() - t0:.0f}초", flush=True)
         for c in miss0: print(f"   {'·' if c not in miss else '✗'} [{c['sec']}] {c['t']!r} ({c['x']},{c['y']}) js {c['js']} rt {c['rt']} {c['key'][:70]}")
