@@ -61,16 +61,19 @@ pub fn fonts() -> FontDefinitions {
         ("p800", &include_bytes!("../fonts/Pretendard-ExtraBold.sub.ttf")[..]),
         ("j400", &include_bytes!("../fonts/JetBrainsMono-Regular.sub.ttf")[..]),
         ("j700", &include_bytes!("../fonts/JetBrainsMono-Bold.sub.ttf")[..]),
+        ("g500", &include_bytes!("../fonts/SpaceGrotesk-Medium.sub.ttf")[..]),
     ] { f.font_data.insert(k.into(), Arc::new(FontData::from_static(b))); }
     let fam = |v: &[&str]| v.iter().map(|s| s.to_string()).chain(base.iter().cloned()).collect::<Vec<_>>();
-    for (n, v) in [("w400", fam(&["p400"])), ("w700", fam(&["p700"])), ("w800", fam(&["p800"])), ("m400", fam(&["j400", "p400"])), ("m700", fam(&["j700", "p700"]))] {
+    for (n, v) in [("w400", fam(&["p400"])), ("w700", fam(&["p700"])), ("w800", fam(&["p800"])), ("m400", fam(&["j400", "p400"])), ("m700", fam(&["j700", "p700"])), ("d500", fam(&["g500", "p400"]))] {
         f.families.insert(FontFamily::Name(n.into()), v);
     }
     for fam in [FontFamily::Proportional, FontFamily::Monospace] { f.families.get_mut(&fam).unwrap().insert(0, "p700".into()); } // 이름 없이 부르는 곳(없어야 한다)은 옛 Bold
     f
 }
 /// 본문 글꼴(--font-sans) 굵기 → 패밀리 · 450 미만 = 400 · 750 미만 = 700 · 그 위 = 800(카드가 쓰는 굵기는 셋뿐)
-pub fn fid(size: f32, wt: u16) -> FontId { FontId::new(size, FontFamily::Name(if wt < 450 { "w400" } else if wt < 750 { "w700" } else { "w800" }.into())) }
+/// 카드 제목(--font-display = Space Grotesk 500 · .card-title) -- 굵기 자리에 이 값을 넘긴다(fid·measure 가 알아본다)
+pub const DISPLAY: u16 = 1500;
+pub fn fid(size: f32, wt: u16) -> FontId { FontId::new(size, FontFamily::Name(if wt == DISPLAY { "d500" } else if wt < 450 { "w400" } else if wt < 750 { "w700" } else { "w800" }.into())) }
 /// 툴팁 글꼴(--font-mono) · 700 이상 = Bold
 pub fn mono(size: f32, wt: u16) -> FontId { FontId::new(size, FontFamily::Name(if wt >= 600 { "m700" } else { "m400" }.into())) }
 

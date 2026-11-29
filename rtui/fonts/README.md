@@ -32,6 +32,16 @@ zip 안에서 꺼낸 파일(실행한 것 없음 · 압축만 풂):
 | Pretendard-LICENSE.txt(커밋) | LICENSE.txt | 4,419 | `b04538c9abec39a3db75108cf0af0fd9c77032fe8aa2cf38345b4d250e98e38e` |
 | JetBrainsMono-OFL.txt(커밋) | OFL.txt | 4,399 | `30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad` |
 
+## Space Grotesk (2026-11-29 · 카드 제목 `.card-title` = `--font-display` 500 17px · SIL OFL 1.1)
+
+| 받은 주소 | sha256 |
+|---|---|
+| https://github.com/google/fonts/raw/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf (가변 · 구글 글꼴 공식 저장소) | `acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72` |
+
+- SpaceGrotesk-Medium.ttf = 위 가변 글꼴을 `fonttools varLib.instancer wght=500` 로 고정한 것(88,332 바이트). 원본 화면 제목이 쓰는 굵기는 500 하나뿐이라(헤드리스 크롬 getComputedStyle 다섯 제목 전부 500) 한 벌만.
+- SpaceGrotesk-OFL.txt(커밋) = 같은 저장소 `ofl/spacegrotesk/OFL.txt`.
+- 한글은 없다 -- draw.rs `d500` 패밀리는 없는 글자를 Pretendard 400 으로 떨군다.
+
 ## 추리기 (`subset.sh`)
 - 도구: fonttools `pyftsubset`(개발기에 이미 있음).
 - 남기는 글자: `rtui/src/*.rs` + `dashboard/live/app.js` + `index.html` 에 나오는 모든 글자 + ASCII + Pretendard 고정폭 숫자 U+E071~E07A. 2026-11-21 기준 1,118자(한글 완성형 포함).

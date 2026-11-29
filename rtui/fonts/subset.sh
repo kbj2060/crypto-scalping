@@ -16,7 +16,7 @@ s -= {"\n", "\r", "\t"}
 print("".join(sorted(s)), end="")
 EOF
 echo "글자 $(python3 -I -c "print(len(open('chars.txt', encoding='utf-8').read()))")개"
-for f in Pretendard-Regular Pretendard-Bold Pretendard-ExtraBold JetBrainsMono-Regular JetBrainsMono-Bold; do
+for f in Pretendard-Regular Pretendard-Bold Pretendard-ExtraBold JetBrainsMono-Regular JetBrainsMono-Bold SpaceGrotesk-Medium; do
   pyftsubset "$f.ttf" --text-file=chars.txt --output-file="$f.sub.ttf" --no-hinting --layout-features='*' --name-IDs='*' --notdef-outline
   printf '%s  %s → %s 바이트\n' "$f" "$(stat -c %s "$f.ttf")" "$(stat -c %s "$f.sub.ttf")"
 done

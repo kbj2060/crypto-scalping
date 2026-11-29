@@ -929,7 +929,7 @@ pub(crate) mod t {
         In { now: f(&s["now"]) * 1000.0, tz: -540, trend: nn(&s["trend"]), events: nn(&s["events"]), xyz, xyz_live: s["xyz"].get("live").filter(|v| !v.is_null()), skew: 0.0,
              intra: nn(&s["intra"]).map(|v| (f(&v["at"]), &v["p"])), treas: nn(&s["treas"]).map(|v| (f(&v["at"]), &v["p"])), sel: s["sel"].as_str() }
     }
-    pub(crate) fn wb(wt: f64, mono: bool) -> u16 { if mono { if wt >= 600.0 { 700 } else { 400 } } else if wt <= 500.0 { 400 } else if wt < 750.0 { 700 } else { 800 } }
+    pub(crate) fn wb(wt: f64, mono: bool) -> u16 { if wt == crate::draw::DISPLAY as f64 { 400 } else if mono { if wt >= 600.0 { 700 } else { 400 } } else if wt <= 500.0 { 400 } else if wt < 750.0 { 700 } else { 800 } }
     pub(crate) fn r4(v: &Value) -> [f64; 4] { let a = v.as_array().unwrap(); [f(&a[0]), f(&a[1]), f(&a[2]), f(&a[3])] }
     /// 색 = 그려지는 값(미리 곱한 8비트)
     pub(crate) fn col(c: Col, a: f64) -> [f64; 4] { let q = crate::draw::rgba(c, a); [q.r(), q.g(), q.b(), q.a()].map(|v| v as f64) }

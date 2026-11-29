@@ -278,7 +278,7 @@ pub(crate) mod t {
     }
     fn untnum(s: &str) -> String { s.chars().map(|c| match c as u32 { u @ 0xE071..=0xE07A => char::from_digit(u - 0xE071, 10).unwrap(), _ => c }).collect() }
     /// 굵기 갈래(--font-sans 500 = 400 글꼴 · mono 600 이상 = Bold)
-    fn wb(wt: f64, mono: bool) -> u16 { if mono { if wt >= 600.0 { 700 } else { 400 } } else if wt <= 500.0 { 400 } else if wt < 750.0 { 700 } else { 800 } }
+    fn wb(wt: f64, mono: bool) -> u16 { if wt == crate::draw::DISPLAY as f64 { 400 } else if mono { if wt >= 600.0 { 700 } else { 400 } } else if wt <= 500.0 { 400 } else if wt < 750.0 { 700 } else { 800 } }
     /// 비교 단위: 글(t) · 칠한 상자(b) · 점선(d: x, y 가운데, 폭) · 동그라미 테(r: 가운데) · 네모 테(o)
     #[derive(Debug, Clone)]
     pub(crate) struct It { pub k: char, pub r: [f64; 4], pub c: [f64; 4], pub s: String, pub size: f64, pub wt: u16, pub mono: bool }
