@@ -176,6 +176,24 @@ mod t {
     use super::*;
     use serde_json::json;
 
+    /// «지금» 저울: 막대 길이·방향·색 · 30초 전 눈금 · 현재가가 판 밖이면 안 그림
+    #[test]
+    fn gauge_bar() {
+        let g = Geo { w: 1500.0, h: 900.0, ml: 1.0, mr: 8.0, mt: 0.0, mb: 100.0, cw: 1200.0, ch: 800.0, plot_bottom: 800.0, quad_y: 0.0, lane_top: 0.0,
+                      y_min: 1600.0, y_max: 1700.0, y_span: 100.0, slot: 10.0, x0b: 0.0, bw: 8.0, row_size: 0.5, off: 0.0, row_px: 4.0, current: 1650.0, draw_cells: true,
+                      trade_x0: 1201.0, trade_w: 66.0, dt_w: 48.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 1490.0 };
+        let t = Tilt { ts: 100.0, obi25: 0.3, qi: Some(0.5), hist: vec![(60.0, -0.2), (70.0, 0.1), (100.0, 0.3)] };
+        let v = gauge(&g, 1300.0, &t);
+        assert_eq!(v.len(), 5, "바탕 · 막대 · 30초 눈금 · 값 알약 · 글");
+        // y0 = 400 · L = min(240, 150) = 150 · 0.3/0.6 → 75px 위로
+        match &v[1] { Prim::Rect { y, h, c, .. } => assert!((*y - 325.0).abs() < 1e-9 && (*h - 75.0).abs() < 1e-9 && *c == Col::Good), _ => panic!() }
+        match &v[2] { Prim::Rect { y, .. } => assert!((*y - (375.0 - 0.75)).abs() < 1e-9, "30초 전(70초) 값 0.1 → 25px 위"), _ => panic!() }
+        match &v[4] { Prim::Mono { s, .. } => assert_eq!(s, "+0.30"), _ => panic!() }
+        let d = gauge(&g, 1300.0, &Tilt { obi25: -0.9, ..t });
+        match &d[1] { Prim::Rect { y, h, c, .. } => assert!((*y - 400.0).abs() < 1e-9 && (*h - 150.0).abs() < 1e-9 && *c == Col::Bad, "아래로 · 끝에서 자름"), _ => panic!() }
+        assert!(gauge(&Geo { current: 1750.0, ..g }, 1300.0, &Tilt { ts: 1.0, obi25: 0.1, qi: None, hist: vec![] }).is_empty());
+    }
+
     fn fx(f: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     fn geo(g: &Value) -> Geo {
         let n = |k: &str| g[k].as_f64().unwrap();
