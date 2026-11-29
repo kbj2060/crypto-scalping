@@ -140,7 +140,7 @@ window.__do = async (s) => {
 def scene(page, sc):
     page.goto("http://ord.invalid/")
     page.evaluate("""(st) => { localStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); }""", sc["store"])
-    g = SCN["geo"]
+    g = sc.get("geo") or SCN["geo"]
     page.set_content(f'<!doctype html><html><body><div id="fpCard"><div class="chart-container candle-container"><svg id="candleSvgSnapshot" viewBox="0 0 1200 400"></svg>{STAT}</div></div></body></html>')
     page.add_script_tag(content=PRE.replace("__NOW", str(SCN["now"])) + CODE + POST)
     page.evaluate("""([sc, g]) => { __resp = JSON.parse(JSON.stringify(sc.resp)); __acct0 = sc.acct; latestBinanceAccount = JSON.parse(JSON.stringify(sc.acct)); latestLivePriceByAsset.eth = sc.price;

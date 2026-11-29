@@ -576,6 +576,10 @@
      "peg"
     ],
     [
+     "wait",
+     1600
+    ],
+    [
      "tx"
     ],
     [
@@ -1908,6 +1912,226 @@
     [
      "toggle",
      "SHORT"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ]
+   ]
+  },
+  {
+   "name": "px150",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [],
+    "bracket_armed": {}
+   },
+   "price": 150.0,
+   "store": {},
+   "geo": {
+    "ymax": 160.0,
+    "ymin": 140.0,
+    "mt": 30.0,
+    "pb": 830.0,
+    "ml": 10.0,
+    "cw": 1300.0,
+    "e": 113.0,
+    "f": 136.0
+   },
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.333,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "wait": true,
+       "wid": 1
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "down",
+     "lt:en",
+     566.0
+    ],
+    [
+     "move",
+     606.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ]
+   ]
+  },
+  {
+   "name": "px2",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [],
+    "bracket_armed": {}
+   },
+   "price": 2.5,
+   "store": {},
+   "geo": {
+    "ymax": 2.6,
+    "ymin": 2.4,
+    "mt": 30.0,
+    "pb": 830.0,
+    "ml": 10.0,
+    "cw": 1300.0,
+    "e": 113.0,
+    "f": 136.0
+   },
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.333,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "wait": true,
+       "wid": 1
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "down",
+     "lt:en",
+     566.0
+    ],
+    [
+     "move",
+     606.0
+    ],
+    [
+     "up"
     ],
     [
      "wait",

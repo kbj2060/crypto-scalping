@@ -529,7 +529,7 @@ fn status(pen: &mut Pen, s: &St, cx: f32, top: f32, _now: f64) {
     let mut blocks = vec![];
     for n in &notes {
         let c = match n.tone.as_str() { "bad" => rgba(Col::Bad, 1.0), "live" => rgba(Col::Amber, 1.0), _ => rgba(Col::Text, 1.0) };
-        let g = p.layout(n.text.clone(), f.clone(), c, maxw);
+        let g = p.layout(n.text.replace('✅', "✓").replace('🔴', "● "), f.clone(), c, maxw); // ponytail: 부분집합 글꼴에 그림 글자(✅·🔴)가 없다 -- 그릴 때만 바꾼다(상태 글은 원본 그대로 · 시험이 맞대는 것)
         blocks.push((g, c, n.btn.clone()));
     }
     let iw = blocks.iter().map(|b| b.0.size().x).fold(0.0f32, f32::max) + 20.0;

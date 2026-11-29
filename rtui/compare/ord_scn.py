@@ -44,7 +44,7 @@ SC.append({"name": "limit", "acct": A0, "price": 3000.0, "store": {"linePct": "1
     "/api/manual-entry/limit-amend": [bad({"detail": "amend_rejected"})],
     "/api/manual-entry/wait-action": [bad({"error": "tp_sl_wrong_side"}, 409), NET, ok()]},
   "steps": [["wait", 1600], ["toggle", "SHORT"], ["down", "lt:en", y(3000)], ["move", y(3010)], ["up"], ["wait", 600], ["go"], ["down", "lt:tp", y(2940)], ["move", y(2945)], ["up"],
-            ["down", "lt:sl", y(3060)], ["up"], ["taker", "market"], ["wait", 500], ["taker", "market"], ["taker", "peg"], ["tx"], ["taker", "peg"], ["x"], ["tx"], ["wait", 3100], ["wait", 8100], ["wait", 10100], ["stat_x"]]})
+            ["down", "lt:sl", y(3060)], ["up"], ["taker", "market"], ["wait", 500], ["taker", "market"], ["taker", "peg"], ["wait", 1600], ["tx"], ["taker", "peg"], ["x"], ["tx"], ["wait", 3100], ["wait", 8100], ["wait", 10100], ["stat_x"]]})
 # 3 실패: 미리보기 거절 · 방향 없음 · 미리보기 끊김 · 막힘(blocked) · 주문 409 · 주문 끊김 · 처리 중 다시 누름 · 상태 조회 끊김 · 감시 진입 · 코인 바꿈
 SC.append({"name": "fail", "acct": A0, "price": 3000.0, "store": {"linePct": "95"}, "resp": {
     "/api/manual-entry/status": [st({"wait_list": []}), NET, st({"wait_list": []})],
@@ -86,6 +86,11 @@ SC.append({"name": "pegx", "acct": A0, "price": 3000.0, "store": {}, "resp": {
     "/api/manual-entry/submit": [ok({"state": {"phase": "working", "side": "SHORT", "asset": "eth", "kind": "entry", "quantity": 0.5, "filled": 0, "plan": {"type": "LIMIT"}}})],
     "/api/manual-entry/cancel": [NET]},
   "steps": [["wait", 1600], ["toggle", "SHORT"], ["wait", 600], ["go"], ["pegx"], ["pegx"], ["ecancel"], ["wait", 900], ["pegx"], ["wait", 1600], ["wait", 10100], ["stat_x"], ["toggle", "SHORT"], ["wait", 600], ["go"]]})
+# 7 값 자릿수(100 ~ 1000 = 소수 둘 · 100 아래 = 넷): 장면마다 차트 자리를 바꾼다(geo)
+for nm, px, top, bot in [("px150", 150.0, 160.0, 140.0), ("px2", 2.5, 2.6, 2.4)]:
+    SC.append({"name": nm, "acct": A0, "price": px, "store": {}, "geo": {**G, "ymax": top, "ymin": bot}, "resp": {"/api/manual-entry/status": [st({"wait_list": []})], "/api/manual-entry/preview": [ok({"plan": PLAN})],
+               "/api/manual-entry/submit": [ok({"wait": True, "wid": 1})]},
+               "steps": [["wait", 1600], ["toggle", "LONG"], ["wait", 600], ["down", "lt:en", 566.0], ["move", 606.0], ["up"], ["wait", 600], ["go"]]})
 out = {"geo": G, "now": NOW, "scenes": SC}
 p = pathlib.Path(__file__).resolve().parent / "fixture/ord_scn.json"
 p.write_text(json.dumps(out, ensure_ascii=False, indent=1))

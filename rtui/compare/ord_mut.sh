@@ -2,6 +2,7 @@
 # 양성 대조(주문 층 ord.rs): Rust 구현을 한 군데씩 망가뜨리면 원본 정답지 대조(tests/ord_parity.rs)가 실패해야 한다.
 #   확인 단계 건너뛰기(대기 취소 두 번 · TAKER 두 번 · 선 지우기 두 번) · 가격 반올림 · LONG/SHORT 뒤집기 · 취소 확인 없이 재호가(바쁨 막음 풀기) · 실패 응답 무시(주문·수정) · 넘어간 손절 확인 건너뛰기.
 # 실행: unshare -rn bash -c 'ip link set lo up; bash rtui/compare/ord_mut.sh'   (작업 폴더 = 워크트리 · 고친 ord.rs 는 끝나면 되돌린다)
+# 11-29 결과 11/11 잡음(처음 9/11 -- price_half·requote_while_busy 는 동작 열에 100~1000 가격 장면 · 취소 중 PEG 누름을 넣어 잡음)
 set -u
 export PATH=$HOME/.cargo/bin:$PATH
 W=$PWD; F=$W/rtui/src/ord.rs; T=$W/tmp/mut_ord; mkdir -p "$T"
@@ -12,7 +13,7 @@ run() {   # $1 이름 · $2 sed 식
   cp "$T/ord.rs.bak" "$F"; sed -i "$2" "$F"
   cmp -s "$F" "$T/ord.rs.bak" && { echo "✗ $1: 바뀐 곳 없음"; return; }
   if (cd rtui && ulimit -v 14000000 && cargo test --release -j 4 --offline --test ord_parity > "$T/$1.log" 2>&1); then echo "✗ $1: 못 잡음"
-  elif grep -q "^error" "$T/$1.log"; then echo "? $1: 컴파일 실패"; else echo "✓ $1: 잡음 -- $(said "$T/$1.log")"; fi
+  elif grep -q "^error\[\|could not compile" "$T/$1.log"; then echo "? $1: 컴파일 실패"; else echo "✓ $1: 잡음 -- $(said "$T/$1.log")"; fi
 }
 run skip_cancel_confirm 's/        if !self.cancel_armed {$/        if false {/'
 run skip_taker_confirm 's/if !(now < t.tk_arm) || t.tk_k != a {/if false {/'
