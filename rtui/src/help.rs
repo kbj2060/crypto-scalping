@@ -52,7 +52,8 @@ fn rect(ctx: &egui::Context, title: &str, b: Rect) -> (Rect, std::sync::Arc<egui
 /// 장 처음: 지난 장 «?» 누르기 = 열기 · 열려 있으면 ✕·바깥 누르기·Esc = 닫기(그 누르기는 지운다 -- 아래 카드가 못 받게)
 pub fn input(ui: &egui::Ui) {
     let ctx = ui.ctx();
-    let (click, esc) = ui.input(|i| (if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }, i.key_pressed(egui::Key::Escape)));
+    // 누름(press) 순간에 판정하고 그 누름을 지운다(이벤트 + 포인터 상태) -- 뗄 때 아래 카드에 «누르기»가 안 생긴다(원본 showModal 의 backdrop)
+    let (click, esc) = ui.input(|i| (if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }, i.key_pressed(egui::Key::Escape)));
     let hov = ui.input(|i| i.pointer.hover_pos());
     ST.with(|s| {
         let mut s = s.borrow_mut();
@@ -63,7 +64,7 @@ pub fn input(ui: &egui::Ui) {
             let x = Rect::from_min_size(pos2(r.right() - 6.0 - 30.0, r.top() + 10.0), vec2(30.0, 30.0));
             if hov.is_some_and(|q| x.contains(q)) { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
             if esc || click.is_some_and(|q| !r.contains(q) || x.contains(q)) { s.open = None; }
-            true // 열린 동안은 아래가 누르기를 못 받는다(모달)
+            click.is_some() // 열린 동안 누름은 아래로 안 간다(모달)
         } else if let Some((b, t)) = click.and_then(|q| s.last.iter().find(|(b, _)| b.contains(q)).cloned()) {
             s.open = Some((t, b));
             true
@@ -71,7 +72,7 @@ pub fn input(ui: &egui::Ui) {
             if hov.is_some_and(|q| s.last.iter().any(|(b, _)| b.contains(q))) { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
             false
         };
-        if consume { ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. }))); }
+        if consume { ctx.input_mut(|i| { i.events.retain(|e| !matches!(e, Event::PointerButton { .. })); i.pointer = Default::default(); }); }
     });
 }
 
