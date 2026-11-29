@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-pub const DEPTH_WS: &str = "wss://fstream.binance.com/ws/{symbol}@depth20@100ms";
+pub const DEPTH_WS: &str = "wss://fstream.binance.com/public/ws/{symbol}@depth20@100ms";
 pub const TRADE_WS: &str = "wss://fstream.binance.com/market/ws/{symbol}@aggTrade";
 pub const OI_URL: &str = "https://fapi.binance.com/fapi/v1/openInterest?symbol={SYMBOL}";
 pub const FUND_URL: &str = "https://fapi.binance.com/fapi/v1/premiumIndex?symbol={SYMBOL}";

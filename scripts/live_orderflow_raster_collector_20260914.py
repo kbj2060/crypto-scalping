@@ -80,7 +80,7 @@ OF_ARCHIVE = os.getenv("OF_ARCHIVE", "1") != "0"
 #   바꾼 게 아니다 -- 체결이 «메모리+스냅샷(화면) / trade_tape.duckdb(연구)» 로 갈린 것과 같다.
 OF_ARCHIVE_DB = OF_ARCHIVE_ROOT / "orderbook.duckdb"
 
-_DEPTH_WS_URL = "wss://fstream.binance.com/ws/{symbol}@depth@500ms"
+_DEPTH_WS_URL = "wss://fstream.binance.com/public/ws/{symbol}@depth@500ms"
 _SNAPSHOT_URL = "https://fapi.binance.com/fapi/v1/depth?symbol={SYMBOL}&limit=1000"
 
 PRUNE_PCT = 4.0            # 이 밖의 레벨은 버린다(래스터가 ±2.4% 라 여유 있게)

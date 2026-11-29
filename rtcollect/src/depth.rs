@@ -12,7 +12,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-pub const WS: &str = "wss://fstream.binance.com/ws/{symbol}@depth@100ms";
+pub const WS: &str = "wss://fstream.binance.com/public/ws/{symbol}@depth@100ms";
 pub const REST: &str = "https://fapi.binance.com/fapi/v1/depth?symbol={SYM}&limit=1000";
 /// 크래시 때 잃는 양을 300행(≈40초)으로 묶는다(:110).
 pub const FLUSH_ROWS: usize = 300;

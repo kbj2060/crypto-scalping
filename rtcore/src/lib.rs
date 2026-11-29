@@ -91,7 +91,7 @@ impl Cfg {
                 .map(|s| s.trim().to_lowercase())
                 .filter(|s| !s.is_empty())
                 .collect(),
-            ws_base: env("RTCORE_WS_BASE", "wss://fstream.binance.com/ws/"),
+            ws_base: env("RTCORE_WS_BASE", "wss://fstream.binance.com/public/ws/"),
             market_ws_base: env("RTCORE_MARKET_WS_BASE", "wss://fstream.binance.com/market/ws/"),
             // 주소는 파이썬과 같다: server.py FORCE_ORDER_WS_URL · coin_flow.py _flow_spec spot_url · OKX_WS_URL · Bybit 청산 수집기 WS
             force_url: env("RTCORE_FORCE_WS_URL", "wss://fstream.binance.com/market/ws/!forceOrder@arr"),

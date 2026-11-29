@@ -50,7 +50,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SYMBOL = os.getenv("DD_SYMBOL", "ethusdt").lower()
 DD_ROOT = Path(os.getenv("DD_ROOT", str(ROOT / "data" / "live" / "orderflow" / "depthdiff")))
-_WS = "wss://fstream.binance.com/ws/{symbol}@depth@100ms"
+_WS = "wss://fstream.binance.com/public/ws/{symbol}@depth@100ms"
 _REST = "https://fapi.binance.com/fapi/v1/depth?symbol={SYM}&limit=1000"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

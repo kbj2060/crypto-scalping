@@ -808,6 +808,36 @@ fn cap(secs: u64) {
     });
 }
 
+/// 경로 실측(2026-11-29 옛 /ws/ 이전용): 주소들을 **동시에** 열어 secs 초 동안 메시지 수를 센다. 실패 모양이 침묵(0건)이라 옛 주소를 양성 대조로 같이 연다.
+fn paths(secs: u64, urls: &[String]) {
+    use futures_util::StreamExt;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let end = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+        let runs = urls.iter().map(|u| async move {
+            let (mut n, mut first) = (0u64, String::new());
+            match tokio_tungstenite::connect_async(u.as_str()).await {
+                Err(e) => first = format!("접속 실패 {e}"),
+                Ok((mut ws, _)) => loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(end) => break,
+                        m = ws.next() => {
+                            let Some(Ok(m)) = m else { first += " (끊김)"; break };
+                            if let Ok(t) = m.into_text() {
+                                if t.is_empty() { continue }
+                                n += 1;
+                                if first.is_empty() { first = t.chars().take(90).collect() }
+                            }
+                        }
+                    }
+                },
+            }
+            println!("{:>7.1}/s  {n:>6}  {u}\n           {first}", n as f64 / secs as f64);
+        });
+        futures_util::future::join_all(runs).await;
+    });
+}
+
 // ───────────────────────────── 자체점검 ─────────────────────────────
 
 fn selftest() {
@@ -867,6 +897,7 @@ fn main() {
         }
         Some("ana") => ana(),
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
+        Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
         Some("selftest") => selftest(),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),
     }

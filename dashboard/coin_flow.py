@@ -312,7 +312,7 @@ def make_coin_flow(spec: FlowSpec, fetch_binance_json: Any, http_session: dict) 
     # ⚠️@aggTrade 는 2026-09-02 부터 바이낸스가 배달을 멈췄다(구독은 에러 없이 되고 메시지만
     #   안 온다 -- 2026-09-15 재확인: 10초에 0건). @trade 를 쓴다(개별 체결, 같은 p/q/T/m).
     FOOTPRINT_AGG_URL = "https://fapi.binance.com/fapi/v1/aggTrades"
-    FOOTPRINT_WS_URL = f"wss://fstream.binance.com/ws/{FOOTPRINT_SYMBOL.lower()}@trade"
+    FOOTPRINT_WS_URL = f"wss://fstream.binance.com/public/ws/{FOOTPRINT_SYMBOL.lower()}@trade"
     footprint_state: dict[str, Any] = {"bars": {}, "ready": False, "updated": 0.0,
                                    "last_ms": 0, "saved_at": 0.0,
                                    # aggTrades 로 메운 봉. 출처 표시일 뿐 «덜 정확하다»는 뜻이
