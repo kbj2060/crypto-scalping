@@ -49,13 +49,14 @@ class Fake:
     """requests.get 대역: route(url) → (상태, 이유, 본문) | "conn"(연결 오류). 시계 0.25초씩."""
 
     def __init__(self, route, clock):
-        self.route, self.clock, self.reqs = route, clock, []
+        self.route, self.clock, self.reqs, self.resps = route, clock, [], []
 
     def get(self, url, params=None, headers=None, timeout=None):
         u = requests.Request("GET", url, params=params, headers=headers).prepare().url
         self.reqs.append([u, (headers or {}).get("User-Agent", "")])
         self.clock[0] += 0.25
         r = self.route(u)
+        self.resps.append(r)
         if r == "conn":
             raise requests.ConnectionError("fake connection refused")
         out = requests.Response()
@@ -203,7 +204,7 @@ def daily_golden(inp) -> dict:
                 requests.get = real
                 md.time, md.dt, mt.time = __import__("time"), dt, __import__("time")
                 os.environ["FRED_API_KEY"] = KEY
-            out["rounds"].append({"rc": rc, "requests": [r[0] for r in fk.reqs]})
+            out["rounds"].append({"rc": rc, "requests": [r[0] for r in fk.reqs], "responses": fk.resps})
         out["db"] = dump(md.DB)
     return out
 

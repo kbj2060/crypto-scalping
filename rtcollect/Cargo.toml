@@ -23,3 +23,5 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # 뉴스 RSS(src/news.rs) -- 조정자 결정 2026-11-21: XML = quick-xml(이름공간 풀기 NsReader) · 정규식 = regex(원본 re 세 줄 · 공백 칸은 파이썬 str.isspace 로 손으로).
 quick-xml = "0.41"
 regex = "1"
+# 매크로 편향 기록기의 동결 사양 sha256(원본 hashlib) -- rustls 가 이미 묶어 온 판(Cargo.lock 0.17.14 · rtorder 와 같다).
+ring = "0.17"

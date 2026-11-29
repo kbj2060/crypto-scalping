@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 
-const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news";
+const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|macro_daily|macro_bias";
 
 fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -104,6 +104,7 @@ fn main() {
             "liqmap_scorer" => run_liqmap(),
             "soxl_weekend" => run_soxl_weekend(),
             "news" => run_news(),
+            "macro_daily" | "macro_bias" => run_macro(&kind),
             k => die(2, &format!("RTCOLLECT_KIND={k} -- {KINDS}")),
         }
     });
@@ -593,6 +594,60 @@ fn binance_rest(ua: &'static str, timeout_s: u64) -> impl FnMut(&str) -> Result<
         rtcollect::rest::ban_note(&ban, st, &body, None, now);
         if st >= 400 { Err(format!("HTTP {st}")) } else { Ok(body.into_bytes()) }
     }
+}
+
+/// FRED_API_KEY(사용자 결정 11-29 = 원본과 같은 자리): 프로세스 환경에 있으면 그것(빈 값도 -- load_dotenv 는 있는 변수를 안 덮는다) ·
+/// 없으면 지금 폴더(cron 줄은 저장소 루트로 cd)의 점-env 파일에서 그 이름 한 줄만. 🔴키는 어디에도 찍지 않는다(오류 글은 macro_daily::scrub).
+fn fred_key() -> Option<String> {
+    if let Ok(k) = std::env::var("FRED_API_KEY") {
+        return Some(k);
+    }
+    rtcollect::macro_daily::dotenv_value(&std::fs::read_to_string(".env").ok()?, "FRED_API_KEY")
+}
+
+/// 매크로 예약 둘(한 번 돌고 끝 · 종료코드 = 원본):
+///   macro_daily(live_macro_daily_collector_20261028 -- 매시) → MACRO_DAILY_DB(기본 data/hot/rtcollect/macro_daily.sqlite)
+///   macro_bias(live_macro_bias_forward_20261028 -- 토·일) → MACRO_BIAS_OUT(기본 data/live/rtcollect/macro_bias_forward.jsonl · 파이썬 장부는 RTCOLLECT_TAKEOVER=1 일 때만)
+///     · 동결 사양 MACRO_BIAS_FROZEN(기본 docs/prereg/macro_regime_bias_4w_frozen_20261028.json) · 바이낸스 현물 일봉 = RTCOLLECT_REST=1 일 때만(밴 파일 지킴).
+/// 바깥 주소 바꿔 끼우기(시험 = 127.0.0.1): RTCOLLECT_FRED_BASE · _DTS_BASE · _LLAMA_BASE · _YAHOO_BASE · _BINANCE_SPOT_BASE. ponytail: 시간 초과는 모두 60초(원본 25~60초).
+fn run_macro(kind: &str) -> ! {
+    use rtcollect::{macro_bias as mb, macro_daily as md};
+    let key = fred_key();
+    let rest = env_s("RTCOLLECT_REST", "") == "1";
+    let ban = PathBuf::from(env_s("RTCOLLECT_BAN_FILE", "data/live/binance_ban_until"));
+    let bases: Vec<(&str, String)> = [("https://api.stlouisfed.org", "RTCOLLECT_FRED_BASE"), ("https://api.fiscaldata.treasury.gov", "RTCOLLECT_DTS_BASE"),
+        ("https://stablecoins.llama.fi", "RTCOLLECT_LLAMA_BASE"), (rtcollect::cron::YAHOO, "RTCOLLECT_YAHOO_BASE"), (mb::BINANCE_SPOT, "RTCOLLECT_BINANCE_SPOT_BASE")]
+        .into_iter().map(|(d, v)| (d, rtcollect::cron::base(v, d))).collect();
+    let agent = rtcollect::rest::agent(Duration::from_secs(60));
+    let mut get = |u: &str, ua: &str| -> Result<(u16, String, Vec<u8>), String> {
+        if u.starts_with(mb::BINANCE_SPOT) && (!rest || rtcollect::rest::ban_left(&ban, wall_s()) > 0.0) {
+            return Err("바이낸스 REST 꺼짐 또는 IP 밴".into());
+        }
+        let u = bases.iter().find_map(|(d, b)| u.strip_prefix(d).map(|r| format!("{b}{r}"))).unwrap_or_else(|| u.to_string());
+        let mut r = agent.get(&u).header("User-Agent", ua).call().map_err(|e| md::scrub(&e.to_string()))?;
+        let st = r.status();
+        let mut body = vec![];
+        std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut body).map_err(|e| md::scrub(&e.to_string()))?;
+        Ok((st.as_u16(), st.canonical_reason().unwrap_or("").to_string(), body))
+    };
+    let mut sleep = |s: f64| std::thread::sleep(Duration::from_secs_f64(s));
+    let code = if kind == "macro_daily" {
+        let db = db_path("MACRO_DAILY_DB", "macro_daily.sqlite");
+        md::run(&db, key.as_deref(), &mut get, &mut wall_s, &mut sleep).unwrap_or_else(|e| die(1, &format!("DB: {e}")))
+    } else {
+        let out = PathBuf::from(env_s("MACRO_BIAS_OUT", "data/live/rtcollect/macro_bias_forward.jsonl"));
+        if out.ends_with("data/live/macro_bias_forward.jsonl") && env_s("RTCOLLECT_TAKEOVER", "") != "1" {
+            die(2, "🔴data/live/macro_bias_forward.jsonl 는 파이썬 전진 장부다(fwd_macro_regime) -- 전환 때만 RTCOLLECT_TAKEOVER=1");
+        }
+        if !rest {
+            println!("RTCOLLECT_REST 꺼짐 -- 바이낸스 현물 일봉 없이는 할 일이 없다");
+            std::process::exit(0)
+        }
+        let frozen = PathBuf::from(env_s("MACRO_BIAS_FROZEN", "docs/prereg/macro_regime_bias_4w_frozen_20261028.json"));
+        let now = if env_s("RTCOLLECT_TEST", "") == "1" { env_f("RTCOLLECT_NOW", wall_s()) } else { wall_s() }; // 시험만 시계를 박는다
+        mb::record(&out, &frozen, key.as_deref(), now, &mut get, &mut sleep)
+    };
+    std::process::exit(code)
 }
 
 /// 청산지도 전진 점수(live_liqmap_scorer_20261008 -- cron 매시 07분 · 한 번 돌고 끝). LIQMAP_OUT(기본 data/live/rtcollect/liqmap_score.jsonl) ·
