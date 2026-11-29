@@ -194,7 +194,7 @@ pub fn test_hits() -> String {
     serde_json::json!({"push": push, "inp": inp, "acc": acc, "tabs": tabs, "liqv": liqv, "note": rects.0.map_or(vec![], |r| vec![r]), "wr": rects.1.map_or(vec![], |r| vec![r])}).to_string()
 }
 /// 시험: 모달 단추·✕ 처리기(inp.rs act)
-/// ?orders=1(기본 끔): 차트 위 주문 층을 켠다 -- store = 브라우저 기억 {linePct, ltFold} · 켜기 전엔 주문 단추·요청이 하나도 없다
+/// 기본 켬(11-30 · ?orders=0 이면 끔): 차트 위 주문 층을 켠다 -- store = 브라우저 기억 {linePct, ltFold} · 켜기 전엔 주문 단추·요청이 하나도 없다
 #[wasm_bindgen]
 pub fn orders_on(store: &str) {
     let v: serde_json::Value = serde_json::from_str(store).unwrap_or_default();

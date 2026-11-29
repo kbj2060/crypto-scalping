@@ -3,7 +3,7 @@ rtui 가 그린 주문 단추 자리(rtui.ord_hits)를 진짜 마우스로 누�
 11-29 둘째: 진짜 키보드(Tab 으로 초점 → Enter: 진입 두 번 · 청산 src ep-key) · 진짜 터치(has_touch · touchscreen.tap -- 진입 두 번) · 차트 진입 배지 누름 → MANAGE ·
   보기 «틱»(Srv 가 지어낸 틱 봉) → 주문 층이 주문 칸 자리로 옮겨 그 위에서 들어간 선 끌기(정답지엔 ["geo", 주문 칸 자리] 걸음).
 맞대는 요청 = /api/manual-* 전부(대기 조회 status?asset= 빼고 -- 실제 시계에선 원본도 횟수·자리가 응답 차례 따라 달라진다) + 계좌 다시 받기(?fresh=1).
-바깥 연결 0 을 센다(페이지가 연 모든 주소·소켓의 호스트). ?orders 없이 띄우면 주문 단추·주문 요청이 하나도 없어야 한다(기본 꺼짐).
+바깥 연결 0 을 센다(페이지가 연 모든 주소·소켓의 호스트). ?orders=0 으로 띄우면 주문 단추·주문 요청이 하나도 없어야 한다(끔 · 11-30 부터 기본 켬).
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/ord_e2e.py <worktree>'   (먼저 bash rtui/compare/build.sh)"""
 import json, os, pathlib, sys, threading, time, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -132,11 +132,11 @@ with sync_playwright() as pw:
         pg.on("websocket", lambda w: ext.append(w.url) if far(w.url) else None)
         pg.on("console", lambda m: print("console:", m.text[:400]) if m.type == "error" and "panicked" in m.text else None)
         port = base.rsplit(":", 1)[1]
-        pg.goto(f"{base}/rtweb/index.html?asset=eth&ws=ws://127.0.0.1:{port}/nows/{{sym}}@trade" + ("&orders=1" if orders_on else ""))
+        pg.goto(f"{base}/rtweb/index.html?asset=eth&ws=ws://127.0.0.1:{port}/nows/{{sym}}@trade" + ("" if orders_on else "&orders=0"))
         pg.wait_for_function("() => window.rtui && window.rtui.page_boxes && window.rtui.page_boxes().length > 2", timeout=60000)
         return ctx, pg
 
-    # 0) 기본 꺼짐: ?orders 없으면 주문 단추 0 · 주문 요청 0
+    # 0) 끔: ?orders=0 이면 주문 단추 0 · 주문 요청 0
     s0 = Srv(acct_of(3000.0, [3100.0, 2900.0]))
     base, h0 = serve(s0)
     ctx, pg = open_page(base, False)
@@ -144,7 +144,7 @@ with sync_playwright() as pw:
     off_hits = json.loads(pg.evaluate("rtui.ord_hits()") or "[]")
     off_reqs = orders(s0.log)
     ctx.close(); h0.shutdown()
-    if off_hits or off_reqs: fails.append(f"기본 꺼짐인데 주문 단추 {len(off_hits)} · 요청 {off_reqs}")
+    if off_hits or off_reqs: fails.append(f"?orders=0 인데 주문 단추 {len(off_hits)} · 요청 {off_reqs}")
 
     # 1) 차트 자리·지금가 재기(계좌 없이)
     s1 = Srv({"ok": True, "exec_symbol": "ETHUSDC", "exec_symbols": {"eth": "ETHUSDC"}, "balances": {}, "positions": [], "bracket_armed": {}})
@@ -267,4 +267,4 @@ if ext: fails.append(f"127.0.0.1 밖 요청 {len(ext)}: {ext[:3]}")
 if len(want) < 12: fails.append(f"요청이 너무 적다({len(want)})")
 for x in got: print("  ", x[0], x[1][:150])
 if fails: raise SystemExit("실패: " + " · ".join(fails))
-print("통과: 끝에서 끝 요청 열 == 원본 정답지 · 기본 꺼짐 확인 · 바깥 요청 0")
+print("통과: 끝에서 끝 요청 열 == 원본 정답지 · ?orders=0 끔 확인 · 바깥 요청 0")
