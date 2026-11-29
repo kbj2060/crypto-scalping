@@ -3,8 +3,10 @@
 //! /api/situation 1초(판 «지금 읽기» · ETH) · 캔들 = chartFull(5분봉 1주일).
 //! 11-29 여덟째: 하루 VWAP ±1·2σ(③ VWAP 조각 · formingVwap) · 추세 veto 띠(SMA144 ±K·ATR · 형성 봉 한 칸 전진 · 꼬리표) · 오더블록(obFvgCalc · renderObFvg -- 판 줄 · 버팀/깨짐 알약) ·
 //!   «레벨 5분» 표식(renderSrLean · /api/sr-lean 2초 ETH 만 · 응답은 Feed::on_srl 이 받는다).
+//! 11-29 아홉째: 선 이름 꼬리표 칸(fpNotes · VWAP·SMA50·스윙 이름 → 현재가 꼬리표와 겹침 회피 · 제자리 색 눈금 + 지시선 · 플롯 위 두 줄 범례 -- notes · add_notes).
+//!   ponytail: 범례 왼쪽 끝 = ml + 8(원본은 «선» 단추 오른쪽 + 14 -- 9px 로 줄이는 문턱만 바뀐다) · CODE(앵커·HL 줄임)는 옮긴 이름에 안 걸려 뺐다 · 화면 밖 이름(↑↓)은 원본도 안 넣는다.
 //! 안 옮김(ponytail: 기본 끔 = 원본 화면에 안 보임): FVG(mcLine.fvg 끔 · 빗금 칠) · 시장 세션 VWAP(vsess 끔) · EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림(rdiv 사건 계산은 한다) ·
-//!   선 이름 꼬리표 칸(fpNotes · 위 범례 · 색 눈금 -- VWAP 이름도 여기) · 툴팁(fpTipOn) · 스위치·선 모양 설정(mcLine.st) · 체결 수량으로 키우는 형성 봉 거래량(lvol -- rtui 는 0 으로 본다).
+//!   툴팁(fpTipOn) · 스위치·선 모양 설정(mcLine.st) · 체결 수량으로 키우는 형성 봉 거래량(lvol -- rtui 는 0 으로 본다).
 use crate::data::{to_fixed, Candle};
 use crate::dirb::{Cond, Row};
 use crate::feed::{Kind, Req};
@@ -143,7 +145,8 @@ pub enum E {
 /// 판 줄·조건과 svg 요소 -- lines = 겹침 선 묶음(플롯 자르기) · pills = svg 바로 밑(구조 돌파 알약) · body = #dirmk 자른 몸 · marks = #dirmk 알약
 #[derive(Default)]
 pub struct Out { pub rows: Vec<Row>, pub cond: Vec<Cond>, pub lines: Vec<E>, pub pills: Vec<E>, pub body: Vec<E>, pub marks: Vec<E>,
-                 /** 추세 veto 묶음 · #obfvg 몸(자름)·알약 */ pub veto: Vec<E>, pub ob_body: Vec<E>, pub ob_marks: Vec<E> }
+                 /** 추세 veto 묶음 · #obfvg 몸(자름)·알약 */ pub veto: Vec<E>, pub ob_body: Vec<E>, pub ob_marks: Vec<E>,
+                 /** fpNotes(가격 · 이름 · 색) -- 원본 넣는 차례 */ pub notes: Vec<(f64, String, Col)> }
 
 pub struct In<'a> {
     pub g: &'a Geo,
@@ -233,6 +236,8 @@ pub fn build(i: &In, m: Measure) -> Out {
             }
             if pts.len() > 1 { o.lines.push(E::Poly { pts, c: dcol(if up { 1 } else { -1 }), a: 0.8, w: 1.6, dash: Some([10.0, 4.0]) }); }
             o.rows.push(Row { d: if up { 1 } else { -1 }, name: "일봉 추세".into(), sub: format!("SMA50 {} · 오늘 내내", if up { "위" } else { "아래" }) });
+            let y50 = g.y_at(v50);
+            if y50 > mt + 8.0 && y50 < pb - 2.0 { o.notes.push((v50, format!("SMA50·{}", if up { "롱" } else { "숏" }), dcol(if up { 1 } else { -1 }))); }
         }
     }
     // ── 1h·30m 큰 스윙(/api/swing-lines) -- 판 있으면 이름은 판 «넘으면/깨면» 줄이 대신(차트 안 이름 = 꼬리표 칸 몫 · 안 옮김) ──
@@ -250,6 +255,8 @@ pub fn build(i: &In, m: Measure) -> Out {
                 let y = f1(g.y_at(price));
                 o.lines.push(E::Poly { pts: vec![[f1(ml.max(x_at(i0))), y], [ml + cw, y]], c: Col::Ink, a: if wait { 0.9 } else { 0.55 }, w, dash: Some(dash) });
                 o.cond.push(Cond { d, tf: tf.into(), v: to_fixed(price, i.dp), wait });
+                let yr = g.y_at(price);
+                if yr > mt + 8.0 && yr < pb - 2.0 { o.notes.push((price, format!("{tf} 스윙 {}{}", if d > 0 { "고" } else { "저" }, if wait { "·마감 대기" } else { "" }), Col::Ink)); }
             }
             let lb = &st["last_break"];
             let (Some(t), Some(dir), Some(level)) = (lb["t"].as_f64(), lb["dir"].as_f64(), lb["level"].as_f64()) else { continue };
@@ -388,6 +395,51 @@ fn vwap(i: &In, o: &mut Out) {
         }
         flush(&mut pts);
     }
+    if let Some((v, _, _)) = vws.iter().rev().find_map(|v| *v) {
+        let y = g.y_at(v);
+        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, "VWAP".into(), Col::Muted)); }
+    }
+}
+
+/// 꼬리표 칸(10588 gutOn && fpNotes · legOn 갈래): 현재가(cur = rawY) 와 이름들을 한 줄로 겹침 회피(declutterTagY 19) → (색 눈금·지시선 · 위 범례 두 줄, 현재가 꼬리표 y)
+pub fn notes(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, m: Measure) -> (Vec<E>, Option<f64>) {
+    if ns.is_empty() { return (vec![], None); }
+    let (mt, pb, f1) = (g.mt, g.plot_bottom, |v: f64| num(to_fixed(v, 1)));
+    // (rawY, realY, 이름 번호) -- 현재가가 먼저(동점 = 넣은 차례)
+    let mut l: Vec<(f64, f64, Option<usize>)> = cur.map(|r| (r, if r < mt { mt + 2.0 } else if r > pb { pb - 2.0 } else { r }, None)).into_iter()
+        .chain(ns.iter().enumerate().map(|(k, n)| { let y = g.y_at(n.0); (y, y, Some(k)) })).collect();
+    l.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut adj: Vec<f64> = vec![0.0; l.len()];
+    let mut prev = f64::NEG_INFINITY;
+    for (k, p) in l.iter().enumerate() { adj[k] = p.1.max(prev + 19.0).max(mt + 9.0); prev = adj[k]; }
+    prev = f64::INFINITY;
+    for k in (0..l.len()).rev() { adj[k] = adj[k].min(prev - 19.0).min(pb - 9.0); prev = adj[k]; }
+    let mut v = vec![];
+    let mut items = vec![];
+    let mut cur_y = None;
+    for (k, p) in l.iter().enumerate() {
+        let Some(j) = p.2 else { cur_y = Some((mt + 9.0).max((pb - 9.0).min(adj[k]))); continue };
+        let (y, c) = (f1(p.1), ns[j].2);
+        v.push(E::Poly { pts: vec![[g.ml + g.cw, y], [g.x_rr - 14.0, y]], c, a: 0.3, w: 1.0, dash: Some([2.0, 3.0]) });
+        v.push(E::Rect { x: g.x_rr - 13.5, y: y - 1.5, w: 13.0, h: 3.0, rx: 1.5, fill: c, fa: 1.0, stroke: None, dash: None }); // h10 · 굵기 3 둥근 끝
+        items.push((&ns[j].1, c));
+    }
+    if mt >= 44.0 { // 10857 위 범례 두 줄(오른쪽 끝 = 플롯 끝 − 4)
+        let (x0, x_end, half) = (g.ml + 8.0, g.ml + g.cw - 4.0, items.len().div_ceil(2));
+        let rows = [&items[..half], &items[half..]];
+        let row_w = |r: &[(&String, Col)], f: f64| r.iter().fold(-12.0, |a, it| a + 14.0 + m(it.0, f, 700) + 12.0);
+        let fs = if rows.iter().map(|r| row_w(r, 10.0)).fold(f64::MIN, f64::max) > x_end - x0 { 9.0 } else { 10.0 };
+        let ww = rows.iter().map(|r| row_w(r, fs)).fold(f64::MIN, f64::max);
+        for (ri, r) in rows.iter().enumerate() {
+            let (mut x, y) = (x_end - ww, mt - 38.0 + ri as f64 * 14.0);
+            for (name, c) in r.iter() {
+                v.push(E::Rect { x: f1(x) - 1.5, y: y - 5.0, w: 13.0, h: 3.0, rx: 1.5, fill: *c, fa: 1.0, stroke: None, dash: None });
+                v.push(E::Text { x: f1(x + 14.0), y, s: name.to_string(), size: fs, wt: 700, c: *c, anchor: Anchor::Start, mid: false, halo: false });
+                x += 14.0 + m(name, fs, 700) + 12.0;
+            }
+        }
+    }
+    (v, cur_y)
 }
 
 // ── 추세 veto(SMA144 ±K×ATR 히스테리시스 · 서버 값 · 형성 봉 한 칸 전진은 점선) ──
@@ -648,7 +700,8 @@ fn band(u0: [f64; 2], u1: [f64; 2], l0: [f64; 2], l1: [f64; 2], y0: f64, y1: f64
 // ── 받기(트렌드 60초 · 스윙 60초 · 상황 1초) ──
 // ponytail: 상태를 스레드 지역에 둔다(dirb.rs 와 같은 까닭 -- 공용 Feed 줄을 안 고치려고) · 코인은 페이지마다 하나라 코인 확인을 안 한다
 #[derive(Default)]
-struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, at: [f64; 4], /** 레벨 5분 꼬리표가 피할 #obfvg·#dirmk rect[rx] */ boxes: Vec<[f64; 4]> }
+struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, at: [f64; 4], /** 레벨 5분 꼬리표가 피할 #obfvg·#dirmk rect[rx] */ boxes: Vec<[f64; 4]>,
+               /** 이번 장 fpNotes(add → add_notes) */ notes: Vec<(f64, String, Col)> }
 thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 4], ..Default::default() }); }
 /// refreshTrend · refreshSwing(OB_ASSETS 만) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) · refreshSrLean(2초 · ETH 만 · 응답 = Kind::Srl → Feed::on_srl) -- 숨으면 안 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
@@ -686,7 +739,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
         let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board };
         (build(&i, m), read)
     });
-    ST.with(|s| s.borrow_mut().boxes = [rx_boxes(&o.ob_marks), rx_boxes(&o.body), rx_boxes(&o.marks)].concat());
+    ST.with(|s| { let mut s = s.borrow_mut(); s.boxes = [rx_boxes(&o.ob_marks), rx_boxes(&o.body), rx_boxes(&o.marks)].concat(); s.notes = o.notes.clone(); });
     sc.add("ovl_lines", prims(&o.lines, Clip::Plot));
     sc.add("ovl_pills", prims(&o.pills, Clip::No));
     let vt = o.veto.split_last().map_or(vec![], |(t, v)| prims(v, Clip::Plot).into_iter().chain(prims(std::slice::from_ref(t), Clip::No)).collect()); // 꼬리표는 안 자른다
@@ -695,6 +748,19 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
     let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), false, sc.g.ml + 6.0, sc.g.mt + 6.0, m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
     sc.add("board", b);
+    sc
+}
+/// 선 이름 꼬리표 칸(notes) -- shown = 현재가 알약이 그리는 값(fp Input::shown) · 이름이 있으면 알약(fp «pill» 묶음)도 같이 겹침 회피한 자리로 옮긴다
+pub fn add_notes(mut sc: crate::fp::Scene, shown: f64, m: Measure) -> crate::fp::Scene {
+    let ns = ST.with(|s| s.borrow().notes.clone());
+    let pill = sc.groups.iter().find(|q| q.0 == "pill").map(|q| (q.1, q.2)).filter(|q| q.1 > q.0);
+    let (v, cur) = notes(&sc.g, &ns, pill.map(|_| sc.g.y_at(shown)), m);
+    if let (Some((a, b)), Some(cy)) = (pill, cur) {
+        let Prim::Rect { y: y0, .. } = sc.prims[a] else { return sc };
+        let dy = cy - (y0 + 9.0);
+        for p in &mut sc.prims[a..b] { if let Prim::Rect { y, .. } | Prim::Text { y, .. } = p { *y += dy; } }
+    }
+    sc.add("notes", prims(&v, Clip::No));
     sc
 }
 /// «레벨 5분» 표식(renderSrLean · 맨 위) -- r = Feed::srl · now_s = Feed::srl_now
@@ -717,7 +783,7 @@ mod t {
         let (ml, cw, n, mt, ch, lo, hi, x0b) = (f("ml"), f("cw"), f("n"), f("mt"), f("ch"), f("ymin"), f("ymax"), f("x0b"));
         let slot = cw / n;
         Geo { w: 0.0, h: 0.0, ml, mr: 0.0, mt, mb: 0.0, cw, ch, plot_bottom: mt + ch, quad_y: 0.0, lane_top: 0.0, y_min: lo, y_max: hi, y_span: (hi - lo).max(1e-5), slot, x0b, bw: slot * 0.86,
-              row_size: 1.0, off: 0.0, row_px: 1.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 0.0 }
+              row_size: 1.0, off: 0.0, row_px: 1.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: g["xrr"].as_f64().unwrap_or(0.0) }
     }
     fn nm(c: Col) -> &'static str {
         match c { Col::Good => "good", Col::Bad => "bad", Col::Muted => "muted", Col::Neutral => "neutral", Col::Text => "text", Col::OnFill => "on-fill", Col::ChartBg => "chart-bg", Col::Ink => "ink", BG => "bg", _ => "?" }
@@ -750,7 +816,7 @@ mod t {
     #[test]
     fn js_parity() {
         let (inp, js) = (fx("ovl_in.json"), std::env::var("OVL_JS").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx("ovl_js.json")));
-        let (mut n_ev, mut n_ob, mut n_sl, mut n_vt) = (0, 0, 0, 0);
+        let (mut n_ev, mut n_ob, mut n_sl, mut n_vt, mut n_nt) = (0, 0, 0, 0, 0);
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js.as_array().unwrap()).enumerate() {
             let (c5, bars, g) = (candles(&s["c5"]), candles(&d["bars"]), geo(&s["G"]));
             // 사건
@@ -791,13 +857,17 @@ mod t {
             same(k, "표식", &[o.body.clone(), o.marks.clone()].concat(), &d["dirmk"]);
             same(k, "추세 veto", &o.veto, &d["veto"]);
             same(k, "오더블록", &[o.ob_body.clone(), o.ob_marks.clone()].concat(), &d["obfvg"]);
+            let (nv, cy) = notes(&g, &o.notes, (i.price > 0.0).then(|| g.y_at(i.price)), &fw);
+            same(k, "꼬리표 칸", &nv, &d["notes"]);
+            assert!(match (cy, d["curY"].as_f64()) { (Some(a), Some(b)) => (a - b).abs() < 1e-9, (None, None) => i.price <= 0.0 || nv.is_empty(), (None, Some(_)) => nv.is_empty(), _ => false }, "입력 {k} 현재가 꼬리표 {cy:?} vs {}", d["curY"]);
+            n_nt += nv.len();
             let boxes = [rx_boxes(&o.ob_marks), rx_boxes(&o.body), rx_boxes(&o.marks)].concat();
             let sl = srlean(&g, &bars, i.tf_k, i.asset, nn("srl"), s["now"].as_f64().unwrap() / 1000.0 + s["skew"].as_f64().unwrap(), boxes, &fw);
             same(k, "레벨 5분", &sl, &d["srlean"]);
             n_ob += o.ob_marks.len(); n_sl += sl.len(); n_vt += o.veto.len();
             assert!(!prims(&o.body, Clip::Plot).is_empty() || o.body.is_empty());
         }
-        assert!(n_ev > 200 && n_ob > 30 && n_sl > 50 && n_vt > 100, "{n_ev} {n_ob} {n_sl} {n_vt}");
+        assert!(n_ev > 200 && n_ob > 30 && n_sl > 50 && n_vt > 100 && n_nt > 150, "{n_ev} {n_ob} {n_sl} {n_vt} {n_nt}");
     }
 
     /// veto 띠 면 = 두 선 사이 ∩ 플롯 [y0, y1] -- 면 조각 넓이 합 = 촘촘한 표본 넓이(기운 선 · 위·아래 경계를 넘는 칸 · 가운데 h 가 안 서는 칸)

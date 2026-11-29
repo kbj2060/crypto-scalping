@@ -342,6 +342,7 @@ impl Chart {
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
         let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, &self.feed.asset, now, &measure); // 차트 겹침 + «지표 방향» 판(ovl.rs)
+        let sc = ovl::add_notes(sc, or_close(self.feed.shown), &measure); // 선 이름 꼬리표 칸(fpNotes · 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
         let g = &sc.g;
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx

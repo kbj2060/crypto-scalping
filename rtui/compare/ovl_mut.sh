@@ -74,3 +74,27 @@ run srl_left 's/Math.min(1, q.left \/ 300)/Math.min(1, q.left \/ 305)/'
 run srl_boxes 's/#obfvg rect\[rx\], #dirmk rect\[rx\]/#obfvg rect[rx]/'
 run srl_bump 's/for (const o of \[21, -21, 42, -42, 63, -63\])/for (const o of [22, -21, 42, -42, 63, -63])/'
 run srl_miss 's/"stroke-dasharray", "2.5 3"/"stroke-dasharray", "2 3"/'
+# ── 11-29 아홉째: 선 이름 꼬리표 칸(fpNotes · 색 눈금 · 위 범례) -- 입력 8·24 = 현재가가 이름들 사이(밀림) · 24 = 좁은 플롯(범례 9px) · 25 = 바닥 근처 되밀기 ──
+# (rawY 대신 realY 로 정렬하는 변이는 같은 결과 -- 이름은 늘 화면 안 · 화면 밖 현재가는 가장자리 2px 라 이름(8px 안쪽)과 차례가 안 바뀐다)
+run nt_vwap 's/if (gutOn) fpNotes.push({ val: lv.vwap, label: lab,/if (gutOn) fpNotes.push({ val: lv.vwap, label: "VW",/'
+run nt_sma 's/label: `SMA50·${up ? "롱" : "숏"}`/label: `SMA50·${up ? "숏" : "롱"}`/'
+run nt_wait 's/const lab = `${tf} 스윙 ${nm}${wait ? "·마감 대기" : ""}`/const lab = `${tf} 스윙 ${nm}${wait ? "·대기" : ""}`/'
+run nt_gap 's/declutterTagY(priceLabels, mt + 9, plotBottom - 9, 19);/declutterTagY(priceLabels, mt + 9, plotBottom - 9, 21);/'
+run nt_tick 's/d: `M${xRR - 12} ${y} h10`/d: `M${xRR - 11} ${y} h10`/'
+run nt_lead 's/L${xRR - 14} ${y}`, stroke: p.color, "stroke-opacity": 0.3,/L${xRR - 14} ${y}`, stroke: p.color, "stroke-opacity": 0.35,/'
+run nt_fs 's/> xEnd - x0 ? 9 : 10;/> xEnd - x0 ? 8 : 10;/'
+run nt_row 's/const y = mt - 38 + ri \* 14;/const y = mt - 38 + ri * 15;/'
+run nt_half 's/half = Math.ceil(legItems.length \/ 2)/half = Math.floor(legItems.length \/ 2)/'
+rmut() {   # Rust 쪽 변이: ovl.rs 를 바꿔 지금 정답지로
+  local n=$1 ex=$2 f=rtui/src/ovl.rs
+  [[ -n "${ONLY:-}" && ! $n =~ $ONLY ]] && return
+  cp $f "$T/ovl.rs.bak"; sed -i "$ex" $f
+  cmp -s $f "$T/ovl.rs.bak" && { echo "✗ $n: 바뀐 곳 없음"; return; }
+  if (cd rtui && ulimit -v 14000000 && cargo test --release -j 4 --offline --lib ovl::t::js_parity > "$T/$n.log" 2>&1); then echo "✗ $n: 못 잡음"; else echo "✓ $n: 잡음 -- $(grep -m1 -A1 'panicked' "$T/$n.log" | tail -1 | cut -c1-100)"; fi
+  cp "$T/ovl.rs.bak" $f
+}
+rmut r_nt_sort 's/    l.sort_by(|a, b| a.0.total_cmp(&b.0));/    l.sort_by(|a, b| b.0.total_cmp(\&a.0));/'
+rmut r_nt_back 's/adj\[k\] = adj\[k\].min(prev - 19.0).min(pb - 9.0);/adj[k] = adj[k].min(pb - 9.0);/'
+rmut r_nt_tick 's/E::Rect { x: g.x_rr - 13.5, y: y - 1.5,/E::Rect { x: g.x_rr - 13.0, y: y - 1.5,/'
+rmut r_nt_fs 's/> x_end - x0 { 9.0 } else { 10.0 };/> x_end - x0 { 9.5 } else { 10.0 };/'
+rmut r_nt_sma 's/format!("SMA50·{}", if up { "롱" } else { "숏" })/format!("SMA50·{}", if up { "숏" } else { "롱" })/'
