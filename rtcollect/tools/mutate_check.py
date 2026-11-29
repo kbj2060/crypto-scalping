@@ -259,9 +259,22 @@ M = [
     ("SOXL주말 적힌 주말도 다시", "src/soxl_weekend.rs", "if done.contains(&iso_date(sat)) {", "if false {", ["soxl_weekend_parity"]),
     ("SOXL주말 endTime 5분 전 → 그 시각", "src/soxl_weekend.rs", "interval=5m&endTime={}&limit=1\", t - 300_000))?;", "interval=5m&endTime={}&limit=1\", t))?;", ["soxl_weekend_parity"]),
     ("SOXL주말 펀딩 시작 +1ms 안 함", "src/soxl_weekend.rs", "pt[0].1 + 1, pt[1].1))?;", "pt[0].1, pt[1].1))?;", ["soxl_weekend_parity"]),
+    ("매크로 Z 창 104 → 103주", "src/macro_bias.rs", "const SD_WEEKS: usize = 104;", "const SD_WEEKS: usize = 103;", ["macro_parity"]),
+    ("매크로 Z 최소 52 → 51주", "src/macro_bias.rs", "const SD_MIN: usize = 52;", "const SD_MIN: usize = 51;", ["macro_parity"]),
+    ("매크로 굴림 sd Kahan 보정 뺌", "src/macro_bias.rs", "        *comp = t + *mean - y;", "        *comp = 0.0;", ["macro_parity"]),
+    ("매크로 행 평균 짝 합 → 차례 합", "src/macro_bias.rs", "crate::ob5m::np_sum(&row)", "row.iter().sum::<f64>()", ["macro_parity"]),
+    ("매크로 표본기 ffill 10 → 11행", "src/macro_bias.rs", "ffill(c, 10)", "ffill(c, 11)", ["macro_parity"]),
+    ("매크로 z91 sd 730 → 729일", "src/macro_bias.rs", "rolling_std(&a, 730, 365)", "rolling_std(&a, 729, 365)", ["macro_parity"]),
+    ("매크로 병합 같은 값도 새 행", "src/macro_daily.rs", "prev.get(&d).is_none_or(|&p| !isclose(p, v))", "true", ["macro_parity"]),
+    ("매크로 병합 isclose 1e-12 → 1e-15", "src/macro_daily.rs", "<= 1e-12 * a.abs()", "<= 1e-15 * a.abs()", ["macro_parity"]),
+    ("매크로 병합 backfill 늘 0", "src/macro_daily.rs", "let bf = prev.is_empty() as i64;", "let bf = 0i64;", ["macro_parity"]),
+    ("매크로 순유동성 RRP 5일 → 6일", "src/macro_daily.rs", "d - rrp[i - 1].0 <= 5", "d - rrp[i - 1].0 <= 6", ["macro_parity"]),
+    ("매크로 FRED 4xx 도 다시", "src/macro_daily.rs", "if st < 500 && st != 429 {", "if false {", ["macro_parity"]),
+    ("매크로 FRED 400일 창 → 401일", "src/macro_daily.rs", "const FRED_WINDOW_D: i64 = 400;", "const FRED_WINDOW_D: i64 = 401;", ["macro_parity"]),
+    ("매크로 편향 늦음 2일 → 5일", "src/macro_bias.rs", "const LATE_DAYS: i64 = 2;", "const LATE_DAYS: i64 = 5;", ["macro_parity"]),
     ("예약 cboe 요약기 실패도 저장으로", "src/cron.rs", "                    println!(\"{s} 실패 {e}\");\n                    saved.push(p);\n                    rc = 1;", "                    let _ = e;\n                    saved.push(p);", ["cron_parity"]),
 ]
-PARITY = ["tape_parity", "venue_parity", "rest_parity", "ctx_parity", "venue_rest_parity", "depth_parity", "raster_parity", "ob5m_parity", "iceberg_parity", "cron_parity", "cboe_summary_parity", "liqmap_parity", "soxl_weekend_parity", "np_sum_parity", "news_parity"]
+PARITY = ["tape_parity", "venue_parity", "rest_parity", "ctx_parity", "venue_rest_parity", "depth_parity", "raster_parity", "ob5m_parity", "iceberg_parity", "cron_parity", "cboe_summary_parity", "liqmap_parity", "soxl_weekend_parity", "np_sum_parity", "news_parity", "macro_parity"]
 
 
 def digest() -> str:
