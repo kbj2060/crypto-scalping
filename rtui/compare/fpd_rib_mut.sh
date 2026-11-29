@@ -3,6 +3,7 @@
 # rtui fpd::t::rib_parity 가 실패해야 한다 · Rust 쪽은 fpd.rs 를 바꿔 지금 정답지로.
 # 갈래마다 하나: 판정 낱말 · 펀딩 분위 문턱·이력 길이 · 사분면 중립 폭 · 모델 몫 · 칸 크기·개수 · 펀딩 막대 · 남은 계약 글 · 범례 꼬리·등락 | 칸 안쪽 · 칸 사이 · 저울 폭·색 · 범례 여백 · 판정 글 줄 높이 · 리본 최소 높이
 # 실행: unshare -rn bash -c 'ip link set lo up; bash rtui/compare/fpd_rib_mut.sh'   (작업 폴더 = 워크트리 · 변이 파일은 tmp/mut_rib 에)
+# 결과(11-29): 원본 JS 11/11 · CSS 8/8 · Rust 4/4 잡음 (rib_hist·leg_tag·leg_chg 는 입력 17 -- 펀딩 이력 35일 · 범례 둘째 날 -- 을 더해 잡음)
 set -u
 export PATH=$HOME/.cargo/bin:$PATH
 W=$PWD; T=$W/tmp/mut_rib; mkdir -p "$T"
