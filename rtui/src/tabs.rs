@@ -45,6 +45,8 @@ fn chev(x: f64, a: f64) -> It {
 }
 
 /// 한 장: view = 켜진 보기 · on = 켜진 봉(None = 넓힌 창 · 어느 칸도 아님) · pop = «전체» 목록 열림
+/// 펼친 목록이 열려 있나(page.rs 전체화면 Esc -- 원본 .dd-open 이면 Esc 가 그것만 닫는다)
+pub fn pop_open() -> bool { ST.with(|s| s.borrow().pop) }
 pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
     let vi = VIEWS.iter().position(|q| q.0 == view).unwrap_or(0);
     let (vv, vw, vcw) = track(m, &VIEWS.iter().enumerate().map(|(i, q)| (q.1.to_string(), i == vi, false)).collect::<Vec<_>>());

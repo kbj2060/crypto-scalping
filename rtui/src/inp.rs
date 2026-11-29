@@ -63,6 +63,7 @@ pub struct St {
     pub line: Value, pub ind: bool,
     pub active: String, pub pins: Vec<String>, pub pop: bool,
     pub light: bool,
+    /** 차트 전체화면(localStorage fpWide -- page.rs 가 처음 장에 읽고 바꿀 때 적는다) */ pub fp_wide: bool,
     pub nc: Option<Value>, nc_at: f64, pub nc_open: bool, pub seen: f64, seen_pending: bool, pub push: Push,
     pub notes: Option<Map<String, Value>>, notes_at: f64, pub busy: &'static str, pub drafts: HashMap<String, String>,
     /// textarea(날 · 받은 뒤인가 · 글)
@@ -83,7 +84,7 @@ impl St {
     }
     fn get(&mut self, kind: &str, url: String) { self.out.push(json!({"Get": {"kind": kind, "url": url}})); }
     fn post(&mut self, kind: &str, url: &str, body: Option<Value>) { self.out.push(json!({"Post": {"kind": kind, "url": url, "body": body.map(|b| b.to_string())}})); }
-    fn store(&mut self, key: &str, val: String) { self.out.push(json!({"Store": {"key": key, "val": val}})); }
+    pub(crate) fn store(&mut self, key: &str, val: String) { self.out.push(json!({"Store": {"key": key, "val": val}})); }
     fn push_op(&mut self, op: Value) { self.out.push(json!({ "Push": op })); }
 
     /// 처음 읽기(localStorage 값 · null = 없음) -- 6120 Object.assign · 6121 sw30mOn · 6122 vwW · 1779 snapPins · dashTheme · ncSeenAt
@@ -98,6 +99,7 @@ impl St {
         }
         if let Some(Value::Array(a)) = s["snapPins"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()) { self.pins = a.iter().map(js_str).collect(); }
         self.light = s["dashTheme"].as_str() == Some("light");
+        self.fp_wide = s["fpWide"].as_str() == Some("1"); // 4121
         self.seen = s["ncSeenAt"].as_str().and_then(|t| t.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
     }
 

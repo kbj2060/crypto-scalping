@@ -537,7 +537,7 @@ impl eframe::App for App {
 }
 
 pub fn default_cfg(window: f64, w_all: f64, h_all: f64, tz_off_min: i64) -> fp::Cfg {
-    fp::Cfg { w_all, h_all, split: 0.25, window, tz_off_min, dp: 1, unit: "ETH".into() }
+    fp::Cfg { w_all, h_all, split: 0.25, wide: false, window, tz_off_min, dp: 1, unit: "ETH".into() }
 }
 
 /// app.js 44-53 ASSET_CONFIG(흐름 코인 FLOW_ASSETS 55 만) -- (심볼, dp, 이름)

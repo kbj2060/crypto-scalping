@@ -31,7 +31,7 @@ SEL = {"fpCard": "#fpCard", "mtCard": "#mtCard", "newsCard": "#newsCard", "optCa
        "chart": "#candleSvgSnapshot", "s1": "#candleSvgSnapshot > svg", "mc": "#mcBody .mc-strip-wall", "fc": "#mcBody .mc-fc", "ticker": "#pnlTicker",
        "mtBody": "#mtBody", "newsBody": "#newsBody", "mth": "#fpRates", "tabView": "#fpViewTabs", "tabWin": "#chartWindowTabs", "ind": "#fpLineSwitch",
        "coins": "#snapshotAssetTabs", "more": "#assetMore", "theme": "#themeToggle", "bell": "#notifyCenterBtn",
-       "lock": "#fpLockBtn", "wide": "#fpWideBtn", **{f"rail{n}": f"#cardRail button:nth-child({n + 1})" for n in range(5)}}   # 11-29 레일·잠금·전체화면
+       "lock": "#fpLockBtn", "wide": "#fpWideBtn", "acctBal": "#snapAcctBalance", "acctSum": "#snapAcctSummary", "acctRo": "#acctCard .ops-readonly", "acctRef": "#snapAcctRefresh", **{f"rail{n}": f"#cardRail button:nth-child({n + 1})" for n in range(5)}}   # 11-29 레일·잠금·전체화면
 JS_FIRST = """(() => { window.__first = NaN; const mo = new MutationObserver(() => { const s = document.getElementById('candleSvgSnapshot');
   if (s && s.querySelector('rect') && isNaN(window.__first)) { window.__first = performance.now(); mo.disconnect(); } });
   document.addEventListener('DOMContentLoaded', () => mo.observe(document.body, { childList: true, subtree: true })); })();"""
