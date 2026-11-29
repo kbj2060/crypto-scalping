@@ -6,7 +6,7 @@
 #   bash rtcollect/tools/takeover.sh back  <종류> [<종목>]  Rust 끔 → crontab 되돌림(이 종류가 바꾼 줄만) → 매니페스트 되돌림 → 파이썬 감독 다시
 # 종류(상주): binance_tape binance_spot okx_tape okx_ctx bybit_tape bybit_liq binance_ctx xyz hl_ctx depth raster ob5m bookdepth iceberg hl_trades market_data oi_lsratio deribit
 #      + hl_bt(코인마다 · 전체 모드 = .bt + hl_ctx.sqlite 맥락)
-#      (예약): liq_tab seal raster_archive    · 안 다룸: hl_positions(대조 방법 없음) · news·treasury_futures·macro_5m(그림자 없음) · liqmap_scorer·soxl_weekend·cboe_chain(전진 장부 -- 손으로)
+#      (예약): liq_tab seal raster_archive · 한 회차 대조 macro_daily·macro_bias(11-29)    · 안 다룸: hl_positions(대조 방법 없음) · news·treasury_futures·macro_5m(그림자 없음) · liqmap_scorer·soxl_weekend·cboe_chain(전진 장부 -- 손으로)
 # 죽이는 것: 명령줄 인자가 그 종류의 러너 파일로 끝나고 environ 의 종목이 맞는 프로세스와 그 부모 _supervise.sh 뿐(PID 마다 /proc/<pid>/cmdline 다시 확인 · 이름으로 한꺼번에 안 죽인다).
 #   SIGTERM 뒤 기다렸다가 살아 있으면 보고만 하고 멈춘다(그때는 `back` 으로 되돌린다). 대시보드·감시·주문은 러너가 달라 걸리지 않는다(걸리면 멈춘다).
 #   bash rtcollect/tools/takeover.sh weight binance_ctx  바이낸스 가중치 머리(x-mbx-used-weight-1m)만 WEIGHT_N 번 읽어 최고를 찍는다(binance_ctx go 가 넘기기 전·뒤에 쓴다)
@@ -122,6 +122,13 @@ case "$KIND" in
   cboe_chain)   CRON=1; PYSUP="live_cboe_option_chain_collector_20261101|cboe_option_summary_20261101"; PYMAIN=live_cboe_option_chain_collector_20261101; PYRUN=live_cboe_option_chain_collector_20261101.py
                 TENV="CBOE_OUT=data/live/options_equity/cboe CBOE_STATE=data/live/cboe_option_state.json RTCOLLECT_REST=1"
                 CHK="once_cboe:data/live/cboe_option_state.json:data/live/rtcollect/cboe_option_state.json"; REQ="CBOE 체인 종목마다 1 + 바이낸스 klines 1h 종목마다 하루 1(캐시)" ;;
+  macro_daily)  CRON=1; PYSUP=live_macro_daily_collector_20261028; PYRUN=live_macro_daily_collector_20261028.py
+                TENV="MACRO_DAILY_DB=data/hot/macro_daily.sqlite"; CHK="once_obs:data/hot/macro_daily.sqlite:data/hot/rtcollect/macro_daily.sqlite"
+                REQ="FRED 21계열 각 1(그림자 DB 첫 회차 = 전체 이력 · 다음부터 400일) + 재무부 DTS(첫 회차 = 전체 이력 · 쪽 여럿) + DefiLlama 1 · 키 = 저장소 루트 점-env" ;;
+  macro_bias)   CRON=1; PYSUP=live_macro_bias_forward_20261028; PYRUN=live_macro_bias_forward_20261028.py
+                TENV="MACRO_BIAS_OUT=data/live/macro_bias_forward.jsonl RTCOLLECT_REST=1"
+                CHK="once_jsonl:data/live/macro_bias_forward.jsonl:data/live/rtcollect/macro_bias_forward.jsonl:tau,asset"
+                REQ="FRED 21계열 각 1 + Yahoo ^KS11 5년 1 + 바이낸스 현물 1d 코인마다 2쪽 -- 🔴τ(금) 다음 토 00:00 UTC 뒤 2일 안(토·일)에만 줄이 생긴다 · 그 밖은 «늦음» 1 로 끝나 불통과 · 파이썬 그 주 줄이 있은 뒤에" ;;
   news)         PYSUP=supervisor_news_rss.sh; PYRUN=live_news_rss_collector_20261005.py; TENV="NEWS_RSS_DB=data/hot/news_rss.sqlite"
                 CHK="once_news:data/hot/news_rss.sqlite:data/hot/rtcollect/news_rss.sqlite"; REQ="RSS 8곳을 원본 주기대로 NEWS_S(기본 180)초 동안(같은 IP 두 배는 그 동안만)" ;;
   hl_positions) ENG=rtduck; PYSUP=supervisor_hyperliquid_positions.sh; PYRUN=live_hyperliquid_positions_collector_20260924.py; SELV=HL_POS_COINS; SELD=ETH; CHK="pos" ;;   # 경로는 종목 뒤(아래)
@@ -244,6 +251,7 @@ once_check() { # Rust 를 그림자 경로로 한 번 돌리고(REST 켬) 파이
       once_news) out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" "$py" "$rs" --subset --summary)" || rc=1 ;;   # 파이썬이 오래 모은 것은 견주지 않는다 -- Rust 가 받은 것이 파이썬에 같은 글자로 있나
       once_jsonl) out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" --jsonl "$key" "$py" "$rs" --summary)" || rc=1 ;;
       once_cboe) out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" --cboe "$py" "$rs" --summary)" || rc=1 ;;
+      once_obs)  out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" --obs "$py" "$rs" --summary)" || rc=1 ;;   # 매크로 일·주 obs_latest(지금 빈티지) -- first_seen·backfill 은 각자
     esac
     echo "$out" | sed 's/^/  /' | head -40
     read -r a b <<< "$(echo "$out" | sed -nE 's/^요약: 견준 ([0-9,]+) · 설명 못 함 ([0-9,]+).*/\1 \2/p' | tr -d ,)"

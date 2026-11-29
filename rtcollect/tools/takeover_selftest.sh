@@ -25,6 +25,8 @@ cat > "$R/tmp/rtbin/rtcollect" <<'X'
 #!/bin/bash
 # 한 회차 종류(국채선물): 그림자 DB 를 파이썬 것과 같게 만들고 끝(진짜 Rust 한 회차 흉내) · 받은 인자를 적는다
 # RTCOLLECT_FAKE_NOW 를 아는 실행 파일인 척(replay_book.py 가 이 글자가 없는 옛 실행 파일을 거른다)
+if [ "$RTCOLLECT_KIND" = macro_daily ]; then echo "once_macro $*" >> $R/order.log; cp "$R/data/hot/macro_daily.sqlite" "$R/data/hot/rtcollect/macro_daily.sqlite"
+  [ -z "${FAKE_MACRO_BAD:-}" ] || python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE obs SET value=value*1.001 WHERE series='WALCL'\"); c.commit()" "$R/data/hot/rtcollect/macro_daily.sqlite"; exit 0; fi
 if [ "$RTCOLLECT_KIND" = treasury_futures ]; then echo "once $*" >> $R/order.log; cp "$R/data/hot/treasury_futures.sqlite" "$R/data/hot/rtcollect/treasury_futures.sqlite"; exit 0; fi
 trap 'echo "rs_term takeover=${RTCOLLECT_TAKEOVER:-0}" >> $R/order.log; exit 0' TERM
 echo "rs_start takeover=${RTCOLLECT_TAKEOVER:-0} db=${TAPE_DB_PATH:-shadow} rest=${RTCOLLECT_REST:-0} sym=$TAPE_SYMBOL" >> $R/order.log
@@ -275,4 +277,26 @@ OUT="$(CHECK_ALLOW=3 bash rtcollect/tools/takeover.sh check hl_ctx 2>&1)"; RC=$?
 ok "양성 대조: CHECK_ALLOW=3 < 4 → 불통과" '[ "$RC" != 0 ]'
 OUT="$(CHECK_ALLOW=99 CHECK_SINCE=$((T0 + 9999)) bash rtcollect/tools/takeover.sh check hl_ctx 2>&1)"; RC=$?
 ok "양성 대조: 허용이 커도 견준 0 이면 불통과" '[ "$RC" != 0 ]'
+echo "== 13. 매크로 일·주(한 회차 · obs_latest 값): check 통과 · 값 다르면 불통과 · go = 파이썬 매시 줄 → 같은 시각 Rust 줄 · back"
+python3 - <<'PY'
+import os, sqlite3
+c = sqlite3.connect(f"{os.environ['R']}/data/hot/macro_daily.sqlite")
+c.execute("CREATE TABLE obs(series TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL, first_seen INTEGER NOT NULL, backfill INTEGER NOT NULL, PRIMARY KEY(series, date, first_seen))")
+c.execute("CREATE VIEW obs_latest AS SELECT series, date, value, first_seen, backfill FROM obs o WHERE first_seen = (SELECT max(first_seen) FROM obs WHERE series = o.series AND date = o.date)")
+c.executemany("INSERT INTO obs VALUES (?,?,?,?,?)", [("WALCL", f"2026-11-{d:02d}", 6.6e6 + d, 100 + d, 1) for d in range(1, 29)] + [("WALCL", "2026-11-05", 7e6, 999, 0)])
+c.commit()
+PY
+OUT="$(bash rtcollect/tools/takeover.sh check macro_daily 2>&1)"; RC=$?
+ok "check 통과 · 견준 28(개정 뒤 값) · 바깥 요청을 찍음" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "같은 (계열, 날짜) 28 · 값 다름 0" && echo "$OUT" | grep -q "바깥 요청(이 check 한 번): FRED 21계열"'
+OUT="$(FAKE_MACRO_BAD=1 bash rtcollect/tools/takeover.sh check macro_daily 2>&1)"; RC=$?
+ok "양성 대조: Rust 값이 0.1% 다르면 불통과(값 다름 28)" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "값 다름 28"'
+cp crontab.txt crontab.keep
+M=$(( ( $((10#$(date +%M))) + 30 ) % 60 ))
+echo "$M * * * * cd $R && python scripts/live_macro_daily_collector_20261028.py >> logs/macro_daily.log 2>&1" >> crontab.txt
+C0="$(cat crontab.txt)"; N0="$(wc -l < crontab.txt)"
+OUT="$(bash rtcollect/tools/takeover.sh go macro_daily 2>&1)"; RC=$?; echo "$OUT" | grep -E "check macro_daily|①|go macro_daily"
+ok "go: 파이썬 줄 주석 · 같은 시각 Rust 줄(진짜 DB · TAKEOVER) · 줄 수 +1" '[ "$RC" = 0 ] && [ "$(wc -l < crontab.txt)" = $((N0 + 1)) ] && grep -q "^#takeover:macro_daily .*live_macro_daily_collector_20261028" crontab.txt && grep -q "^$M \* \* \* \* .*RTCOLLECT_TAKEOVER=1 MACRO_DAILY_DB=data/hot/macro_daily.sqlite RTCOLLECT_KIND=macro_daily .*rtcollect *>> .* #takeover:macro_daily$" crontab.txt'
+bash rtcollect/tools/takeover.sh back macro_daily > /dev/null 2>&1
+ok "back 뒤 crontab 원래대로" '[ "$(cat crontab.txt)" = "$C0" ]'
+mv crontab.keep crontab.txt
 [ "$FAIL" = 0 ] && echo "takeover selftest OK" || { echo "takeover selftest 실패"; exit 1; }

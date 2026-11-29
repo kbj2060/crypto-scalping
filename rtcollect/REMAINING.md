@@ -45,19 +45,22 @@
 | 래스터 14일 보관 | 매시 | parquet + duckdb 뷰 | 연구 | — | 옮김 | rtduck `raster_archive` | ×1 | raster_archive_parity(양방향 읽기) · 의도한 차이 #20 |
 | liq_tab | 매시 | JSON + 1h 봉 parquet | /api/liq-tab | — | 옮김 | rtduck `liq_tab` | ×1(그림자 = REST 끄고 파이썬 1h 봉 캐시 복사) · 켜면 ×2 | liq_tab_parity(글자) |
 | seal_to_lake | 매일 | Parquet lake | 전진 다수 · 감시 | 여럿 | 옮김 | rtduck `seal` | ×1 | seal_parity · seal_full_parity · seal_duck_parity · 스트림별 원본 dry-run 전부 건너뜀 · 서버 실자료 4 스트림 확인 |
-| macro_daily | 매시 | SQLite | macro_trend | macro_bias | 안 옮김 | — | (FRED 키·재무부·DefiLlama) | — |
-| macro_bias_forward | 주말 | JSONL | 판정 | fwd_macro_regime | 안 옮김 | — | (FRED 키·Yahoo·바이낸스 현물) | — |
+| macro_daily(`live_macro_daily_collector_20261028`) | 매시 | SQLite hot `macro_daily.sqlite` | macro_trend | macro_bias | 옮김(11-29) | rtcollect `macro_daily` | ×2 -- FRED 21 + DTS + DefiLlama 시간당 1번씩(그림자 첫 회차 = 전체 이력) | macro_parity(3회차 obs·runs 글자) |
+| macro_bias_forward(`live_macro_bias_forward_20261028` -- `--parity`·`--selftest` 는 파이썬) | 토·일 | JSONL | 판정 | fwd_macro_regime | 옮김(11-29) | rtcollect `macro_bias` | ×2 -- 주말에만 FRED 21 + Yahoo ^KS11 1(429 위험) + 바이낸스 현물 1d 2쪽×2 | macro_parity(5장면 장부 글자 · 모든 주 Z 비트) |
 | risk_radar · regime_band · eth_direction_forward_recorder | 매분·매시·매일 | JSON·JSONL | 화면·판정 | fwd_band · dir4h_p2·dir3asset | rtmodel | — | — | — |
 | 월간 학습(dir4h·vol4h·dir_short·box_hold Platt) | 월간 | joblib | 서빙 | 여럿 | 파이썬 유지 | — | — | — |
 | raw_failover · data_quality_monitor · morning_audit · multicoin_collectors · gen_data_map · verdict_ledger_health · backup | 여러 | JSON·보고 | 감시·사용자 | — | 범위 밖 | — | — | — |
 
 **셈(위 두 표에서)**: 상주 = 옮김 20(rtcollect 15 · rtduck 5) · rtmodel 1 · 범위 밖 1 / 예약 = 옮김 8(rtcollect 5 · rtduck 3) · 안 옮김 2 · rtmodel 1줄(셋) · 파이썬 유지 1 · 범위 밖 1줄.
 
-## 3. 안 옮김 둘 -- 막는 것(조정자 결정 대기)
+## 3. 옛 «안 옮김 둘» -- 11-29 옮김(rtcollect `macro_daily` · `macro_bias`)
 
-- **macro_daily**(181줄 · 관측 append-only 병합 + 순유동성): ① 🔴FRED 키 자리 -- 원본은 `load_dotenv` 로 저장소 루트의 점-env 파일에서 `FRED_API_KEY` 를 읽는다(cron 이 그 파일을 안 읽어 스크립트가 스스로) --
-  Rust 가 그 파일을 읽을지 · 환경변수만 받을지 · 다른 키 파일로 둘지 = 사용자 결정 ② 계열 목록(SOURCES)·FRED 호출·netliq 식이 `dashboard/macro_trend`(434줄)에 있어 rtserve(Macro Trend 카드)와 한 곳에 둘지 정해야 한다 ③ 계산 자체는 가볍다.
-- **macro_bias_forward**(182줄 · 주 Z 점수): ① 같은 키 자리 ② 연구 모듈(research_macro_regime_bias 443줄)의 pandas rolling·rank·z 계산을 비트로 맞출 도구 ③ Yahoo ^KS11 5년 일봉(그림자 ×2 · 429).
+- 🔑키 자리 = 사용자 결정(11-29): 원본과 같다 -- 프로세스 환경 `FRED_API_KEY` 가 있으면 그것 · 없으면 지금 폴더(cron 줄이 저장소 루트로 cd)의 점-env 파일에서 그 한 줄만(main.rs `fred_key` · python-dotenv 꼴: `export`·따옴표·` #` 주석).
+  키는 로그·오류 글·DB 어디에도 안 찍힌다(오류 글의 `api_key=` 는 `***` -- 원본 run_source 와 같은 식 · 실행 파일 시험이 확인).
+- 계열 목록·FRED 호출(재시도 3번: 연결 오류·5xx·429·JSON 깨짐만)·netliq 식 = `macro_daily.rs`(macro_trend.py 의 SOURCES·fetch_fred·netliq 몫 -- Macro Trend 카드(rtserve 가 읽는 macro_trend.json)는 아직 파이썬 macro_trend 가 만든다 · 같은 식 두 벌).
+- 편향 Z = `macro_bias.rs`: 표본기(ffill 10행 → W-FRI last · DGS10 끝 절단 · τ 의 DGS10 직전 값) · 13주 변화 1주 미룸 · 굴림 sd = pandas roll_var(Welford + Kahan · 같은 값 연속 0) · 행 평균 = numpy 짝 합 ÷ 개수 · z91(발표 지연 _asof · 91일 로그 변화 ÷ 730일 sd) -- 정답지 모든 주 522줄 비트 같음.
+- 원본과 다른 점: 날짜·찍는 시각이 UTC(원본 macro_daily 는 서버 지역 날짜 -- 400일·30일 창 시작이 하루 어긋날 수 있다) · UA(원본 python-requests) · 시간 초과 모두 60초 ·
+  오류 글 중 JSON 해석·연결 오류의 꼬리 글(예외 이름까지는 같다) · 장부 빈 줄은 건너뜀(원본은 죽는다) · 바이낸스 현물은 `RTCOLLECT_REST=1`·밴 파일일 때만(꺼져 있으면 «할 일 없음» 0) · `--parity`·`--selftest` 안 옮김.
 
 옛 조사 표(형식이 다른 수집기 · pandas 기록기 · Deribit 몫 나누기)는 다 옮긴 뒤라 지웠다 -- git 기록(열한째 조각까지의 이 파일)에 남아 있다.
 
@@ -108,7 +111,7 @@
 | 12 | rtduck `deribit` | 옵션 카드 · seal 원천 | 단일 writer · `DERIBIT_BT_DIR=data/live RTDUCK_TAKEOVER=1 RTDUCK_REST=1` · 파이썬 GEX 매시 cron 이 꺼져 있는지 확인 |
 | 13 | rtduck `seal` | 🔴lake = 전진 검정 다수의 원천 · hot 정리 | 맨 끝 · 원천이 모두 안정된 뒤 · `SEAL_LAKE=data/lake SEAL_STATUS=data/live/ops_watchdog/seal_status.json RTDUCK_TAKEOVER=1`(hot 정리가 켜진다) · 첫 날은 `--dry-run` 으로 «전부 건너뜀» 확인 뒤 |
 
-남는 파이썬(옮기지 않음): macro_bias_forward · macro_daily(키 자리 결정 대기) · 월간 학습 · 감시 묶음(R7) · 모델 서빙(rtmodel 몫).
+남는 파이썬(옮기지 않음): 월간 학습 · 감시 묶음(R7) · 모델 서빙(rtmodel 몫).
 
 ## 6. 넘겨도 되는가 (2026-11-21 열셋째 조각 · `takeover.sh` 종류별)
 
@@ -132,6 +135,8 @@ check 는 그림자 감독 로그의 «SUPERVISOR starting» 시각마다 [그 �
 | 10 | `liq_tab`(예약) | shadow_tape --json(generated_ms 빼고 글자) | 0(다음 시각부터 Rust) | — | 켬(klines 코인당 1/시) | 예약 줄 등록 때만 |
 | 10 | `treasury_futures` · `macro_5m` | — | — | — | — | 스크립트 밖 -- 그림자 없음(Yahoo ×2) |
 | 11 | `news` | — | — | — | — | 스크립트 밖 -- 그림자 없음(바깥 8곳 ×2) |
+| 10 | `macro_daily`(예약 · 11-29) | 한 회차: Rust 를 그림자 DB 로 한 번 → obs_latest (계열, 날짜) 값 isclose 1e-12 | 0(다음 매시부터 Rust) | — (Rust 에만 = 새 관측 · 파이썬에만 = 원천이 지운 관측 -- 안 셈) | FRED 21 + DTS + DefiLlama 1번씩 | 예약 줄 등록 때만 |
+| 10 | `macro_bias`(예약 · 11-29) | 한 회차: Rust 를 그림자 장부로 한 번 → (tau, asset) 줄을 받은 시각·last_obs 빼고 글자 | 0(다음 토요일부터 Rust) | 🔴전진 장부(fwd_macro_regime) -- 🔴τ 뒤 2일 안(토·일)에만 Rust 가 줄을 쓴다 · 파이썬 그 주 줄이 있은 뒤에 | 주말 FRED 21 + Yahoo 1 + 바이낸스 현물 4 | 예약 줄 등록 때만 |
 | 12 | `deribit` | shadow_duck option_trades·블록(체인·요약 표는 그림자에서 비어 행 수만) | 수 초 + 20초 플러시 | — · 재기동 REST 백필이 메움(gaps.backfilled) | 켬(백필·10분 체인·매시 대조) | 뜸(체결 WS 만) |
 | 13 | `seal`(예약) | shadow_duck --lake(그림자 lake 의 날짜 범위 · 파일마다 지문) | 0(다음 날 시각부터 Rust) | 🔴lake = 전진 검정 다수 · hot 정리가 켜진다(TAKEOVER) -- 첫 실행은 `--dry-run` 으로 «전부 건너뜀» 확인 권함 | 없음 | 예약 줄 등록 때만 |
 | — | `hl_positions` | — | — | — | — | 안 다룸: hl_positions = 조회 순간마다 값이 달라 견줄 방법 없음(REST ×2) |

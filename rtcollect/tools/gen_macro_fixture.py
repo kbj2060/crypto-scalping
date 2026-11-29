@@ -93,10 +93,13 @@ def daily_inputs(rng) -> dict:
     hist = {}
     for sid in md.FRED_IDS:
         days = [d for d in range(d0 - 200, d0) if (d + 3) % 7 < 5] if sid not in weekly else [d for d in range(d0 - 200, d0) if (d + 3) % 7 == 2]
-        if sid == "RRPONTSYD":      # 6일 넘는 빈틈(ffill 5일 한도 밖) 하나
-            days = [d for d in days if not (d0 - 60 <= d < d0 - 52)]
+        wd = max(d for d in range(d0 - 60, d0 - 52) if (d + 3) % 7 == 2)   # 수요일(WALCL·WTREGEN 날)
+        if sid == "RRPONTSYD":      # 빈틈: 그 수요일의 마지막 RRP = 6일 전 목요일(ffill 5일 한도 바로 밖 -- 5 → 6 이면 값이 바뀐다)
+            days = [d for d in days if not (wd - 5 <= d <= wd)]
         x0, sd, nd = {"WALCL": (6.6e6, 9e3, 0), "WTREGEN": (8.5e5, 3e4, 0), "RRPONTSYD": (30.0, 15.0, 3)}.get(sid, (100.0, 1.0, 4))
-        hist[sid] = list(zip(days, walk(rng, len(days), x0, sd, nd)))
+        obs = list(zip(days, walk(rng, len(days), x0, sd, nd)))
+        obs = [(d, "12.5" if v == "." and d in (wd, wd - 6) else v) for d, v in obs]   # 경계 날은 «.» 이 아니게
+        hist[sid] = obs
     # 둘째 회차(다음 날): 400일 창 안 전부 + 개정·새 날·지움(".")·아주 작은 차(1e-12 안)
     rev = {}
     for sid, obs in hist.items():
@@ -225,15 +228,16 @@ def bias_inputs(rng) -> dict:
             days = [d for d in range(s0, end + 1) if (d + 3) % 7 == weekly[sid]]
         else:
             days = [d for d in range(s0, end + 1) if (d + 3) % 7 < 5 and rng.random() > 0.03]
-        if sid == "VIXCLS":                                        # 12일 빈틈(ffill 10행 한도 밖)
-            days = [d for d in days if not (s0 + 400 <= d < s0 + 412)]
+        vw = min(d for d in range(s0 + 400, s0 + 407) if (d + 3) % 7 == 2)   # 수요일
+        if sid == "VIXCLS":   # 화요일 값 뒤 수~다다음 금 17일 빈틈: 11번째 NaN 행 = 토요일 → 그 주 칸은 ffill 10 이면 NaN · 11 이면 값(한도 경계)
+            days = sorted({d for d in days if not (vw <= d <= vw + 16)} | {vw - 1})
         x0, sd, nd, pos = {"WALCL": (8.9e6, 2e4, 0, True), "WTREGEN": (7e5, 4e4, 0, True), "RRPONTSYD": (1500.0, 60.0, 3, True),
                            "WRESBAL": (3.2e6, 4e4, 0, True), "T10Y2Y": (0.2, 0.03, 2, False), "STLFSI4": (0.0, 0.2, 4, False),
                            "DFF": (3.0, 0.02, 2, True)}.get(sid, (100.0, 0.8, 4, True))
         vals = walk(rng, len(days), x0, sd, nd, pos=pos)
         if sid == "RRPONTSYD":                                     # 잔고 ≈0 구간(0 과 음수 없음 -- 로그 안 씀)
             vals = [v if i < len(vals) - 300 or v == "." else f"{abs(float(v)) % 1:.3f}" for i, v in enumerate(vals)]
-        fred[sid] = [[d, v] for d, v in zip(days, vals)]
+        fred[sid] = [[d, "100.0" if v == "." and sid == "VIXCLS" and d == vw - 1 else v] for d, v in zip(days, vals)]
     k0 = int((dt.datetime(2026, 11, 28, 1, 30, tzinfo=dt.timezone.utc) - dt.timedelta(days=5 * 365)).timestamp()) // DAY
     kospi = [[d * DAY, None if rng.random() < 0.02 else round(2500 + 300 * rng.random(), 2)] for d in range(k0, last + 1) if (d + 3) % 7 < 5]
     coins = {}

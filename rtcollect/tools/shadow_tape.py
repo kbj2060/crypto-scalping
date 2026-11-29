@@ -734,7 +734,7 @@ def compare_bt(py_dir: Path, rs_dir: Path, lo: str = "", hi: str = "~", starts=(
     return res if len(res) > 1 else ["bt: 두 쪽에 같은 시 파일이 없다"]
 
 
-VOLATILE = ("recorded", "generated", "written", "updated", "_at", "at_ms", "elapsed")
+VOLATILE = ("recorded", "generated", "written", "updated", "_at", "at_ms", "elapsed", "last_obs")   # last_obs = 매크로 편향 줄의 «받은 때 계열마다 마지막 관측일»(받은 시각에 달렸다)
 
 
 def strip_vol(v):
@@ -747,7 +747,8 @@ def compare_jsonl(py: Path, rs: Path, key: str) -> list[str]:
     """전진 장부 JSONL(청산지도 점수 origin · SOXL 주말 weekend): 같은 열쇠 줄끼리 받은·쓴 시각 칸을 빼고 글자 비교.
     Rust 에만 있는 열쇠가 파이썬 마지막 열쇠보다 뒤면 «파이썬이 아직 안 쓴 회차»(세지 않음) · 앞이면 설명 못 함."""
     import json
-    rd = lambda f: {o[key]: o for o in (json.loads(x) for x in f.read_text().splitlines() if x.strip()) if key in o}   # noqa: E731
+    ks = key.split(",")   # «tau,asset» = 여러 칸 열쇠(매크로 편향)
+    rd = lambda f: {tuple(o[k] for k in ks) if len(ks) > 1 else o[key]: o for o in (json.loads(x) for x in f.read_text().splitlines() if x.strip()) if all(k in o for k in ks)}   # noqa: E731
     a, b = rd(py), rd(rs)
     both = sorted(a.keys() & b.keys())
     bad = [k for k in both if strip_vol(a[k]) != strip_vol(b[k])]
@@ -758,6 +759,21 @@ def compare_jsonl(py: Path, rs: Path, key: str) -> list[str]:
     out = [f"jsonl {key}: 같은 열쇠 {len(both):,} · 다름 {len(bad):,} · Rust 에만(파이썬 마지막 뒤 = 아직 안 쓴 회차) {len(later):,} · Rust 에만(앞) {len(lost):,} · 파이썬에만 {len(a.keys() - b.keys()):,}"]
     out += [f"    다름 {k}" for k in bad[:3]] + [f"    Rust 에만(앞) {k}" for k in lost[:3]]
     return out
+
+
+def compare_obs(py: Path, rs: Path) -> list[str]:
+    """매크로 일·주 obs_latest((계열, 날짜) → 지금 빈티지 값): 두 쪽에 다 있는 것의 값이 isclose(상대 1e-12 = 원본 병합 규칙) 안인지.
+    Rust 에만 = 파이썬 다음 회차에 붙을 새 관측(안 셈) · 파이썬에만 = 원천이 지운 관측(원본은 옛 값을 남긴다 · 안 셈) · first_seen·backfill 은 각자 처음 본 때.
+    🔴값 다름은 두 회차 사이(≤1시간) FRED 개정일 수도 있다 -- 한 시간 뒤 check 한 번 더로 가른다."""
+    import math
+    rd = lambda p: {(a, d): v for a, d, v in ro(p).execute("SELECT series, date, value FROM obs_latest")}   # noqa: E731
+    a, b = rd(py), rd(rs)
+    both = a.keys() & b.keys()
+    bad = sorted(k for k in both if not math.isclose(a[k], b[k], rel_tol=1e-12, abs_tol=0.0))
+    TALLY[0] += len(both)
+    TALLY[1] += len(bad)
+    out = [f"obs_latest: 같은 (계열, 날짜) {len(both):,} · 값 다름 {len(bad):,} · Rust 에만(새 관측) {len(b.keys() - a.keys()):,} · 파이썬에만(원천이 지운 관측) {len(a.keys() - b.keys()):,}"]
+    return out + [f"    다름 {k}: 파이썬 {a[k]!r} / Rust {b[k]!r}" for k in bad[:3]]
 
 
 def compare_cboe(py: Path, rs: Path) -> list[str]:
@@ -1181,6 +1197,22 @@ def selftest() -> None:
         (Path(d) / "b.jsonl").write_text('{"t_end":60,"side":1}\n{"t_end":120,"side":1}\n')
         ev = compare_events(Path(d) / "a.jsonl", Path(d) / "b.jsonl", lo=60, hi=120)[0]
         assert ev.startswith("events: 같은 줄 1 · 파이썬에만 1 · Rust에만 0"), ev   # t_end 120 = 창 밖
+        for f, rows in (("op.sqlite", [("A", "2026-01-02", 1.0, 1), ("A", "2026-01-09", 2.0, 1), ("B", "2026-01-02", 5.0, 1)]),
+                        ("or.sqlite", [("A", "2026-01-02", 1.0 + 1e-15, 9), ("A", "2026-01-09", 2.5, 9), ("A", "2026-01-16", 3.0, 9)])):
+            c = sqlite3.connect(Path(d) / f)
+            c.execute("CREATE TABLE obs_latest(series, date, value, first_seen)")   # 진짜는 뷰 -- 읽는 칸은 같다
+            c.executemany("INSERT INTO obs_latest VALUES (?,?,?,?)", rows)
+            c.commit()
+            c.close()
+        TALLY[:] = [0, 0]
+        ob = compare_obs(Path(d) / "op.sqlite", Path(d) / "or.sqlite")
+        assert TALLY == [2, 1] and "Rust 에만(새 관측) 1 · 파이썬에만(원천이 지운 관측) 1" in ob[0], (ob, TALLY)   # 1e-15 = 같음 · 2.0/2.5 = 다름
+        (Path(d) / "lp.jsonl").write_text('{"tau":"2026-11-27","asset":"BTC","z":1.0,"recorded_utc":"a","last_obs":{"BTC":"x"}}\n')
+        (Path(d) / "lr.jsonl").write_text('{"tau":"2026-11-27","asset":"BTC","z":1.0,"recorded_utc":"b","last_obs":{"BTC":"y"}}\n'
+                                          '{"tau":"2026-11-20","asset":"ETH","z":2.0}\n')
+        TALLY[:] = [0, 0]
+        jl = compare_jsonl(Path(d) / "lp.jsonl", Path(d) / "lr.jsonl", "tau,asset")
+        assert TALLY == [1, 1] and "같은 열쇠 1 · 다름 0" in jl[0], (jl, TALLY)   # 받은 시각·last_obs 는 뺀다 · 앞 τ 의 Rust 에만 = 설명 못 함
         (Path(d) / "jp").mkdir()
         (Path(d) / "jr").mkdir()
         (Path(d) / "jp/liq_tab_eth.json").write_text('{"generated_ms":1,"x":[{"generated_ms":5,"y":2}]}')
@@ -1226,6 +1258,7 @@ def main() -> None:
     ap.add_argument("--py-rest-log", default="", help="원본 xyz100 로그 glob -- «REST 메움 N봉» 줄의 봉(원본이 REST 로 덮은 분)은 hl_xyz_1m 에서 뺀다(takeover.sh xyz)")
     ap.add_argument("--jsonl", default="", help="두 경로 = JSONL · 값 = 열쇠 칸(origin · weekend)")
     ap.add_argument("--cboe", action="store_true", help="두 경로 = cboe_option_state.json")
+    ap.add_argument("--obs", action="store_true", help="두 경로 = 매크로 일·주 macro_daily.sqlite(obs_latest 값)")
     ap.add_argument("--bt", action="store_true", help="두 경로 = HL .bt 코인 폴더 · --hours 시작,끝")
     ap.add_argument("--events", action="store_true", help="두 경로 = 아이스버그 <sym>_events.jsonl · --from/--to = t_end 초")
     a = ap.parse_args()
@@ -1246,6 +1279,8 @@ def main() -> None:
         out = compare_jsonl(a.py, a.rs, a.jsonl)
     elif a.cboe:
         out = compare_cboe(a.py, a.rs)
+    elif a.obs:
+        out = compare_obs(a.py, a.rs)
     elif a.json:
         out = compare_json(a.py, a.rs, a.json, a.drop)
     elif a.bt:
