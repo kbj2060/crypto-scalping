@@ -1,4 +1,4 @@
-//! 풋프린트 아래 레인(플롯 안 바닥 · 데스크톱 2단 LANE_IN): 봉 색 줄(리본) · 봉 안 델타 캔들 · 거래대금 선 · 범례. app.js 11123-11221.
+//! 풋프린트 아래 레인(플롯 안 바닥 · 데스크톱 2단 LANE_IN): 봉 색 줄(리본) · CVD 캔들(11-23) · 거래대금 선 · 범례. app.js 11405-11478.
 //! ponytail: 신규계약(OI) 응답이 없는 경로만(리본 = «매수/매도 우위» 흐린 칸) -- OI 를 받으면 11184-11185 의 꽉 찬 칸·테두리 칸과 QNAME 넷을 더한다.
 //! DENSE(봉 칸 8px 밑): 리본·델타 몸통 = 색·농도별 한 칠(cvUnion 8199) -- 여기선 같은 순서의 사각형 목록(겹치는 1px 밑 델타 몸통은 egui 가 겹쳐 칠해 조금 진하다: 1주일 창만).
 use crate::data::{Candle, lv};
@@ -61,24 +61,28 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
     }
     for (k, i) in rib_col { let r = rows[i].as_ref().unwrap(); un.push((if r.delta >= 0.0 { Col::Good } else { Col::Bad }, 0.12, [k as f64, top, 1.0, rib])); }
     fg.extend(union(std::mem::take(&mut un), l));
-    // 11194-11207 봉 안 델타 캔들: 몸통 = 0 → 마감 · 꼬리 = 봉 안 최고·최저 · √ 눈금
+    // 11443-11467 CVD 캔들(11-23): 창 첫 봉부터 누적 · 시가 = 앞 봉까지 누적 · 종가 = 시가 + 마감 델타 · 꼬리 = 시가 + 봉 안 최고·최저 · 풋프린트 없는 봉은 건너뛰고 누적은 이어 감 · 축 = 보이는 누적 최저~최고(선형)
     let (lg, cx) = (12.0, |i: usize| g.x_at(i) + g.bw / 2.0);
     let lh = bot - chart_top - lg;
-    let (y0, zero) = (chart_top + lg, chart_top + lg + lh / 2.0);
+    let y0 = chart_top + lg;
     let bwid = (g.slot * 0.62).min(g.slot - 2.0).max(1.0);
-    let dh: Vec<Option<(f64, f64, f64, bool)>> = rows.iter().map(|r| r.as_ref().map(|r| match r.dhl {
-        Some(d) => (d[0].min(0.0), d[1].max(0.0), d[2], true),
-        None => (r.delta.min(0.0), r.delta.max(0.0), r.delta, false),
+    let mut cum = 0.0;
+    let dh: Vec<Option<[f64; 4]>> = rows.iter().map(|r| r.as_ref().map(|r| { // [시가, 종가, 최저, 최고]
+        let (c, o) = (r.dhl.map_or(r.delta, |d| d[2]), cum);
+        cum += c;
+        match r.dhl { Some(d) => [o, o + c, o + 0f64.min(d[0]).min(c), o + 0f64.max(d[1]).max(c)], None => [o, o + c, o.min(o + c), o.max(o + c)] }
     })).collect();
-    let d_max = dh.iter().flatten().fold(1e-9f64, |m, d| m.max((-d.0).max(d.1)));
-    let yd = |v: f64| zero - js_sign(v) * (v.abs() / d_max).sqrt() * (lh / 2.0 - 1.0);
-    fg.push(rect(g.ml, zero - 0.5, g.cw, 1.0, Col::Muted, 0.35, 0.0));
+    let v_lo = dh.iter().flatten().fold(f64::INFINITY, |m, d| m.min(d[2]));
+    let v_hi = dh.iter().flatten().fold(f64::NEG_INFINITY, |m, d| m.max(d[3]));
+    let span = (v_hi - v_lo).max(1e-9);
+    let yd = |v: f64| y0 + 2.0 + (v_hi - v) / span * (lh - 4.0);
+    if v_lo < 0.0 && v_hi > 0.0 { fg.push(rect(g.ml, yd(0.0) - 0.5, g.cw, 1.0, Col::Muted, 0.35, 0.0)); } // 창 시작 수준(0)
     for (i, d) in dh.iter().enumerate() {
-        let Some((lo, hi, c, wick)) = *d else { continue };
-        let (x, col) = (cx(i), if c >= 0.0 { Col::Good } else { Col::Bad });
-        let (yb, hb, ww) = (zero.min(yd(c)), (yd(c) - zero).abs().max(1.0), (bwid * 0.2).min(3.0).max(1.5));
+        let Some([o, c, lo, hi]) = *d else { continue };
+        let (x, col) = (cx(i), if c >= o { Col::Good } else { Col::Bad });
+        let (yb, hb, ww) = (yd(o).min(yd(c)), (yd(c) - yd(o)).abs().max(1.0), (bwid * 0.2).min(3.0).max(1.5));
         if dense { un.push((col, 0.85, [x - bwid / 2.0, yb, bwid, hb])); continue; }
-        if wick { fg.push(rect(x - ww / 2.0, yd(hi), ww, (yd(lo) - yd(hi)).max(1.0), col, 0.75, 1.0)); }
+        fg.push(rect(x - ww / 2.0, yd(hi), ww, (yd(lo) - yd(hi)).max(1.0), col, 0.75, 1.0));
         fg.push(rect(x - bwid / 2.0, yb, bwid, hb, col, 0.85, 1.5));
     }
     fg.extend(union(un, l));
@@ -101,11 +105,9 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
         else { fg.push(rect(pts[0][0] - 1.0, pts[0][1] - 1.0, 2.0, 2.0, Col::Turnover, 0.9, 0.0)); }
     }
     // 11215-11216 범례(svg 10px · 두 tspan -- 겹 빈칸은 하나로 접힌다)
-    let (lx, ly, t1) = (g.ml + 4.0, chart_top + 9.0, "▮ 봉 안 델타 (몸통 = 마감 · 꼬리 = 봉 안 최고·최저 · √ 눈금)");
+    let (lx, ly, t1) = (g.ml + 4.0, chart_top + 9.0, "▮ CVD 캔들 (창 시작부터 누적 · 시가 = 앞 봉 종가 · 꼬리 = 봉 안 최고·최저)");
     svg.push(Prim::Text { x: lx, y: ly, s: t1.into(), size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400), y: ly, s: " ─ 거래대금".into(), size: 10.0, wt: 400, c: Col::Turnover, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     (fg, svg)
 }
 
-/// Math.sign(0) = 0 (Rust signum(0.0) = 1)
-fn js_sign(v: f64) -> f64 { if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 } }

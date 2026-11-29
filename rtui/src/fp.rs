@@ -1,7 +1,7 @@
 //! 가공: 응답 → 그리기 목록(app.js renderCandleSvg 의 풋프린트 차트 부분, 데스크톱 넓은 화면 2단 경로 그대로).
 //! 좌표는 svg viewBox 단위(= 데스크톱 dpr 1 의 css px, 상자 왼쪽 위 기준). 줄 번호 = dashboard/live/app.js(이 작업 시점).
 //! 경로 고정(ponytail: 이 카드가 쓰는 한 경로만 -- 휴대폰·1단·전체화면(fp-wide)은 없다 — 그 배치를 옮길 때 같은 식으로 더한다):
-//!   데스크톱(isMobileChartMode 거짓) · 흐름 코인(flowOn) · 넓은 화면 2단(--fp-split 0.25) · 체결 버블 띠(FP_BUB -- 그래서 레인은 늘 플롯 안 LANE_IN).
+//!   데스크톱(isMobileChartMode 거짓) · 흐름 코인(flowOn) · 넓은 화면 2단(--fp-split 0.25) · FP_LIN(11-23 버블 띠를 뺀 뒤에도 레인은 늘 플롯 안 LANE_IN).
 //!   창·이동·세로 이동·묶기는 부르는 쪽(lib.rs · view.rs)이 넣는다(Input · Win).
 use crate::data::{Candle, fmt_qty, to_fixed};
 use std::collections::{BTreeMap, HashMap};
@@ -182,14 +182,14 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let ml = (36.0 - 26.0) + 26.0 - 35.0; // 8499 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT
     let mr = 34.0 - 26.0; // 8501
     let mt = 4.0 + sub_total + 6.0; // 8502 mtTop 4 + SUB_TOTAL + FP_TOP_ALIGN(6561)
-    let mb = 150.0 + 2.0; // 8502 FP_BUB_BAND(6192) + 2
+    let mb = 4.0; // 8718 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
     let ps: f64 = if w >= 1000.0 { 0.75 } else { 0.76 }; // 8573
     let trade_w = (88.0 * ps).round(); // 8577
     let (liq_c, dt_w, dt_g) = ((72.0 * ps).round(), (64.0 * ps).round(), 6.0); // 8584
     let reg_w = liq_c + trade_w + 2.0 * dt_w + 0.0 + 4.0 * dt_g + 2.0; // 8585 (BOOK_W 0: 2단)
     let cw = w - ml - mr - reg_w; // 8586
-    let quad_h = 108.0; // 8550
-    let lane_in = quad_h + 24.0; // 8600
+    let quad_h = 172.0; // 8766 FP_LIN 이면 172(11-23 108 → 172 -- 리본 22 + CVD 캔들 판)
+    let lane_in = quad_h + 24.0; // 8816
     let ch = h - mt - mb; // 8601 (LANE_IN 이면 레인은 플롯 안)
     let plot_bottom = mt + ch; // 8603
     let quad_y = plot_bottom - lane_in + 4.0; // 8616
@@ -373,31 +373,36 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
             fg.push(Prim::Rect { x: x + bw / 2.0 - 0.5, y: a.min(b), w: 1.0, h: (b - a).abs(), c: color, a: 0.5, rx: 0.0, clip: Clip::Plot });
             fg.push(Prim::StrokeRect { x, y: y_t, w: bw, h: (y_b - y_t).max(1.0), c: color, a: 0.6, lw: 1.0, clip: Clip::Plot });
         }
-        // 9496-9528 델타 글자 자리(겹치면 한 줄씩 내림 -- 사슬)
+        // 9746-9768 델타 글자 자리(겹치면 두 줄씩 내림 -- 사슬) · 11-23 둘째 줄 = 델타 ÷ (매수 + 매도) %
         if inf.buy + inf.sell > 0.0 && !dense {
             let delta = inf.buy - inf.sell;
+            let (pf, dh) = (delta_font - 1.0, 2.0 * delta_font + 1.0); // DH = deltaFont + 2 + pf
             let cells_bottom = inf.low.map_or(y_at(c.low), |k| y_at(row_lo(k)));
-            let mut dy = (plot_bottom - 3.0).min(cells_bottom.max(y_at(c.low)) + 13.0);
+            let mut dy = (plot_bottom - 3.0 - pf - 2.0).min(cells_bottom.max(y_at(c.low)) + 13.0);
             let label = format!("{}{}", if delta >= 0.0 { "+" } else { "−" }, fmt_qty(delta.abs()));
-            let half_w = label.encode_utf16().count() as f64 * delta_font * 0.34 + 2.0; // JS .length = UTF-16 단위
+            let pct = 100.0 * delta / (inf.buy + inf.sell);
+            let label2 = format!("{}{}%", if pct >= 0.0 { "+" } else { "−" }, to_fixed(pct.abs(), if pct.abs() >= 10.0 { 0 } else { 1 }));
+            let half_w = label.encode_utf16().count().max(label2.encode_utf16().count()) as f64 * delta_font * 0.34 + 2.0; // JS .length = UTF-16 단위
             let (cxd, dy0) = (x + bw / 2.0, dy);
             for _ in 0..6 {
                 let mut hit = false;
                 for b in delta_boxes.iter().rev() {
                     if hit || b.1 + 26.0 < cxd - half_w { break; }
-                    hit = (b.2 - dy).abs() < delta_font + 1.0 && cxd + half_w > b.0 && cxd - half_w < b.1;
+                    hit = (b.2 - dy).abs() < dh + 1.0 && cxd + half_w > b.0 && cxd - half_w < b.1;
                 }
-                if !hit || dy + delta_font + 2.0 > plot_bottom - 3.0 { break; }
-                dy += delta_font + 2.0;
+                if !hit || dy + dh + 2.0 > plot_bottom - 3.0 { break; }
+                dy += dh + 2.0;
             }
             delta_boxes.push((cxd - half_w, cxd + half_w, dy));
             if dy != dy0 { bumped += 1; }
-            deltas.push(Prim::Text { x: cxd, y: dy, s: label, size: delta_font, wt: 700, c: if delta >= 0.0 { Col::Good } else { Col::Bad }, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::Plot });
+            let col = if delta >= 0.0 { Col::Good } else { Col::Bad };
+            deltas.push(Prim::Text { x: cxd, y: dy, s: label, size: delta_font, wt: 700, c: col, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::Plot });
+            deltas.push(Prim::Text { x: cxd, y: dy + pf + 2.0, s: label2, size: pf, wt: 400, c: col, a: 0.8, anchor: Anchor::Middle, halo: false, clip: Clip::Plot });
         }
     }
     for (k, [o, h_, l, c]) in dense_col { dense_candle(&mut fg, k as f64 - bw / 2.0, o, h_, l, c, 1.0); } // 9554 합친 캔들 = 그 픽셀 열 한 칸
     // 9567 전부 아니면 전무(밀려난 글자가 30% 넘으면 안 그린다)
-    if !deltas.is_empty() && bumped as f64 / deltas.len() as f64 <= 0.3 { fg.append(&mut deltas); }
+    if !deltas.is_empty() && bumped as f64 / (deltas.len() / 2) as f64 <= 0.3 { fg.append(&mut deltas); }
     // 9578-9587 봉별 POC 선(한 봉 넘게 벌어지면 끊는다) · lineSt("poc") = 1.5 · 실선 · amber · 불투명 0.75 · 둥근 이음
     let mut seg: Vec<[f64; 2]> = vec![];
     let poc_line = |pts: Vec<[f64; 2]>| Prim::Line { pts, c: Col::Amber, a: 0.75, lw: 1.5, dash: None, clip: Clip::Plot };
