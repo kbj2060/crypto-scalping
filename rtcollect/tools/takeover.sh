@@ -124,7 +124,7 @@ case "$KIND" in
                 CHK="once_cboe:data/live/cboe_option_state.json:data/live/rtcollect/cboe_option_state.json"; REQ="CBOE 체인 종목마다 1 + 바이낸스 klines 1h 종목마다 하루 1(캐시)" ;;
   macro_daily)  CRON=1; PYSUP=live_macro_daily_collector_20261028; PYRUN=live_macro_daily_collector_20261028.py
                 TENV="MACRO_DAILY_DB=data/hot/macro_daily.sqlite"; CHK="once_obs:data/hot/macro_daily.sqlite:data/hot/rtcollect/macro_daily.sqlite"
-                REQ="FRED 21계열 각 1(그림자 DB 첫 회차 = 전체 이력 · 다음부터 400일) + 재무부 DTS(첫 회차 = 전체 이력 · 쪽 여럿) + DefiLlama 1 · 키 = 저장소 루트 점-env" ;;
+                REQ="FRED 21계열 각 1(파이썬 DB 사본에서 시작 = 400일) + 재무부 DTS(30일) + DefiLlama 1 · 키 = 저장소 루트 점-env" ;;
   macro_bias)   CRON=1; PYSUP=live_macro_bias_forward_20261028; PYRUN=live_macro_bias_forward_20261028.py
                 TENV="MACRO_BIAS_OUT=data/live/macro_bias_forward.jsonl RTCOLLECT_REST=1"
                 CHK="once_jsonl:data/live/macro_bias_forward.jsonl:data/live/rtcollect/macro_bias_forward.jsonl:tau,asset"
@@ -239,12 +239,16 @@ once_check() { # Rust 를 그림자 경로로 한 번 돌리고(REST 켬) 파이
   for e in $CHK; do
     IFS=: read -r mode py rs key <<< "$e"
     [ -e "$py" ] || { echo "  $py: 파이썬 출력 없음"; return 1; }
-    local args="$ONCE"; [ "$KIND" != cboe_chain ] || args="$(py_args)"
-    echo "  Rust 한 회차: RTCOLLECT_KIND=$RK $args (그림자 경로)"
+    local args="$ONCE" tmp="" envx=""; [ "$KIND" != cboe_chain ] || args="$(py_args)"
+    if [ "$mode" = once_obs ]; then   # 원본·Rust 둘 다 계열이 있으면 FRED 400일·DTS 30일 창만 다시 받는다 -- 빈 DB 에서 시작하면 전체 이력(원천이 뒤에 고친 옛 값 · 11-29 설명 못 함 1,644)을 받아 어긋난다 → 파이썬 DB 사본(임시 폴더)에서 시작
+      tmp="$(mktemp -d)"; rs="$tmp/macro_daily.sqlite"; envx="MACRO_DAILY_DB=$rs"
+      "$PYC" -c "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True,timeout=30); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close()" "$py" "$rs" || { echo "  🔴파이썬 DB 사본 실패"; rm -rf "$tmp"; return 1; }
+    fi
+    echo "  Rust 한 회차: RTCOLLECT_KIND=$RK $args (그림자 경로${tmp:+ · 파이썬 DB 사본 $rs})"
     if [ "$mode" = once_news ]; then
       env RTCOLLECT_KIND=news timeout "${NEWS_S:-180}" "$BIN" > logs/supervisor/takeover_once_news.log 2>&1
     else
-      env RTCOLLECT_KIND="$RK" RTCOLLECT_REST=1 "$BIN" $args > "logs/supervisor/takeover_once_$RK.log" 2>&1 || { echo "  🔴Rust 한 회차 실패: $(tail -3 "logs/supervisor/takeover_once_$RK.log")"; return 1; }
+      env $envx RTCOLLECT_KIND="$RK" RTCOLLECT_REST=1 "$BIN" $args > "logs/supervisor/takeover_once_$RK.log" 2>&1 || { echo "  🔴Rust 한 회차 실패: $(tail -3 "logs/supervisor/takeover_once_$RK.log")"; [ -z "$tmp" ] || rm -rf "$tmp"; return 1; }
     fi
     case "$mode" in
       once_sq)   out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" "$py" "$rs" --to $(( $(date +%s) - 600 )) --summary)" || rc=1 ;;   # 끝 10분 = 아직 자라는 봉
@@ -253,6 +257,7 @@ once_check() { # Rust 를 그림자 경로로 한 번 돌리고(REST 켬) 파이
       once_cboe) out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" --cboe "$py" "$rs" --summary)" || rc=1 ;;
       once_obs)  out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" --obs "$py" "$rs" --summary)" || rc=1 ;;   # 매크로 일·주 obs_latest(지금 빈티지) -- first_seen·backfill 은 각자
     esac
+    [ -z "$tmp" ] || rm -rf "$tmp"
     echo "$out" | sed 's/^/  /' | head -40
     read -r a b <<< "$(echo "$out" | sed -nE 's/^요약: 견준 ([0-9,]+) · 설명 못 함 ([0-9,]+).*/\1 \2/p' | tr -d ,)"
   done

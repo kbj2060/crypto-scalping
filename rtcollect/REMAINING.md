@@ -135,7 +135,7 @@ check 는 그림자 감독 로그의 «SUPERVISOR starting» 시각마다 [그 �
 | 10 | `liq_tab`(예약) | shadow_tape --json(generated_ms 빼고 글자) | 0(다음 시각부터 Rust) | — | 켬(klines 코인당 1/시) | 예약 줄 등록 때만 |
 | 10 | `treasury_futures` · `macro_5m` | — | — | — | — | 스크립트 밖 -- 그림자 없음(Yahoo ×2) |
 | 11 | `news` | — | — | — | — | 스크립트 밖 -- 그림자 없음(바깥 8곳 ×2) |
-| 10 | `macro_daily`(예약 · 11-29) | 한 회차: Rust 를 그림자 DB 로 한 번 → obs_latest (계열, 날짜) 값 isclose 1e-12 | 0(다음 매시부터 Rust) | — (Rust 에만 = 새 관측 · 파이썬에만 = 원천이 지운 관측 -- 안 셈) | FRED 21 + DTS + DefiLlama 1번씩 | 예약 줄 등록 때만 |
+| 10 | `macro_daily`(예약 · 11-29) | 한 회차: Rust 를 파이썬 DB 사본(임시 폴더 · 창 400일·30일만 다시 받음)에서 한 번 → obs_latest (계열, 날짜) 값 isclose 1e-12 | 0(다음 매시부터 Rust) | — (Rust 에만 = 새 관측 · 파이썬에만 = 원천이 지운 관측 -- 안 셈) | FRED 21 + DTS + DefiLlama 1번씩 | 예약 줄 등록 때만 |
 | 10 | `macro_bias`(예약 · 11-29) | 한 회차: Rust 를 그림자 장부로 한 번 → (tau, asset) 줄을 받은 시각·last_obs 빼고 글자 | 0(다음 토요일부터 Rust) | 🔴전진 장부(fwd_macro_regime) -- 🔴τ 뒤 2일 안(토·일)에만 Rust 가 줄을 쓴다 · 파이썬 그 주 줄이 있은 뒤에 | 주말 FRED 21 + Yahoo 1 + 바이낸스 현물 4 | 예약 줄 등록 때만 |
 | 12 | `deribit` | shadow_duck option_trades·블록(체인·요약 표는 그림자에서 비어 행 수만) | 수 초 + 20초 플러시 | — · 재기동 REST 백필이 메움(gaps.backfilled) | 켬(백필·10분 체인·매시 대조) | 뜸(체결 WS 만) |
 | 13 | `seal`(예약) | shadow_duck --lake(그림자 lake 의 날짜 범위 · 파일마다 지문) | 0(다음 날 시각부터 Rust) | 🔴lake = 전진 검정 다수 · hot 정리가 켜진다(TAKEOVER) -- 첫 실행은 `--dry-run` 으로 «전부 건너뜀» 확인 권함 | 없음 | 예약 줄 등록 때만 |
