@@ -2,9 +2,9 @@
 //!   sweptRange 143~148 · reach·Phi 135~136 · painKpi 231~244 · 범례 lqPainLeg 304) · 코인별 최대 고통(CH.quad 215~230 · coinRows 210~214 · coinTable 245~251).
 //! 자료 = 같은 출처: /api/liq-tab?asset=all(10분 fetchAll · 코인 차례 그대로) · /api/liquidation-5m-history?bars=288(30초 fetchBars) · /api/liq-tab(10분 · 띠 band·가격 대체) ·
 //!   허브 «모든 종목» 가격(latestLivePriceByAsset) · 지나간 봉우리 = 계산 뒤 5분봉 고저(/api/market-history · 지금 코인만 -- 원본도 다른 코인은 지금가만).
-//! 안 옮긴 것: 머리 꼬리표(실측·추정) · 주기 단추 7개(주기는 ?card=liqx1W 처럼 고정 · 기본 1일) · 머리 오른쪽 글(lqTodLab·lqCoLab) · 호버 툴팁(el._hit) ·
-//!   좁은 화면(1100px 이하 · 1440px 이하 옆 칸 200) 배치 · 시장 맥락 mid 가격 대체 · 표 old 줄 title.
-//! ponytail: 칸 배치(판 폭 = flex 0.9·2.1·1.7 · 표 = 글 폭 잰 값 · 줄 높이 근사)는 원본 CSS 를 손으로 옮긴 것 -- 그리기 요소(svg 안)만 정답지와 1e-6 대조.
+//! 판 셋 자리·머리(꼬리표 · 주기 단추 7개 누르기 · 오른쪽 글 lqTodLab·lqCoLab) = liqv.rs(«청산» 보기와 같은 것 · 헤드리스로 잰 정답지 liqv::t::js_parity -- 첫 주기는 ?card=liqx1W 처럼).
+//! 안 옮긴 것: 호버 툴팁(el._hit) · 좁은 화면(1100px 이하 · 1440px 이하 옆 칸 200) 배치 · 시장 맥락 mid 가격 대체 · 표 old 줄 title.
+//! ponytail: 판 안 배치(표 = 글 폭 잰 값 · 줄 높이 근사)는 원본 CSS 를 손으로 옮긴 것 -- 그리기 요소(svg 안)만 정답지와 1e-6 대조.
 use crate::data::{Candle, LiqBar, iso_ms, iso_of, to_fixed};
 use crate::draw;
 use crate::feed::Kind;
@@ -322,13 +322,22 @@ fn paint_band(pa: &Painter, top: &[[f64; 2]], bot: &[[f64; 2]], o: Pos2) {
 }
 
 impl crate::Chart {
-    /// «청산» 탭 아랫줄 한 장(feed.liqx) -- 상자 = cfg.w_all×h_all(fill 이면 창) · 판 셋(.lq-row gap 1 · 판 안 여백 9 11 8 · 머리 = 제목만)
+    /// «청산» 탭 아랫줄 한 장(feed.liqx) -- 상자 = cfg.w_all×h_all(fill 이면 창) · 판 셋·머리 = «청산» 보기와 같은 것(liqv.rs bottom·frame)
     pub fn ui_liqx(&mut self, ui: &mut egui::Ui, now: f64) {
         if self.fill { let r = ui.ctx().content_rect(); (self.cfg.w_all, self.cfg.h_all) = ((r.width() - 2.0 * self.origin.x) as f64, (r.height() - 2.0 * self.origin.y) as f64); }
-        let (w, h, f) = (self.cfg.w_all, self.cfg.h_all, &self.feed);
-        let Some(x) = f.liqx.as_ref() else { return };
+        let (w, h) = (self.cfg.w_all, self.cfg.h_all);
         let pa = ui.painter();
         if self.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, self.bg); }
+        let ps = crate::liqv::bottom(0.0, 0.0, w, h);
+        if let Some(hit) = crate::liqv::frame(self, ui, self.origin, [0.0, 0.0, w, h], &ps.iter().enumerate().map(|(i, p)| (i + 2, *p)).collect::<Vec<_>>(), 0.0) { crate::liqv::press(self, hit); ui.ctx().request_repaint(); }
+        let b: Vec<[f64; 4]> = ps.iter().map(crate::liqv::P::body).collect();
+        self.liqx_at(ui, now, self.origin, [b[0], b[1], b[2]]);
+    }
+    /// 판 셋의 몸(.lq-b · o 기준 상자) 안 그림
+    pub fn liqx_at(&self, ui: &egui::Ui, now: f64, o: egui::Pos2, boxes: [[f64; 4]; 3]) {
+        let f = &self.feed;
+        let Some(x) = f.liqx.as_ref() else { return };
+        let pa = ui.painter();
         let measure = |s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt);
         let mmono = |s: &str, z: f64, wt: u16| pa.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64;
         let tab = f.liq_tab.as_ref();
@@ -336,21 +345,10 @@ impl crate::Chart {
         let e = x.coins.as_deref().and_then(|c| c.iter().find(|q| q.0 == f.asset)).map(|q| &q.1);
         let live = |a: &str| f.prices.get(a).copied().unwrap_or(0.0);
         let rows = coin_rows(x.coins.as_deref(), &f.asset, x.pp, p, &live, &f.candles, now);
-        let o = self.origin;
         let at = |dx: f64, dy: f64| o + vec2(dx as f32, dy as f32);
         let big = [0.0, 0.0, 1e5, 1e5];
         let put = |v: &[Prim], dx: f64, dy: f64| draw::paint(pa, v, at(dx, dy), big, big, 1.0);
         let tx = |x: f64, y: f64, s: String, size: f64, wt: u16, c: Col| Prim::Text { x, y, s, size, wt, c, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No };
-        // 판 셋: flex 0.9 · 2.1 · 1.7(바탕 = 1px 선 색) · 머리 = 제목 12.5px 600 + 아래 5
-        let ws = [0.9, 2.1, 1.7].map(|g| (w - 2.0) * g / 4.7);
-        put(&[rect(0.0, 0.0, w, h, Col::SoftLine, 1.0, 0.0)], 0.0, 0.0);
-        let mut x0 = 0.0;
-        let mut boxes = [[0.0; 4]; 3];
-        for (i, (pw, t)) in ws.iter().zip(["오늘 누적", "최대 고통", "코인별 최대 고통"]).enumerate() {
-            put(&[rect(x0, 0.0, *pw, h, Col::ChartBg, 1.0, 0.0), tx(x0 + 11.0, 9.0 + 12.0, t.into(), 12.5, 600, Col::Text)], 0.0, 0.0);
-            boxes[i] = [x0 + 11.0, 9.0 + 22.0 + 5.0, pw - 22.0, h - 9.0 - 8.0 - 27.0];
-            x0 += pw + 1.0;
-        }
         let empty = |b: [f64; 4], s: &str| put(&crate::liq::empty_msg(s), b[0], b[1]);
         // 오늘 누적
         let b = boxes[0];
