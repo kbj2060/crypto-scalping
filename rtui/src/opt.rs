@@ -3,7 +3,8 @@
 //!   가격 = 허브 «모든 종목»(latestLivePriceByAsset · 없으면 지수). 원본은 /api/gex 가 올 때만 다시 그린다 -- 여기도 그때의 시각·가격으로 그린다(Io::at·px).
 //! 자리 = 원본 styles.css(이 작업 시점)를 헤드리스 크로미움 1920(html.fit1 · 카드 폭 1838)에 띄워 잰 값(compare/opt_layout.py → fixture/opt_js.json · 시험 js_parity).
 //!   격자 = 4열 1 : .8 : .65 : 1.15(사이 28) · 줄 = 머리 55 · cov · 지금|사다리|거래 · 실현 감마|사다리|심리 · 만기|흐름 -- 사다리가 두 줄보다 크면 남는 몫을 두 줄에 반씩.
-//! 안 옮긴 것: 주식(CBOE · o.src) 판 · 사다리 «내 선»(청산가·지정가 -- /api/binance-account) · 툴팁(title) · «?» 설명 팝업·범위 칩 누르기(모양만) · 좁은 화면(≤720)·세로 화면 배치 ·
+//! 주식(CBOE · o.src) 판 = eq_kpi · eq_rest · eq_flow_svg(11-29 일곱째 · 격자 styles.css 2102).
+//! 안 옮긴 것: 사다리 «내 선»(청산가·지정가 -- /api/binance-account) · 툴팁(title) · «?» 설명 팝업·범위 칩 누르기(모양만) · 좁은 화면(≤720)·세로 화면 배치 ·
 //!   fitLayout 의 사다리 높이·그림 배율 되먹임(사다리 높이 = 입력 lad · 배율 = ck).
 //! ponytail: ::before 이름표(«지금» 등) 글자 사이 .08em 은 안 벌린다(왼쪽 끝·높이만 같다) · 칩 줄·흐름 머리 범례는 한 줄로만(넘쳐 꺾이는 폭이면 고친다).
 use crate::fp::{Anchor, Clip, Col, Prim};
