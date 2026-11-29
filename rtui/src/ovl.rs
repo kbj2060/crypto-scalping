@@ -871,6 +871,7 @@ mod t {
         let (mut n_ev, mut n_ob, mut n_sl, mut n_vt, mut n_nt) = (0, 0, 0, 0, 0);
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js.as_array().unwrap()).enumerate() {
             let (c5, bars, g) = (candles(&s["c5"]), candles(&d["bars"]), geo(&s["G"]));
+            crate::inp::set_lines(&s["ml"]); // 지표 팝업 스위치(없으면 기본값)
             // 사건
             let ev = dir_calc(&c5, c5[c5.len() - 1].time);
             let je = d["ev"].as_array().unwrap();
