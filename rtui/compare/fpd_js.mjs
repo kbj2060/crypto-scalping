@@ -58,11 +58,11 @@ function heatOf(D, i, row) {
   return [k0 * row, den, sh];
 }
 // 갈래: period · asset · n · i0/span(null = setView 기본 끝) · W·H · heatOn · lanesBig · X(undefined | 펀딩 없음 | 있음) · hover · yOff · 칸 빠짐
-const base = { period: "1d", asset: "eth", n: 60, p0: 3000, vol: 0.06, W: 1400, H: 760, heatOn: true, lanesBig: false, X: "fund", hover: null, yOff: 0, miss: 0 };
+const base = { period: "1d", asset: "eth", n: 60, p0: 3000, vol: 0.06, W: 1400, H: 760, heatOn: true, lanesBig: false, X: "fund", hover: null, yOff: 0, miss: 0, pp: true };
 const CASES = [
   { span: 30 },
-  { n: 260, span: 180, X: "nofund", oiGap: [100, 140], noLiq: true },
-  { n: 420, span: "all", X: "none" },
+  { n: 260, span: 180, X: "nofund", oiGap: [100, 140], noLiq: true, pp: false },
+  { n: 420, span: "all", X: "none", pp: "out" },
   { period: "4h", n: 50, span: 12, X: "none" },
   { W: 500, H: 560, span: 7 },
   { span: 30, lanesBig: true },
@@ -71,12 +71,13 @@ const CASES = [
   { span: 30, miss: 3 },
   { asset: "xrp", p0: 0.62, span: 20, vol: 0.08 },
   { span: 30, hover: { i: 55, y: 690 } },
-  { n: 40, span: 50, H: 330, W: 900, X: "nofund" },
+  { n: 40, span: 50, H: 330, W: 900, X: "nofund", pp: "noprice" },
   { span: 20, oiScale: 0.01 },
-  { span: 15, intCells: true },
+  { span: 15, intCells: true, pp: "short" },
   { period: "4h", n: 50, span: 15, X: "none" },
   { span: 30, H: 900, p0: 2500 },
   { span: 25, W: 1600, p0: 3400, vol: 0.04 },
+  { n: 35, span: 20, hover: { i: 1, y: 300 } },   // 펀딩 이력 35일(30~90 사이 분위) · 범례 = 둘째 날(아카이브 원천 · 등락 있음)
 ].map((c) => ({ ...base, ...c }));
 
 // ── 가짜 캔버스 ──
@@ -116,15 +117,25 @@ function merge(ops) {
   return out;
 }
 
-function run(c) {
+// 포지션 프로파일(/api/position-profile 응답 모양 · 오른쪽 벽 «청산 대기» · 리본 «남은 계약») -- 지어낸 롱·숏 진입 칸
+function ppOf(c, D, url) {
+  const u = new URL("http://x" + url), f = +u.searchParams.get("from_s"), t = +u.searchParams.get("to_s"), last = D.c[D.c.length - 1], bw = c.asset === "xrp" ? 0.002 : 5;
+  const side = () => { const lo = Math.floor(last * 0.8 / bw), vals = []; for (let i = 0; i < Math.round(last * 0.4 / bw); i++) vals.push(rnd() < 0.25 ? 0 : Math.round(rnd() * 5e3) / 10); return { lo, vals, avg: r2(last * (0.95 + rnd() * 0.1)), tot: vals.reduce((a, b) => a + b, 0) }; };
+  const L = side(), Sh = side();
+  if (c.pp === "short") Sh.tot = L.tot * 3;   // 롱 몫 < 45%
+  return { price: c.pp === "noprice" ? null : last, bw, oi: 2e6 * (c.oiScale || 1), win: { range: { long: L, short: Sh, tot: L.tot + Sh.tot, first_s: c.pp === "out" ? t - 30 * 86400 : f } } };
+}
+async function run(c) {
   const ops = [];
+  const rib = { innerHTML: "" }, leg = { innerHTML: "" };
   const cv = { clientWidth: c.W, clientHeight: c.H, width: 0, height: 0, getContext: () => fakeCtx(ops), getBoundingClientRect: () => ({ left: 0, top: 0, width: c.W, height: c.H }), setAttribute() {}, addEventListener() {} };
   const env = {
-    document: { readyState: "complete", getElementById: (id) => (id === "fpDailyCanvas" ? cv : null), querySelector: () => null, querySelectorAll: () => [], documentElement: { getAttribute: () => null },
+    document: { readyState: "complete", getElementById: (id) => (id === "fpDailyCanvas" ? cv : id === "fpdRibbon" ? rib : id === "fpDailyLegend" ? leg : null), querySelector: () => null, querySelectorAll: () => [], documentElement: { getAttribute: () => null },
       addEventListener() {} },
     getComputedStyle: () => ({ getPropertyValue: (n) => n }), localStorage: { getItem: () => null, setItem() {} },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: () => 0, devicePixelRatio: 1,
-    fetch: () => new Promise(() => {}), activeSnapshotAsset: c.asset,
+    fetch: (url) => !url.startsWith("/api/position-profile") ? new Promise(() => {}) : Promise.resolve(c.pp ? { ok: true, json: () => Promise.resolve(ppOf(c, S.D, url)) } : { ok: false }),
+    activeSnapshotAsset: c.asset,
   };
   env.window = env;
   const px = new Proxy(env, { has: (t, k) => k !== Symbol.unscopables, get: (t, k) => (k in t ? t[k] : globalThis[k]), set: (t, k, v) => { t[k] = v; return true; } });
@@ -134,11 +145,11 @@ function run(c) {
   Object.assign(S, { on: true, period: c.period, asset: c.asset, D, n: c.n, heatOn: c.heatOn, lanesBig: c.lanesBig, yOff: 0 });
   if (c.X !== "none") S.X = xcvd(D, c.X === "fund");
   if (c.X !== "none") S.XT = 1.795e12;
-  S.PP = null; S.PPK = "x"; S.PPT = 1.795e12;   // 포지션 프로파일(오른쪽 벽) = 없음 -- 안 옮긴 칸
   // 기본 범위 = setView(span) 그대로(원본 식) -- 넣는 값은 rtui 가 같은 식으로 다시 낸다
   env.__setView(c.span);   // 원본 setView(최신 날 · 오른쪽 빈 자리 · clampView)
   S.yOff = c.yOff;
-  env.__draw();   // 첫 판 = 행 크기·보이는 범위를 안다(받기는 가짜 타이머라 안 나간다)
+  env.__draw();   // 첫 판 = 행 크기·보이는 범위를 안다(받기는 가짜 타이머라 안 나간다 · 포지션 프로파일만 바로 답한다)
+  await new Promise((r) => setImmediate(r));
   const v = S.view, box = { eth: 25, xrp: 0.0125 }[c.asset];
   const cells = {}, heat = {};
   for (let i = v.a; i <= v.b; i++) {
@@ -154,10 +165,12 @@ function run(c) {
     if (a[0] === "z") env.__zoomAt(a[1], a[2]); else if (a[0] === "p") env.__panBy(a[1]); else env.__setView(a[1]);
     nav.push([a, S.i0, S.span]);
   }
-  return { inp: { ...c, D, X: S.X, i0, span, cells, heat, nav }, ops: merge(ops), view: { a: v.a, b: v.b, row: v.row, lo: S.view.lo, hi: S.view.hi } };
+  return { inp: { ...c, D, X: S.X, i0, span, cells, heat, nav, PP: S.PP }, rib: rib.innerHTML, leg: leg.innerHTML, ops: merge(ops), view: { a: v.a, b: v.b, row: v.row, lo: S.view.lo, hi: S.view.hi } };
 }
 
-const res = CASES.map(run);
+const res = [];
+for (const c of CASES) res.push(await run(c));
+fs.writeFileSync(process.env.RIB || here + "fixture/fpd_rib.json", JSON.stringify(res.map((r) => ({ rib: r.rib, leg: r.leg }))) + "\n");
 fs.writeFileSync(process.env.IN || here + "fixture/fpd_in.json", JSON.stringify(res.map((r) => r.inp)) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/fpd_js.json", JSON.stringify(res.map((r) => ({ ops: r.ops, view: r.view }))) + "\n");
 res.forEach((r, k) => { const n = {}; r.ops.forEach((o) => { n[o[0]] = (n[o[0]] || 0) + 1; }); console.log(k, r.inp.period, r.inp.asset, "span", r.inp.span, "row", r.view.row, r.view.a, r.view.b, JSON.stringify(n)); });

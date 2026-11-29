@@ -46,6 +46,7 @@ if (q.get("mode") === "bench") {
         continue;
       }
       const { kind, url } = r.Get;
+      if (kind.startsWith("Bbm")) { fetch(url, { cache: "no-store" }).then((res) => (res.ok ? res.text() : res.status === 400 ? "400" : null)).catch(() => null).then((t) => m.on_get(kind, t)); continue; }   // 체결 버블: 400 = 안 모으는 코인(bubble_map.js 48·62)
       fetch(url, { cache: "no-cache" }).then((res) => (res.ok ? res.text() : null)).catch(() => null).then((t) => m.on_get(kind, t));
     }
   };
