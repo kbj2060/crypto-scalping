@@ -1,0 +1,9582 @@
+{
+"scenes": [
+{
+"name": "peg",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$20.0",
+"slt": "≈−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=10&lev=10&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3062.5,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.04 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$20.8",
+"slt": "≈−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3065,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.08 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$21.7",
+"slt": "≈−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3065,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.08 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$21.7",
+"slt": "≈−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3065,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.08 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "25%$250",
+"en": "LONG",
+"tpt": "≈+$54.2",
+"slt": "≈−$50.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3065,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.08 : 1",
+"side": "롱 · 20×",
+"qty": "크기 계산 중…",
+"mg": "25%$250",
+"en": "LONG",
+"tpt": "≈+$108.3",
+"slt": "≈−$100.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=25&lev=20&tp=3065.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3065,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.08 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "25%$250",
+"en": "LONG",
+"tpt": "+$21.6",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3120,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 2.00 : 1",
+"side": "롱 · 20×",
+"qty": "크기 계산 중…",
+"mg": "25%$250",
+"en": "LONG",
+"tpt": "↑ ≈+$200.0",
+"slt": "≈−$100.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=25&lev=20&tp=3120.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3120,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 2.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "25%$250",
+"en": "LONG",
+"tpt": "↑ +$40.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=25&lev=20&fresh=1&tp=3120.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+false,
+"주문 전송 중…\n체결 0 / 0.333 ETH",
+"live",
+[
+"대기 취소",
+false,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"LONG",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+false,
+"주문 전송 중…\n체결 0 / 0.333 ETH",
+"live",
+[
+"대기 취소",
+false,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"LONG",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+[
+"대기 취소",
+false,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"LONG",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+[
+"한 번 더 = 대기 취소(남은 수량 안 삼)",
+false,
+true
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"LONG",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/cancel?confirm=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+[
+"취소 요청됨 — 3초 안에 처리",
+true,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"LONG",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+false,
+"대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음)\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음)\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 20×",
+"qty": "크기 계산 중…",
+"mg": "25%$250",
+"en": "SHORT",
+"tpt": "≈+$100.0",
+"slt": "≈−$100.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음)\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음)\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 20×",
+"qty": "크기 계산 중…",
+"mg": "25%$250",
+"en": "LONG",
+"tpt": "≈+$100.0",
+"slt": "≈−$100.0"
+},
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음)\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 25,
+"lev": [
+false,
+20,
+75
+],
+"res": [
+true,
+"대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음)\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "limit",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "15%$150",
+"en": "SHORT",
+"tpt": "≈+$30.0",
+"slt": "≈−$30.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "15%$150",
+"en": "SHORT",
+"tpt": "≈+$30.0",
+"slt": "≈−$30.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "15%$150",
+"en": "SHORT",
+"tpt": "≈+$34.9",
+"slt": "≈−$24.9"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "15%$150",
+"en": "SHORT",
+"tpt": "≈+$34.9",
+"slt": "≈−$24.9"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=SHORT&asset=eth&pct=15&lev=10&tp=2940.00&sl=3060.00&limit=3010.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+false,
+"SHORT 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "0.4 ETH",
+"mg": "15%$150",
+"en": "SHORT",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=SHORT&asset=eth&confirm=1&pct=15&lev=10&fresh=1&mode=limit&tp=2940.00&sl=3060.00&limit=3010.00"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "0.4 ETH",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "0.4 ETH",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2945,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "손익비 1.30 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "≈+$32.4",
+"slt": "≈−$24.9"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/limit-amend?confirm=1&asset=eth&wid=2&tp=2945.00&sl=3060.00&limit=3010.00"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "amend_rejected",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "amend_rejected",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "amend_rejected",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "amend_rejected",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "amend_rejected",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "amend_rejected",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "0.4 ETH",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "손익비 1.40 : 1",
+"side": "숏 · 10×",
+"qty": "0.4 ETH",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/wait-action?action=market&asset=eth&wid=2&confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "tp_sl_wrong_side",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "tp_sl_wrong_side",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/wait-action?action=peg&asset=eth&wid=2&confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "서버에 닿지 못했습니다",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "서버에 닿지 못했습니다",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": false,
+"err": "서버에 닿지 못했습니다",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "서버에 닿지 못했습니다",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00PEGTAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/wait-action?action=cancel&asset=eth&wid=2&confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": true,
+"err": "서버에 닿지 못했습니다",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "서버에 닿지 못했습니다",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00…TAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": true,
+"err": "서버에 닿지 못했습니다",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "서버에 닿지 못했습니다",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00…TAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": true,
+"err": "서버에 닿지 못했습니다",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "서버에 닿지 못했습니다",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00…TAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/wait-action?action=cancel&asset=eth&wid=2&confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": 3010,
+"placed": true,
+"wid": 2,
+"busy": true,
+"err": "서버에 닿지 못했습니다",
+"fail": "",
+"add": false,
+"q": 0.4,
+"go": [
+true,
+"✓ 숏 지정가 대기 중"
+],
+"rr": "서버에 닿지 못했습니다",
+"side": "숏 · 10×",
+"qty": "",
+"mg": "15%$150",
+"en": "SHORT 3,010.00…TAKER✕",
+"tpt": "+$28.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+false,
+"지정가 대기 끝 — 대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음) · 체결 0 / 0.4 ETH (사용자 취소)",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+false,
+"지정가 대기 끝 — 대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음) · 체결 0 / 0.4 ETH (사용자 취소)",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"지정가 대기 끝 — 대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음) · 체결 0 / 0.4 ETH (사용자 취소)",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 15,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"지정가 대기 끝 — 대기 취소 — 남은 수량은 사지 않았습니다(시장가 없음) · 체결 0 / 0.4 ETH (사용자 취소)",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "fail",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 95,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=80&lev=10&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "risk_gate_closed",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "risk_gate_closed",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "risk_gate_closed",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "risk_gate_closed",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "risk_gate_closed",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "risk_gate_closed",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 3010,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "risk_gate_closed",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"진입 진입 · peg 누르면 바로"
+],
+"rr": "risk_gate_closed",
+"side": "방향 없음",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈+$26.7"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 3010,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "risk_gate_closed",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"진입 진입 · peg 누르면 바로"
+],
+"rr": "risk_gate_closed",
+"side": "방향 없음",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈+$26.7"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 3010,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"진입 진입 · peg 누르면 바로"
+],
+"rr": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"side": "방향 없음",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈+$26.7"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 3010,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"진입 진입 · peg 누르면 바로"
+],
+"rr": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"side": "방향 없음",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈+$26.7"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "익절과 손절이 현재가 양쪽에 있어야 합니다",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=80&lev=10&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "미리보기 실패",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "미리보기 실패",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "미리보기 실패",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "미리보기 실패",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+false,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=80&lev=10&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "daily_loss_limit",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "daily_loss_limit",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+false,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "daily_loss_limit",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "daily_loss_limit",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+false,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "daily_loss_limit",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "daily_loss_limit",
+"side": "롱 · 10×",
+"qty": "",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=80&lev=10&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=80&lev=10&fresh=1&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "주문 실패: 이 코인 주문이 진행 중입니다 -- 끝난 뒤 다시",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "주문 실패: 이 코인 주문이 진행 중입니다 -- 끝난 뒤 다시",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"주문 실패: already_working",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=80&lev=10&fresh=1&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "주문 실패: Failed to fetch",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "주문 실패: Failed to fetch",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"주문 실패: Failed to fetch",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=80&lev=10&fresh=1&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "≈+$160.0",
+"slt": "≈−$160.0"
+},
+"parked": [],
+"busy": true,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=80&lev=10&tp=3060.00&sl=2940.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": true,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": true,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.333 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"상태 조회 실패: Failed to fetch",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG",
+"tpt": "+$20.0",
+"slt": "−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"상태 조회 실패: Failed to fetch",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": 3020,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 감시 진입 누르면 바로"
+],
+"rr": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "80%$800",
+"en": "LONG 감시",
+"tpt": "≈+$106.0",
+"slt": "≈−$211.9"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"상태 조회 실패: Failed to fetch",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": 3020,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 감시 진입 누르면 바로"
+],
+"rr": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "80%$800",
+"en": "LONG 감시",
+"tpt": "≈+$106.0",
+"slt": "≈−$211.9"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"상태 조회 실패: Failed to fetch",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=80&lev=10&tp=3060.00&sl=2940.00&limit=3020.00&stop=1"
+]
+],
+"snap": {
+"lt": {
+"tp": 3060,
+"sl": 2940,
+"entry": 3020,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 감시 진입 누르면 바로"
+],
+"rr": "이전 주문 처리 중 -- 끝나면 다시 누르세요",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "80%$800",
+"en": "LONG 감시",
+"tpt": "+$13.3",
+"slt": "−$26.6"
+},
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"상태 조회 실패: Failed to fetch",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=80&lev=10&fresh=1&mode=limit&stop=1&tp=3060.00&sl=2940.00&limit=3020.00"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"감시 진입 — 차트가 선에 닿으면 최우선 호가로 따라가며 진입합니다(120초 · 남은 수량 버림 · 시장가 전환 없음). 선을 끌면 수정, «주문 취소»로 거둡니다",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"감시 진입 — 차트가 선에 닿으면 최우선 호가로 따라가며 진입합니다(120초 · 남은 수량 버림 · 시장가 전환 없음). 선을 끌면 수정, «주문 취소»로 거둡니다",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=btc"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"감시 진입 — 차트가 선에 닿으면 최우선 호가로 따라가며 진입합니다(120초 · 남은 수량 버림 · 시장가 전환 없음). 선을 끌면 수정, «주문 취소»로 거둡니다",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"감시 진입 — 차트가 선에 닿으면 최우선 호가로 따라가며 진입합니다(120초 · 남은 수량 버림 · 시장가 전환 없음). 선을 끌면 수정, «주문 취소»로 거둡니다",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 80,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"감시 진입 — 차트가 선에 닿으면 최우선 호가로 따라가며 진입합니다(120초 · 남은 수량 버림 · 시장가 전환 없음). 선을 끌면 수정, «주문 취소»로 거둡니다",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "armed",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "tp",
+"tp": 3080,
+"sl": 2950,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "tp",
+"tp": 3085,
+"sl": 2950,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/modify?side=LONG&symbol=ETHUSDC&tp=3085.00&sl=2950.00&confirm=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": null,
+"tp": null,
+"sl": null,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "수정됨",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "sl",
+"tp": 3085,
+"sl": 2950,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "sl",
+"tp": 3085,
+"sl": 3010,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "sl",
+"tp": 3085,
+"sl": 3010,
+"busy": false,
+"cfm": true,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "sl",
+"tp": 3085,
+"sl": 2950,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "sl",
+"tp": 3085,
+"sl": 3010,
+"busy": false,
+"cfm": false,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": "sl",
+"tp": 3085,
+"sl": 3010,
+"busy": false,
+"cfm": true,
+"err": ""
+},
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/modify?side=LONG&symbol=ETHUSDC&tp=3085.00&sl=3010.00&slup=1&confirm=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": {
+"k": null,
+"tp": null,
+"sl": null,
+"busy": false,
+"cfm": false,
+"err": "sl_wrong"
+},
+"note": "수정 실패 — sl_wrong",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "수정 실패 — sl_wrong",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "sl:off:ETHUSDC:LONG",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/disarm?side=LONG&symbol=ETHUSDC&confirm=1"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": {
+"leg": "tp",
+"level": 3092,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": {
+"leg": "tp",
+"level": 3092,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": {
+"leg": "tp",
+"level": 3092,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": {
+"leg": "tp",
+"level": 3092,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 지우기 완료",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": {
+"leg": "tp",
+"level": 3082,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/add?side=LONG&symbol=ETHUSDC&leg=tp&level=3082.00&confirm=1"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/tp-legs?act=weights&w=2,1&kind=tp&side=LONG&symbol=ETHUSDC&confirm=1"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": {
+"leg": "sl",
+"level": 2950,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-exit/submit?side=LONG&asset=eth&confirm=1&pct=50&src=ep-mouse"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"주문 전송 중…\n체결 0 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"주문 전송 중…\n체결 0 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "tp:off:ETHUSDC:LONG",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 걸림 NaN",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "tp:off:ETHUSDC:LONG",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/tp?act=off&side=LONG&symbol=ETHUSDC&confirm=1"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 지우기 못 함: fired",
+"bad",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 지우기 못 함: fired",
+"bad",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+false,
+"✅ 전량 메이커 체결 (peg)\n체결 0.25 / 0.25 ETH",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"익절선 지우기 못 함: fired",
+"bad",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "parked",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "손절 없음 — 추가 = 위 MANAGE 탭",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": null,
+"go": [
+true,
+"LONG 추가 진입 · peg 누르면 바로"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG 추가",
+"tpt": "≈+$26.7",
+"slt": "≈−$16.7"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": null,
+"go": [
+true,
+"LONG 추가 진입 · peg 누르면 바로"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG 추가",
+"tpt": "≈+$26.7",
+"slt": "≈−$16.7"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": null,
+"go": [
+true,
+"LONG 추가 지정가 대기 누르면 바로"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG 추가",
+"tpt": "≈+$30.1",
+"slt": "≈−$13.4"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": null,
+"go": [
+true,
+"LONG 추가 지정가 대기 누르면 바로"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG 추가",
+"tpt": "≈+$30.1",
+"slt": "≈−$13.4"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=10&lev=10&tp=3080.00&sl=2950.00&limit=2990.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+false,
+"LONG 추가 지정가 대기 누르면 바로"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가",
+"tpt": "+$18.0",
+"slt": "−$8.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=10&lev=10&fresh=1&mode=limit&tp=3080.00&sl=2950.00&limit=2990.00"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": true,
+"wid": 3,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 지정가 대기 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 2,990.00PEGTAKER✕",
+"tpt": "+$18.0",
+"slt": "−$8.0"
+},
+"parked": [
+[
+4,
+3015
+]
+],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [
+[
+3,
+2990
+]
+],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": true,
+"wid": 3,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 지정가 대기 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 2,990.00PEGTAKER✕",
+"tpt": "+$18.0",
+"slt": "−$8.0"
+},
+"parked": [
+[
+4,
+3015
+]
+],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/wait-action?action=cancel&asset=eth&wid=4&confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": true,
+"wid": 3,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 지정가 대기 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 2,990.00PEGTAKER✕",
+"tpt": "+$18.0",
+"slt": "−$8.0"
+},
+"parked": [
+[
+4,
+3015
+]
+],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 2990,
+"placed": true,
+"wid": 3,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 지정가 대기 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 2,990.00PEGTAKER✕",
+"tpt": "+$18.0",
+"slt": "−$8.0"
+},
+"parked": [
+[
+4,
+3015
+]
+],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/wait-action?action=cancel&asset=eth&wid=3&confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": "ETHUSDC:LONG",
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 2950,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 2950,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 3010,
+"busy": false,
+"err": "",
+"cfm": false,
+"note": "끌어 놓으면 걸립니다 · ✕ 취소"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 3010,
+"busy": false,
+"err": "",
+"cfm": true,
+"note": ""
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/add?side=LONG&symbol=ETHUSDC&leg=sl&level=3010.00&slup=1&confirm=1"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 3010,
+"busy": false,
+"err": "sl_too_far",
+"cfm": false,
+"note": "못 걸었습니다 — sl_too_far"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 3010,
+"busy": false,
+"err": "sl_too_far",
+"cfm": false,
+"note": "못 걸었습니다 — sl_too_far"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 3012,
+"busy": false,
+"err": "sl_too_far",
+"cfm": false,
+"note": "못 걸었습니다 — sl_too_far"
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": {
+"leg": "sl",
+"level": 3012,
+"busy": false,
+"err": "sl_too_far",
+"cfm": true,
+"note": ""
+},
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-bracket/add?side=LONG&symbol=ETHUSDC&leg=sl&level=3012.00&slup=1&confirm=1"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": 3015,
+"placed": true,
+"wid": 4,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": 0.2,
+"go": [
+true,
+"✓ 롱 감시 중"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "0.2 ETH",
+"mg": "10%$100",
+"en": "LONG 추가 감시 3,015.00PEGTAKER✕",
+"tpt": "+$13.0",
+"slt": "−$13.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 걸림 3,010.00",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 3080,
+"sl": 2950,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": true,
+"q": null,
+"go": [
+true,
+"LONG 추가 진입 · peg 누르면 바로"
+],
+"rr": "기존 익절·손절선 그대로 · 크기만 늘림",
+"side": "롱 추가 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG 추가",
+"tpt": "≈+$26.7",
+"slt": "≈−$16.7"
+},
+"parked": [
+[
+4,
+3015
+]
+],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+false,
+"손절선 걸림 3,010.00",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": "",
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "pegx",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "SHORT",
+"tpt": "≈+$20.0",
+"slt": "≈−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=SHORT&asset=eth&pct=10&lev=10&tp=2940.00&sl=3060.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.5,
+"go": [
+false,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 10×",
+"qty": "0.5 ETH",
+"mg": "10%$100",
+"en": "SHORT",
+"tpt": "+$30.0",
+"slt": "−$30.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=SHORT&asset=eth&confirm=1&pct=10&lev=10&fresh=1&tp=2940.00&sl=3060.00"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.5 ETH",
+"live",
+[
+"대기 취소",
+false,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"SHORT",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/cancel?confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0.1 / 0.5 ETH",
+"live",
+[
+"대기 취소",
+false,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"SHORT",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/cancel?confirm=1"
+],
+[
+"GET",
+"/api/manual-entry/status"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0.1 / 0.5 ETH",
+"live",
+[
+"취소 요청됨 — 3초 안에 처리",
+true,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"SHORT",
+"cancel"
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0.1 / 0.5 ETH",
+"live",
+[
+"취소 요청됨 — 3초 안에 처리",
+true,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"SHORT",
+"cancel"
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+],
+[
+"GET",
+"/api/manual-entry/status"
+],
+[
+"GET",
+"/api/binance-account?fresh=1"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "SHORT",
+"tpt": "≈+$20.0",
+"slt": "≈−$20.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=SHORT&asset=eth&pct=10&lev=10&tp=2940.00&sl=3060.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 2940,
+"sl": 3060,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.5,
+"go": [
+false,
+"SHORT 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "숏 · 10×",
+"qty": "0.5 ETH",
+"mg": "10%$100",
+"en": "SHORT",
+"tpt": "+$30.0",
+"slt": "−$30.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"🔴 오류\n체결 0.1 / 0.5 ETH\nTP 2940.5 걸림 · 🔴비상 스탑 실패 (margin)\n사유: binance -2019",
+"bad",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=SHORT&asset=eth&confirm=1&pct=10&lev=10&fresh=1&tp=2940.00&sl=3060.00"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": true,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"peg 지정가 대기 중 — 미체결분은 120초 뒤 테이커 전환\n체결 0 / 0.5 ETH",
+"live",
+[
+"대기 취소",
+false,
+false
+]
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": [
+"SHORT",
+""
+],
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "px150",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 156,
+"sl": 144,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$40.0",
+"slt": "≈−$40.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=10&lev=10&tp=156.00&sl=144.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 156,
+"sl": 144,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$2.0",
+"slt": "−$2.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 156,
+"sl": 144,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$2.0",
+"slt": "−$2.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 156,
+"sl": 144,
+"entry": 149,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$47.0",
+"slt": "≈−$33.6"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 156,
+"sl": 144,
+"entry": 149,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$47.0",
+"slt": "≈−$33.6"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=10&lev=10&tp=156.00&sl=144.00&limit=149.00"
+]
+],
+"snap": {
+"lt": {
+"tp": 156,
+"sl": 144,
+"entry": 149,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$2.3",
+"slt": "−$1.7"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=10&lev=10&fresh=1&mode=limit&tp=156.00&sl=144.00&limit=149.00"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+},
+{
+"name": "px2",
+"rec": [
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2.56,
+"sl": 2.44,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$24.0",
+"slt": "≈−$24.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+50
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=10&lev=10&tp=2.5600&sl=2.4400"
+]
+],
+"snap": {
+"lt": {
+"tp": 2.56,
+"sl": 2.44,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$0.0",
+"slt": "−$0.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2.56,
+"sl": 2.44,
+"entry": null,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 진입 · peg 누르면 바로"
+],
+"rr": "손익비 1.00 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$0.0",
+"slt": "−$0.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2.56,
+"sl": 2.44,
+"entry": 2.4899999999999998,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$28.1",
+"slt": "≈−$20.1"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [],
+"snap": {
+"lt": {
+"tp": 2.56,
+"sl": 2.44,
+"entry": 2.4899999999999998,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": null,
+"go": [
+true,
+"LONG 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "롱 · 10×",
+"qty": "크기 계산 중…",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "≈+$28.1",
+"slt": "≈−$20.1"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"GET",
+"/api/manual-entry/preview?side=LONG&asset=eth&pct=10&lev=10&tp=2.5600&sl=2.4400&limit=2.4900"
+]
+],
+"snap": {
+"lt": {
+"tp": 2.56,
+"sl": 2.44,
+"entry": 2.4899999999999998,
+"placed": false,
+"wid": null,
+"busy": false,
+"err": "",
+"fail": "",
+"add": false,
+"q": 0.333,
+"go": [
+false,
+"LONG 지정가 대기 누르면 바로"
+],
+"rr": "손익비 1.40 : 1",
+"side": "롱 · 10×",
+"qty": "0.333 ETH",
+"mg": "10%$100",
+"en": "LONG",
+"tpt": "+$0.0",
+"slt": "−$0.0"
+},
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+true,
+"",
+"",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+},
+{
+"reqs": [
+[
+"POST",
+"/api/manual-entry/submit?side=LONG&asset=eth&confirm=1&pct=10&lev=10&fresh=1&mode=limit&tp=2.5600&sl=2.4400&limit=2.4900"
+],
+[
+"GET",
+"/api/manual-entry/status?asset=eth"
+]
+],
+"snap": {
+"lt": null,
+"parked": [],
+"busy": false,
+"pct": 10,
+"lev": [
+true,
+10,
+75
+],
+"res": [
+false,
+"지정가 대기 — 선 가격에 걸어 두었습니다. 선을 끌면 주문이 수정되고, «주문 취소»로 거둡니다(시장가 전환 없음)",
+"live",
+null
+],
+"wait": [
+true,
+"",
+"",
+null
+],
+"say": [
+true,
+"",
+"",
+null
+],
+"peg": null,
+"edit": null,
+"note": null,
+"draft": null,
+"pop": null,
+"arm": "",
+"epBusy": false
+}
+}
+]
+}
+]
+}

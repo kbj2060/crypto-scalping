@@ -77,6 +77,7 @@ if (q.get("mode") === "bench") {
         continue;
       }
       if (r.Post) { const { kind, url, body } = r.Post; fetch(url, body == null ? { method: "POST" } : { method: "POST", headers: { "Content-Type": "application/json" }, body }).then(async (res) => JSON.stringify({ s: res.status, b: await res.text() })).catch(() => null).then((t) => m.on_get(kind, t, at)); continue; }   // 쓰기(inp.rs -- 메모·오답노트·푸시 구독) · 답 = {s 상태, b 글} · 끊김 = null
+      if (r.Ord) { const { kind, url, method } = r.Ord; fetch(url, { method, cache: /manual-bracket/.test(url) ? "no-store" : "no-cache" }).then(async (res) => JSON.stringify({ s: res.status, b: await res.text() })).catch(() => null).then((t) => m.on_get(kind, t, at)); continue; }   // 주문 층(ord.rs · ?orders=1) -- 원본 app.js 와 같은 주소·방법 · 답 = {s 상태, b 글} · 끊김 = null
       if (r.Store) { try { localStorage.setItem(r.Store.key, r.Store.val); } catch (e) { /* 기억은 편의 */ } continue; }
       if (r.Push) { rtuiPush(r.Push).then((v) => m.inp_push(JSON.stringify(v))); continue; }   // 서비스워커·PushManager(app.js setupNotifyPage 와 같은 호출)
       const { kind, url } = r.Get;
@@ -98,6 +99,7 @@ if (q.get("mode") === "bench") {
           N("wk", shot ? 0 : 1) === 1, q.get("api") || "", q.get("ws") || "", q.get("src") === "push" || viaHub, q.get("hub") || "", q.get("card") === "liq" ? "liq" + (q.get("lad") || "7") : q.get("card") === "rem" ? "rem" + (q.get("win") || "60") : q.get("card") || "");
   { const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }; m.inp_init(JSON.stringify(Object.fromEntries(["snapPins", "mcLine", "dashTheme", "ncSeenAt"].map((k) => [k, ls(k)])))); }   // 지표 스위치·코인 고정·테마(inp.rs)
   if (fpPage) m.inp_on();
+  if (one && q.get("orders") === "1") { const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }; m.orders_on(JSON.stringify({ linePct: ls("linePct"), ltFold: ls("ltFold") })); }   // 주문 칸(ord.rs) -- 기본 끔 · 켜기 전엔 «주문 = 원래 화면» 링크
   if (one || fpPage) setInterval(() => m.inp_tick(document.hidden), 500);   // 맨 위 줄 오른쪽 지표·코인·테마·알림(inp.rs)
   const tick = () => m.tick(document.hidden);
   tick(); setInterval(tick, 500);
