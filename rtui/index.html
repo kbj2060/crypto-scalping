@@ -41,7 +41,8 @@ if (q.get("mode") === "bench") {
   const b64 = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4), raw = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
   const rtuiPush = async (o) => {
     try {
-      if (o.op === "reg") { if (pushOk()) { try { await navigator.serviceWorker.register(PUSH_SW, { scope: PUSH_SCOPE }); await navigator.serviceWorker.ready; } catch (e) { console.warn("service worker 등록 실패", e); } } return await pushSt("reg"); }
+      // 🔴serviceWorker.ready 는 «이 페이지를 맡은» 등록만 기다린다 -- rtui 페이지(/rtweb/)는 scope 밖이라 영영 안 풀린다 → 그 등록이 켜질 때까지(5초 상한)
+      if (o.op === "reg") { if (pushOk()) { try { const g = await navigator.serviceWorker.register(PUSH_SW, { scope: PUSH_SCOPE }), w = g.installing || g.waiting; if (!g.active && w) await new Promise((ok) => { w.addEventListener("statechange", () => w.state === "activated" && ok()); setTimeout(ok, 5000); }); }  catch (e) { console.warn("service worker 등록 실패", e); } } return await pushSt("reg"); }
       if (o.op === "state") return await pushSt("state");
       if (o.op === "perm") return { op: "perm", perm: await Notification.requestPermission() };
       if (o.op === "sub") { PUSH.sub = await PUSH.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(o.key) }); return { op: "sub", sub: { endpoint: PUSH.sub.endpoint, json: PUSH.sub.toJSON() } }; }

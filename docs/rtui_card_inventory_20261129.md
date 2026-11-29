@@ -5,17 +5,17 @@
 
 | 칸 | 원본 render | 데이터 주소 | 옮김 | 크기 |
 |---|---|---|---|---|
-| 맨 위 코인 탭 | renderSnapshotAssetTabs · renderAssetPop | (상태) | ⛔ 입력(코인 전환) | 450×40 |
+| 맨 위 코인 탭 | renderSnapshotAssetTabs · renderAssetPop | (상태) | ✅ claude/rtweb-inputs(11-29 열한째 · 머지 전 사용자 확인 · rtui/src/inp.rs): 혼자 뜨는 풋프린트 페이지 맨 위 줄 오른쪽 칩(고정+지금) · «전체 N ▾» 목록(고정·코인·주식 · ★ 고정) · 누르면 제자리 전환(받기·소켓·겹침 새 코인 · 옛 응답 버림) · snapPins·snapAsset 기억 -- 검색 칸·[ ] 빼고 | 450×40 |
 | 맨 위 코인 이름 | renderSnapshotAssetTabs(#fpCoinName) | (상태) | ✅ `?card=head` (11-29 · 글만 · 탭 누르기 없음) | 120×30 |
 | 보유 종목 손익 전광판 | renderPnlTicker | /api/binance-account · /rt 가격 | ✅ `?card=acct` | 600×28 |
 | 발표 배지 · 급변 칩 · 세션 | renderMacroEventAlert · macroSpikeChips · buildSessionHtml | /api/session-alerts · /api/macro-spikes · 세션 = /api/state(원본 SSE) | ✅ `?card=head` (11-29) | 300×24 |
-| 테마 · 알림 단추 · 알림 센터 | renderNotifyCenter | /api/notify-center · /api/push/* | ⛔ 입력 | 단추 |
+| 테마 · 알림 단추 · 알림 센터 | renderNotifyCenter | /api/notify-center · /api/push/* | ✅: 테마 단추(다크↔글래스 · 이름 있는 색 토큰만 라이트) · 알림 단추·점 · 알림 센터 모달(판정 예정일 · 푸시 켜기/끄기 · 보내는 것 · 최근 · 로컬/서버 시험) -- 전진 검증 중(?card=ice 몫)·진단 줄·기기 목록·해지 빼고 | 단추 |
 | 카드 머리 보기·봉 단추 | renderChartWindowTabs · setView(liq_profile.js) | (상태) · 누르면 /api/footprint(5m·30m·1h) · /api/footprint?tf=1m(1m) · /api/footprint-daily·-4h(1d·4h) | 🟡 혼자 뜨는 풋프린트 페이지 맨 위 줄(11-29 열째 · rtui/src/tabs.rs): 보기 넷 · 봉 [5m][1d][전체▾] + 목록 1m·30m·1h·4h 모양 전부 · 누르기 1m·5m·30m·1h·1d·4h · 보기 풋프린트·체결 버블(11-29 열한째) · 남음 = 청산·틱 보기 누르기(모양만) | 400×34 |
 | 머리 포지션 요약 | renderFpPos | /api/binance-account · 허브 가격 | ✅ `?card=head` (11-29 · 표시만) | 260×50 |
 | 머리 Macro 요약 | mtHeadHtml(#fpRates) | /api/macro-trend · /api/macro-calendar(다음 발표) | ✅ `?card=mth` | 420×38 |
 | 차트 위 미니맵 | renderChartPan | /api/market-history | ➖ 1920 화면엔 없음(넓은 화면 = .inrow → 7591 숨김 · 휴대폰도 숨김) -- 옮길 것 없음 | 480×34 |
 | 선 주문 단추 · 대기 선 · 손절 선 | renderLineTool · renderArmedLines · renderSlCross | /api/manual-entry/* · /api/manual-bracket/* | ⛔ 주문 경로 · 보류 | 단추·선 |
-| 지표 단추·팝업 | renderMarketCtx(#fpLineSwitch) | (상태) | ⛔ 입력 | 단추 |
+| 지표 단추·팝업 | renderMarketCtx(#fpLineSwitch) | (상태) | ✅: «지표 N» 단추 · 팝업 칩 21(켜고 끄기 · 세션 시작부터 막힘 · mcLine 저장) · 켜면 그리는 것 = POC·VWAP·veto·SMA50·스윙·오더블록·FVG(새로)·뉴욕·CCI·RSI2·RSI 다이버전스(새로)·레벨 5분 -- EMA·VWMA·SMMA·볼린저·주간 VWAP·세션 VWAP 는 켜고 끄기만(그림 없음 · 칩 흐림) · 톱니(선 모양) 빼고 | 단추 |
 | 풋프린트 차트(칸·캔들·델타·POC·축·알약) | renderCandleSvg | /api/footprint · /api/market-history · /api/footprint-week · @trade | ✅ 기본 | 1420×880 |
 | 차트 레인 · 프로파일 · 스택 · 미완 경매 · 호버 · 청산 동그라미 | renderCandleSvg | 같은 것 · /api/liquidation-5m-* | ✅ | (위 안) |
 | 차트 겹침 선(VWAP·EMA·스윙·OB·FVG 등) · 지표 표식 | renderCandleSvg · renderDirMarks · renderObFvg | 5분봉(chartFull · 1주일 · 서버 행의 vwap·vsd·vcum · sma·atr·veto·drop·vn·vk) · /api/trend 60초 · /api/swing-lines 60초 -- 표식은 dirCalc 가 캔들로 계산(/api/dir-signals 안 씀) | ✅ 기본 화면 기준 · 풋프린트 차트 위(rtui/src/ovl.rs · 11-29 일곱째·여덟째·아홉째): 하루 VWAP ±1·2σ(formingVwap) · 추세 veto 띠·선·꼬리표(형성 봉 한 칸 전진) · 일봉 SMA50 · 1h·30m 큰 스윙 선·구조 돌파 알약 · 오더블록 15m(5분 보기면 5m 도)·버팀/깨짐 알약 · dirCalc 표식(뉴욕 개장 범위 30·60분 · CCI 1h · RSI2 눌림) + 그것으로 «지표 방향» 판 줄·조건 채움 · 선 이름 꼬리표 칸(fpNotes -- VWAP·SMA50·스윙 이름 → 현재가 꼬리표와 한 줄 겹침 회피 · 제자리 색 눈금+지시선 · 플롯 위 두 줄 범례 · 11-29 아홉째 · 정답지 ovl_js.mjs 입력 26장 · 양성 대조 ovl_mut.sh nt_*·r_nt_*). 안 옮김 = 기본 끔 선(FVG·시장 세션 VWAP·EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림 -- 켜면 ⬜) · 툴팁 · 범례 왼쪽 끝 = ml+8(«선» 단추 자리 모름 -- 9px 문턱만 다름) | (위 안) |
@@ -43,9 +43,9 @@
 | Option 카드 사다리 «내 선»(청산가·지정가) | optTouchFront · optMyLevels | /api/binance-account | ✅ `?card=opt`(11-29 · 표시용 선 · 조작 없음) | (위 안) |
 | 알림 센터 «전진 검증 중» 아이스버그 | renderIceChip(#ncIce -- Option 카드 아님) | /api/iceberg | ✅ `?card=ice` (11-29 일곱째 · 알림 센터 다른 칸은 밖) | 602×칸 |
 | Account 카드(잔고·곡선·순환·통계·달력) | renderSnapshotAccountCore · renderCycleCard | /api/binance-account · /api/cycle-path | ✅ `?card=acc` (머리 아래 본문 · 카드 머리 순자산 줄·요약 알약·강제 조회 단추는 밖) | 1872×934 |
-| Account 메모 · 오답노트 | (acctNote·acctWrong) | /api/acct-notes · /api/acct-wrong | ⛔ 입력 | 탭 안 |
+| Account 메모 · 오답노트 | (acctNote·acctWrong) | /api/acct-notes · /api/acct-wrong | ✅: ?card=acc 달력·복기 메모 칸(날 따라 초안 · 저장 · 알림 글) · 오답노트 탭(누름 · 한 줄+원인 · 엔터 추가 · ✕ 지우기 · 탭 숫자) -- 가짜 서버로만 시험 · 모양 자리 재기 안 함 | 탭 안 |
 
-남은 칸: ⬜ 0 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 3(봉 단추 -- 청산·틱 보기 누르기 빼고 · 보기 -- 틱 빼고 · 지표 방향 판 -- 기본 끔 FVG 줄 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 29줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
+남은 칸: ⬜ 0 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 3(봉 단추 -- 청산·틱 보기 누르기 빼고 · 보기 -- 틱 빼고 · 지표 방향 판 -- 기본 끔 FVG 줄 빼고) · ⛔ 2(주문 경로 -- 선 주문·대기선·손절선 · 주문 상태 줄) · ✅ 33줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
 11-29 둘째 정답지: compare/fc_js.mjs(원본 fcRowHtml 을 가짜 전역에서 · 지어낸 입력 8장) → compare/fc_layout.py(원본 styles.css · 헤드리스 크로미움 1920 · 폭 404 에서 글·상자·선 자리와 색을 잼) → `fc::t::js_parity`(645개 전부 하나씩 짝 · 높이 같음). 안 옮김: 칸 툴팁 · «?» 설명 팝업(단추 모양만).
 11-29 둘째 고침: 오른쪽이 글만(«쌓는 중»)인 줄 높이 30 → 27(`srl::height` -- 원본 실측 27).
 첫째(15분·1시간 예측)에 고침: 같은 칸 그리기(srl.rs scene)의 가로 자리 -- 넓은 화면 `#mcBody.mc-cmp .fc-c { gap: 2px }`·`.fc-t > .d4g` 가로 여백 0 을 놓쳐 «레벨 5분» 게이지·막대가 4~10px 어긋나 있었다(헤드리스 크로미움 실측으로 확인 · 시험 `srl::t::layout`).
@@ -87,3 +87,6 @@ Macro Trend(11-29): ⬜ 20 → 18 · ✅ 12줄. `?card=mt` = mt.rs(renderMacroTr
 11-29 열한째 일봉 오른쪽 벽·리본·범례(rtui/src/fpd.rs): loadPP·ppCalc·drawLiqWall(/api/position-profile 보이는 봉 · 60초 / 없으면 5분 · 청산가 = 진입가 × (1 ∓ 1/레버리지 ± 0.5%) 6가지 · 아래 빨강 롱·위 초록 숏 · 가장 큰 칸 이름표) + lsVerdict·renderRibbon(판정 · 펀딩 3일·90일 분위·30일 막대 svg · 사분면 날별 칸 최근 40 · 남은 계약 몫·평균 진입·청산 대기 저울·최대 칸) + legend(호버 날 · 시고저종·등락·델타·거래대금·원천). 캔버스 = 리본 아래 8(머리 줄 28 · 리본 높이 = 지난 그림). 정답지: 벽 = fpd_js.mjs 에 지어낸 포지션 프로파일(있음·실패·모델 밖·가격 없음·숏 몫) → `fpd::t::js_parity` 명령 · 리본·범례 = ① 원본 HTML 글 17장 한 글자까지(`fpd::t::rib_parity`) ② 그 HTML 을 원본 styles.css 로 잰 compare/fpd_rib_layout.py → 글·칠·테·고리·svg 짝(펀딩 svg 가 세로 flex 에서 늘어나는 크로미움 몫까지 · 폭 1000 미만 두 장은 좁은 배치라 뺌). 양성 대조 fpd_mut.sh 벽 JS 7/9 · Rust 2/2(못 잡은 둘 = 동점 없음 · 보이는 봉 범위는 주소·리본만 바꿈) · compare/fpd_rib_mut.sh 리본·범례 = 원본 JS 11/11 · CSS 8/8 · Rust 4/4(이력 35일·둘째 날 범례 장을 더해 셋을 더 잡음).
 안 옮김(열한째 뒤): «청산» 보기(카드 배치) · «틱» 보기 · 체결 버블 범례 줄·도구 단추·설명 글·시장 맥락 미니 · 지지·저항 자료(srLevelsLive -- 청산맵 1일 지도 쓸림 거르기, 페이지는 sr 없이) · 일봉 도구 단추 · 리본 툴팁(title) · 좁은 배치(리본·머리 줄 두 줄 접힘).
 공용 파일 손댄 줄(전부 새 줄): feed.rs 5(Kind 줄 3 = BbmTape·BbmHeatF·BbmHeatC · FpdPp · Fp1m · tick 에 fp1m · chart_full 에 fp1m) · lib.rs 5(mod bbm·fp1m · 1분 칸·봉 갈아 끼움 2 · 청산 원 끔) · web.rs 3(on_get 갈래 Bbm*·FpdPp·Fp1m) · index.html 1(Bbm* 400 넘김). draw.rs 안 건드림.
+11-29 열두째 주문 무관 입력(11-29 사용자 승인 «둘 다 넣어줘» · rtui/src/inp.rs): 코인 탭·전체 목록 · 지표 팝업(+ ovl.rs FVG 15분·RSI 다이버전스 선 · fp.rs POC 선 스위치) · 테마 · 알림 센터 · 계좌 메모·오답노트. 🔴주문 경로는 안 건드림.
+정답지: compare/inp_js.mjs(원본 함수·처리기를 가짜 전역·DOM·fetch·navigator 에서 · 지어낸 값만) → `inp::t` 지표 5×15 · 코인 5×19 · 테마 3 · 푸시 9갈래 · 메모·오답 3갈래(보낸 요청 주소·본문·localStorage 대조) + ovl_js.mjs 스위치 갈래 7(FVG 6). 끝까지: compare/inp_e2e.py(127.0.0.1 가짜 서버 + 헤드리스 · 진짜 wasm 을 눌러 POST 확인 21/21). 양성 대조 compare/inp_mut.sh 원본 18/19 · Rust 7/8.
+안 옮김: 코인 검색·[ ] · 선 모양 톱니 · EMA·VWMA·SMMA·볼린저·주간·세션 VWAP 그림(스위치만) · 알림 진단 줄·기기 목록·해지 · 라이트 테마의 이름 없는 색·유리 · 모양 자리 재기(헤드리스 대조 없음). 공용 파일(새 줄): lib.rs 2 · web.rs(flush 2 · on_get 2 · 내보내기 6) · index.html(접착 Post·Store·Push · 코인 기억 · inp_init·inp_on) · draw.rs(라이트 토큰) · fp.rs 1.

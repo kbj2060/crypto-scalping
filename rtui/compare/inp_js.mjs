@@ -128,7 +128,7 @@ const out = { now: NOW, ind: [], coin: [], theme: [], push: [], note: [] };
   const KEY = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
   const nc = { verdicts: [{ date: "2026-11-20", title: "고래 맞대결", kind: "전진", what: "30일 전진 판정", how: "python -I x.py", doc: "docs/a.md" }, { date: "2026-11-21", title: "레벨 5분", kind: "사전등록", what: "w" },
     { date: "2026-12-17", title: "S/R", kind: "전진", what: "w2", done: "통과 후보" }, { date: "2027-01-08", title: "옵션", kind: "판정", what: "w3" }, { date: "2026-11-25", title: "무렵", kind: "건수", what: "w4", approx: true },
-    { date: "2026-11-10", title: "지남", kind: "판정", what: "w5" }], kinds: [{ name: "포지션 위험", when: "보유 중 · 소리" }, { name: "판정일", when: "무음" }],
+    { date: "2026-11-10", title: "지남", kind: "판정", what: "w5" }, { date: "2026-11-27", title: "D-7 경계", kind: "판정", what: "w6" }, { date: "2026-11-28", title: "D-8 경계", kind: "판정", what: "w7" }], kinds: [{ name: "포지션 위험", when: "보유 중 · 소리" }, { name: "판정일", when: "무음" }],
     recent: [{ ts: "2026-11-19T22:10:00Z", tier: "t1", title: "청산 급증", body: "ETH 롱\n둘째 줄" }, { ts: "2026-11-18T03:00:00Z", title: "판정", body: "x" }] };
   const EP = "https://push.invalid/send/ep-ABCDEFGH123456789", EP2 = "https://push.invalid/send/ep-NEW000111222333";
   // 갈래: (지원 · 권한 · 처음 구독 · 서버 기기 · 설정 · 권한 요청 답 · 누를 차례)

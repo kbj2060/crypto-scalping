@@ -1082,6 +1082,8 @@ thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }
 /// ?card=acc 로 켠다(web.rs start)
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
+/// 시험(compare/inp_e2e.py): 아래 탭 누르기 자리(카드 상자 기준) · 이름 = "Tab:cy" 꼴
+pub fn tab_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().as_ref().map(|st| st.hits.iter().filter_map(|(r, h)| if let Hit::Tab(k) = h { Some((*r, format!("Tab:{k}"))) } else { None }).collect()).unwrap_or_default()) }
 /// Feed::tick 의 이 카드 몫 -- 켜져 있으면 true(다른 받기는 안 한다)
 pub fn tick(now: f64, hidden: bool, api: &str, out: &mut Vec<Req>) -> bool {
     ST.with(|s| s.borrow_mut().as_mut().map(|st| st.tick(now, hidden, api, out)).is_some())

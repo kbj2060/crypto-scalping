@@ -71,6 +71,7 @@ pub struct St {
     /// 끊긴 응답 버리기(코인 바꾼 뒤 옛 코인 응답) -- 종류별 나가 있는 수 · 버릴 수
     inflight: HashMap<String, u32>, drop: HashMap<String, u32>,
     pub hits: Vec<([f64; 4], Hit)>,
+    /** 시험(test_hits): 지난 장의 메모·오답노트 칸 자리(화면 px) */ pub rects: (Option<[f64; 4]>, Option<[f64; 4]>),
 }
 
 impl St {
@@ -643,6 +644,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let (api, tz) = (ch.feed.urls.api.clone(), ch.cfg.tz_off_min as f64);
     let y = ch.origin.y as f64 - crate::tabs::ROW;
     let (out, modal) = ST.with(|s| { let s = s.borrow(); (build(&s, r.width() as f64 - 8.0, y, r.width() as f64, now, tz, &measure), s.nc_open) });
+    with(|s| s.hits = out.hits.clone());
     let within = |b: &[f64; 4], q: egui::Pos2| { let (x, y) = (q.x as f64, q.y as f64); x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3] };
     let inside = |q: egui::Pos2| out.boxes.iter().any(|b| within(b, q));
     let hit = |q: egui::Pos2| out.hits.iter().find(|(b, _)| within(b, q)).map(|h| h.1.clone());
@@ -737,6 +739,8 @@ fn nc_modal(ctx: &eframe::egui::Context, now: f64, tz: f64, api: &str) {
 #[allow(clippy::too_many_arguments)]
 pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note: Option<([f64; 4], String)>, wr: Option<[f64; 4]>, day: &str, now: f64, api: &str) {
     use eframe::egui::{self, FontFamily, FontId, RichText};
+    let ab = |r: [f64; 4]| [r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]];
+    with(|s| s.rects = if has { (note.as_ref().map(|n| ab(n.0)), wr.map(ab)) } else { (None, None) });
     if !has { return; }
     let f = |z: f32, w: &str| FontId::new(z, FontFamily::Name(w.into()));
     let rc = |r: [f64; 4]| egui::Rect::from_min_size(o + egui::vec2(r[0] as f32, r[1] as f32), egui::vec2(r[2] as f32, r[3] as f32));
@@ -1087,4 +1091,20 @@ mod t {
         assert_eq!(tail12("abc"), "abc");
         assert_eq!(js_num(&json!(2.0)), "2");
     }
+}
+
+/// 시험(compare/inp_e2e.py): 누르기 이름(Ind · Chip:fvg · Tab:sol · More · Pick:sol · Pin:btc · Theme · Bell)
+pub fn hit_name(h: &Hit) -> String {
+    match h { Hit::Ind => "Ind".into(), Hit::Chip(k) => format!("Chip:{k}"), Hit::Tab(a) => format!("Tab:{a}"), Hit::More => "More".into(), Hit::Pick(a) => format!("Pick:{a}"),
+              Hit::Pin(a) => format!("Pin:{a}"), Hit::Theme => "Theme".into(), Hit::Bell => "Bell".into() }
+}
+/// 시험: egui 위젯(알림 센터 모달 단추 · 오답 ✕) 대신 같은 처리기 -- toggle · test · local · wdel:ID (막힌 단추는 안 누른다)
+pub fn act(name: &str, api: &str) {
+    with(|s| {
+        let m = s.main();
+        match name {
+            "toggle" if !m.3 => s.push_toggle(api), "test" if !m.6 => s.push_test(api), "local" if !m.5 => s.push_local(),
+            n => if let Some(id) = n.strip_prefix("wdel:").and_then(|x| x.parse::<f64>().ok()) { s.wrong_del(id, api); },
+        }
+    });
 }
