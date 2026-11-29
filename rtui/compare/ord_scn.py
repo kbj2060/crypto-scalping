@@ -91,6 +91,44 @@ for nm, px, top, bot in [("px150", 150.0, 160.0, 140.0), ("px2", 2.5, 2.6, 2.4)]
     SC.append({"name": nm, "acct": A0, "price": px, "store": {}, "geo": {**G, "ymax": top, "ymin": bot}, "resp": {"/api/manual-entry/status": [st({"wait_list": []})], "/api/manual-entry/preview": [ok({"plan": PLAN})],
                "/api/manual-entry/submit": [ok({"wait": True, "wid": 1})]},
                "steps": [["wait", 1600], ["toggle", "LONG"], ["wait", 600], ["down", "lt:en", 566.0], ["move", 606.0], ["up"], ["wait", 600], ["go"]]})
+# 8 (11-29 둘째) 덧말·터치·배지·키보드 청산: 15분 닿을 확률(위험 레이더) → 낡으면 24h(청산 탭 σ) · 터치로 바로 쓸기 = 안내만 · 잠깐 누른 뒤 = 수정 · 진입 배지 = 막대 열고 닫기(움직였거나 빗나가면 닫기만) · 키보드·터치 청산 · 초안 덧말
+RAD = {"ok": True, "stale": False, "touch_k": [0.5, 1.0, 2.0, 3.0], "coins": {"eth": {"valid": True, "sigma15_pct": 0.4, "touch": [0.7, 0.45, 0.15, 0.04]}}}
+ALL = {"ok": True, "coins": {"eth": {"sigma_d": 0.03}}}
+EX = {"side": "LONG", "asset": "eth", "kind": "exit", "quantity": 0.125}
+SC.append({"name": "keys", "acct": A1, "price": 3000.0, "store": {}, "resp": {
+    "/api/manual-entry/status": [st({"wait_list": []}), st({"state": {**EX, "phase": "filled_maker", "filled": 0.125}})],
+    "/api/manual-bracket/modify": [ok({"tp_level": 3085.0, "sl_level": 2950.0, "sl_price": 2951.475, "sl_up": False, "tp_resting": True, "tp": {"placed": True}})],
+    "/api/manual-exit/submit": [ok({"state": {**EX, "phase": "submitting", "filled": 0}})]},
+  "steps": [["wait", 1600], ["radar", RAD], ["all", ALL], ["radar", {**RAD, "stale": True}], ["radar", {**RAD, "coins": {"eth": {"valid": True, "sigma15_pct": 0.05, "touch": [0.7, 0.45, 0.15, 0.04]}}}], ["radar", RAD],
+            ["tdown", "am:tp", y(3080)], ["move", y(3080) - 10], ["up"], ["wait", 1000], ["wait", 2100],
+            ["tdown", "am:tp", y(3080)], ["wait", 300], ["move", y(3085)], ["up"],
+            ["badge", y(3000)], ["kclose", 25], ["wait", 900], ["badge", y(3000), 6], ["badge", y(3000) + 20], ["badge", y(3000)], ["badge", y(3000)],
+            ["pm"], ["tclose", 50], ["wait", 900], ["pm"], ["ep", "sl", "add"], ["esc"]]})
+# 9 키보드·터치 진입: 막힌 단추 · 키보드 첫 Enter = «확인: …» 30초 · 두 번째 = 보냄 · 터치 = 같은 두 번 · 30초 지나면 풀림 · 마우스 누름 = 바로
+SC.append({"name": "kgo", "acct": A0, "price": 3000.0, "store": {}, "resp": {
+    "/api/manual-entry/status": [st({"wait_list": []}), st({"state": {"phase": "filled_maker", "side": "LONG", "asset": "eth", "kind": "entry", "quantity": 0.333, "filled": 0.333, "bracket": {"tp": {"placed": True, "price": 3060.5}}}})],
+    "/api/manual-entry/preview": [ok({"plan": PLAN})],
+    "/api/manual-entry/submit": [ok({"state": {"phase": "submitting", "side": "LONG", "asset": "eth", "kind": "entry", "quantity": 0.333, "filled": 0}})]},
+  "steps": [["wait", 1600], ["toggle", "LONG"], ["kgo"], ["radar", RAD], ["wait", 600], ["kgo"], ["wait", 1000], ["kgo"], ["wait", 900],
+            ["toggle", "LONG"], ["wait", 600], ["tgo"], ["wait", 30100], ["tgo"], ["go"], ["wait", 900]]})
+# 10 대기 지정가 터치: 바로 쓸기 = 안내(3초 뒤 지움) · 잠깐 누른 뒤 끌기 = 수정
+SC.append({"name": "thint", "acct": A0, "price": 3000.0, "store": {}, "resp": {
+    "/api/manual-entry/status": [st({"wait_list": []}), st({"wait_list": [W2]})],
+    "/api/manual-entry/preview": [ok({"plan": {**PLAN, "quantity": 0.4}})], "/api/manual-entry/submit": [ok({"wait": True, "wid": 2})],
+    "/api/manual-entry/limit-amend": [ok()], "/api/manual-entry/wait-action": [ok()]},
+  "steps": [["wait", 1600], ["toggle", "SHORT"], ["down", "lt:en", y(3000)], ["move", y(3010)], ["up"], ["wait", 600], ["go"],
+            ["tdown", "lt:tp", y(2940)], ["move", y(2945)], ["up"], ["wait", 1000], ["wait", 2100],
+            ["tdown", "lt:tp", y(2940)], ["wait", 300], ["move", y(2950)], ["up"], ["wait", 100], ["x"]]})
+# 11 들어간 꼬리표 겹침 정리: 화면 밖 조각(위·아래 끝에 몰림) · 가까운 조각 셋 · 끄는 동안은 안 함
+BL = lambda tl, sl: {**A1, "bracket_armed": {"ETHUSDC:LONG": {**BA, "tp_level": tl[0][0], "tp_legs": [{"level": a, "w": w, "resting": r} for a, w, r in tl],
+                                                           "sl_level": sl[0][0], "sl_price": round(sl[0][0] * 1.0005, 6), "sl_legs": [{"level": a, "w": 1, "up": False, **({"fired": True} if f else {})} for a, f in sl]}}}
+A2 = BL([(3150.0, 1, True), (3160.0, 1, True), (3170.0, 2, False)], [(2890.0, False), (2880.0, True)])
+A3 = BL([(3050.0, 1, True), (3051.0, 1, True), (3053.0, 1, True), (3054.0, 1, True)], [(2990.0, False), (2991.5, False)])
+SC.append({"name": "ovl", "acct": A2, "price": 3000.0, "store": {}, "resp": {
+    "/api/manual-entry/status": [st({"wait_list": []})],
+    "/api/manual-bracket/modify": [ok({"tp_level": 3150.0, "sl_level": 2890.0, "sl_price": 2891.445, "sl_up": False, "tp_resting": True, "tp_legs": A2["bracket_armed"]["ETHUSDC:LONG"]["tp_legs"], "sl_legs": A2["bracket_armed"]["ETHUSDC:LONG"]["sl_legs"]})]},
+  "steps": [["wait", 1600], ["radar", RAD], ["down", "am:tp.1", y(3100)], ["move", y(3100) + 5], ["up"], ["wait", 100], ["acct", A3], ["all", ALL], ["radar", {**RAD, "ok": False}],
+            ["down", "am:sl.0", y(2990)], ["move", y(2992)], ["up"], ["acct", A2]]})
 out = {"geo": G, "now": NOW, "scenes": SC}
 p = pathlib.Path(__file__).resolve().parent / "fixture/ord_scn.json"
 p.write_text(json.dumps(out, ensure_ascii=False, indent=1))

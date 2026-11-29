@@ -39,6 +39,7 @@ pub mod page;
 pub mod s1;
 pub mod srl;
 pub mod tabs;
+pub mod tick;
 pub mod view;
 
 use eframe::egui::{self, Color32, Context, Event, MouseWheelUnit, PointerButton, Pos2, Rect, vec2};

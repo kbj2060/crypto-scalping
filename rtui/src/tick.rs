@@ -1,0 +1,441 @@
+//! 틱 보기(tick_charts.js) -- 카드 머리 보기 «틱»(tabs.rs)이 켠다. 100·500·1000·2000·5000틱 다섯 칸(5분 차트 svg 상자 전체 · 위 44 = 위 줄 자리 · 6열 2줄 격자 -- 위 셋 · 아래 둘).
+//! 칸 그림 = 원본 drawPanel 을 캔버스 명령 하나씩 그대로(fpd.rs 가짜 붓 G): 가격 눈금 · 청산맵 배경(1일 지도 마지막 판 · densityColor) · POC · 거래량(델타 부호 색) · 캔들 ·
+//!   고래 버블(같은 봉·가격·방향 합침 · 큰 것 40) · 가격선(진입 · 무장 익절·손절 · 지금가 -- 주문 칸은 주문 층이 그린다) · 시각 눈금 · 커서(다섯 칸이 같은 체결 시각) · 봉 정보 한 줄.
+//! 주문 칸(칸 제목 누르기 · 기본 2000 · 기억 tickOrd) = 주문 층(ordui.rs)의 자리(원본 fpTickFrame → ordFrame) -- 선 도구·들어간 선·초안·peg 가 그 칸 위에서 같은 함수·같은 주소로.
+//! 자료 = 원본과 같은 주소·주기: /api/tick-bars?asset=(1초 · since = 칸마다 마지막 봉 번호 + 1 · big = 마지막 고래 번호 + 1 · 답 오기 전엔 안 묻는다 · 숨으면 안 묻는다).
+//! 안 옮김(rtui 에 자료가 없다 -- 원본도 없으면 그리지 않는 층): 호가벽(latestFlowHeatmap.book) · 지지/저항(srLevelsLive) · 지표 선(EMA·SMMA·볼린저 -- 5분 차트 rtui 도 안 그림 · 기본 끔) ·
+//!   좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
+use crate::feed::{Kind, Req};
+use crate::fpd::{Op, G};
+use crate::mt::fixed;
+use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+pub const SIZES: [usize; 5] = [100, 500, 1000, 2000, 5000];
+const POLL_MS: f64 = 1000.0;
+fn round(x: f64) -> f64 { (x + 0.5).floor() } // JS Math.round
+
+/// 봉 하나: v = [번호, 첫 체결 ms, 끝 체결 ms, 시, 고, 저, 종, 거래량, 델타, 체결 수] · lv = [[가격, 수량]…](POC)
+#[derive(Clone, Debug, Default)]
+pub struct Row { pub v: [f64; 10], pub lv: Vec<(f64, f64)> }
+fn row(r: &Value) -> Option<Row> {
+    let a = r.as_array()?;
+    let mut v = [0.0; 10];
+    for (i, x) in v.iter_mut().enumerate() { *x = a.get(i).and_then(Value::as_f64).unwrap_or(0.0); }
+    let lv = a.get(10).and_then(Value::as_array).map_or(vec![], |l| l.iter().filter_map(|q| Some((q.get(0)?.as_f64()?, q.get(1).and_then(Value::as_f64).unwrap_or(0.0)))).collect());
+    Some(Row { v, lv })
+}
+#[derive(Clone, Debug, Default)]
+pub struct D { pub rows: Vec<Row>, pub cur: Option<Row> }
+/// 칸 자리(원본 cell._geo): 캔버스 크기 g · 보이는 봉 V
+#[derive(Clone, Debug, Default)]
+pub struct Pg { pub w: f64, pub h: f64, pub l: f64, pub r: f64, pub top: f64, pub plot_w: f64, pub price_h: f64, pub vol_y: f64, pub vol_h: f64, pub axis_y: f64, pub narrow: bool }
+#[derive(Clone, Debug, Default)]
+pub struct Vw { pub rows: Vec<Row>, pub cnt: f64, pub lo: f64, pub hi: f64, pub slot: f64 }
+/// 가격선(진입 · 무장 익절·손절) -- (값, 색 토큰, 이름, 점선)
+pub type Pl = (f64, &'static str, &'static str, Vec<f64>);
+/// 그리기 입력(원본 전역): 지금가 · 가격선 · 청산맵 마지막 판([가격, 무게%], 칸 폭) · 자릿수 · 시계(분)
+pub struct In { pub now: f64, pub lines: Vec<Pl>, pub dens: Option<(Vec<(f64, f64)>, f64)>, pub dp: usize, pub tz: i64, /** 주문 층이 주문 칸의 선을 그린다(?orders=1) */ pub ord_layer: bool }
+
+#[derive(Default)]
+pub struct St {
+    pub on: bool, pub asset: String, pub d: HashMap<usize, D>, pub big: Vec<[f64; 5]>, pub busy: bool, pub err: String,
+    /// S.hover {t, n, y}
+    pub hover: Option<(f64, usize, Option<f64>)>, pub ord: usize, at: f64, req_asset: String,
+    /// 칸마다 지난 그림(원본 cell._geo) · 캔버스 화면 자리
+    pub geo: HashMap<usize, (Pg, Vw, [f64; 2])>, pub price: f64, pub acct: Value,
+    /// 할 일(기억 tickOrd)
+    pub out: Vec<Value>,
+}
+impl St {
+    fn reset(&mut self, a: &str) { self.asset = a.into(); self.d.clear(); self.big.clear(); self.hover = None; self.err.clear(); self.busy = false; } // busy: 옛 코인 답은 web.rs 가 버린다(inp stale)
+    pub fn rows_of(&self, n: usize) -> Vec<Row> { self.d.get(&n).map_or(vec![], |x| { let mut v = x.rows.clone(); if let Some(c) = &x.cur { v.push(c.clone()); } v }) }
+    /// poll(1초 setInterval) -- since = 칸마다 마지막 봉 번호 + 1(없으면 빈 칸) · 하나도 없으면 since 없음
+    pub fn poll(&mut self, now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
+        if asset != self.asset { self.reset(asset); }
+        if !self.on || self.busy || hidden || now - self.at < POLL_MS { return; }
+        self.at = now;
+        let since: Vec<String> = SIZES.iter().map(|n| self.d.get(n).and_then(|x| x.rows.last()).map_or(String::new(), |r| crate::ord::num_str(r.v[0] + 1.0))).collect();
+        let since = since.join(",");
+        self.busy = true; self.req_asset = asset.into();
+        out.push(Req::Get { kind: Kind::TickBars, url: format!("{api}/api/tick-bars?asset={asset}{}{}", if since.replace(',', "").is_empty() { String::new() } else { format!("&since={since}") },
+            self.big.last().map_or(String::new(), |b| format!("&big={}", crate::ord::num_str(b[0] + 1.0)))) });
+    }
+    /// 답 -- 본문 "HTTP n" = 실패 상태(접착) · None = 끊김 · 그 사이 코인이 바뀌었으면 버린다
+    pub fn on_get(&mut self, body: Option<&str>) {
+        self.busy = false;
+        let j: Value = match body {
+            Some(b) if b.starts_with("HTTP ") => { self.err = b.into(); return; }
+            Some(b) => match serde_json::from_str(b) { Ok(j) => j, Err(_) => { self.err = "응답이 JSON 이 아닙니다".into(); return; } },
+            None => { self.err = "Failed to fetch".into(); return; }
+        };
+        if self.req_asset != self.asset { return; }
+        for n in SIZES {
+            let t = &j["ticks"][n.to_string()];
+            if t.is_null() { continue; }
+            let x = self.d.entry(n).or_default();
+            let last = x.rows.last().map_or(-1.0, |r| r.v[0]);
+            for r in t["bars"].as_array().into_iter().flatten().filter_map(row) { if r.v[0] > last { x.rows.push(r); } }
+            if x.rows.len() > 240 { let k = x.rows.len() - 240; x.rows.drain(..k); }
+            x.cur = row(&t["cur"]);
+        }
+        let bl = self.big.last().map_or(-1.0, |b| b[0]);
+        for b in j["big"].as_array().into_iter().flatten() {
+            let Some(a) = b.as_array() else { continue };
+            let g = |i: usize| a.get(i).map_or(0.0, |v| v.as_f64().unwrap_or(if v.as_bool() == Some(true) { 1.0 } else { 0.0 }));
+            if g(0) > bl { self.big.push([g(0), g(1), g(2), g(3), g(4)]); }
+        }
+        if self.big.len() > 2000 { let k = self.big.len() - 2000; self.big.drain(..k); }
+        self.err.clear();
+    }
+    /// 고래 주문 → (봉, 가격, 금액, 매수) -- 같은 봉·가격·방향 합침(넣은 차례) · 보이는 가격만 · 금액 큰 차례
+    pub fn bubbles(&self, rows: &[Row], v: &Vw) -> Vec<(usize, f64, f64, bool)> {
+        if rows.is_empty() { return vec![]; }
+        let (t0, t1) = (rows[0].v[1], rows[rows.len() - 1].v[2]);
+        let mut by: Vec<((usize, u64, bool), (usize, f64, f64, bool))> = vec![];
+        for b in &self.big {
+            if b[1] < t0 || b[1] > t1 { continue; }
+            let mut k = idx_at(rows, b[1]);
+            while k > 0 && rows[k as usize - 1].v[2] >= b[1] && (b[2] < rows[k as usize].v[5] || b[2] > rows[k as usize].v[4]) { k -= 1; }
+            if k < 0 { continue; }
+            let key = (k as usize, b[2].to_bits(), b[4] != 0.0);
+            match by.iter_mut().find(|e| e.0 == key) { Some(e) => e.1 .2 += b[2] * b[3], None => by.push((key, (k as usize, b[2], b[2] * b[3], b[4] == 0.0))) }
+        }
+        let mut out: Vec<_> = by.into_iter().map(|e| e.1).filter(|b| b.1 >= v.lo && b.1 <= v.hi).collect();
+        out.sort_by(|a, b| b.2.total_cmp(&a.2));
+        out
+    }
+    /// drawPanel(n) -- 캔버스 w×h · 반환 = (명령, 칸 제목 덧말, 자리)
+    pub fn panel(&self, n: usize, w: f64, h: f64, inp: &In, m: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Op>, String, Option<(Pg, Vw)>) {
+        let mut c = G::new(m);
+        let g = panel_geo(w, h);
+        let (muted, ink, good, bad, line) = ("--muted", "--text", "--good", "--bad", "--line");
+        let v = self.view(n, &g);
+        let rows = &v.rows;
+        let dp = inp.dp;
+        if rows.is_empty() {
+            c.s.fill = muted.into(); c.font(400, 12.0); c.s.align = "center";
+            c.text(&if self.err.is_empty() { format!("체결을 세는 중 -- {n}체결마다 봉 하나") } else { format!("틱 봉을 불러오지 못했습니다 ({})", self.err) }, g.w / 2.0, g.h / 2.0, false);
+            return (c.ops, if self.err.is_empty() { "쌓는 중".into() } else { "불러오지 못함".into() }, None);
+        }
+        let span = if rows.len() > 1 { rows[rows.len() - 1].v[1] - rows[0].v[1] } else { 0.0 };
+        let x = self.d.get(&n);
+        let head = format!("{}봉 · {}{}", rows.len(), dur(span), x.and_then(|x| x.cur.as_ref()).map_or(String::new(), |c| format!(" · 형성 {}/{n}", crate::ord::num_str(c.v[9]))));
+        let yf = |p: f64| g.top + (v.hi - p) / (v.hi - v.lo) * g.price_h;
+        let xf = |i: f64| g.l + (i + 0.5) * v.slot + (v.cnt - rows.len() as f64) * v.slot;
+        let bw = 1f64.max((v.slot * 0.68).min(14.0));
+        let fz = if g.narrow { 10.0 } else { 11.0 };
+        c.font(400, fz); c.s.align = "left"; c.s.base = "middle";
+        for q in 0..=3 {
+            let pv = v.lo + (v.hi - v.lo) * (0.1 + q as f64 * 0.8 / 3.0);
+            let yy = round(yf(pv)) + 0.5;
+            c.s.stroke = line.into(); c.s.lw = 1.0; c.line(g.l, yy, g.l + g.plot_w, yy);
+            c.s.fill = muted.into(); c.text(&fixed(pv, dp), g.l + g.plot_w + 6.0, yy, false);
+        }
+        // overlays: 청산맵 마지막 판(보이는 범위 최대로 정규화 · 불투명 .32)
+        if let Some((bins, bwid)) = inp.dens.as_ref().filter(|d| d.1 > 0.0) {
+            let vis: Vec<&(f64, f64)> = bins.iter().filter(|b| b.0 + bwid / 2.0 >= v.lo && b.0 - bwid / 2.0 <= v.hi && b.1 > 0.0).collect();
+            let mx = vis.iter().map(|b| b.1).fold(1e-9, f64::max);
+            c.save(); c.s.a = 0.32;
+            for b in vis {
+                let (y1, y2) = (yf(b.0 + bwid / 2.0), yf(b.0 - bwid / 2.0));
+                c.s.fill = crate::fpd::density(b.1 / mx);
+                c.fill_rect(g.l, g.top.max(y1), g.plot_w, 1f64.max((g.top + g.price_h).min(y2) - g.top.max(y1)));
+            }
+            c.restore();
+        }
+        // POC(보이는 봉 가격별 체결량 합 최대 · 같으면 먼저 넘은 것)
+        {
+            let (mut vol, mut best, mut bv): (HashMap<u64, f64>, Option<f64>, f64) = (HashMap::new(), None, -1.0);
+            for r in rows { for l in &r.lv { let e = vol.entry(l.0.to_bits()).or_insert(0.0); *e += l.1; if *e > bv { bv = *e; best = Some(l.0); } } }
+            if let Some(px) = best.filter(|p| *p >= v.lo && *p <= v.hi) {
+                let yy = round(yf(px)) + 0.5;
+                c.save(); c.s.stroke = "--amber".into(); c.s.lw = 1.6; c.s.a = 0.9; c.line(g.l, yy, g.l + g.plot_w, yy); c.restore();
+                let s2 = format!("{}{}", if g.narrow { "" } else { "POC " }, fixed(px, dp));
+                let tw = c.measure(&s2) + 8.0;
+                c.s.fill = "--amber".into(); c.fill_rect(g.l + g.plot_w + 2.0, yy - 8.0, tw.min(g.r - 2.0), 16.0);
+                c.s.fill = "--on-fill".into(); c.s.align = "left"; c.s.base = "middle"; c.text(&s2, g.l + g.plot_w + 5.0, yy, false);
+            }
+        }
+        // 거래량(색 = 델타 부호)
+        let vmax = rows.iter().map(|r| r.v[7]).fold(f64::NEG_INFINITY, f64::max);
+        let vmax = if vmax == 0.0 || vmax.is_nan() { 1.0 } else { vmax };
+        for (i, r) in rows.iter().enumerate() {
+            let hh = 1f64.max(r.v[7] / vmax * (g.vol_h - 4.0));
+            c.s.a = 0.5; c.s.fill = if r.v[8] >= 0.0 { good } else { bad }.into(); c.fill_rect(xf(i as f64) - bw / 2.0, g.vol_y + g.vol_h - hh, bw, hh);
+        }
+        c.s.a = 1.0;
+        for (i, r) in rows.iter().enumerate() {
+            let cx = round(xf(i as f64)) + 0.5;
+            let col = if r.v[6] >= r.v[3] { good } else { bad };
+            let (y1, y2) = (yf(r.v[3].max(r.v[6])), yf(r.v[3].min(r.v[6])));
+            c.s.stroke = col.into(); c.s.lw = 1.0; c.line(cx, yf(r.v[4]), cx, yf(r.v[5]));
+            c.s.fill = col.into(); c.fill_rect(cx - bw / 2.0, y1, bw, 1f64.max(y2 - y1));
+        }
+        let bub = self.bubbles(rows, &v);
+        if !bub.is_empty() {
+            let (mx, rmax) = (bub[0].2, if g.narrow { 11.0 } else { 18.0 });
+            c.save(); c.begin(); c.rect(g.l, g.top, g.plot_w, g.price_h); c.clip();
+            for b in bub.iter().take(40) {
+                c.begin(); c.arc(xf(b.0 as f64), yf(b.1), 3.0 + (rmax - 3.0) * (b.2 / mx).sqrt());
+                let k = if b.3 { good } else { bad }; c.s.fill = k.into(); c.s.stroke = k.into(); c.s.lw = 1.0;
+                c.s.a = 0.34; c.fill(); c.s.a = 0.95; c.stroke();
+            }
+            c.restore();
+        }
+        // 가격선 -- 주문 칸은 주문 층(끌 수 있는 선)이 그린다
+        let tag = |c: &mut G, v0: f64, col: &str, t: &str, dash: &[f64]| {
+            if !(v0 > 0.0) { return; }
+            let mut yy = yf(v0);
+            let off = if yy < g.top { "↑" } else if yy > g.top + g.price_h { "↓" } else { "" };
+            yy = yy.clamp(g.top, g.top + g.price_h);
+            c.save(); c.s.stroke = col.into(); c.s.dash = dash.to_vec(); c.s.lw = 1.2; c.s.a = if off.is_empty() { 0.9 } else { 0.45 };
+            c.line(g.l, round(yy) + 0.5, g.l + g.plot_w, round(yy) + 0.5); c.restore();
+            let s = format!("{}{off}{}", if t.is_empty() { String::new() } else { format!("{t} ") }, fixed(v0, dp));
+            let tw = c.measure(&s) + 8.0;
+            c.s.fill = col.into(); c.fill_rect(g.l + g.plot_w + 2.0, yy - 8.0, tw.min(g.r - 2.0), 16.0);
+            c.s.fill = "--on-fill".into(); c.s.align = "left"; c.text(&s, g.l + g.plot_w + 5.0, yy, false);
+        };
+        if n != self.ord || !inp.ord_layer { for l in &inp.lines { tag(&mut c, l.0, l.1, if g.narrow { "" } else { l.2 }, &l.3); } }
+        tag(&mut c, inp.now, ink, "", &[2.0, 3.0]);
+        c.s.fill = muted.into(); c.s.base = "alphabetic";
+        for (i, al) in [(0, "left"), (rows.len() / 2, "center"), (rows.len() - 1, "right")] {
+            c.s.align = al; c.text(&hms(rows[i].v[1], inp.tz), g.l.max((g.l + g.plot_w).min(xf(i as f64))), g.axis_y, false);
+        }
+        if let Some((t, hn, hy)) = self.hover {
+            let k = idx_at(rows, t);
+            if k >= 0 {
+                let (cx2, r) = (round(xf(k as f64)) + 0.5, &rows[k as usize]);
+                c.save(); c.s.stroke = ink.into(); c.s.a = 0.55; c.s.dash = vec![3.0, 3.0]; c.line(cx2, g.top, cx2, g.vol_y + g.vol_h); c.restore();
+                if let Some(y) = hy.filter(|y| hn == n && *y >= g.top && *y <= g.top + g.price_h) {
+                    let pv2 = v.hi - (y - g.top) / g.price_h * (v.hi - v.lo);
+                    c.save(); c.s.stroke = ink.into(); c.s.a = 0.45; c.s.dash = vec![3.0, 3.0]; c.line(g.l, y + 0.5, g.l + g.plot_w, y + 0.5); c.restore();
+                    c.s.fill = ink.into(); c.fill_rect(g.l + g.plot_w + 2.0, y - 8.0, g.r - 4.0, 16.0);
+                    c.s.fill = "--on-fill".into(); c.s.align = "left"; c.s.base = "middle"; c.text(&fixed(pv2, dp), g.l + g.plot_w + 5.0, y, false);
+                }
+                let mut info = format!("{}  시 {} 고 {} 저 {} 종 {}  델타 {}  {}", hms(r.v[1], inp.tz), fixed(r.v[3], dp), fixed(r.v[4], dp), fixed(r.v[5], dp), fixed(r.v[6], dp), qty(r.v[8]), dur(r.v[2] - r.v[1]));
+                for (buy, nm) in [(true, "큰 매수"), (false, "큰 매도")] {
+                    let u: f64 = bub.iter().filter(|b| b.0 == k as usize && b.3 == buy).map(|b| b.2).sum();
+                    if u != 0.0 { info += &format!("  {nm} ${}", if u >= 1e6 { format!("{}M", fixed(u / 1e6, 1)) } else { format!("{}k", round(u / 1e3)) }); }
+                }
+                c.font(400, fz); c.s.base = "alphabetic"; c.s.align = "left";
+                c.s.fill = if r.v[6] >= r.v[3] { good } else { bad }.into();
+                c.text(&if g.narrow { format!("{}  {}  {}", hms(r.v[1], inp.tz), fixed(r.v[6], dp), qty(r.v[8])) } else { info }, g.l + 2.0, 14.0, false);
+            }
+        }
+        (c.ops, head, Some((g, v)))
+    }
+    /// 보이는 봉 = 칸 폭에 맞춘 최근 봉(봉당 7px 안팎 · 최소 30) · 위아래 여유 14%
+    pub fn view(&self, n: usize, g: &Pg) -> Vw {
+        let rows = self.rows_of(n);
+        let cnt = 30f64.max((g.plot_w / 7.0).floor());
+        let v: Vec<Row> = rows[rows.len().saturating_sub(cnt as usize)..].to_vec();
+        let (lo, hi) = v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| (lo.min(r.v[5]), hi.max(r.v[4])));
+        let pad = { let p = (hi - lo) * 0.14; if p == 0.0 || p.is_nan() { 1.0 } else { p } };
+        Vw { rows: v, cnt, lo: lo - pad, hi: hi + pad, slot: g.plot_w / cnt }
+    }
+    /// 커서: 그 칸 캔버스 안 x·y → 그 봉 첫 체결 시각(다섯 칸이 함께)
+    pub fn hover_at(&self, n: usize, xx: f64, yy: f64) -> Option<(f64, usize, Option<f64>)> {
+        let (g, v, _) = self.geo.get(&n)?;
+        let i = round((xx - g.l) / v.slot - 0.5 - (v.cnt - v.rows.len() as f64));
+        if i < 0.0 || i >= v.rows.len() as f64 { return None; }
+        Some((v.rows[i as usize].v[1], n, Some(yy)))
+    }
+    /// 주문 칸 고르기(칸 제목) -- 기억
+    pub fn pick(&mut self, n: usize) { if n == self.ord { return; } self.ord = n; self.out.push(serde_json::json!({"Store": {"key": "tickOrd", "val": n.to_string()}})); }
+}
+pub fn panel_geo(w: f64, h: f64) -> Pg {
+    let narrow = w < 420.0;
+    let (r, top, vol_h, axis_h) = (if narrow { 50.0 } else { 84.0 }, 22.0, 12f64.max(round(h * 0.07)), 14.0);
+    Pg { w, h, l: 6.0, r, top, plot_w: w - 6.0 - r, price_h: h - top - vol_h - axis_h - 6.0, vol_y: h - vol_h - axis_h, vol_h, axis_y: h - axis_h + 10.0, narrow }
+}
+/// 그 시각을 품은 봉 = 첫 체결이 그 시각 이하인 마지막 봉(없으면 −1)
+pub fn idx_at(rows: &[Row], t: f64) -> i64 {
+    let (mut a, mut b, mut k) = (0i64, rows.len() as i64 - 1, -1i64);
+    while a <= b { let m = (a + b) >> 1; if rows[m as usize].v[1] <= t { k = m; a = m + 1; } else { b = m - 1; } }
+    k
+}
+fn hms(ms: f64, tz: i64) -> String { let s = ((ms / 1000.0).floor() as i64 - tz * 60).rem_euclid(86_400); format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
+fn dur(ms: f64) -> String { let s = 0f64.max(round(ms / 1000.0)); if s < 90.0 { format!("{s}초") } else { format!("{}분", round(s / 60.0)) } }
+fn qty(v: f64) -> String { let a = v.abs(); format!("{}{}", if v < 0.0 { "−" } else { "+" }, if a >= 1000.0 { format!("{}k", fixed(a / 1000.0, 1)) } else { fixed(a, if a >= 10.0 { 0 } else { 1 }) }) }
+
+/// 가격선(원본 priceLines): 진입(주황) · 무장 익절·손절(지운 선 뺌 · 조각 2개 이상이면 조각마다) -- 계좌 = 원본 latestBinanceAccount
+pub fn price_lines(acct: &Value, asset: &str, price: f64) -> Vec<Pl> {
+    let mut s = crate::ord::St::new(asset, "", 0.0, &Value::Null);
+    (s.acct, s.price) = (acct.clone(), price);
+    let mut v = vec![];
+    if let Some(p) = s.pos().cloned() { let e = s.entry_usdt(&p, price); if e > 0.0 { v.push((e, "--amber", "진입", vec![])); } }
+    if let Some((_, _, b, _)) = s.armed() {
+        for (k, t, c) in [("tp", "익절", "--good"), ("sl", "손절", "--bad")] {
+            if crate::ord::truthy(&b[format!("{k}_off")]) { continue; }
+            let legs = b[format!("{k}_legs")].as_array().filter(|l| l.len() > 1);
+            let vs: Vec<f64> = legs.map_or(vec![crate::ord::nz(&b[format!("{k}_level")])], |l| l.iter().map(|g| crate::ord::nz(&g["level"])).collect());
+            for x in vs { if x > 0.0 { v.push((x, c, t, vec![6.0, 4.0])); } }
+        }
+    }
+    v
+}
+
+// ── 자리(styles.css .tkc: 위 44 · 6열 2줄 · 칸 사이 12·10 · 칸 = 위 테 1 + 4 + 제목 줄 · 나머지 캔버스) ──
+const PAD_TOP: f64 = 44.0;
+const TITLE_H: f64 = 17.0;
+/// 칸 n 의 (칸 왼쪽 위, 칸 폭, 칸 높이) -- 상자 = 차트 svg 상자 w×h(상태 글이 있으면 그 줄 + 8 만큼 짧게)
+pub fn cells(w: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
+    let gh = h - PAD_TOP - if status { 26.0 } else { 0.0 };
+    let (cw6, rh) = ((w - 5.0 * 12.0) / 6.0, (gh - 10.0) / 2.0);
+    SIZES.iter().enumerate().map(|(i, n)| {
+        let (col, span, rr) = if i < 3 { (2 * i, 2, 0) } else { (3 * (i - 3), 3, 1) };
+        (*n, [col as f64 * (cw6 + 12.0), PAD_TOP + rr as f64 * (rh + 10.0), span as f64 * cw6 + (span - 1) as f64 * 12.0, rh])
+    }).collect()
+}
+
+thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 2000, ..Default::default() }); }
+pub fn on() -> bool { ST.with(|s| s.borrow().on) }
+pub fn set_on(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = on; if !on { s.geo.clear(); } }); }
+/// 기억(localStorage tickOrd)
+pub fn init(v: &Value) { if let Some(n) = v["tickOrd"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
+pub fn on_get(body: Option<&str>) { ST.with(|s| s.borrow_mut().on_get(body)); }
+pub fn on_acct(body: Option<&str>) { let j: Value = body.and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null); ST.with(|s| s.borrow_mut().acct = if crate::ord::truthy(&j["ok"]) { j } else { Value::Null }); }
+pub fn take_out() -> Vec<Value> { ST.with(|s| std::mem::take(&mut s.borrow_mut().out)) }
+/// 주문 층 자리(원본 fpTickFrame): 주문 칸 캔버스 화면 자리 + 그 칸 가격 축 · 지금가 -- 틱 보기가 아니거나 칸에 봉이 없으면 None
+pub fn frame() -> Option<(crate::ord::Geo, f64)> {
+    ST.with(|s| {
+        let s = s.borrow();
+        if !s.on { return None; }
+        let (g, v, o) = s.geo.get(&s.ord)?;
+        Some((crate::ord::Geo { mt: g.top, pb: g.top + g.price_h, ymax: v.hi, ymin: v.lo, ml: g.l, cw: g.plot_w, e: o[0], f: o[1] }, s.price))
+    })
+}
+/// 시험(compare/ord_e2e.py): 칸 제목 자리 [n, x, y, w, h](화면 px)
+pub fn test_hits() -> Vec<(usize, [f64; 4])> { ST.with(|s| s.borrow().geo.iter().map(|(n, (_, _, o))| (*n, [o[0], o[1] - TITLE_H, 80.0, TITLE_H])).collect()) }
+
+/// 차트 자리에 그린다(tabs.rs) -- 상자 = (o, w, h) 화면 px
+pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe::egui::Pos2, w: f64, h: f64) {
+    use eframe::egui::{pos2, vec2, Align2, Event, Rect};
+    let p = ui.painter();
+    let measure = |s: &str, z: f64, wt: u16| crate::draw::measure(p, s, z, wt);
+    let (events, hover) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos()));
+    let asset = ch.feed.asset.clone();
+    let price = ch.feed.prices.get(&asset).copied().filter(|v| *v > 0.0).unwrap_or(ch.feed.price);
+    let dens = ch.feed.fpl_maps[0].as_ref().and_then(|m| { // 1일 지도 heatmap_history 마지막 판(liquidationDensityHistory)
+        let bw = m["bin_width"].as_f64().filter(|b| *b != 0.0)?;
+        if m["warmed_up"] != true { return None; }
+        let last = m["heatmap_history"].as_array()?.last()?;
+        Some((last["bins"].as_array().map_or(vec![], |b| b.iter().map(|b| (b["price"].as_f64().unwrap_or(f64::NAN), b["weight_pct"].as_f64().unwrap_or(0.0))).collect()), bw))
+    });
+    let dp = crate::asset_cfg(&asset).map_or(1, |c| c.1);
+    ST.with(|s| {
+        let mut st = s.borrow_mut();
+        st.poll(now, false, &asset, &ch.feed.urls.api, &mut ch.feed.out);
+        st.price = price;
+        let inp = In { now: price, lines: price_lines(&st.acct, &asset, price), dens, dp, tz: ch.cfg.tz_off_min, ord_layer: crate::ord::on() };
+        let stat = if st.err.is_empty() { String::new() } else { format!("틱 봉 지연 ({})", st.err) };
+        let cs = cells(w, h, !stat.is_empty());
+        // 손: 캔버스 위 움직임 = 커서(다섯 칸 같은 시각) · 밖 = 지움 · 칸 제목 누르기 = 주문 칸
+        let canvas = |c: &[f64; 4]| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0 + TITLE_H) as f32), vec2(c[2] as f32, (c[3] - 5.0 - TITLE_H) as f32));
+        st.hover = match hover { // 주문 층 단추 위 = 캔버스 pointerleave
+            Some(q) if !crate::ordui::grabs(q) => cs.iter().find(|(_, c)| canvas(c).contains(q)).and_then(|(n, c)| { let r = canvas(c); ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Crosshair); st.hover_at(*n, (q.x - r.left()) as f64, (q.y - r.top()) as f64) }),
+            _ => None,
+        };
+        for ev in &events {
+            if let Event::PointerButton { pos, button: eframe::egui::PointerButton::Primary, pressed: false, .. } = ev {
+                if let Some((n, _)) = cs.iter().find(|(_, c)| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0) as f32), vec2(c[2] as f32, TITLE_H as f32)).contains(*pos)) { st.pick(*n); }
+            }
+        }
+        let mut geo = HashMap::new();
+        for (n, c) in &cs {
+            let r = canvas(c);
+            p.line_segment([o + vec2(c[0] as f32, c[1] as f32 + 0.5), o + vec2((c[0] + c[2]) as f32, c[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::SoftLine, 1.0)));
+            let (ops, head, g) = st.panel(*n, r.width() as f64, r.height() as f64, &inp, &measure);
+            crate::fpd::paint_ops(&p.with_clip_rect(r.intersect(p.clip_rect())), &ops, r.min);
+            // 제목: «100틱»(12 · 700) [· 주문] + 덧말(11 · 500 · 흐림)
+            let ty = o.y + (c[1] + 5.0 + TITLE_H / 2.0) as f32;
+            let b = format!("{n}틱");
+            let bwd = crate::draw::measure(p, &b, 12.0, 700) as f32;
+            p.text(pos2(o.x + c[0] as f32, ty), Align2::LEFT_CENTER, &b, crate::draw::fid(12.0, 700), crate::draw::rgba(crate::fp::Col::Text, 1.0));
+            let mut x = o.x + c[0] as f32 + bwd;
+            if *n == st.ord { p.text(pos2(x, ty), Align2::LEFT_CENTER, " · 주문", crate::draw::fid(12.0, 700), crate::draw::rgba(crate::fp::Col::Accent, 1.0)); x += crate::draw::measure(p, " · 주문", 12.0, 700) as f32; }
+            p.text(pos2(x + 8.0, ty + 0.5), Align2::LEFT_CENTER, &head, crate::draw::fid(11.0, 500), crate::draw::rgba(crate::fp::Col::Muted, 1.0));
+            if let Some((g, v)) = g { geo.insert(*n, (g, v, [r.left() as f64, r.top() as f64])); }
+        }
+        st.geo = geo;
+        if !stat.is_empty() { p.text(o + vec2(0.0, (h - 9.0) as f32), Align2::LEFT_CENTER, &stat, crate::draw::fid(12.0, 400), crate::draw::rgba(crate::fp::Col::Muted, 1.0)); }
+        if let Some(q) = hover { if cs.iter().any(|(_, c)| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0) as f32), vec2(c[2] as f32, TITLE_H as f32)).contains(q)) { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand); } }
+    });
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000)); // setInterval(poll, 1000)
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    use crate::fpd::t::{js, near};
+    fn fx(f: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
+    fn fw(s: &str, z: f64, wt: u16) -> f64 { s.encode_utf16().count() as f64 * z * 0.55 + wt as f64 / 1000.0 }
+    /// 정답지 = 원본 tick_charts.js drawPanel 을 가짜 캔버스·가짜 전역에서 돌린 명령(compare/tick_js.mjs) -- 칸 다섯 × 입력마다 명령 차례·수·글·색 같음 · 수 1e-6 · 칸 제목 덧말 같음 ·
+    ///   가격선(원본 priceLines = app.js 계좌 함수) · 커서 시각(at → hover) 같음
+    #[test]
+    fn js_parity() {
+        let inp = fx("tick_in.json");
+        let jv = std::env::var("TICK_JS").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx("tick_js.json"));
+        let mut n = 0;
+        for (k, (s, d)) in inp.as_array().unwrap().iter().zip(jv.as_array().unwrap()).enumerate() {
+            let mut st = St { on: true, asset: s["asset"].as_str().unwrap().into(), ord: s["ord"].as_u64().unwrap() as usize, err: s["err"].as_str().unwrap_or("").into(), ..Default::default() };
+            for (nn, x) in s["d"].as_object().unwrap() { st.d.insert(nn.parse().unwrap(), D { rows: x["rows"].as_array().unwrap().iter().filter_map(row).collect(), cur: row(&x["cur"]) }); }
+            st.big = s["big"].as_array().unwrap().iter().map(|b| { let a = b.as_array().unwrap(); [0, 1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(if a[i] == true { 1.0 } else { 0.0 })) }).collect();
+            st.hover = s["hover"].as_object().map(|h| (h["t"].as_f64().unwrap(), h["n"].as_u64().unwrap() as usize, h["y"].as_f64()));
+            let lines = price_lines(&s["acct"], &st.asset, s["price"].as_f64().unwrap());
+            let jl: Vec<Value> = lines.iter().map(|l| serde_json::json!([l.2, l.0])).collect();
+            assert!(near(&Value::Array(jl.clone()), &d["lines"]), "입력 {k} 가격선 {jl:?} vs {}", d["lines"]);
+            let dens = s["dens"].as_object().map(|o| (o["bins"].as_array().unwrap().iter().map(|b| (b["price"].as_f64().unwrap(), b["weightPct"].as_f64().unwrap())).collect(), o["binWidth"].as_f64().unwrap()));
+            let i = In { now: s["price"].as_f64().unwrap(), lines, dens, dp: crate::asset_cfg(&st.asset).map_or(1, |c| c.1), tz: -540, ord_layer: true };
+            for (c, nn) in SIZES.into_iter().enumerate() {
+                let out = &d["cells"][nn.to_string()];
+
+                let (w, h) = (s["W"][c].as_f64().unwrap(), s["H"][c].as_f64().unwrap());
+                let (ops, head, g) = st.panel(nn, w, h, &i, &fw);
+                assert_eq!(head, out["head"].as_str().unwrap(), "입력 {k} 칸 {nn} 덧말");
+                let e = out["ops"].as_array().unwrap();
+                let ops: Vec<Value> = ops.iter().map(js).collect();
+                for (j, (a, b)) in ops.iter().zip(e).enumerate() { assert!(near(a, b), "입력 {k} 칸 {nn} 명령 {j}\nrtui {a}\n원본 {b}"); }
+                assert_eq!(ops.len(), e.len(), "입력 {k} 칸 {nn} 명령 수");
+                n += e.len();
+                if let Some((g, v)) = g { st.geo.insert(nn, (g, v, [0.0, 0.0])); }
+            }
+            for a in s["at"].as_array().unwrap() { // 커서 자리 → 시각(bind at)
+                let got = st.hover_at(a[0].as_u64().unwrap() as usize, a[1].as_f64().unwrap(), a[2].as_f64().unwrap()).map(|h| h.0);
+                let want = d["at"].as_array().unwrap().iter().find(|x| x[0] == a[0] && x[1] == a[1]).map(|x| x[2].as_f64()).unwrap();
+                assert_eq!(got, want, "입력 {k} 커서 {a}");
+            }
+        }
+        assert!(n > 2000, "{n}");
+        eprintln!("tick js_parity: 명령 {n}");
+    }
+    /// 받기: since 없음 → 칸마다 마지막 + 1 · big · 답 오기 전엔 안 묻는다 · 240·2000 자르기 · 실패 글 · 코인이 바뀌면 비움
+    #[test]
+    fn fetch_flow() {
+        let gets = |o: &mut Vec<Req>| o.drain(..).map(|r| match r { Req::Get { url, .. } => url, _ => panic!() }).collect::<Vec<_>>();
+        let mut st = St { on: true, ord: 2000, ..Default::default() };
+        let mut o = vec![];
+        st.poll(10_000.0, false, "eth", "", &mut o);
+        assert_eq!(gets(&mut o), ["/api/tick-bars?asset=eth"]);
+        st.poll(12_000.0, false, "eth", "", &mut o);
+        assert!(o.is_empty(), "답 오기 전");
+        let bars: Vec<Value> = (0..250).map(|i| serde_json::json!([i, i * 10, i * 10 + 5, 1, 2, 0.5, 1.5, 3, 1, 100])).collect();
+        st.on_get(Some(&serde_json::json!({"ticks": {"100": {"bars": bars, "cur": [250, 2500, 2501, 1, 1, 1, 1, 1, 0, 37]}, "500": {"bars": [[7, 1, 2, 1, 1, 1, 1, 1, 0, 500]]}}, "big": [[41, 5, 1.2, 3, 1]]}).to_string()));
+        assert_eq!((st.d[&100].rows.len(), st.d[&100].rows[0].v[0], st.d[&100].cur.as_ref().unwrap().v[9]), (240, 10.0, 37.0));
+        st.poll(13_000.0, false, "eth", "", &mut o);
+        assert_eq!(gets(&mut o), ["/api/tick-bars?asset=eth&since=250,8,,,&big=42"]);
+        st.on_get(Some("HTTP 503"));
+        assert_eq!(st.err, "HTTP 503");
+        st.poll(14_000.0, false, "eth", "", &mut o); gets(&mut o); st.on_get(None);
+        assert_eq!(st.err, "Failed to fetch");
+        st.poll(15_000.0, true, "eth", "", &mut o);
+        assert!(o.is_empty(), "숨으면 안 묻는다");
+        st.poll(16_000.0, false, "btc", "", &mut o);
+        assert!(st.d.is_empty() && st.big.is_empty() && st.err.is_empty());
+        assert_eq!(gets(&mut o), ["/api/tick-bars?asset=btc"]);
+        st.pick(500); st.pick(500);
+        assert_eq!((st.ord, st.out.len()), (500, 1));
+    }
+}

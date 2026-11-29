@@ -56,26 +56,34 @@ impl Env {
                 self.now = end;
             }
             "toggle" => st.toggle(b.as_str().unwrap(), now),
-            "down" => {
+            "down" | "tdown" => {
+                let touch = a == "tdown";
                 let (w, k) = b.as_str().unwrap().split_once(':').unwrap_or(("draft", ""));
                 let y = nz(&c);
                 let k: &'static str = match k.split('.').next().unwrap() { "tp" => "tp", "sl" => "sl", _ => "en" };
                 let i = b.as_str().unwrap().split('.').nth(1).map(|x| x.parse::<usize>().unwrap());
                 match w {
-                    "lt" => if lt { st.tag_down(k, y) },
+                    "lt" => if lt { st.tag_down(k, y, touch, now) },
                     "am" => if st.armed_shown() && !st.edit.as_ref().is_some_and(|e| e.busy) {
                         let (_, _, ba, _) = st.armed().unwrap();
                         let legs = St::legs(&ba, k);
                         let gone = St::line_off(&ba, k) && truthy(&ba[format!("{k}_off")]) || (i.is_none() && legs.is_some()); // 지운 선 · 조각으로 바뀐 선의 꼬리표는 없다(display none)
                         let fired = i.is_some_and(|i| legs.as_ref().is_some_and(|l| truthy(&l[i]["fired"])));
-                        if !gone && !fired { st.armed_down(k, i, y); }
+                        if !gone && !fired { st.armed_down(k, i, y, touch, now); }
                     },
                     _ => if st.draft_shown() && !st.draft.as_ref().unwrap().busy { st.draft_down(y) },
                 }
             }
-            "move" => { let y = nz(&b); if st.drag.is_some() { st.tag_move(y) } else if st.adrag { st.armed_move(y) } else { st.draft_move(y) } }
+            "move" => { let y = nz(&b); if st.drag.is_some() { st.tag_move(y, now) } else if st.adrag { st.armed_move(y, now) } else { st.draft_move(y) } }
             "up" => { if st.drag.is_some() { st.tag_up(true, now) } else if st.adrag { st.armed_up(true) } else { st.draft_up(true) } }
             "go" => if lt { st.go(now) },
+            "kgo" => if lt { st.go_click(0, now) }, // 키보드 Enter(click detail 0)
+            "tgo" => if lt && !st.go_view().0 { st.go_touch(); st.go_click(1, now) }, // 터치 누름 → 뗌 → click
+            "kclose" => if st.pop.is_some() { st.close_click(nz(&b), 0, now) },
+            "tclose" => if st.pop.is_some() { st.pop_down(true, Some(nz(&b)), now); st.close_click(nz(&b), 1, now) },
+            "badge" => { if !st.badge(1430.0, nz(&b), nz(&c)) { st.pop = None; } } // 차트 svg 누름(1430 = 가격 배지 칸) · c = 누름~뗌 사이 움직인 px
+            "radar" => st.radar = b.clone(),
+            "all" => st.all = b.clone(),
             "x" => if lt { st.x(false) },
             "tx" => if lt && placed && st.tool.as_ref().unwrap().entry > 0.0 { st.x(true) },
             "rr" => if lt && !placed { st.rr(nz(&b), now) },
@@ -132,15 +140,17 @@ impl Env {
             let tx = |v: Option<String>| if sh { v.map_or(Value::Null, Value::String) } else { Value::Null };
             let (sd, qt) = s.side_view(); let (mv, ma) = s.mg_view();
             json!({"tp": t.tp, "sl": t.sl, "entry": n(t.entry), "placed": t.placed, "wid": n(t.wid as f64), "busy": t.busy, "err": t.err, "fail": t.fail, "add": t.add, "q": t.plan.as_ref().map(|p| nz(&p["quantity"])),
-                   "go": if sh { json!(s.go_view()) } else { Value::Null }, "rr": tx(Some(s.rr_view().0)), "side": tx(Some(sd)), "qty": tx(Some(qt)), "mg": tx(Some(mv + &ma)), "en": tx(Some(s.en_text())),
-                   "tpt": tx(Some(format!("{}{}", s.off_arrow(t.tp), s.tag_amt(t.tp)))), "slt": tx(Some(format!("{}{}", s.off_arrow(t.sl), s.tag_amt(t.sl))))})
+                   "go": if sh { json!(s.go_view_at(self.now)) } else { Value::Null }, "rr": tx(Some(s.rr_view().0)), "side": tx(Some(sd)), "qty": tx(Some(qt)), "mg": tx(Some(mv + &ma)), "en": tx(Some(s.en_text())),
+                   "tpt": tx(Some(format!("{}{}{}", s.off_arrow(t.tp), s.tag_amt(t.tp), s.reach_span(t.tp)))), "slt": tx(Some(format!("{}{}{}", s.off_arrow(t.sl), s.tag_amt(t.sl), s.reach_span(t.sl))))})
         });
         let nt = |x: &rtui::ord::Note| json!([x.hidden, x.text, x.tone, x.btn.as_ref().map(|b| json!([b.0, b.1, b.2]))]);
-        let ed = s.edit.as_ref().map(|e| { let k = (!e.k.is_empty()).then_some(e.k); json!({"k": k, "tp": if k.is_some() { n(e.tp) } else { Value::Null }, "sl": if k.is_some() { n(e.sl) } else { Value::Null }, "busy": e.busy, "cfm": e.cfm, "err": e.err}) });
+        let ed = s.edit.as_ref().map(|e| { let k = (!e.k.is_empty()).then_some(e.k); json!({"k": k, "tp": if k.is_some() { n(e.tp) } else { Value::Null }, "sl": if k.is_some() { n(e.sl) } else { Value::Null }, "busy": e.busy, "cfm": e.cfm, "err": e.err, "hint": e.hint}) });
         let dr = s.draft.as_ref().map(|d| json!({"leg": d.leg, "level": d.level, "busy": d.busy, "err": d.err, "cfm": d.cfm, "note": if s.draft_shown() { json!(s.draft_note()) } else { Value::Null }}));
         json!({"lt": lt, "parked": s.parked.iter().map(|o| json!([o.wid1(), n(o.entry)])).collect::<Vec<_>>(), "busy": s.busy, "pct": s.pct, "lev": [s.lev_auto, s.lev, s.lev_max],
                "res": nt(&s.res), "wait": nt(&s.wait), "say": nt(&s.say), "peg": s.peg.as_ref().map(|p| json!([p.side, p.action])), "edit": ed,
-               "note": if s.armed_shown() { json!(s.anote.0) } else { Value::Null }, "draft": dr, "pop": s.pop, "arm": s.ep_arm, "epBusy": s.ep_busy})
+               "note": if s.armed_shown() { json!(s.anote.0) } else { Value::Null }, "draft": dr, "pop": s.pop, "arm": s.ep_arm, "epBusy": s.ep_busy,
+               "tags": if s.armed_shown() { json!(s.armed_tags().iter().map(|t| json!([t.k, t.i, t.y, t.text()])).collect::<Vec<_>>()) } else { Value::Null },
+               "dtag": if s.draft_shown() { json!(s.draft_tag()) } else { Value::Null }})
     }
 }
 

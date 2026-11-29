@@ -55,6 +55,7 @@ fn flush(ch: &mut Chart, at: u32) {
     crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale)
     let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 지표·코인·알림·메모 할 일(inp.rs)
     let io = crate::ord::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 주문 층 요청(ord.rs · ?orders=1 일 때만 생긴다)
+    let io = crate::tick::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 틱 보기 기억(tickOrd)
     if !ch.feed.out.is_empty() { rtui_io(&serde_json::to_string(&std::mem::take(&mut ch.feed.out)).unwrap(), at); }
     if ch.feed.take_dirty() { CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 }
@@ -86,6 +87,8 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
     if crate::inp::with(|s| s.stale(kind)) { return; } // 코인을 바꾸기 전에 나간 응답(inp.rs)
     with_at(at.unwrap_or(0) as usize, |c| match kind {
         k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
+        "OrdAll" => crate::ord::with(|s| s.on_all(body.as_deref())).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
+        "TickBars" => { crate::tick::on_get(body.as_deref()); c.feed.dirty = true; }
         k if k.starts_with("Ord") => { // 주문 층 답 = {"s": 상태, "b": 글} · 끊김 = null
             let r = body.as_deref().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).map(|v| (v["s"].as_u64().unwrap_or(0) as u16, v["b"].as_str().unwrap_or("").to_string()));
             crate::ord::with(|s| s.on_resp(k, r, date_now())); c.feed.dirty = true;
@@ -98,7 +101,7 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
         "Liq" => c.feed.on_liq(body.as_deref()),
         "LiqTail" => c.feed.on_liq_tail(body.as_deref()),
         "Mc" => c.feed.on_mc(body.as_deref()),
-        "Acct" => { crate::ord::with(|s| s.on_acct(body.as_deref())); c.feed.on_acct(body.as_deref()) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
+        "Acct" => { crate::ord::with(|s| s.on_acct(body.as_deref())); crate::tick::on_acct(body.as_deref()); c.feed.on_acct(body.as_deref()) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
         "Srl" => c.feed.on_srl(body.as_deref(), date_now()),
         "DirShort" => c.feed.on_dirs(body.as_deref()),
         "PredRec" => c.feed.on_pred(body.as_deref()),
@@ -167,7 +170,7 @@ pub fn tf(k: i32) { with(|c| c.tf(k as i64, date_now())); }
 pub fn tabs_on() { with(crate::tabs::enable); }
 /// localStorage 값(JSON {snapPins, mcLine, dashTheme, ncSeenAt} · 없으면 null) -- start 바로 뒤(inp.rs init)
 #[wasm_bindgen]
-pub fn inp_init(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); with(|c| { crate::inp::with(|s| s.init(&v)); c.feed.dirty = true; }); }
+pub fn inp_init(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); crate::tick::init(&v); with(|c| { crate::inp::with(|s| s.init(&v)); c.feed.dirty = true; }); }
 /// 맨 위 줄 오른쪽 지표·코인·테마·알림을 켠다(혼자 뜨는 풋프린트 페이지 · inp.rs)
 #[wasm_bindgen]
 pub fn inp_on() { with(|c| { let (a, api) = (c.feed.asset.clone(), c.feed.urls.api.clone()); crate::inp::enable(&a, date_now(), &api); }); }
@@ -199,6 +202,9 @@ pub fn orders_on(store: &str) {
 /// 하네스(compare/ord_e2e.py): 주문 층 단추 자리 [이름, x, y, w, h] · 자리·지금가·선 값
 #[wasm_bindgen]
 pub fn ord_hits() -> String { crate::ordui::test_hits() }
+/// 접착: 창 pointerdown(잡기 단계)의 pointerType -- 주문 층 터치 규칙(원본 linePt · entryPop touched)
+#[wasm_bindgen]
+pub fn ord_pt(pt: &str) { crate::ordui::set_pt(pt); }
 #[wasm_bindgen]
 pub fn ord_state() -> String {
     crate::ord::with(|s| serde_json::json!({"geo": s.geo.map(|g| [g.ymax, g.ymin, g.mt, g.pb, g.ml, g.cw, g.e, g.f]), "price": s.price, "asset": s.asset,

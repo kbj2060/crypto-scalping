@@ -4,7 +4,7 @@
 //!   «전체» = 목록 열고 닫기(안에서 고르거나 바깥을 누르면 닫힘).
 //! 자리·크기 = 원본 styles.css 를 헤드리스 크로미움에서 잰 값(compare/tabs_layout.py → 시험 js_parity): 칸 = 가장 넓은 칸에 맞춘 등폭(grid 1fr) · 칸 안쪽 13 · 트랙 안쪽 3 · 높이 32 ·
 //!   두 묶음 사이 18 · 목록 = 오른쪽 끝 붙임 아래 6 · 안쪽 4 · 테 1 · 칸 27 · 간격 2.
-//! 보기 «체결 버블» = bbm.rs · «청산» = liqv.rs(둘 다 차트 자리 · 봉 줄 숨김). 안 옮김: 틱 보기(단추 모양만 · 누르기 없음 -- 차트 위 주문 선과 엮여 주문 경로 단계에서) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
+//! 보기 «체결 버블» = bbm.rs · «청산» = liqv.rs · «틱» = tick.rs(모두 차트 자리 · 봉 줄 숨김 · 틱은 주문 층이 주문 칸 위로). 안 옮김: 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
 use crate::fp::Col;
 use crate::mt::{It, Measure};
 use std::cell::RefCell;
@@ -78,6 +78,8 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
 struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)>, /** 한 화면(page.rs): 줄 왼쪽 위 = 차트 상자 + 이것(없으면 차트 바로 위 ROW) */ off: Option<[f32; 2]>, /** 지난 장 줄 폭(보기 + 사이 + 봉) -- page.rs 잠금 단추 자리 */ row_w: f64 }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) && crate::cur(crate::slot::MAIN) }
+/// 주문 층 숨김(원본 ordAltOn · #fpCard.lq-on): 0 = 아님 · 1 = 체결 버블·일봉이 덮음(층·위 줄 숨김 · 상태 줄은 남음) · 2 = 청산 보기(차트 상자째 숨김) -- 틱은 덮개지만 층이 그 위에 산다
+pub fn alt() -> u8 { ST.with(|s| { let s = s.borrow(); if !s.on { 0 } else if s.view == "liq" { 2 } else if s.view == "bubble" || (s.view != "tick" && crate::fpd::on()) { 1 } else { 0 } }) }
 /// 시험(compare/liqv_e2e.py): 보기·봉 단추 자리 · 이름(View:liq · Win:M5 · More)
 pub fn test_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().hits.clone()) }
 /// 혼자 뜨는 풋프린트 페이지(?card 없음 · 비교 캡처 아님)에서 켠다 -- 차트 상자를 줄 높이만큼 내린다
@@ -129,8 +131,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
                     Win::D1 | Win::H4 => { let per = if w == Win::H4 { "4h" } else { "1d" }; let was = daily && crate::fpd::period() == per; crate::fpd::set_on(!was, per, &ch.feed.asset); ch.feed.dirty = true; }
                 }
             }
-            Hit::View(v @ ("fp" | "bubble" | "liq")) => { ST.with(|s| { let mut s = s.borrow_mut(); s.view = v; s.pop = false; }); crate::bbm::set_on(v == "bubble"); crate::liqv::set_on(ch, v == "liq"); ch.feed.dirty = true; } // liq_profile.js setView
-            Hit::View(_) => {} // 틱 보기는 안 옮김(풋프린트 그대로)
+            Hit::View(v) => { ST.with(|s| { let mut s = s.borrow_mut(); s.view = v; s.pop = false; }); crate::bbm::set_on(v == "bubble"); crate::liqv::set_on(ch, v == "liq"); crate::tick::set_on(v == "tick"); ch.feed.dirty = true; } // liq_profile.js setView · 틱 = tick.rs
         }
         ui.ctx().request_repaint();
     }
@@ -147,7 +148,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     };
     draw(&out.view, out.thumbs[0], 0.0);
     if let Some(w) = &out.win { draw(w, out.thumbs[1], out.view_w + GAP); }
-    if !daily && view != "bubble" && view != "liq" { return false; }
+    if !daily && !matches!(view, "bubble" | "liq" | "tick") { return false; }
     let r = ui.ctx().content_rect();
     let (w, h) = if ch.fill { ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64) } else { (ch.cfg.w_all, ch.cfg.h_all) }; // 한 화면 = 차트 상자
     let pa = ui.painter();
@@ -155,6 +156,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     let at = ch.origin;
     let y = crate::liqv::Y as f32;
     if view == "liq" { crate::liqv::ui(ch, ui, now, at + vec2(0.0, y), w, h - y as f64); } // #fpCard.lq-on = 차트·일봉 숨김(styles.css 3323)
+    else if view == "tick" { crate::tick::ui(ch, ui, now, at, w, h); } // 틱 보기 = svg 상자 전체(fp_daily.js placeOverlay full)
     else if view == "bubble" { crate::bbm::ui(ch, ui, now, at, w, h); } else { crate::fpd::ui(ch, ui, now, at, w, h); } // 체결 버블 보기 = 일봉은 숨김(styles.css 2794)
     true
 }
