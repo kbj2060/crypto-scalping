@@ -195,7 +195,7 @@ def run(p, br, name, vw, vh, d):
     if pb["boxes"].get("fpCard") and jb["fpCard"]:
         a, e = pb["boxes"]["fpCard"], jb["fpCard"]
         if abs(a[2] - e[2]) > 1 or abs(a[3] - e[3]) > 1: res["layout"].append(f"풋프린트 카드 크기 rtui {a[2]:.0f}×{a[3]:.0f} vs 원본 {e[2]:.0f}×{e[3]:.0f}")
-    rt.pg.screenshot(path=str(OUT / f"{name}_rt.png")); js.pg.screenshot(path=str(OUT / f"{name}_js.png"))
+    rt.pg.screenshot(path=str(OUT / f"{name}_rt.png"), timeout=180000); js.pg.screenshot(path=str(OUT / f"{name}_js.png"), timeout=180000)
 
     # ── 누르기 ──
     def sweep(section, top):
