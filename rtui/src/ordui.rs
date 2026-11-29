@@ -1,0 +1,568 @@
+//! 주문 층 그리기·손(ord.rs 상태 위 · 한 화면 풋프린트 카드 · ?orders=1 일 때만): 원본 styles.css .fp-line-btn · .lt*(선 도구·들어간 선·초안·peg) · .entry-pop.pm-strip · .ord-stat 의 자리·색을 따라 그린다.
+//! 손 = 원본 처리기와 같은 사건: 꼬리표·진입 단추·청산·초안 ✕ = 누르는 순간(pointerdown) · 나머지 단추 = 누르고 같은 자리에서 뗌(click) · 끌기 = 움직임 · 뗌 · 슬라이더 = 값이 바뀔 때마다(input) · Esc.
+//! 차트 끌기와 안 겹치게: 지난 장 단추 자리 위 누르기는 차트가 못 받는다(input 이 사건을 지운다 -- inp.rs 와 같은 꼴).
+//! ponytail: 글꼴·여백은 원본 CSS 값을 옮겼지만 1px 대조는 안 했다(주문 동작 대조가 먼저) -- 자리를 맞출 때 compare/page_layout.py 에 #fpLineBtn·#lineTool .lt-tk·#ordStat 을 더한다.
+use crate::draw::{fid, mono, rgba};
+use crate::fp::Col;
+use crate::ord::{self, St, line_fmt, nz, truthy};
+use eframe::egui::{self, Align2, Color32, Event, FontId, Id, LayerId, Order, Painter, PointerButton, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use std::cell::RefCell;
+
+#[derive(Clone, Debug, PartialEq)]
+enum A { Toggle(&'static str), Pm, LtTag(&'static str), Go, X, Tx, Rr(f64), Slider(bool, [f32; 4]), LevAuto, Fold(bool), Taker(&'static str), Parked(i64), ParkedX(i64),
+    AmTag(&'static str, Option<usize>), Act(bool, &'static str, Option<usize>), Cf(bool), DraftTag, DraftX, PegX, StatX, ECancel, Close(f64), Ep(&'static str, &'static str), EpLeg(&'static str, &'static str, usize), Box }
+#[derive(Default)]
+struct Ui { hits: Vec<(Rect, A)>, press: Option<(A, Pos2)>, drag: u8 }
+thread_local! { static U: RefCell<Ui> = RefCell::new(Ui::default()); }
+/// 차트 svg 안 y(원본 #fpLineBtn 줄 가운데 = 지표 단추 줄 가운데 · 1920 실측 page 160 − 차트 위 136)
+const ROW_DY: f32 = 24.0;
+
+/// 이번 장 손: 지난 장 자리로 누르기·끌기·뗌을 상태에 넘기고, 주문 층 위 사건은 지운다(아래 차트가 끌지 않게) -- 차트 ui 앞에서 부른다
+pub fn input(ui: &egui::Ui, now: f64) {
+    if !ord::on() { return; }
+    let hits = U.with(|u| u.borrow().hits.clone());
+    let at = |q: Pos2| hits.iter().rev().find(|(r, _)| r.contains(q)).map(|h| h.1.clone());
+    let (evs, esc) = ui.input(|i| (i.events.clone(), i.key_pressed(egui::Key::Escape)));
+    let mut eat = false;
+    for ev in evs {
+        match ev {
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => {
+                let h = at(pos);
+                eat |= h.is_some() || U.with(|u| u.borrow().drag != 0);
+                ord::with(|s| down(s, h.clone(), pos, now));
+                U.with(|u| u.borrow_mut().press = h.map(|a| (a, pos)));
+            }
+            Event::PointerMoved(pos) => { let d = U.with(|u| u.borrow().drag); if d != 0 { eat = true; ord::with(|s| moved(s, d, pos, now)); } }
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, .. } => {
+                let (d, pr) = U.with(|u| { let mut u = u.borrow_mut(); (std::mem::take(&mut u.drag), u.press.take()) });
+                if d != 0 { eat = true; ord::with(|s| match d { 1 => s.tag_up(true, now), 2 => s.armed_up(true), 3 => s.draft_up(true), _ => {} }); }
+                let h = at(pos);
+                if let Some((a, _)) = pr.filter(|p| Some(&p.0) == h.as_ref()) { eat = true; ord::with(|s| click(s, a, now)); }
+                else if h.is_none() && d == 0 { ord::with(|s| s.pop = None); } // 바깥 누르기 = 막대 닫기(문서 click → entryPopClose)
+            }
+            _ => {}
+        }
+    }
+    if esc { ord::with(|s| s.esc()); }
+    if eat { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. } | Event::PointerMoved(_)))); ui.ctx().request_repaint(); }
+    let hov = ui.input(|i| i.pointer.hover_pos());
+    if let Some(a) = hov.and_then(at) { ui.ctx().set_cursor_icon(match a { A::LtTag(_) | A::AmTag(..) | A::DraftTag => egui::CursorIcon::ResizeVertical, A::Box => egui::CursorIcon::Default, _ => egui::CursorIcon::PointingHand }); }
+}
+/// 지난 장 주문 층 단추 위인가(차트가 누르기를 안 받는다)
+pub fn grabs(q: Pos2) -> bool { ord::on() && U.with(|u| { let u = u.borrow(); u.drag != 0 || u.hits.iter().any(|(r, _)| r.contains(q)) }) }
+
+fn down(s: &mut St, h: Option<A>, q: Pos2, now: f64) {
+    let y = q.y as f64;
+    let mut d = 0;
+    match h {
+        Some(A::LtTag(k)) => { s.tag_down(k, y); d = 1; }
+        Some(A::AmTag(k, i)) => { s.armed_down(k, i, y); d = 2; }
+        Some(A::DraftTag) => { s.draft_down(y); d = 3; }
+        Some(A::Go) => s.go(now),
+        Some(A::Close(p)) => s.close_pct(p, now),
+        Some(A::DraftX) => s.draft_x(),
+        Some(A::Slider(pct, r)) => { slide(s, pct, r, q.x, now); d = if pct { 4 } else { 5 }; U.with(|u| u.borrow_mut().press = None); }
+        _ => {}
+    }
+    U.with(|u| u.borrow_mut().drag = d);
+}
+fn moved(s: &mut St, d: u8, q: Pos2, now: f64) {
+    match d {
+        1 => s.tag_move(q.y as f64), 2 => s.armed_move(q.y as f64), 3 => s.draft_move(q.y as f64),
+        4 | 5 => if let Some(r) = U.with(|u| u.borrow().hits.iter().find_map(|(_, a)| match a { A::Slider(p, r) if *p == (d == 4) => Some(*r), _ => None })) { slide(s, d == 4, r, q.x, now) },
+        _ => {}
+    }
+}
+/// 범위 입력: 칸(min·max·step) 위 값 → 바뀌면 input 처리기
+fn slide(s: &mut St, pct: bool, r: [f32; 4], x: f32, now: f64) {
+    let (mn, mx, st) = rng(s, pct);
+    let f = ((x - r[0]) / r[2]).clamp(0.0, 1.0) as f64;
+    let v = (mn + ((f * (mx - mn)) / st).round() * st).min(mn + ((mx - mn) / st).floor() * st);
+    if pct { if v != s.pct { s.pct_input(v, now); } } else if v != s.lev_eff() { s.lev_input(v, now); }
+}
+fn rng(s: &St, pct: bool) -> (f64, f64, f64) { if pct { let m = s.max_pct(); (m.min(5.0), m, 5.0) } else { let lk = s.lev_locked().is_some(); (if lk { 1.0 } else { 5.0 }, s.lev_max, if lk { 1.0 } else { 5.0 }) } }
+fn click(s: &mut St, a: A, now: f64) {
+    match a {
+        A::Toggle(w) => s.toggle(w, now),
+        A::Pm => s.pm_click(),
+        A::X => s.x(false), A::Tx => s.x(true),
+        A::Rr(r) => s.rr(r, now),
+        A::LevAuto => s.lev_auto_click(now),
+        A::Fold(f) => s.fold_click(f),
+        A::Taker(k) => s.taker(k, 1, now),
+        A::Parked(w) => s.parked_click(w, false), A::ParkedX(w) => s.parked_click(w, true),
+        A::Act(add, k, i) => s.act(add, k, i, now),
+        A::Cf(go) => s.cf(go),
+        A::PegX => s.peg_x(),
+        A::StatX => s.stat_x(),
+        A::ECancel => s.entry_cancel(now),
+        A::Ep(k, act) => { if let Some(pk) = s.pop.clone() { s.ep_line(k, act, &pk, now); } }
+        A::EpLeg(act, k, i) => { if let Some(pk) = s.pop.clone() { s.ep_leg(act, k, i, &pk, now); } }
+        _ => {}
+    }
+}
+
+// ── 그리기 ──
+struct Pen<'a> { p: &'a Painter, hits: Vec<(Rect, A)> }
+impl Pen<'_> {
+    fn w(&self, s: &str, f: &FontId) -> f32 { self.p.layout_no_wrap(s.to_owned(), f.clone(), Color32::WHITE).size().x }
+    fn t(&self, at: Pos2, al: Align2, s: &str, f: FontId, c: Color32) { self.p.text(at, al, s, f, c); }
+    fn hit(&mut self, r: Rect, a: A) { self.hits.push((r, a)); }
+    /// 알약(테두리 = 글 색 · 바탕 = 차트 바탕 90%) -- 가운데 기준 · 반환 = 상자
+    fn pill(&self, c: Pos2, s: &str, col: Color32, dashed: bool, armed: bool) -> Rect {
+        let f = mono(11.5, 600);
+        let r = Rect::from_center_size(c, vec2(self.w(s, &f) + 18.0, 23.0));
+        self.p.rect(r, 11.5, if armed { col.gamma_multiply(0.25) } else { rgba(Col::ChartBg, 0.9) }, Stroke::new(1.0, col.gamma_multiply(if dashed { 0.6 } else { 1.0 })), StrokeKind::Inside);
+        self.t(r.center(), Align2::CENTER_CENTER, s, f, col);
+        r
+    }
+}
+fn hline(p: &Painter, x0: f32, x1: f32, y: f32, w: f32, c: Color32, dash: bool) {
+    if x1 <= x0 { return; }
+    if dash { p.add(egui::Shape::dashed_line(&[pos2(x0, y), pos2(x1, y)], Stroke::new(w, c), 5.0, 4.0)); } else { p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(w, c)); }
+}
+
+/// 한 장 그리기(차트 ui 뒤) -- o = 차트 svg 왼쪽 위(화면) · g = 지난 그림 자리 · clip = 그릴 칸(앱바 아래)
+pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip: Rect, now: f64) {
+    if !ord::on() { return; }
+    let p = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_ord"))).with_clip_rect(clip);
+    let mut pen = Pen { p: &p, hits: vec![] };
+    ord::with(|s| {
+        if let Some(g) = g { s.geo = Some(ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 }); if g.cur > 0.0 { s.price = g.cur; } }
+        s.tick(now);
+        if let Some(g) = g { draw(&mut pen, s, g, o, svg_w, now); }
+        if let Some(d) = s.next_due() { ui.ctx().request_repaint_after(std::time::Duration::from_millis((d - now).clamp(16.0, 60000.0) as u64)); }
+        if s.taker_armed(now) || s.edit.as_ref().is_some_and(|e| e.ok_at != 0.0) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); }
+    });
+    let mut hits = pen.hits;
+    hits.sort_by_key(|h| !matches!(h.1, A::Box)); // 상자 바탕(누르기만 막음)은 맨 아래 -- 찾기는 뒤에서부터
+    U.with(|u| u.borrow_mut().hits = hits);
+}
+
+fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64) {
+    let (e, f) = (o.x, o.y);
+    let gy = s.geo.unwrap();
+    let y_of = |v: f64| gy.y_of(v) as f32;
+    let (top, bot) = (f + g.mt as f32, f + g.pb as f32);
+    let cy = |v: f64| y_of(v).clamp(top, bot);
+    let (l, r) = (e + g.ml as f32, e + (g.ml + g.cw) as f32);
+    let rp = r.max(e + g.side_x as f32);
+    let x0 = l + (r - l) * 0.58;
+    let cx = x0 + (r - x0) / 2.0;
+    let (good, bad, acc, amb, mu, tx) = (rgba(Col::Good, 1.0), rgba(Col::Bad, 1.0), rgba(Col::Accent, 1.0), rgba(Col::Amber, 1.0), rgba(Col::Muted, 1.0), rgba(Col::Text, 1.0));
+    let p = pen.p;
+    let ok = s.geo.is_some_and(|g| g.ok()) && s.coin_ok();
+    let price = s.price;
+
+    // ── 차트 위 줄 [LONG | SHORT | MANAGE] ──
+    {
+        let cur = s.tool.as_ref().filter(|_| price > 0.0).map_or("", |t| St::line_side(t, price));
+        let f12 = mono(12.0, 700);
+        let lw = |t: &str| pen.w(t, &f12) + 2.4 * t.chars().count() as f32 + 54.0;
+        let pm = s.pm_on();
+        let pos = s.pos().cloned();
+        let pnl = pos.as_ref().map(|q| { let en = s.entry_usdt(q, price); let sg = if St::pos_key(q).ends_with("SHORT") { -1.0 } else { 1.0 }; if price > 0.0 && en > 0.0 { (price - en) * nz(&q["qty"]).abs() * sg } else { 0.0 } }).unwrap_or(0.0);
+        let pm_s = format!("MANAGE  {}${}", if pnl >= 0.0 { "+" } else { "−" }, ord::to_fixed(pnl.abs(), 2));
+        let nosl = pos.as_ref().is_some_and(|q| { let b = &s.acct["bracket_armed"][St::pos_key(q)]; !(nz(&b["sl_price"]) > 0.0 && !truthy(&b["sl_off"])) });
+        let ws = [lw("LONG"), lw("SHORT"), if pm { pen.w(&pm_s, &f12) + 40.0 + if nosl { 60.0 } else { 0.0 } } else { 0.0 }];
+        let tw = ws[0] + ws[1] + 8.0 + if pm { ws[2] + 17.0 } else { 0.0 } + 12.0;
+        let (mut x, ry) = (e + (g.ml + g.cw / 2.0) as f32 - tw / 2.0 + 6.0, f + ROW_DY);
+        p.line_segment([pos2(x - 6.0, ry + 17.0), pos2(x - 6.0 + tw, ry + 17.0)], Stroke::new(1.0, rgba(Col::Line, 1.0)));
+        for (k, w) in [("LONG", ws[0]), ("SHORT", ws[1])] {
+            let rr = Rect::from_min_size(pos2(x, ry - 17.0), vec2(w, 34.0));
+            let c = if k == "LONG" { good } else { bad };
+            let on = cur == k;
+            p.circle_filled(pos2(rr.left() + 23.0, ry), 3.0, c);
+            pen.t(pos2(rr.left() + 34.0, ry), Align2::LEFT_CENTER, &k.chars().map(|ch| ch.to_string()).collect::<Vec<_>>().join("\u{200A}"), f12.clone(), if on { c } else { mu });
+            if on { p.rect_filled(Rect::from_min_size(pos2(rr.left() + 12.0, ry + 15.0), vec2(w - 24.0, 2.0)), 1.0, c); }
+            pen.hit(rr, A::Toggle(k));
+            x += w + 8.0;
+        }
+        if pm {
+            p.line_segment([pos2(x + 4.0, ry - 9.0), pos2(x + 4.0, ry + 9.0)], Stroke::new(1.0, rgba(Col::Line, 1.0)));
+            x += 17.0;
+            let rr = Rect::from_min_size(pos2(x, ry - 17.0), vec2(ws[2], 34.0));
+            pen.t(pos2(rr.left() + 12.0, ry), Align2::LEFT_CENTER, "MANAGE", f12.clone(), if s.pop.is_some() { tx } else { mu });
+            let mw = pen.w("MANAGE  ", &f12);
+            pen.t(pos2(rr.left() + 12.0 + mw, ry), Align2::LEFT_CENTER, &pm_s[8..], f12.clone(), if pnl >= 0.0 { good } else { bad });
+            if nosl { pen.t(pos2(rr.left() + 12.0 + pen.w(&pm_s, &f12) + 8.0, ry), Align2::LEFT_CENTER, "손절 없음", fid(11.0, 700), bad); }
+            pen.t(pos2(rr.right() - 14.0, ry), Align2::CENTER_CENTER, "▾", fid(11.0, 700), mu);
+            pen.hit(rr, A::Pm);
+            if s.pop.is_some() { pop(pen, s, rr, price); }
+        }
+    }
+    if !ok { status(pen, s, e + svg_w / 2.0, f + 10.0, now); return; }
+
+    // ── 세워 둔 추가 진입 대기 ──
+    for t in s.parked.iter().filter(|t| t.placed && t.entry > 0.0 && t.asset == s.asset) {
+        let y = cy(t.entry);
+        hline(p, x0, r, y, 1.0, acc.gamma_multiply(0.8), t.stop_p);
+        let lbl = format!("{} 추가{} {}  ✕", if t.add_side == "SHORT" { "SHORT" } else { "LONG" }, if t.stop_p { " 감시" } else { "" }, line_fmt(t.entry));
+        let rr = pen.pill(pos2(x0 + (r - x0) * 0.3, y), &lbl, acc, false, false);
+        pen.hit(rr, A::Parked(t.wid1()));
+        pen.hit(Rect::from_min_max(pos2(rr.right() - 22.0, rr.top()), rr.max), A::ParkedX(t.wid1()));
+    }
+    // ── peg 꼬리표 ──
+    if let Some(o) = s.peg.as_ref().filter(|_| s.peg_shown()) {
+        let lbl = format!("peg {} {}/{} {} · {}  {}", if o.side == "LONG" { "롱" } else { "숏" }, ord::num_str(o.filled), ord::num_str(o.qty), s.unit(), if o.price > 0.0 { format!("USDC {}", line_fmt(o.price)) } else { "걸리는 중".into() }, if o.action.is_empty() { "✕" } else { "…" });
+        let w = pen.w(&lbl, &fid(12.0, 600)) + 18.0;
+        let rr = Rect::from_min_size(pos2(r - 10.0 - w, cy(price) - 12.0), vec2(w, 24.0));
+        p.rect(rr, 7.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, acc), StrokeKind::Inside);
+        pen.t(rr.center(), Align2::CENTER_CENTER, &lbl, fid(12.0, 600), acc);
+        pen.hit(rr, A::PegX);
+    }
+    // ── 들어간 선 ──
+    if let Some((key, pos, b, side)) = s.armed() {
+        let ed = s.edit.as_ref().filter(|e| s.adrag || e.busy || e.cfm);
+        let (tp, sl) = ed.map_or((nz(&b["tp_level"]), nz(&b["sl_level"])), |e| (e.tp, e.sl));
+        let en = nz(&pos["entry_price"]) / St::armed_basis(&b, 1.0);
+        let qty = nz(&pos["qty"]).abs(); let sgn = if side == "SHORT" { -1.0 } else { 1.0 };
+        let adding = s.tool.as_ref().is_some_and(|t| t.add && !t.placed);
+        let ye = cy(en);
+        hline(p, l, rp, ye, 1.0, acc.gamma_multiply(0.8), false);
+        if !adding {
+            let mut tags: Vec<(Rect, &'static str, Option<usize>)> = vec![];
+            for (k, v) in [("tp", tp), ("sl", sl)] {
+                let legs = St::legs(&b, k);
+                let col = if k == "tp" { good } else { bad };
+                let rail = |y1: f32| p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7));
+                if St::line_off(&b, k) && truthy(&b[format!("{k}_off")]) { continue; }
+                let watch_of = |up: &serde_json::Value| (if up.is_null() { side == "SHORT" } else { truthy(up) }) == (side == "LONG");
+                match legs {
+                    None => {
+                        rail(cy(v));
+                        let cr = ed.is_some_and(|e| e.cfm && k == "sl" && e.sli.is_none());
+                        hline(p, l, rp, cy(v), 1.5, if cr { amb } else { col }, true);
+                        let up = if ed.is_some() && price > 0.0 { serde_json::json!(v > price) } else { b["sl_up"].clone() };
+                        let st = if k == "tp" { if truthy(&b["tp_resting"]) { "" } else { " 서버 감시" } } else if watch_of(&up) { " 감시" } else { "" };
+                        let d = v / en - 1.0;
+                        let amt = if qty != 0.0 { format!("{}${}", if d * sgn >= 0.0 { "+" } else { "−" }, ord::to_fixed(((v - en) * qty).abs(), 1)) } else { format!("{}{}%", if d >= 0.0 { "+" } else { "−" }, ord::to_fixed((100.0 * d).abs(), 2)) };
+                        tags.push((pen.pill(pos2(cx, cy(v)), &format!("{}{amt}{st}", s.off_arrow(v)), if cr { amb } else { col }, false, false), k, None));
+                    }
+                    Some(gs) => {
+                        let ei = |i| ed.is_some_and(|e| if k == "tp" { e.tpi == Some(i) } else { e.sli == Some(i) });
+                        let lv: Vec<f64> = gs.iter().enumerate().map(|(i, q)| if ei(i) { if k == "tp" { tp } else { sl } } else { nz(&q["level"]) }).collect();
+                        let far = if (k == "tp") == (sgn > 0.0) { lv.iter().cloned().fold(f64::MIN, f64::max) } else { lv.iter().cloned().fold(f64::MAX, f64::min) };
+                        rail(cy(far));
+                        let tw: f64 = gs.iter().map(|q| if truthy(&q["merged"]) { 0.0 } else { let w = nz(&q["w"]); if w == 0.0 { 1.0 } else { w } }).sum::<f64>().max(1e-9);
+                        for (i, q) in gs.iter().enumerate() {
+                            let v = lv[i]; let share = if truthy(&q["merged"]) { 0.0 } else { (if nz(&q["w"]) == 0.0 { 1.0 } else { nz(&q["w"]) }) / tw };
+                            let cr = ed.is_some_and(|e| e.cfm && k == "sl" && e.sli == Some(i));
+                            hline(p, l, rp, cy(v), 1.5, if cr { amb } else { col }, true);
+                            let d = v / en - 1.0;
+                            let amt = if qty != 0.0 { format!("{}${}", if d * sgn >= 0.0 { "+" } else { "−" }, ord::to_fixed(((v - en) * qty * share).abs(), 1)) } else { format!("{}{}%", if d >= 0.0 { "+" } else { "−" }, ord::to_fixed((100.0 * d).abs(), 2)) };
+                            let st = if k == "tp" { if truthy(&q["merged"]) { " 합침" } else if truthy(&q["resting"]) { "" } else { " 서버 감시" } } else if truthy(&q["fired"]) { " 청산 중" } else if watch_of(&q["up"]) { " 감시" } else { "" };
+                            tags.push((pen.pill(pos2(cx, cy(v)), &format!("{}{amt} {}%{st}", s.off_arrow(v), (share * 100.0).round()), if cr { amb } else { col }, false, false), k, Some(i)));
+                        }
+                    }
+                }
+            }
+            let busy = s.edit.as_ref().is_some_and(|e| e.busy);
+            for (rr, k, i) in &tags { if !busy && !s.tool_blocks_armed() { pen.hit(*rr, A::AmTag(k, *i)); } }
+            // 칩 «+ ✕»
+            if !s.acts_hidden() {
+                for (rr, k, i) in &tags {
+                    let n = St::legs(&b, k).map_or(1, |l| l.len());
+                    let dis = s.acts_dis(&key, k, *i);
+                    let id = match i { None => format!("{k}:off:{key}"), Some(i) => format!("leg:rm:{k}:{i}:{key}") };
+                    let arm = s.ep_arm == id;
+                    let mut x = rr.right();
+                    let c = if dis { mu.gamma_multiply(0.5) } else { mu };
+                    if n < 4 { let a = Rect::from_min_size(pos2(x, rr.top()), vec2(22.0, rr.height())); p.rect(a, 0.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, c), StrokeKind::Inside); pen.t(a.center(), Align2::CENTER_CENTER, "+", fid(12.0, 800), c); if !dis { pen.hit(a, A::Act(true, k, None)); } x += 22.0; }
+                    let lab = if arm { "지우기?" } else { "✕" };
+                    let a = Rect::from_min_size(pos2(x, rr.top()), vec2(if arm { pen.w(lab, &fid(10.5, 700)) + 12.0 } else { 22.0 }, rr.height()));
+                    p.rect(a, 6.0, if arm { bad } else { rgba(Col::ChartBg, 0.9) }, Stroke::new(1.0, if arm { bad } else { c }), StrokeKind::Inside);
+                    pen.t(a.center(), Align2::CENTER_CENTER, lab, fid(10.5, 700), if arm { rgba(Col::OnFill, 1.0) } else { c });
+                    if !dis { pen.hit(a, A::Act(false, k, *i)); }
+                }
+            }
+            if let Some(ce) = ed.filter(|q| q.cfm) {
+                let i = ce.sli;
+                if let Some((rr, ..)) = tags.iter().find(|t| t.1 == "sl" && t.2 == i) { cfm(pen, &side, ce.sl, *rr, top, bot, e + svg_w); }
+            }
+        }
+        let (nt, nb) = s.anote.clone();
+        if !nt.is_empty() { pen.t(pos2(x0 + 6.0, (ye + 16.0).min(bot - 14.0)), Align2::LEFT_CENTER, &nt, fid(11.0, 600), if nb { bad } else { mu }); }
+    }
+    // ── 선 초안 ──
+    if let Some(d) = s.draft.as_ref().filter(|_| s.draft_shown()) {
+        let y = cy(d.level);
+        let col = if d.cfm { amb } else if d.leg == "sl" { bad } else { good };
+        hline(p, l, r, y, 1.5, col.gamma_multiply(0.7), true);
+        let name = if d.leg == "sl" { "손절" } else { "익절" };
+        let dp = if price > 0.0 { (d.level / price - 1.0) * 100.0 } else { 0.0 };
+        let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
+        let rr = pen.pill(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, ord::to_fixed(dp.abs(), 2)), col, true, false);
+        if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
+        let xr = Rect::from_min_size(pos2(rr.right() + 4.0, y - 11.0), vec2(22.0, 22.0));
+        p.circle(xr.center(), 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, mu));
+        pen.t(xr.center(), Align2::CENTER_CENTER, "✕", fid(10.0, 700), mu);
+        pen.hit(xr, A::DraftX);
+        let nt = s.draft_note();
+        if !nt.is_empty() { pen.t(pos2(rr.left(), if y + 26.0 <= bot { y + 18.0 } else { y - 18.0 }), Align2::LEFT_CENTER, &nt, fid(11.0, 600), if d.err.is_empty() { mu } else { bad }); }
+        if d.cfm { cfm(pen, &d.side, d.level, rr, top, bot, e + svg_w); }
+    }
+    // ── 선 주문 도구 ──
+    if let Some(t) = s.tool.as_ref().filter(|_| s.tool_shown()) {
+        let side = St::line_side(t, price); let lim = t.entry > 0.0; let stp = lim && St::line_stop(t, price); let rf = St::line_ref(t, price);
+        let (yp, ynow, yt, ys) = (cy(rf), cy(price), cy(t.tp), cy(t.sl));
+        if !t.add {
+            p.rect_filled(Rect::from_min_max(pos2(r - 7.0, yt.min(yp)), pos2(r, yt.max(yp))), 0.0, good.gamma_multiply(0.7));
+            p.rect_filled(Rect::from_min_max(pos2(r - 7.0, ys.min(yp)), pos2(r, ys.max(yp))), 0.0, bad.gamma_multiply(0.7));
+            for (k, v, c) in [("tp", t.tp, good), ("sl", t.sl, bad)] {
+                let off = s.off_arrow(v);
+                if off.is_empty() { hline(p, l, rp, cy(v), 1.5, c, true); }
+                let rr = pen.pill(pos2(cx, cy(v)), &format!("{off}{}", s.tag_amt(v)), c, false, false);
+                pen.hit(rr, A::LtTag(k));
+            }
+        }
+        hline(p, x0, rp, yp, 1.0, acc.gamma_multiply(if stp { 1.0 } else { 0.8 }), stp);
+        if lim { hline(p, x0, rp, ynow, 1.0, mu.gamma_multiply(0.7), true); }
+        // 진입 꼬리표(대기면 가운데 · PEG·TAKER·상자·✕ 칸)
+        let base = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim && t.placed { format!(" {}", line_fmt(rf)) } else { String::new() });
+        let f = mono(11.5, 600);
+        let mut parts: Vec<(String, Option<A>, bool)> = vec![(base, None, false)];
+        if lim && t.placed && !t.trig {
+            parts.push((if t.busy && t.tk_k == "peg" { "…".into() } else { "PEG".into() }, Some(A::Taker("peg")), false));
+            parts.push((if t.busy && t.tk_k != "peg" { "…".into() } else { "TAKER".into() }, Some(A::Taker("market")), s.taker_armed(now)));
+        }
+        if lim && t.placed && s.fold { parts.push(("상자".into(), Some(A::Fold(false)), false)); }
+        if lim && t.placed { parts.push(("✕".into(), Some(A::Tx), false)); }
+        let ws: Vec<f32> = parts.iter().map(|(q, a, _)| pen.w(q, &f) + if a.is_some() { 16.0 } else { 0.0 }).collect();
+        let tw = ws.iter().sum::<f32>() + 8.0 * (parts.len() as f32 - 1.0) + 18.0;
+        let wait_c = lim && t.placed;
+        let er = Rect::from_min_size(pos2(if wait_c { cx - tw / 2.0 } else { x0 + 6.0 }, yp - 11.5), vec2(tw, 23.0));
+        p.rect(er, 11.5, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, acc.gamma_multiply(if lim { 1.0 } else { 0.6 })), StrokeKind::Inside);
+        pen.hit(er, A::LtTag("en"));
+        let mut x = er.left() + 9.0;
+        for ((q, a, armed), w) in parts.iter().zip(&ws) {
+            if let Some(a) = a {
+                let rr = Rect::from_min_size(pos2(x, yp - 8.0), vec2(*w, 16.0));
+                let c = match a { A::Taker("market") => if *armed { bad } else { amb }, _ => acc };
+                if *armed { p.rect_filled(rr, 8.0, bad); } else if !matches!(a, A::Tx) { p.rect_stroke(rr, 8.0, Stroke::new(1.0, c), StrokeKind::Inside); }
+                pen.t(rr.center(), Align2::CENTER_CENTER, q, mono(10.0, 700), if *armed { rgba(Col::OnFill, 1.0) } else { c });
+                pen.hit(rr, a.clone());
+            } else { pen.t(pos2(x, yp), Align2::LEFT_CENTER, q, f.clone(), acc); }
+            x += w + 8.0;
+        }
+        if s.drag.as_ref().is_some_and(|d| d.k == "en") && lim { pen.pill(pos2(r + 8.0 + 40.0, yp), &line_fmt(rf), acc, false, false); }
+        // 상자(.lt-tk · 플롯 왼쪽 · 두 꼬리표 띠를 피한 빈 칸)
+        if !(t.placed && s.fold) { tool_box(pen, s, t, l, top, bot, yt, ys, now); }
+    }
+    status(pen, s, e + svg_w / 2.0, f + 10.0, now);
+}
+
+/// 넘어간 손절 확인 상자(.lt-cfm 236 · 꼬리표 오른쪽 · 안 들어가면 왼쪽)
+fn cfm(pen: &mut Pen, side: &str, level: f64, tag: Rect, top: f32, bot: f32, right: f32) {
+    let p = pen.p;
+    let lg = side == "SHORT";
+    let w = 236.0; let h = 118.0;
+    let x = if tag.right() + 12.0 + 248.0 <= right { tag.right() + 12.0 } else { (tag.left() - 12.0 - w).max(8.0) };
+    let y = (tag.center().y - 20.0).max(top).min(bot - h);
+    let rr = Rect::from_min_size(pos2(x, y), vec2(w, h));
+    p.rect(rr, 10.0, rgba(Col::ChartBg, 0.98), Stroke::new(1.0, rgba(Col::Amber, 0.6)), StrokeKind::Inside);
+    pen.t(pos2(x + 11.0, y + 16.0), Align2::LEFT_CENTER, &format!("손절이 현재가 {}입니다", if lg { "아래" } else { "위" }), fid(12.5, 800), rgba(Col::Amber, 1.0));
+    let body = format!("이대로 걸면 {}까지 {} 청산하는 감시 손절이 됩니다. {} 때는 이 선이 지켜 주지 않습니다.", line_fmt(level), if lg { "내려와야" } else { "올라와야" }, if lg { "위로 오를" } else { "아래로 빠질" });
+    let g = p.layout(body, fid(11.5, 500), rgba(Col::Text, 1.0), w - 22.0);
+    p.galley(pos2(x + 11.0, y + 28.0), g, Color32::WHITE);
+    let bw = (w - 22.0 - 8.0) / 2.0;
+    for (k, (lab, go)) in [("제자리로", false), ("감시 손절로 걸기", true)].into_iter().enumerate() {
+        let b = Rect::from_min_size(pos2(x + 11.0 + k as f32 * (bw + 8.0), y + h - 38.0), vec2(bw, 28.0));
+        p.rect(b, 7.0, if go { rgba(Col::Amber, 0.18) } else { Color32::TRANSPARENT }, Stroke::new(1.0, if go { rgba(Col::Amber, 1.0) } else { rgba(Col::Line, 1.0) }), StrokeKind::Inside);
+        pen.t(b.center(), Align2::CENTER_CENTER, lab, fid(11.5, 700), if go { rgba(Col::Amber, 1.0) } else { rgba(Col::Text, 1.0) });
+        pen.hit(b, A::Cf(go));
+    }
+    pen.hit(rr, A::Box);
+}
+
+/// 선 주문 상자(.lt-tk 252)
+#[allow(clippy::too_many_arguments)]
+fn tool_box(pen: &mut Pen, s: &St, t: &ord::Lt, l: f32, top: f32, bot: f32, yt: f32, ys: f32, now: f64) {
+    let p = pen.p;
+    let (w, h) = (252.0f32, 290.0f32);
+    let th = h + 8.0;
+    let (a, b) = if yt < ys { (yt, ys) } else { (ys, yt) };
+    let gaps = [(top + 8.0, a - 22.0), (a + 22.0, b - 22.0), (b + 22.0, bot - 8.0)];
+    let gp = gaps.iter().find(|g| g.1 - g.0 >= th).copied().unwrap_or_else(|| gaps.iter().copied().fold(gaps[0], |x, y| if y.1 - y.0 > x.1 - x.0 { y } else { x }));
+    let y0 = (gp.0.min(bot - th)).max(top + 8.0);
+    let x0 = l + 8.0;
+    let bx = Rect::from_min_size(pos2(x0, y0), vec2(w, h));
+    p.rect(bx, 12.0, rgba(Col::ChartBg, 0.97), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    pen.hit(bx, A::Box);
+    let (good, bad, mu, tx) = (rgba(Col::Good, 1.0), rgba(Col::Bad, 1.0), rgba(Col::Muted, 1.0), rgba(Col::Text, 1.0));
+    let (ix, iw) = (x0 + 11.0, w - 22.0);
+    let side = St::line_side(t, s.price);
+    // ✕(위 가운데) · 접기(대기만)
+    let xr = Rect::from_center_size(pos2(x0 + w / 2.0, y0 + 15.0), vec2(28.0, 20.0));
+    pen.t(xr.center(), Align2::CENTER_CENTER, "✕", fid(13.0, 600), if t.busy { mu.gamma_multiply(0.5) } else { mu });
+    if !t.busy { pen.hit(xr, A::X); }
+    if t.placed { let fr = Rect::from_min_size(pos2(x0 + w - 8.0 - 42.0, y0 + 6.0), vec2(42.0, 20.0)); p.rect_stroke(fr, 10.0, Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside); pen.t(fr.center(), Align2::CENTER_CENTER, "접기", fid(10.5, 700), mu); pen.hit(fr, A::Fold(true)); }
+    let mut y = y0 + 40.0;
+    let (sd, qt) = s.side_view();
+    pen.t(pos2(ix, y), Align2::LEFT_CENTER, &sd, fid(12.0, 800), if side == "SHORT" { bad } else if side.is_empty() { tx } else { good });
+    pen.t(pos2(ix + iw, y), Align2::RIGHT_CENTER, &qt, mono(12.0, 700), tx);
+    y += 22.0;
+    // 슬라이더 둘(증거금 % · 배수)
+    for pct in [true, false] {
+        let (mn, mx, _) = rng(s, pct);
+        let lk = s.lev_locked().is_some();
+        let dis = t.placed || (!pct && lk);
+        if pct { let (v, m) = s.mg_view(); pen.t(pos2(ix, y), Align2::LEFT_CENTER, "증거금", fid(11.5, 600), mu); pen.t(pos2(ix + iw, y), Align2::RIGHT_CENTER, &format!("{v} {m}"), mono(12.0, 700), tx); }
+        else {
+            pen.t(pos2(ix, y), Align2::LEFT_CENTER, "배수", fid(11.5, 600), mu);
+            if !lk { let ar = Rect::from_min_size(pos2(ix + 30.0, y - 9.0), vec2(36.0, 18.0)); let on = s.lev_auto; p.rect(ar, 9.0, if on { rgba(Col::Accent, 0.2) } else { Color32::TRANSPARENT }, Stroke::new(1.0, if on { rgba(Col::Accent, 1.0) } else { rgba(Col::Line, 1.0) }), StrokeKind::Inside); pen.t(ar.center(), Align2::CENTER_CENTER, "자동", fid(10.5, 700), if on { tx } else { mu }); if !t.placed { pen.hit(ar, A::LevAuto); } }
+            pen.t(pos2(ix + iw, y), Align2::RIGHT_CENTER, &format!("{}×{}", ord::num_str(s.lev_eff()), if lk { " 기존 포지션" } else { "" }), mono(12.0, 700), tx);
+        }
+        y += 18.0;
+        let v = if pct { s.pct } else { s.lev_eff() };
+        let fr = if mx > mn { ((v - mn) / (mx - mn)).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let tr = Rect::from_min_size(pos2(ix, y - 2.0), vec2(iw, 4.0));
+        p.rect_filled(tr, 2.0, rgba(Col::Line, 1.0));
+        p.rect_filled(Rect::from_min_size(tr.min, vec2(iw * fr, 4.0)), 2.0, rgba(Col::Accent, if dis { 0.4 } else { 1.0 }));
+        p.circle_filled(pos2(ix + iw * fr, y), 7.0, rgba(Col::Accent, if dis { 0.4 } else { 1.0 }));
+        if !dis { pen.hit(Rect::from_min_size(pos2(ix - 7.0, y - 10.0), vec2(iw + 14.0, 20.0)), A::Slider(pct, [ix, y, iw, 0.0])); }
+        y += 22.0;
+    }
+    let (rt, rb) = s.rr_view();
+    let g = p.layout(rt, if rb { fid(12.0, 700) } else { mono(12.0, 700) }, if rb { bad } else { mu }, iw);
+    let gh = g.size().y;
+    p.galley(pos2(ix, y - 8.0), g, Color32::WHITE);
+    y += gh.max(16.0) + 4.0;
+    // 손익비 단추 1:1 · 1:1.5 · 1:2 · 1:3
+    let bw = (iw - 3.0 * 6.0) / 4.0;
+    let rrv = if side.is_empty() { 0.0 } else { let r0 = St::line_ref(t, s.price); ((t.tp - r0) / (t.sl - r0)).abs() };
+    for (k, rv) in ord::LINE_RR.iter().enumerate() {
+        let b = Rect::from_min_size(pos2(ix + k as f32 * (bw + 6.0), y), vec2(bw, 24.0));
+        let on = !side.is_empty() && (rrv - rv).abs() < 0.05;
+        let c = if t.placed { mu.gamma_multiply(0.5) } else if on { tx } else { mu };
+        p.rect(b, 7.0, if on { rgba(Col::Accent, 0.16) } else { Color32::TRANSPARENT }, Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+        pen.t(b.center(), Align2::CENTER_CENTER, &format!("1:{}", ord::num_str(*rv)), mono(11.5, 700), c);
+        if !t.placed { pen.hit(b, A::Rr(*rv)); }
+    }
+    y += 32.0;
+    let (dis, gt) = s.go_view();
+    let gb = Rect::from_min_size(pos2(ix, y), vec2(iw, 38.0));
+    let gc = if side == "SHORT" { bad } else { good };
+    p.rect(gb, 19.0, gc.gamma_multiply(if dis { 0.045 } else { 0.1 }), Stroke::new(1.5, gc.gamma_multiply(if dis { 0.45 } else { 1.0 })), StrokeKind::Inside);
+    pen.t(gb.center(), Align2::CENTER_CENTER, &gt, fid(13.0, 800), gc.gamma_multiply(if dis { 0.45 } else { 1.0 }));
+    if !dis { pen.hit(gb, A::Go); }
+    let _ = now;
+}
+
+/// MANAGE 막대(.entry-pop.pm-strip · 탭 바로 아래 가운데)
+fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
+    let Some(pos) = s.pos().cloned() else { return };
+    let p = pen.p;
+    let (good, bad, mu, tx) = (rgba(Col::Good, 1.0), rgba(Col::Bad, 1.0), rgba(Col::Muted, 1.0), rgba(Col::Text, 1.0));
+    let key = St::pos_key(&pos);
+    let b = s.acct["bracket_armed"][&key].clone();
+    let short = key.ends_with("SHORT");
+    let en = s.entry_usdt(&pos, price); let kb = if en > 0.0 { nz(&pos["entry_price"]) / en } else { 1.0 };
+    let qty = nz(&pos["qty"]).abs(); let up = if price > 0.0 && en > 0.0 { (price - en) * qty * if short { -1.0 } else { 1.0 } } else { 0.0 };
+    let liq = if nz(&pos["liquidation_price"]) > 0.0 { nz(&pos["liquidation_price"]) / kb } else { 0.0 };
+    // 칸: [방향 수량 손익 · 평단 · 청산가] [청산 25 50 100] [선 칩 …]
+    let mut items: Vec<(String, Color32, Option<A>, bool)> = vec![
+        (if short { "SHORT".into() } else { "LONG".into() }, if short { bad } else { good }, None, false), (format!("{} {}", ord::num_str(qty), s.unit()), tx, None, false),
+        (format!("{}${}", if up >= 0.0 { "+" } else { "−" }, ord::to_fixed(up.abs(), 2)), if up >= 0.0 { good } else { bad }, None, false),
+        (format!("평단 {} · 청산가 {}", line_fmt(en), if liq > 0.0 { line_fmt(liq) } else { "없음".into() }), mu, None, false), ("│ 청산".into(), mu, None, false)];
+    for v in [25.0, 50.0, 100.0] { items.push((format!("{}%", ord::num_str(v)), bad, Some(A::Close(v)), false)); }
+    if !(truthy(&b) && !truthy(&b["lines"])) {
+        items.push(("│ 선".into(), mu, None, false));
+        for k in ["sl", "tp"] {
+            let name = if k == "tp" { "익절" } else { "손절" };
+            let off = !truthy(&b) || St::line_off(&b, k);
+            let dis = s.ep_dis(&key, None);
+            if off { items.push((format!("+ {name}"), if dis { mu } else { tx }, (!dis).then_some(A::Ep(k, "add")), false)); continue; }
+            match St::legs(&b, k) {
+                None => {
+                    items.push((format!("{name} {}", line_fmt(nz(&b[format!("{k}_level")]))), if k == "tp" { good } else { bad }, None, false));
+                    let arm = s.ep_arm == format!("{k}:off:{key}");
+                    items.push((if arm { "지우기?".into() } else { "✕".into() }, if arm { bad } else { mu }, (!dis).then_some(A::Ep(k, "off")), arm));
+                }
+                Some(gs) => {
+                    let tw: f64 = gs.iter().map(|q| { let w = nz(&q["w"]); if w == 0.0 { 1.0 } else { w } }).sum();
+                    for (i, q) in gs.iter().enumerate() {
+                        let dl = s.ep_dis(&key, Some((k, i)));
+                        items.push((format!("{name}{} {}", i + 1, line_fmt(nz(&q["level"]))), if k == "tp" { good } else { bad }, None, false));
+                        items.push(("−".into(), tx, (!dl).then_some(A::EpLeg("minus", k, i)), false));
+                        let w = nz(&q["w"]);
+                        items.push((if truthy(&q["merged"]) { "합침".into() } else if truthy(&q["fired"]) { "청산 중".into() } else { format!("{}%", (100.0 * (if w == 0.0 { 1.0 } else { w }) / tw).round()) }, mu, None, false));
+                        items.push(("+".into(), tx, (!dl).then_some(A::EpLeg("plus", k, i)), false));
+                        let arm = s.ep_arm == format!("leg:rm:{k}:{i}:{key}");
+                        items.push((if arm { "지우기?".into() } else { "✕".into() }, if arm { bad } else { mu }, (!dl).then_some(A::EpLeg("rm", k, i)), arm));
+                    }
+                    let arm = s.ep_arm == format!("{k}:off:{key}");
+                    items.push((if arm { "한 번 더".into() } else { format!("{name} 모두 지우기") }, if arm { bad } else { mu }, (!dis).then_some(A::Ep(k, "off")), arm));
+                }
+            }
+        }
+        for k in ["sl", "tp"] {
+            let name = if k == "tp" { "익절" } else { "손절" };
+            let n = St::legs(&b, k).map_or(if !truthy(&b) || St::line_off(&b, k) { 0 } else { 1 }, |l| l.len());
+            if (1..4).contains(&n) { let dis = s.ep_dis(&key, None); items.push((format!("+ {name} 나누기"), if dis { mu } else { tx }, (!dis).then_some(A::Ep(k, "add")), false)); }
+        }
+        if truthy(&b["fired"]) { items.push(("청산 진행 중 — 선을 못 바꿉니다".into(), mu, None, false)); }
+    }
+    let f = fid(12.0, 700);
+    let ws: Vec<f32> = items.iter().map(|it| pen.w(&it.0, &f) + if it.2.is_some() { 18.0 } else { 6.0 }).collect();
+    let w = ws.iter().sum::<f32>() + 6.0 * items.len() as f32 + 18.0;
+    let x0 = (tab.center().x - w / 2.0).max(8.0);
+    let rr = Rect::from_min_size(pos2(x0, tab.bottom() + 8.0), vec2(w, 40.0));
+    p.rect(rr, 10.0, rgba(Col::ChartBg, 0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    pen.hit(rr, A::Box);
+    let mut x = x0 + 9.0;
+    for (it, wd) in items.iter().zip(&ws) {
+        let b = Rect::from_min_size(pos2(x, rr.top() + 7.0), vec2(*wd, 26.0));
+        if let Some(a) = &it.2 { p.rect(b, 7.0, if it.3 { bad } else { Color32::TRANSPARENT }, Stroke::new(1.0, if matches!(a, A::Close(_)) { bad } else { rgba(Col::Line, 1.0) }), StrokeKind::Inside); pen.hit(b, a.clone()); }
+        pen.t(b.center(), Align2::CENTER_CENTER, &it.0, f.clone(), if it.3 { rgba(Col::OnFill, 1.0) } else { it.1 });
+        x += wd + 6.0;
+    }
+}
+
+/// 차트 위 상태 줄(#ordStat · 위 10 · 가운데 · 폭 ≤ 520 · 오른쪽 ✕)
+fn status(pen: &mut Pen, s: &St, cx: f32, top: f32, _now: f64) {
+    let notes: Vec<&ord::Note> = [&s.wait, &s.res, &s.say].into_iter().filter(|n| !n.hidden).collect();
+    if notes.is_empty() { return; }
+    let p = pen.p;
+    let f = fid(12.0, 600);
+    let maxw = 520.0 - 44.0 - 20.0;
+    let mut blocks = vec![];
+    for n in &notes {
+        let c = match n.tone.as_str() { "bad" => rgba(Col::Bad, 1.0), "live" => rgba(Col::Amber, 1.0), _ => rgba(Col::Text, 1.0) };
+        let g = p.layout(n.text.clone(), f.clone(), c, maxw);
+        blocks.push((g, c, n.btn.clone()));
+    }
+    let iw = blocks.iter().map(|b| b.0.size().x).fold(0.0f32, f32::max) + 20.0;
+    let h: f32 = blocks.iter().map(|b| b.0.size().y + 16.0 + if b.2.is_some() { 34.0 } else { 0.0 } + 6.0).sum::<f32>() - 6.0 + 16.0;
+    let w = iw + 44.0;
+    let bx = Rect::from_min_size(pos2(cx - w / 2.0, top), vec2(w, h));
+    p.rect(bx, 10.0, rgba(Col::ChartBg, 0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    pen.hit(bx, A::Box);
+    let mut y = top + 8.0;
+    for (g, c, btn) in blocks {
+        let nh = g.size().y + 16.0;
+        let nr = Rect::from_min_size(pos2(bx.left() + 8.0, y), vec2(iw, nh));
+        p.rect(nr, 8.0, c.gamma_multiply(0.06), Stroke::new(1.0, c.gamma_multiply(0.35)), StrokeKind::Inside);
+        p.galley(pos2(nr.left() + 10.0, y + 8.0), g, Color32::WHITE);
+        y += nh + 6.0;
+        if let Some((lab, dis, arm)) = btn {
+            let bw = pen.w(&lab, &fid(12.0, 700)) + 24.0;
+            let b = Rect::from_min_size(pos2(bx.left() + 8.0, y - 2.0), vec2(bw, 28.0));
+            p.rect(b, 8.0, if arm { rgba(Col::Bad, 0.9) } else { Color32::TRANSPARENT }, Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+            pen.t(b.center(), Align2::CENTER_CENTER, &lab, fid(12.0, 700), if arm { rgba(Col::OnFill, 1.0) } else if dis { rgba(Col::Muted, 0.6) } else { rgba(Col::Text, 1.0) });
+            if !dis { pen.hit(b, A::ECancel); }
+            y += 34.0;
+        }
+    }
+    let xr = Rect::from_min_size(pos2(bx.right() - 32.0, top + 6.0), vec2(26.0, 26.0));
+    pen.t(xr.center(), Align2::CENTER_CENTER, "✕", fid(12.0, 600), rgba(Col::Muted, 1.0));
+    pen.hit(xr, A::StatX);
+}
+
+/// 하네스(compare/ord_e2e.py): 이름 붙은 단추 자리(화면 px · 지난 장) -- [이름, x, y, w, h]
+pub fn test_hits() -> String {
+    U.with(|u| {
+        let v: Vec<serde_json::Value> = u.borrow().hits.iter().map(|(r, a)| serde_json::json!([format!("{a:?}"), r.left(), r.top(), r.width(), r.height()])).collect();
+        serde_json::Value::Array(v).to_string()
+    })
+}

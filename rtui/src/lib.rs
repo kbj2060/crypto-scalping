@@ -29,6 +29,8 @@ pub mod rem;
 pub mod mc;
 pub mod mt;
 pub mod opt;
+pub mod ord;
+pub mod ordui;
 pub mod ovl;
 pub mod news;
 pub mod acc;
@@ -50,7 +52,7 @@ pub fn set_cur(s: u8) { CUR.with(|c| c.set(s)); }
 
 /// 마지막 그림의 자리(app.js chartGeo -- 끌기·휠이 화면 px → 봉으로 바꾼다)
 #[derive(Clone, Copy, Default)]
-pub struct LastGeo { pub ml: f64, pub cw: f64, pub n: f64, pub mt: f64, pub pb: f64, pub side_x: f64 }
+pub struct LastGeo { pub ml: f64, pub cw: f64, pub n: f64, pub mt: f64, pub pb: f64, pub side_x: f64, /** 가격축 · 지금가(주문 층 ordui.rs) */ pub ymin: f64, pub ymax: f64, pub cur: f64 }
 
 pub struct Chart {
     pub feed: feed::Feed,
@@ -417,7 +419,7 @@ impl Chart {
         }
         let g = &sc.g;
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
-        self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr }); // 8589 fpProfileSpan[1]
+        self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr, ymin: g.y_min, ymax: g.y_max, cur: g.current }); // 8589 fpProfileSpan[1]
         // svg.onmousemove(10727) -- 끄는 중에도 호버는 그대로(지금 화면도 다시 그린 뒤 마지막 커서로 재생 8299)
         let mut hv = ui.input(|i| i.pointer.hover_pos()).and_then(|pos| {
             let (mx, my) = ((pos.x - self.origin.x) as f64, (pos.y - self.origin.y) as f64);

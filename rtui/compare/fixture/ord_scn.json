@@ -1,0 +1,1922 @@
+{
+ "geo": {
+  "ymax": 3100.0,
+  "ymin": 2900.0,
+  "mt": 30.0,
+  "pb": 830.0,
+  "ml": 10.0,
+  "cw": 1300.0,
+  "e": 113.0,
+  "f": 136.0
+ },
+ "now": 1795156790000,
+ "scenes": [
+  {
+   "name": "peg",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [],
+    "bracket_armed": {}
+   },
+   "price": 3000.0,
+   "store": {},
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "state": {
+        "phase": "working",
+        "side": "LONG",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.333,
+        "filled": 0,
+        "limit_price": 3001.25,
+        "plan": {
+         "type": "LIMIT"
+        }
+       }
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "state": {
+        "phase": "cancelled",
+        "side": "LONG",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.333,
+        "filled": 0
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.333,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "state": {
+        "phase": "submitting",
+        "side": "LONG",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.333,
+        "filled": 0
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/cancel": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "down",
+     "lt:tp",
+     326.0
+    ],
+    [
+     "move",
+     316.0
+    ],
+    [
+     "move",
+     306.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "pct",
+     25
+    ],
+    [
+     "lev",
+     20
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "rr",
+     2
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "go"
+    ],
+    [
+     "wait",
+     900
+    ],
+    [
+     "ecancel"
+    ],
+    [
+     "ecancel"
+    ],
+    [
+     "wait",
+     1600
+    ],
+    [
+     "wait",
+     10100
+    ],
+    [
+     "toggle",
+     "SHORT"
+    ],
+    [
+     "toggle",
+     "SHORT"
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "limit",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [],
+    "bracket_armed": {}
+   },
+   "price": 3000.0,
+   "store": {
+    "linePct": "15"
+   },
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         }
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         }
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         }
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         }
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         }
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         }
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 2,
+         "phase": "cancelled",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "SHORT",
+         "quantity": 0.4,
+         "filled": 0,
+         "limit_price": 3010.6,
+         "plan": {
+          "limit": {
+           "usdt": 3010.0,
+           "price": 3010.6
+          },
+          "bracket": {
+           "tp_level": 2940.0,
+           "sl_level": 3060.0
+          },
+          "quantity": 0.4,
+          "target_leverage": 10
+         },
+         "done_at": "2026-11-20T06:40:20+00:00",
+         "cancel_reason": "사용자 취소"
+        }
+       ]
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.4,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "wait": true,
+       "wid": 2
+      }
+     }
+    ],
+    "/api/manual-entry/limit-amend": [
+     {
+      "s": 400,
+      "b": {
+       "ok": false,
+       "detail": "amend_rejected"
+      }
+     }
+    ],
+    "/api/manual-entry/wait-action": [
+     {
+      "s": 409,
+      "b": {
+       "ok": false,
+       "error": "tp_sl_wrong_side"
+      }
+     },
+     {
+      "net": true
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "SHORT"
+    ],
+    [
+     "down",
+     "lt:en",
+     566.0
+    ],
+    [
+     "move",
+     526.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "down",
+     "lt:tp",
+     806.0
+    ],
+    [
+     "move",
+     786.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "down",
+     "lt:sl",
+     326.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "taker",
+     "market"
+    ],
+    [
+     "wait",
+     500
+    ],
+    [
+     "taker",
+     "market"
+    ],
+    [
+     "taker",
+     "peg"
+    ],
+    [
+     "tx"
+    ],
+    [
+     "taker",
+     "peg"
+    ],
+    [
+     "x"
+    ],
+    [
+     "tx"
+    ],
+    [
+     "wait",
+     3100
+    ],
+    [
+     "wait",
+     8100
+    ],
+    [
+     "wait",
+     10100
+    ],
+    [
+     "stat_x"
+    ]
+   ]
+  },
+  {
+   "name": "fail",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [],
+    "bracket_armed": {}
+   },
+   "price": 3000.0,
+   "store": {
+    "linePct": "95"
+   },
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     },
+     {
+      "net": true
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 400,
+      "b": {
+       "ok": false,
+       "detail": "risk_gate_closed"
+      }
+     },
+     {
+      "net": true
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.333,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        },
+        "blocked": "daily_loss_limit"
+       }
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.333,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 409,
+      "b": {
+       "ok": false,
+       "detail": "already_working"
+      }
+     },
+     {
+      "net": true
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "state": {
+        "phase": "working",
+        "side": "LONG",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.333,
+        "filled": 0,
+        "plan": {
+         "type": "MARKET"
+        }
+       }
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "wait": true,
+       "wid": 1
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "down",
+     "lt:sl",
+     806.0
+    ],
+    [
+     "move",
+     526.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "down",
+     "lt:sl",
+     526.0
+    ],
+    [
+     "move",
+     806.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "levauto"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "levauto"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "go"
+    ],
+    [
+     "go"
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "wait",
+     900
+    ],
+    [
+     "down",
+     "lt:en",
+     566.0
+    ],
+    [
+     "move",
+     486.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "price",
+     3004.0
+    ],
+    [
+     "asset",
+     "btc"
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "asset",
+     "eth"
+    ]
+   ]
+  },
+  {
+   "name": "armed",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [
+     {
+      "symbol": "ETHUSDC",
+      "side": "LONG",
+      "qty": 0.5,
+      "entry_price": 3001.5,
+      "mark_price": 3001.0,
+      "leverage": 10,
+      "notional": 1500.5,
+      "liquidation_price": 2700
+     }
+    ],
+    "bracket_armed": {
+     "ETHUSDC:LONG": {
+      "lines": true,
+      "tp_level": 3080.0,
+      "tp_price": 3081.54,
+      "sl_level": 2950.0,
+      "sl_price": 2951.475,
+      "sl_up": false,
+      "tp_resting": true
+     }
+    }
+   },
+   "price": 3000.0,
+   "store": {},
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "state": {
+        "phase": "filled_maker",
+        "side": "LONG",
+        "asset": "eth",
+        "kind": "exit",
+        "quantity": 0.25,
+        "filled": 0.25
+       }
+      }
+     }
+    ],
+    "/api/manual-bracket/modify": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "tp_level": 3085.0,
+       "sl_level": 2950.0,
+       "sl_price": 2951.475,
+       "sl_up": false,
+       "tp_resting": true,
+       "tp": {
+        "placed": true
+       }
+      }
+     },
+     {
+      "s": 400,
+      "b": {
+       "ok": false,
+       "detail": "sl_wrong"
+      }
+     }
+    ],
+    "/api/manual-bracket/disarm": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "sl_off": {
+        "at": 1
+       }
+      }
+     }
+    ],
+    "/api/binance-account": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "exec_symbol": "ETHUSDC",
+       "exec_symbols": {
+        "eth": "ETHUSDC",
+        "btc": "BTCUSDC"
+       },
+       "balances": {
+        "USDC": {
+         "margin": 1000,
+         "available": 800,
+         "wallet": 1000
+        }
+       },
+       "positions": [
+        {
+         "symbol": "ETHUSDC",
+         "side": "LONG",
+         "qty": 0.5,
+         "entry_price": 3001.5,
+         "mark_price": 3001.0,
+         "leverage": 10,
+         "notional": 1500.5,
+         "liquidation_price": 2700
+        }
+       ],
+       "bracket_armed": {
+        "ETHUSDC:LONG": {
+         "lines": true,
+         "tp_level": 3080.0,
+         "tp_price": 3081.54,
+         "sl_level": 2950.0,
+         "sl_price": 2951.475,
+         "sl_up": false,
+         "tp_resting": true,
+         "sl_off": {
+          "at": 1
+         }
+        }
+       }
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "exec_symbol": "ETHUSDC",
+       "exec_symbols": {
+        "eth": "ETHUSDC",
+        "btc": "BTCUSDC"
+       },
+       "balances": {
+        "USDC": {
+         "margin": 1000,
+         "available": 800,
+         "wallet": 1000
+        }
+       },
+       "positions": [
+        {
+         "symbol": "ETHUSDC",
+         "side": "LONG",
+         "qty": 0.5,
+         "entry_price": 3001.5,
+         "mark_price": 3001.0,
+         "leverage": 10,
+         "notional": 1500.5,
+         "liquidation_price": 2700
+        }
+       ],
+       "bracket_armed": {
+        "ETHUSDC:LONG": {
+         "lines": true,
+         "tp_level": 3082.0,
+         "tp_price": 3081.54,
+         "sl_level": 2950.0,
+         "sl_price": 2951.475,
+         "sl_up": false,
+         "tp_resting": true,
+         "sl_off": {
+          "at": 1
+         },
+         "tp_legs": [
+          {
+           "level": 3082.0,
+           "w": 1,
+           "resting": true
+          },
+          {
+           "level": 3085.0,
+           "w": 1,
+           "resting": true
+          }
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-bracket/add": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "tp_legs": [
+        {
+         "level": 3082.0,
+         "w": 1,
+         "resting": true
+        },
+        {
+         "level": 3085.0,
+         "w": 1,
+         "resting": true
+        }
+       ],
+       "tp_resting": true
+      }
+     }
+    ],
+    "/api/manual-bracket/tp-legs": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "tp_legs": [
+        {
+         "level": 3082.0,
+         "w": 2,
+         "resting": true
+        },
+        {
+         "level": 3085.0,
+         "w": 1,
+         "resting": true
+        }
+       ],
+       "tp_level": 3082.0,
+       "tp_resting": true
+      }
+     }
+    ],
+    "/api/manual-exit/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "state": {
+        "phase": "submitting",
+        "side": "LONG",
+        "asset": "eth",
+        "kind": "exit",
+        "quantity": 0.25,
+        "filled": 0
+       }
+      }
+     }
+    ],
+    "/api/manual-bracket/tp": [
+     {
+      "s": 409,
+      "b": {
+       "ok": false,
+       "detail": "fired"
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "down",
+     "am:tp",
+     246.0
+    ],
+    [
+     "move",
+     226.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "down",
+     "am:sl",
+     766.0
+    ],
+    [
+     "move",
+     526.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "cf",
+     "keep"
+    ],
+    [
+     "down",
+     "am:sl",
+     766.0
+    ],
+    [
+     "move",
+     526.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "cf",
+     "go"
+    ],
+    [
+     "wait",
+     8100
+    ],
+    [
+     "act",
+     "x",
+     "sl"
+    ],
+    [
+     "act",
+     "x",
+     "sl"
+    ],
+    [
+     "acct",
+     {
+      "ok": true,
+      "exec_symbol": "ETHUSDC",
+      "exec_symbols": {
+       "eth": "ETHUSDC",
+       "btc": "BTCUSDC"
+      },
+      "balances": {
+       "USDC": {
+        "margin": 1000,
+        "available": 800,
+        "wallet": 1000
+       }
+      },
+      "positions": [
+       {
+        "symbol": "ETHUSDC",
+        "side": "LONG",
+        "qty": 0.5,
+        "entry_price": 3001.5,
+        "mark_price": 3001.0,
+        "leverage": 10,
+        "notional": 1500.5,
+        "liquidation_price": 2700
+       }
+      ],
+      "bracket_armed": {
+       "ETHUSDC:LONG": {
+        "lines": true,
+        "tp_level": 3080.0,
+        "tp_price": 3081.54,
+        "sl_level": 2950.0,
+        "sl_price": 2951.475,
+        "sl_up": false,
+        "tp_resting": true
+       }
+      }
+     }
+    ],
+    [
+     "act",
+     "add",
+     "tp"
+    ],
+    [
+     "acct",
+     {
+      "ok": true,
+      "exec_symbol": "ETHUSDC",
+      "exec_symbols": {
+       "eth": "ETHUSDC",
+       "btc": "BTCUSDC"
+      },
+      "balances": {
+       "USDC": {
+        "margin": 1000,
+        "available": 800,
+        "wallet": 1000
+       }
+      },
+      "positions": [
+       {
+        "symbol": "ETHUSDC",
+        "side": "LONG",
+        "qty": 0.5,
+        "entry_price": 3001.5,
+        "mark_price": 3001.0,
+        "leverage": 10,
+        "notional": 1500.5,
+        "liquidation_price": 2700
+       }
+      ],
+      "bracket_armed": {
+       "ETHUSDC:LONG": {
+        "lines": true,
+        "tp_level": 3080.0,
+        "tp_price": 3081.54,
+        "sl_level": 2950.0,
+        "sl_price": 2951.475,
+        "sl_up": false,
+        "tp_resting": true,
+        "sl_off": {
+         "at": 1
+        }
+       }
+      }
+     }
+    ],
+    [
+     "act",
+     "add",
+     "tp"
+    ],
+    [
+     "down",
+     "draft",
+     198.0
+    ],
+    [
+     "move",
+     238.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "pm"
+    ],
+    [
+     "epleg",
+     "plus",
+     "tp",
+     0
+    ],
+    [
+     "ep",
+     "sl",
+     "add"
+    ],
+    [
+     "esc"
+    ],
+    [
+     "pm"
+    ],
+    [
+     "close",
+     50
+    ],
+    [
+     "wait",
+     100
+    ],
+    [
+     "wait",
+     900
+    ],
+    [
+     "pm"
+    ],
+    [
+     "ep",
+     "tp",
+     "off"
+    ],
+    [
+     "wait",
+     5100
+    ],
+    [
+     "ep",
+     "tp",
+     "off"
+    ],
+    [
+     "ep",
+     "tp",
+     "off"
+    ],
+    [
+     "down",
+     "am:tp",
+     238.0
+    ],
+    [
+     "up"
+    ]
+   ]
+  },
+  {
+   "name": "parked",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [
+     {
+      "symbol": "ETHUSDC",
+      "side": "LONG",
+      "qty": 0.5,
+      "entry_price": 3001.5,
+      "mark_price": 3001.0,
+      "leverage": 10,
+      "notional": 1500.5,
+      "liquidation_price": 2700
+     }
+    ],
+    "bracket_armed": {
+     "ETHUSDC:LONG": {
+      "lines": true,
+      "tp_level": 3080.0,
+      "tp_price": 3081.54,
+      "sl_level": 2950.0,
+      "sl_price": 2951.475,
+      "sl_up": false,
+      "tp_resting": true,
+      "sl_off": {
+       "at": 1
+      }
+     }
+    }
+   },
+   "price": 3000.0,
+   "store": {},
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 3,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "LONG",
+         "quantity": 0.2,
+         "filled": 0,
+         "limit_price": 2990.5,
+         "plan": {
+          "limit": {
+           "usdt": 2990.0,
+           "price": 2990.5
+          },
+          "bracket": {
+           "tp_level": 3080.0,
+           "sl_level": 2950.0
+          },
+          "quantity": 0.2,
+          "add_keep": true,
+          "positionSide": "LONG"
+         }
+        },
+        {
+         "wid": 4,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "LONG",
+         "quantity": 0.2,
+         "filled": 0,
+         "limit_price": 3015.5,
+         "plan": {
+          "limit": {
+           "usdt": 3015.0,
+           "price": 3015.5
+          },
+          "bracket": {
+           "tp_level": 3080.0,
+           "sl_level": 2950.0
+          },
+          "quantity": 0.2,
+          "add_keep": true,
+          "positionSide": "LONG",
+          "stop": true
+         },
+         "stop": true
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 3,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "LONG",
+         "quantity": 0.2,
+         "filled": 0,
+         "limit_price": 2990.5,
+         "plan": {
+          "limit": {
+           "usdt": 2990.0,
+           "price": 2990.5
+          },
+          "bracket": {
+           "tp_level": 3080.0,
+           "sl_level": 2950.0
+          },
+          "quantity": 0.2,
+          "add_keep": true,
+          "positionSide": "LONG"
+         }
+        },
+        {
+         "wid": 4,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "LONG",
+         "quantity": 0.2,
+         "filled": 0,
+         "limit_price": 3015.5,
+         "plan": {
+          "limit": {
+           "usdt": 3015.0,
+           "price": 3015.5
+          },
+          "bracket": {
+           "tp_level": 3080.0,
+           "sl_level": 2950.0
+          },
+          "quantity": 0.2,
+          "add_keep": true,
+          "positionSide": "LONG",
+          "stop": true
+         },
+         "stop": true
+        }
+       ]
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "wait_list": [
+        {
+         "wid": 4,
+         "phase": "working",
+         "mode": "limit",
+         "asset": "eth",
+         "side": "LONG",
+         "quantity": 0.2,
+         "filled": 0,
+         "limit_price": 3015.5,
+         "plan": {
+          "limit": {
+           "usdt": 3015.0,
+           "price": 3015.5
+          },
+          "bracket": {
+           "tp_level": 3080.0,
+           "sl_level": 2950.0
+          },
+          "quantity": 0.2,
+          "add_keep": true,
+          "positionSide": "LONG",
+          "stop": true
+         },
+         "stop": true
+        }
+       ]
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.2,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "wait": true,
+       "wid": 3
+      }
+     }
+    ],
+    "/api/manual-entry/wait-action": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true
+      }
+     }
+    ],
+    "/api/manual-bracket/add": [
+     {
+      "s": 400,
+      "b": {
+       "ok": false,
+       "error": "sl_too_far"
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "level": 3010.0,
+       "sl_up": true,
+       "basis": 1.0005
+      }
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "LONG"
+    ],
+    [
+     "down",
+     "lt:en",
+     566.0
+    ],
+    [
+     "move",
+     606.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "parked",
+     4
+    ],
+    [
+     "parked",
+     3
+    ],
+    [
+     "parkedx",
+     4
+    ],
+    [
+     "wait",
+     100
+    ],
+    [
+     "x"
+    ],
+    [
+     "pm"
+    ],
+    [
+     "ep",
+     "sl",
+     "add"
+    ],
+    [
+     "down",
+     "draft",
+     766.0
+    ],
+    [
+     "move",
+     526.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "cf",
+     "go"
+    ],
+    [
+     "down",
+     "draft",
+     526.0
+    ],
+    [
+     "move",
+     518.0
+    ],
+    [
+     "up"
+    ],
+    [
+     "cf",
+     "go"
+    ],
+    [
+     "toggle",
+     "LONG"
+    ]
+   ]
+  },
+  {
+   "name": "pegx",
+   "acct": {
+    "ok": true,
+    "exec_symbol": "ETHUSDC",
+    "exec_symbols": {
+     "eth": "ETHUSDC",
+     "btc": "BTCUSDC"
+    },
+    "balances": {
+     "USDC": {
+      "margin": 1000,
+      "available": 800,
+      "wallet": 1000
+     }
+    },
+    "positions": [],
+    "bracket_armed": {}
+   },
+   "price": 3000.0,
+   "store": {},
+   "resp": {
+    "/api/manual-entry/status": [
+     {
+      "s": 200,
+      "b": {
+       "wait_list": []
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "state": {
+        "phase": "working",
+        "side": "SHORT",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.5,
+        "filled": 0.1,
+        "limit_price": 2999.75,
+        "plan": {
+         "type": "LIMIT"
+        }
+       }
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "state": {
+        "phase": "working",
+        "side": "SHORT",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.5,
+        "filled": 0.1,
+        "limit_price": 2999.75,
+        "action": "cancel",
+        "plan": {
+         "type": "LIMIT"
+        }
+       }
+      }
+     },
+     {
+      "s": 200,
+      "b": {
+       "state": {
+        "phase": "error",
+        "side": "SHORT",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.5,
+        "filled": 0.1,
+        "error": "binance -2019",
+        "bracket": {
+         "tp": {
+          "placed": true,
+          "price": 2940.5
+         },
+         "backstop": {
+          "placed": false,
+          "error": "margin"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/preview": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "plan": {
+        "quantity": 0.5,
+        "target_leverage": 10,
+        "leverage_steps": [
+         1,
+         2,
+         5,
+         10,
+         20,
+         25,
+         50,
+         75
+        ],
+        "projection": {
+         "equity_usdt": 1000
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/submit": [
+     {
+      "s": 200,
+      "b": {
+       "ok": true,
+       "state": {
+        "phase": "working",
+        "side": "SHORT",
+        "asset": "eth",
+        "kind": "entry",
+        "quantity": 0.5,
+        "filled": 0,
+        "plan": {
+         "type": "LIMIT"
+        }
+       }
+      }
+     }
+    ],
+    "/api/manual-entry/cancel": [
+     {
+      "net": true
+     }
+    ]
+   },
+   "steps": [
+    [
+     "wait",
+     1600
+    ],
+    [
+     "toggle",
+     "SHORT"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ],
+    [
+     "pegx"
+    ],
+    [
+     "pegx"
+    ],
+    [
+     "ecancel"
+    ],
+    [
+     "wait",
+     900
+    ],
+    [
+     "pegx"
+    ],
+    [
+     "wait",
+     1600
+    ],
+    [
+     "wait",
+     10100
+    ],
+    [
+     "stat_x"
+    ],
+    [
+     "toggle",
+     "SHORT"
+    ],
+    [
+     "wait",
+     600
+    ],
+    [
+     "go"
+    ]
+   ]
+  }
+ ]
+}

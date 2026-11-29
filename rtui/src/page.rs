@@ -138,6 +138,7 @@ impl Page {
             c.ch.feed.tick(now, hidden, w);
         }
         crate::set_cur(slot::ALL);
+        crate::ord::with(|s| s.tick(now)); // 주문 층 타이머(미리보기 0.5초 · 상태 조회 · 무장 풀기 -- 그리기 장 사이에도)
     }
     /// 허브 글 하나(주인 소켓) → 주인 + «모든 종목» 가격 줄은 가격 카드에도
     pub fn on_hub(&mut self, text: &str, now: f64) {
@@ -195,7 +196,7 @@ impl Page {
         let top = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_page_top")));
         let bar = Rect::from_min_size(pos2(X as f32, 0.0), vec2(W as f32, APP_H as f32));
         if lt { top.rect_filled(bar, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(&top.with_clip_rect(bar), sr); }
-        self.order_link(ui, &top, pos2(ROW[0] as f32, 0.0)); // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 화면 0~15)
+        if !crate::ord::on() { self.order_link(ui, &top, pos2(ROW[0] as f32, 0.0)); } // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 화면 0~15) · ?orders=1 이면 주문 칸이 차트 위에
         self.rail(ui, &top, sr, y, &t);
         self.lock_btns(ui, &p, off(LOCK[0], LOCK[1]), off(WIDE[0], WIDE[1]));
         crate::inp::with(|s| s.at = Some([ROW[0] - CHART[0], ROW[1] - LOCK_Y - CHART[1] + y, IND[0] - CHART[0], IND[1] - CHART[1]])); // 코인 탭 줄 = 앱바(화면 16 고정) · 지표 단추 = 카드
@@ -211,7 +212,11 @@ impl Page {
             match k {
                 K::Main => {
                     ch.origin = off(CHART[0], CHART[1]);
-                    if vis(t[0], CARD_H) { sc = ch.ui(ui, now); }
+                    if vis(t[0], CARD_H) {
+                        crate::ordui::input(ui, now); // ?orders=1 주문 층(ordui.rs) -- 그 단추 위 누르기는 차트가 안 받는다
+                        sc = ch.ui(ui, now);
+                        crate::ordui::paint(ui, ch.origin, ch.geo, CHART[2] as f32, Rect::from_min_max(pos2(0.0, APP_H as f32), sr.max), now);
+                    }
                     drawn.push(("chart", CHART));
                     if let Some(g) = ch.geo { drawn.push(("plot", [CHART[0], CHART[1], g.side_x, CHART[3]])); }
                 }
@@ -244,6 +249,8 @@ impl Page {
         drawn.push(("lock", [LOCK[0], LOCK[1], 40.0, 40.0])); drawn.push(("wide", [WIDE[0], WIDE[1], 40.0, 40.0]));
         self.drawn = drawn;
         self.follow_asset();
+        let a = self.asset.clone();
+        crate::ord::with(|s| s.switch(&a, now)); // 1861 setActiveSnapshotAsset → manualWaitPoll(같은 코인이면 아무것도 안 함)
         sc
     }
 
