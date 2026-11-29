@@ -98,3 +98,30 @@ wk = json.loads((OUT / "footprint-week.json").read_text())
 wk["liq"] = [liq_bar(t, RL) for t in (b["time"] for b in wk["bars"]) if RL.random() < 0.3]
 (OUT / "footprint-week.json").write_text(json.dumps(wk, separators=(",", ":")))
 print("liq bars", len(lq), "week liq", len(wk["liq"]))
+# 11-29 청산 밀도 층·가격축 자(liqcol::dens_draw) 정답지용 지어낸 1일 지도(RTUI_MORE=1 capture.py) -- 12 시간 스냅숏 · 칸 1.5 · 위(1798~1806)·아래(1748~1756) 진한 띠 · 마지막 스냅숏만 현재가 둘레(1771~1780) 진한 칸
+import datetime
+R4 = random.Random(20261129)
+T_H = T_END - T_END % 3600
+snaps = []
+for h in range(12):
+    bins = []
+    for k in range(58):
+        p = round(1730.0 + 1.5 * k, 4)
+        w = 0.0 if R4.random() < 0.3 else R4.random() * 0.05
+        if 1798 <= p <= 1806 or 1748 <= p <= 1756: w += 0.15 + R4.random() * 0.15
+        if h == 11 and 1771 <= p <= 1780: w += 0.3   # 마지막 스냅숏 뒤 형성 봉이 지나간 칸(쓸림 끊기 · 자는 이 칸을 건너뛴다)
+        if w > 0: bins.append({"price": p, "weight_pct": round(w, 4)})
+    snaps.append({"ts_utc": datetime.datetime.fromtimestamp(T_H - (11 - h) * 3600, datetime.timezone.utc).isoformat(), "bins": bins})
+(OUT / "liquidation-map.json").write_text(json.dumps({"warmed_up": True, "current_price": 1777.48, "bin_width": 1.5, "heatmap_bins": [], "support_levels": [], "resistance_levels": [],
+    "heatmap_history": snaps, "generated_at": "2026-11-20T00:00:00+00:00"}, separators=(",", ":")))
+print("liqmap snaps", len(snaps))
+# 11-29 레인 리본 신규·정리(lane.rs · OI) 정답지용 지어낸 /api/oi-5m(RTUI_MORE=1 capture.py) -- 봉마다 [시각, ΔOI, OI, 거래소 수, 0] · 열에 하나는 빠짐(OI 모름)
+R5 = random.Random(20261130)
+oib, oi = [], 3.1e6
+for i in range(N):
+    t = T_END - (N - 1 - i) * 300
+    d = round(R5.gauss(0, 4000), 3); oi += d
+    if R5.random() < 0.1: continue
+    oib.append([t, d, round(oi, 3), 83, 0])
+(OUT / "oi-5m.json").write_text(json.dumps({"symbol": "ETHUSDT", "barSeconds": 300, "openInterest": round(oi, 3), "venues": 83, "bars": oib}, separators=(",", ":")))
+print("oi bars", len(oib))

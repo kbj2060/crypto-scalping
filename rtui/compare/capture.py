@@ -19,6 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # -I 는 스�
 from harness import T_FX, TZ, FONT_CSS, CT, INIT, LAUNCH as _L, make_route
 API = {"/api/footprint": FX / "footprint.json", "/api/market-history": FX / "market-history.json"}
 API |= {f"/api/liquidation-5m-{k}": FX / f"liquidation-5m-{k}.json" for k in ("signal", "history")}   # 청산 동그라미(다섯째 조각)
+if os.environ.get("RTUI_MORE"): API |= {"/api/liquidation-map": FX / "liquidation-map.json", "/api/oi-5m": FX / "oi-5m.json"}   # 11-29 청산 밀도 층·가격축 자 · 레인 리본 신규·정리(지어낸 1일 지도·OI -- make_fixture.py 끝) · 켜면 coords.py 가 맞댄다
 route = make_route(WT, API, FONT)
 
 # 지금 화면: 창을 BARS 로 맞추고 한 번 다시 그리며 캔버스 명령·svg 요소·기하를 모은다

@@ -21,7 +21,7 @@ impl Default for Urls {
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub enum Req { Get { kind: Kind, url: String }, WsOpen(String), WsClose, /** 열린(또는 열리는 중인) 소켓에 보낼 글 -- 허브 구독 */ WsSend(String) }
 #[derive(Debug, PartialEq, Clone, Copy, serde::Serialize)]
-pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, Mc, Acct, Srl, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, OpenRev, Band, Radar, LiqAll, LiqBars,
+pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, Srl, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, OpenRev, Band, Radar, LiqAll, LiqBars,
     /** News 카드 + ⑤ 다음 24시간(news.rs): /api/news · market-context · gex · macro-calendar */ News, NewsMc, NewsGex, NewsCal,
     /** 왼쪽 위 «지표 방향» 판(dirb.rs): /api/situation */ Situation,
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
@@ -80,6 +80,8 @@ pub struct Feed {
     liq_gen: u64, liq_tail_gen: u64, liq_at: f64, liq_tail_at: f64,
     /// 6651 fpWeek.liq
     pub week_liq: Vec<LiqBar>,
+    /// 신규계약 5분 Δ(app.js latestOi5m.bars → [시각, ΔOI] · 실패 = None) · 1주일 몫(fpWeek.oi) · 물은 시각
+    pub oi: Option<Vec<[f64; 2]>>, pub week_oi: Vec<[f64; 2]>, oi_at: f64,
     pub live: Live,
     pub price: f64,                     // latestLivePriceByAsset
     pub price_ts_ms: Option<f64>,       // latestLivePriceTsByAsset
@@ -180,7 +182,7 @@ impl Feed {
     pub fn new(asset: &str, symbol: &str, source: Source, urls: Urls, week_always: bool) -> Self {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
-               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
+               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
                liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
                fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
@@ -249,6 +251,7 @@ impl Feed {
         self.maybe_week(now, want_week);
         self.maybe_history(now);
         self.maybe_liq(now);
+        self.maybe_oi(now);
         self.maybe_fpl(now);
         crate::book::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out);
         crate::ovl::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); // 차트 겹침(SMA50·스윙·지표 방향 판)
@@ -274,6 +277,24 @@ impl Feed {
         }
         self.fpl_sw[ix] = None;
         self.dirty = true;
+    }
+    /// 5529 refreshOi5m: 15초(OI_5M_POLL_MS) · bars = CHART_PAN_BARS 144 + 4 · 풋프린트 카드(흐름 코인)만
+    fn maybe_oi(&mut self, now: f64) {
+        if self.source != Source::Poll || now - self.oi_at < 15_000.0 { return; }
+        self.oi_at = now;
+        let path = format!("/api/oi-5m?asset={}&bars=148", self.asset);
+        self.get(Kind::Oi, path);
+    }
+    /// 5543-5550 ok 아니거나 못 읽으면 null · bars 가 배열일 때만(8758) · [Number(b[0]), Number(b[1]) || 0]
+    pub fn on_oi(&mut self, body: Option<&str>) {
+        self.oi = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).and_then(|v| v["bars"].as_array().map(|a| a.iter().map(|b| [b[0].as_f64().unwrap_or(f64::NAN), b[1].as_f64().unwrap_or(0.0)]).collect()));
+        self.dirty = true;
+    }
+    /// 8758 weekJoin("oi", latestOi5m.bars) -- 응답이 없으면 빈 목록(리본 = OI 모름)
+    pub fn oi_full(&self) -> Vec<[f64; 2]> {
+        let Some(live) = &self.oi else { return vec![] };
+        let t0 = live.first().map_or(f64::INFINITY, |b| b[0]);
+        self.week_oi.iter().filter(|b| b[0] < t0).chain(live.iter()).copied().collect()
     }
     /// 3240 refreshLiquidation5mSignal(60초 · 신호 응답이 성공해야 이력을 묻는다) + 3206 refreshLiquidation5mTail(2초 · 전량이 먼저 있어야)
     pub fn maybe_liq(&mut self, now: f64) {
@@ -455,6 +476,7 @@ impl Feed {
         if w.candles.is_empty() { self.week_tried_at = now + 270e3; return; } // 6652 빈 몸 = 300초 뒤 다시
         self.week = Some((w.candles, w.bars.into_iter().map(|b| (b.time, b)).collect()));
         self.week_liq = w.liq;
+        self.week_oi = w.oi.iter().filter(|b| !b.is_empty()).map(|b| [b[0], b.get(1).copied().unwrap_or(0.0)]).collect();
         self.week_at = now;
         self.dirty = true;
     }

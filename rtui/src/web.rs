@@ -88,6 +88,7 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
         "Footprint" => c.feed.on_footprint(body.as_deref()),
         "History" => c.feed.on_history(body.as_deref(), date_now()),
         "Week" => c.feed.on_week(body.as_deref(), date_now()),
+        "Oi" => c.feed.on_oi(body.as_deref()),
         "LiqSig" => c.feed.on_liq_sig(body.as_deref()),
         "Liq" => c.feed.on_liq(body.as_deref()),
         "LiqTail" => c.feed.on_liq_tail(body.as_deref()),

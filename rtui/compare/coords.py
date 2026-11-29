@@ -24,7 +24,7 @@ def cmp(name, a, b, keys):
 
 
 # 1 격자(bg 1px 사각형)
-ja = [dict(y=r["a"][1], x=r["a"][0], w=r["a"][2]) for r in rec if r["L"] == "bg" and r["k"] == "fillRect"]
+ja = [dict(y=r["a"][1], x=r["a"][0], w=r["a"][2]) for r in rec if r["L"] == "bg" and r["k"] == "fillRect" and not (r["al"] == 0.85 and r["s"].startswith("#"))]   # 청산 밀도 칸(불투명 .85 · #rrggbb) 빼고
 rb = [dict(y=p["y"], x=p["x"], w=p["w"]) for p in P if p["k"] == "rect" and p["c"] == "Line" and p["g"] == "bg"]
 cmp("가로 격자 y(가격 눈금)", ja, rb, ["x", "y", "w"])
 # 2 옆 캔들 몸통 · 심지 · 칸 · 불균형 막대 (fg 사각형을 폭으로 가른다)
@@ -72,6 +72,8 @@ def jnorm(r):
         x, y, w, h = r["a"]; return dict(k="rect", x=x, y=y, w=w, h=h, c=CN.get(r["s"], r["s"]), a=r["al"], rx=0)
     if r["k"] == "fill" and r["p"] and r["p"][0][0] == "roundRect":
         _, x, y, w, h, rx = r["p"][0]; return dict(k="rect", x=x, y=y, w=w, h=h, c=CN.get(r["s"], r["s"]), a=r["al"], rx=rx)
+    if r["k"] == "stroke" and r["p"] and r["p"][0][0] == "roundRect":   # 11-29 리본 «정리» 칸 둥근 테두리(cvStrokeRect rx)
+        _, x, y, w, h, rx = r["p"][0]; return dict(k="rrect", x=x, y=y, w=w, h=h, c=CN.get(r["st"], r["st"]), a=r["al"], lw=r["lw"])
     if r["k"] == "stroke":
         return dict(k="line", pts=[q[1:3] for q in r["p"] if q[0] in ("moveTo", "lineTo")], c=CN.get(r["st"], r["st"]), a=r["al"], lw=r["lw"])
     if r["k"] == "fill" and r["p"] and r["p"][0][0] == "arc":
@@ -81,6 +83,9 @@ def jnorm(r):
 def rnorm(p):
     if p["k"] == "rect":
         return dict(k="rect", x=p["x"], y=p["y"], w=p["w"], h=p["h"], c=p["c"], a=p["a"], rx=min(p["rx"], p["w"] / 2, p["h"] / 2))
+    if p["k"] == "line" and len(p["pts"]) == 21 and p["pts"][0] == p["pts"][-1]:   # lane.rs round_rect(닫힌 둥근 사각형 길) → 상자
+        xs, ys = [q[0] for q in p["pts"]], [q[1] for q in p["pts"]]
+        return dict(k="rrect", x=min(xs), y=min(ys), w=max(xs) - min(xs), h=max(ys) - min(ys), c=p["c"], a=p["a"], lw=p["lw"])
     if p["k"] == "line":
         return dict(k="line", pts=p["pts"], c=p["c"], a=p["a"], lw=p["lw"])
     return dict(p)
@@ -136,11 +141,31 @@ rows.append(("프로파일 머리 글자 내용", "", " ".join(q["s"] for q in p
              "같음" if [q["s"] for q in prof_js if q["k"] == "text"] == [q["s"] for q in prof_rt if q["k"] == "text"] else "다름"))
 lg_js = next(e for e in js["els"] if e["t"] == "text" and e["a"].get("font-size") == "10" and e["s"].startswith("▮"))
 lg_rt = [p for p in P0 if p["g"] == "lane_text" and p["s"].startswith("▮")]
-rn_js = [dict(x=float(e["a"]["x"]), y=float(e["a"]["y"]), s=e["s"]) for e in js["els"] if e["t"] == "text" and e["a"].get("font-size") == "12" and e["s"] in ("매수 우위", "매도 우위")]
-rn_rt = [dict(x=p["x"], y=p["y"], s=p["s"]) for p in P0 if p["g"] == "lane_text" and p["s"] in ("매수 우위", "매도 우위")]
+QN = ("매수 우위", "매도 우위", "신규 롱", "숏 정리", "신규 숏", "롱 정리")   # 11377 QNAME
+rn_js = [dict(x=float(e["a"]["x"]), y=float(e["a"]["y"]), s=e["s"]) for e in js["els"] if e["t"] == "text" and e["a"].get("font-size") == "12" and e["s"] in QN]
+rn_rt = [dict(x=p["x"], y=p["y"], s=p["s"]) for p in P0 if p["g"] == "lane_text" and p["s"] in QN]
 cmp("레인 리본 이름(칸 52px 이상)", rn_js, rn_rt, ["x", "y"])
 if rn_js and len(rn_js) == len(rn_rt) and [a["s"] for a in rn_js] != [b["s"] for b in rn_rt]: rows[-1] = rows[-1][:3] + ("글자 다름",)
 cmp("레인 범례 글자(x·바닥선 y)", [dict(x=float(lg_js["a"]["x"]), y=float(lg_js["a"]["y"]))], [dict(x=lg_rt[0]["x"], y=lg_rt[0]["y"])], ["x", "y"])
+
+# 11-29 청산 밀도 층(bg 캔버스 .85 · densityColor) · 가격축 자(svg 선·글 -- var(--liq-*) · 11.5px) -- RTUI_MORE=1 로 찍었을 때
+dj = [dict(k="rect", x=r["a"][0], y=r["a"][1], w=r["a"][2], h=r["a"][3], c=r["s"], a=0.85, rx=0) for r in rec if r["L"] == "bg" and r["k"] == "fillRect" and r["al"] == 0.85 and r["s"].startswith("#")]
+dr = [dict(k="rect", x=p["x"], y=p["y"], w=p["w"], h=p["h"], c="#%02x%02x%02x" % tuple(int(v) for v in p["c"][4:-1].split(",")), a=p["a"], rx=0) for p in P0 if p["g"] == "dens"]   # 캔버스 fillStyle = #rrggbb
+if dj or dr: cmp_items("청산 밀도 칸(위치·크기·색)", dj, dr)
+LQ = {"var(--liq-resistance)": "Bad", "var(--liq-support)": "Good"}
+rj, rr = [], []
+for e in js["els"]:
+    a = e["a"]
+    if e["t"] == "line" and a.get("stroke") in LQ: rj.append(dict(k="line", pts=[[float(a["x1"]), float(a["y1"])], [float(a["x2"]), float(a["y2"])]], c=LQ[a["stroke"]], a=1.0, lw=float(a["stroke-width"])))
+    elif e["t"] == "text" and a.get("font-size") == "11.5": rj.append(dict(k="text", x=float(a["x"]), y=float(a["y"]), c=LQ.get(a["fill"], "Bad" if "resistance" in a["fill"] else "Good"), a=1.0 if a["fill"] in LQ else 0.62, s=e["s"].split("위 첫")[0].split("아래 첫")[0]))   # textContent 에 붙는 <title> 은 뺀다
+for p in P0:
+    if p["g"] != "ruler": continue
+    if p["k"] == "line": rr.append(dict(k="line", pts=p["pts"], c=p["c"], a=p["a"], lw=p["lw"]))
+    else: rr.append(dict(k="text", x=p["x"], y=p["y"], c=p["c"], a=p["a"], s="".join(chr(ord(ch) - 0xE071 + 48) if 0xE071 <= ord(ch) <= 0xE07A else ch for ch in p["s"])))
+if rj or rr:
+    cmp_items("가격축 자(세로 자·끝 눈금·거리 글)", rj, rr)
+    rows.append(("가격축 자 글 내용", "", " / ".join(q["s"] for q in rj if q["k"] == "text") + " ‖ " + " / ".join(q["s"] for q in rr if q["k"] == "text"),
+                 "같음" if [q["s"] for q in rj if q["k"] == "text"] == [q["s"] for q in rr if q["k"] == "text"] else "다름"))
 
 # 7 그려진 픽셀에서 잰 글자 잉크 상자(화면 px) -- 글자 렌더링(글꼴 래스터·굵기·자간) 차이
 A, B = Image.open(HERE / f"_js_full_{BARS}.png").convert("L"), Image.open(HERE / f"_rtui_full_{BARS}.png").convert("L")

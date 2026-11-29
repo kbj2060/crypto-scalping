@@ -102,14 +102,14 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
             lines.push(line(vec![w(format!("청산 {} (롱 {} / 숏 {}){}", usd(lb.long_usd + lb.short_usd), usd(lb.long_usd), usd(lb.short_usd), if lb.partial { " · 진행 중" } else { "" }))]));
             for s in liq_venue_text(lb) { lines.push(line(vec![w(s)])); }
         }
-        // 11148-11155 laneTip (신규계약 = 모름: OI 응답 범위 밖)
+        // 11395-11402 laneTip (신규계약 = oiBars 에 그 봉이 없으면 «모름»)
         match &sc.lane.get(idx).and_then(|r| r.as_ref()) {
             None => { lines.push(line(vec![])); lines.push(line(vec![w("풋프린트 없음")])); }
             Some(r) => {
                 let col = if r.delta >= 0.0 { Col::Good } else { Col::Bad };
                 lines.push(line(vec![]));
-                lines.push(b(qname(r.delta).into(), Tc::C(col, 1.0)));
-                lines.push(line(vec![w(format!("· 델타 {} · 신규계약 모름 {}", sgn_q(r.delta), sc.unit))]));
+                lines.push(b(qname(r.delta, r.oi).into(), Tc::C(col, 1.0)));
+                lines.push(line(vec![w(format!("· 델타 {} · 신규계약 {} {}", sgn_q(r.delta), r.oi.map_or("모름".into(), sgn_q), sc.unit))]));
                 lines.push(line(vec![(format!("거래대금 {}", usd(r.turn)), Tc::C(Col::Turnover, 1.0), 400)]));
                 if let Some(d) = r.dhl { lines.push(line(vec![w(format!("봉 안 델타 최고 {} · 최저 {} · 마감 {} {}", sgn_q(d[1]), sgn_q(d[0]), sgn_q(d[2]), sc.unit))])); }
             }

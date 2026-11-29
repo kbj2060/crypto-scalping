@@ -43,6 +43,9 @@ pub struct Week {
     pub bars: Vec<FpBar>,
     #[serde(default)]
     pub liq: Vec<LiqBar>,
+    /// 신규계약 5분 [시각, ΔOI, …](fpWeek.oi)
+    #[serde(default)]
+    pub oi: Vec<Vec<f64>>,
 }
 
 /// /api/liquidation-5m-history 응답(app.js refreshLiquidation5mSignal 3257 · 꼬리 3215) -- warmed_up 이 아니면 빈 목록

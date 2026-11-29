@@ -457,12 +457,30 @@ fn txt(v: &mut Vec<It>, x: f64, y: f64, s: &str, z: f64, wt: u16, c: Col, a: f64
 fn bx(v: &mut Vec<It>, x: f64, y: f64, w: f64, h: f64, c: Col, a: f64, rad: f64) { v.push(It::B { x, y, w, h, c, a, rad, k: false }); }
 #[allow(clippy::too_many_arguments)]
 fn ol(v: &mut Vec<It>, x: f64, y: f64, w: f64, h: f64, c: Col, a: f64, rad: f64) { v.push(It::O { x, y, w, h, lw: 1.0, c, a, rad, k: false }); }
-/// 둥근 알약 단추(.push-toggle · 글 11 700 · 안쪽 11) -- 폭
-fn pill(v: &mut Vec<It>, m: Measure, x: f64, y: f64, s: &str, on: bool) -> f64 {
-    let w = m(s, 11.0, 700, false) + 22.0;
+/// 테마·알림 단추(.push-toggle · 안쪽 7 12 · 테 1 · 간격 6): 선 아이콘 14(.ptg-icon · viewBox 24 · 선 2) + 글 -- 폭 = 글 + 46 · 아이콘 x+13 y+9 · 글 x+33 (원본 1920 실측 66)
+fn ipill(v: &mut Vec<It>, m: Measure, x: f64, y: f64, s: &str, on: bool, bell: bool) -> f64 {
+    let w = m(s, 11.0, 700, false) + 46.0;
     bx(v, x, y, w, BH, Col::White, if on { 0.1 } else { 0.035 }, 999.0);
     ol(v, x, y, w, BH, if on { Col::Accent } else { Col::Line }, if on { 0.5 } else { 1.0 }, 999.0);
-    txt(v, x + 11.0, y + 10.5, s, 11.0, 700, if on { Col::Text } else { Col::Muted }, 1.0);
+    let c = if on { Col::Text } else { Col::Muted };
+    let arc = |cx: f64, cy: f64, r: f64, a0: f64, a1: f64| (0..=12).map(|k| { let a = (a0 + (a1 - a0) * k as f64 / 12.0).to_radians(); [cx + r * a.cos(), cy + r * a.sin()] }).collect::<Vec<_>>();
+    let bez = |a: [f64; 2], b: [f64; 2], c2: [f64; 2], d: [f64; 2]| (1..=8).map(|k| { let t = k as f64 / 8.0; let u = 1.0 - t;
+        [u * u * u * a[0] + 3.0 * u * u * t * b[0] + 3.0 * u * t * t * c2[0] + t * t * t * d[0], u * u * u * a[1] + 3.0 * u * u * t * b[1] + 3.0 * u * t * t * c2[1] + t * t * t * d[1]] }).collect::<Vec<_>>();
+    let mut els = vec![];
+    if bell { // M6 9.5a6 6 0 0 1 12 0c0 4.6 1.6 6.4 2.4 7.2H3.6C4.4 15.9 6 14.1 6 9.5Z · M10 20a2.2 2.2 0 0 0 4 0
+        let mut b = arc(12.0, 9.5, 6.0, 180.0, 360.0);
+        b.extend(bez([18.0, 9.5], [18.0, 14.1], [19.6, 15.9], [20.4, 16.7]));
+        b.push([3.6, 16.7]);
+        b.extend(bez([3.6, 16.7], [4.4, 15.9], [6.0, 14.1], [6.0, 9.5]));
+        let h = (2.2f64 * 2.2 - 4.0).sqrt();
+        let a0 = (h / 2.2).asin().to_degrees(); // 작은 호(아래로 처짐) -- 가운데 (12, 20 − h)
+        els.push(crate::mt::El::Path { segs: vec![b, arc(12.0, 20.0 - h, 2.2, 180.0 - a0, a0)], c, a: 1.0, sw: 2.0, dash: None, ns: false });
+    } else { // 원 r 8.5 + 오른쪽 반 칠(M12 3.5a8.5 8.5 0 0 1 0 17Z) -- 칠 = 촘촘한 세로선
+        els.push(crate::mt::El::Path { segs: vec![arc(12.0, 12.0, 8.5, 0.0, 360.0)], c, a: 1.0, sw: 2.0, dash: None, ns: false });
+        for k in 0..=17 { let xx = 12.0 + k as f64 * 0.5; let hh = (8.5f64 * 8.5 - (xx - 12.0).powi(2)).max(0.0).sqrt(); els.push(crate::mt::El::Line { p: [xx, 12.0 - hh, xx, 12.0 + hh], c, a: 1.0, sw: 0.6, dash: None, ns: false }); }
+    }
+    v.push(It::S { x: x + 13.0, y: y + 9.0, w: 14.0, h: 14.0, vb: [24.0, 24.0], meet: true, a: 1.0, k: false, els });
+    txt(v, x + 33.0, y + 10.5, s, 11.0, 700, c, 1.0);
     w
 }
 type Chip = (u8, &'static str, &'static str, bool, Option<(Col, bool)>);
@@ -474,24 +492,27 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     let (mut v, mut pv, mut hits, mut boxes) = (vec![], vec![], vec![], vec![]);
     // 오른쪽부터: 알림 · 테마 · 전체 ▾ · 코인 칩 · 지표
     let mut x = x1;
-    let bw = m("알림", 11.0, 700, false) + 22.0;
+    // 원본 1920 실측: 알림·다크 66(아이콘 + 글) · 사이 20 · «전체 N ▾» 12px 높이 30(위 +1) · 코인 탭과 사이 8
+    let bw = m("알림", 11.0, 700, false) + 46.0;
     x -= bw;
     hits.push(([x, y, bw, BH], Hit::Bell));
-    pill(&mut v, m, x, y, "알림", s.nc_open);
-    if s.dot(now, tz) { bx(&mut v, x + bw - 9.0, y + 5.0, 6.0, 6.0, Col::Bad, 1.0, 3.0); }
-    x -= 6.0;
+    ipill(&mut v, m, x, y, "알림", s.nc_open, true);
+    if s.dot(now, tz) { bx(&mut v, x + bw - 13.0, y + 4.0, 7.0, 7.0, Col::Bad, 1.0, 3.5); }
+    x -= 20.0;
     let th = if s.light { "글래스" } else { "다크" };
-    let tw = m(th, 11.0, 700, false) + 22.0;
+    let tw = m(th, 11.0, 700, false) + 46.0;
     x -= tw;
     hits.push(([x, y, tw, BH], Hit::Theme));
-    pill(&mut v, m, x, y, th, s.light);
-    x -= 12.0;
+    ipill(&mut v, m, x, y, th, s.light, false);
+    x -= 20.0;
     let more = format!("전체 {} ▾", ASSETS.len());
-    let mw = m(&more, 11.0, 700, false) + 22.0;
+    let mw = m(&more, 12.0, 700, false) + 26.0;
     x -= mw;
-    hits.push(([x, y, mw, BH], Hit::More));
+    hits.push(([x, y + 1.0, mw, BH - 2.0], Hit::More));
     let more_x = x;
-    pill(&mut v, m, x, y, &more, s.pop);
+    bx(&mut v, x, y + 1.0, mw, BH - 2.0, Col::White, if s.pop { 0.1 } else { 0.035 }, 999.0);
+    ol(&mut v, x, y + 1.0, mw, BH - 2.0, if s.pop { Col::Accent } else { Col::Line }, if s.pop { 0.5 } else { 1.0 }, 999.0);
+    txt(&mut v, x + 13.0, y + 9.0, &more, 12.0, 700, if s.pop { Col::Text } else { Col::Muted }, 1.0);
     x -= 8.0;
     // 코인 칩 = 세그먼트(트랙 안쪽 3 · 칸 = 가장 넓은 칸 등폭 · 켜진 칸 조각)
     let chips = s.chips();
