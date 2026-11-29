@@ -72,6 +72,8 @@ pub struct St {
     inflight: HashMap<String, u32>, drop: HashMap<String, u32>,
     pub hits: Vec<([f64; 4], Hit)>,
     /** 시험(test_hits): 지난 장의 메모·오답노트 칸 자리(화면 px) */ pub rects: (Option<[f64; 4]>, Option<[f64; 4]>),
+    /** 한 화면(page.rs): 차트 상자 왼쪽 위에서 [줄 오른쪽 끝 dx, 줄 위 dy, 지표 단추 오른쪽 끝 dx, 지표 단추 위 dy] -- 원본 1920 은 지표 단추가 차트 위(#fpLineSwitch) · 나머지는 맨 위 줄 */ pub at: Option<[f64; 4]>,
+    /** 그 화면 px(지표 단추 오른쪽 끝, 위) -- ui 가 at 에서 매 장 */ ind_at: Option<(f64, f64)>,
 }
 
 impl St {
@@ -468,6 +470,7 @@ type Chip = (u8, &'static str, &'static str, bool, Option<(Col, bool)>);
 /// 한 장의 그림 + 누르기 자리 + 상자(이 안의 누르기·휠은 차트가 안 받는다) -- x1 = 오른쪽 끝 · y = 줄 위 · sw = 화면 폭
 pub struct Out { pub items: Vec<It>, pub pops: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, pub boxes: Vec<[f64; 4]> }
 pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) -> Out {
+    let y0 = y;
     let (mut v, mut pv, mut hits, mut boxes) = (vec![], vec![], vec![], vec![]);
     // 오른쪽부터: 알림 · 테마 · 전체 ▾ · 코인 칩 · 지표
     let mut x = x1;
@@ -505,13 +508,15 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
         hits.push(([cx, y + 3.0, cw, 26.0], Hit::Tab(a)));
     }
     x -= 14.0;
-    // 지표 단추(.fp-ind-btn · 바닥 실선 · 켠 개수 알약)
+    let row_x = x;
+    // 지표 단추(.fp-ind-btn · 바닥 실선 · 켠 개수 알약) -- 한 화면(s.ind_at)은 차트 위 제자리
     let n = s.count().to_string();
     let lw = m("지표", 12.0, 700, false);
     let nb = (m(&n, 11.0, 700, true) + 10.0).max(18.0);
     let iw = 20.0 + 15.0 + 8.0 + lw + 8.0 + nb + 20.0;
-    x -= iw;
-    let ind_x = x;
+    let (ix1, y) = s.ind_at.unwrap_or((x, y));
+    let ind_x = ix1 - iw;
+    let x = ind_x;
     hits.push(([x, y - 1.0, iw, 34.0], Hit::Ind));
     let ic = if s.ind { Col::Text } else { Col::Muted };
     bx(&mut v, x, y + 32.0, iw, 1.0, if s.ind { Col::Text } else { Col::Line }, 1.0, 0.0);
@@ -558,7 +563,7 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     if s.pop {
         let w = 540f64.min(sw - 16.0);
         let px = 8f64.max(more_x.min(sw - w - 8.0));
-        let py = y + BH + 8.0;
+        let py = y0 + BH + 8.0;
         let groups = s.pop_groups();
         let cols = 4.0;
         let cwid = (w - 24.0 - 6.0 * (cols - 1.0)) / cols;
@@ -586,7 +591,7 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
         }
         boxes.push([px, py, w, h]);
     }
-    boxes.push([x, y - 1.0, x1 - x, BH + 2.0]);
+    match s.ind_at { Some(_) => { boxes.push([row_x, y0 - 1.0, x1 - row_x, BH + 2.0]); boxes.push([ind_x, y - 1.0, iw, 34.0]); } None => boxes.push([x, y - 1.0, x1 - x, BH + 2.0]) }
     Out { items: v, pops: pv, hits, boxes }
 }
 
@@ -624,7 +629,7 @@ pub fn switch(ch: &mut crate::Chart, a: &str) {
     ch.feed.dirty = true;
 }
 
-pub fn on() -> bool { ST.with(|s| s.borrow().ui) }
+pub fn on() -> bool { ST.with(|s| s.borrow().ui) && crate::cur(crate::slot::MAIN) }
 /// 혼자 뜨는 풋프린트 페이지에서 켠다(web.rs inp_on) -- 지금 코인 · 서비스워커 등록 → 알림 상태 · 알림 센터 받기
 pub fn enable(asset: &str, now: f64, api: &str) {
     with(|s| { s.ui = true; s.active = asset.into(); s.push_op(json!({"op": "reg"})); s.nc_tick(now, api, true); });
@@ -642,8 +647,10 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(&p, s, z, wt) };
     let r = ui.ctx().content_rect();
     let (api, tz) = (ch.feed.urls.api.clone(), ch.cfg.tz_off_min as f64);
-    let y = ch.origin.y as f64 - crate::tabs::ROW;
-    let (out, modal) = ST.with(|s| { let s = s.borrow(); (build(&s, r.width() as f64 - 8.0, y, r.width() as f64, now, tz, &measure), s.nc_open) });
+    let (o, at) = (ch.origin, ST.with(|s| s.borrow().at));
+    let (x1, y) = at.map_or((r.width() as f64 - 8.0, o.y as f64 - crate::tabs::ROW), |a| (o.x as f64 + a[0], o.y as f64 + a[1]));
+    with(|s| s.ind_at = at.map(|a| (o.x as f64 + a[2], o.y as f64 + a[3])));
+    let (out, modal) = ST.with(|s| { let s = s.borrow(); (build(&s, x1, y, r.width() as f64, now, tz, &measure), s.nc_open) });
     with(|s| s.hits = out.hits.clone());
     let within = |b: &[f64; 4], q: egui::Pos2| { let (x, y) = (q.x as f64, q.y as f64); x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3] };
     let inside = |q: egui::Pos2| out.boxes.iter().any(|b| within(b, q));
@@ -662,7 +669,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     // 테마: 토큰(draw::rgba)·바탕
     let lt = light();
     crate::draw::set_light(lt);
-    ch.bg = if lt { egui::Color32::from_rgb(0xdf, 0xe4, 0xee) } else { egui::Color32::from_rgb(0x1e, 0x22, 0x29) };
+    if ch.bg.a() > 0 { ch.bg = if lt { egui::Color32::from_rgb(0xdf, 0xe4, 0xee) } else { egui::Color32::from_rgb(0x1e, 0x22, 0x29) }; } // 투명 = 한 화면(page.rs 가 바탕을 칠한다)
     let all = [-1e5, -1e5, 2e5, 2e5];
     crate::draw::paint(&p, &crate::mt::prims(&out.items, &measure), egui::Pos2::ZERO, all, all, 1.0);
     crate::draw::paint(&p, &crate::mt::prims(&out.pops, &measure), egui::Pos2::ZERO, all, all, 1.0);

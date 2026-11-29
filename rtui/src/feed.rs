@@ -187,7 +187,7 @@ impl Feed {
 
     /// 11553 tick()(500ms · 숨으면 아무것도 안 한다)의 이 카드 몫 + 4556 ensurePriceWs
     pub fn tick(&mut self, now: f64, hidden: bool, want_week: bool) {
-        crate::fp1m::tick(now, &self.asset, &self.urls.api, &mut self.out); // 11830 refreshFootprint1m(1m 을 골랐을 때만)
+        if crate::cur(crate::slot::MAIN) { crate::fp1m::tick(now, &self.asset, &self.urls.api, &mut self.out); } // 11830 refreshFootprint1m(1m 을 골랐을 때만)
         if crate::dirb::on() { crate::dirb::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); return; }
         if let Some(m) = self.mt.as_mut() { m.tick(now, hidden, &self.urls.api, &mut self.out); return; }
         if crate::news::tick(now, hidden, &self.urls.api, &self.asset, &mut self.out) { return; }

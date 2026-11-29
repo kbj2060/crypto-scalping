@@ -32,14 +32,21 @@ pub mod opt;
 pub mod ovl;
 pub mod news;
 pub mod acc;
+pub mod page;
 pub mod s1;
 pub mod srl;
 pub mod tabs;
 pub mod view;
 
 use eframe::egui::{self, Color32, Context, Event, MouseWheelUnit, PointerButton, Pos2, Rect, vec2};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+
+/// 한 화면(page.rs)에서 지금 묻고 그리는 카드 -- 전역 상태 모듈(head·news·acc·inp·tabs·fp1m)이 제 카드에서만 켜지게. 혼자 뜨는 페이지 = 늘 전부(!0).
+pub mod slot { pub const MAIN: u8 = 1; pub const HEAD: u8 = 2; pub const NEWS: u8 = 4; pub const ACC: u8 = 8; pub const NONE: u8 = 0; pub const ALL: u8 = u8::MAX; }
+thread_local! { static CUR: Cell<u8> = const { Cell::new(slot::ALL) }; }
+pub fn cur(s: u8) -> bool { CUR.with(|c| c.get() & s != 0) }
+pub fn set_cur(s: u8) { CUR.with(|c| c.set(s)); }
 
 /// 마지막 그림의 자리(app.js chartGeo -- 끌기·휠이 화면 px → 봉으로 바꾼다)
 #[derive(Clone, Copy, Default)]
@@ -111,7 +118,7 @@ impl Chart {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
     /// ⑤ 예측 줄 전체(feed.dirs_only · fc.rs) -- 폭 = cfg.w_all(fill 이면 창) · 15분·90분 지연 판정·레벨 5분 남은 초가 시간에 걸리니 1초마다 다시 그린다
-    pub fn ui_dirs(&mut self, ui: &mut egui::Ui, now: f64) {
+    pub fn ui_dirs(&mut self, ui: &mut egui::Ui, now: f64) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
@@ -124,6 +131,7 @@ impl Chart {
         let all = [0.0, 0.0, w, h];
         for (y, v) in &groups { draw::paint(p, v, self.origin + vec2(0.0, *y as f32), all, all, 1.0); }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        h
     }
     /// «청산» 탭 청산맵 한 장(feed.liq_only) -- svg 상자 = cfg.w_all×h_all(fill 이면 창 − 범례 줄) · 범례는 그 아래
     pub fn ui_liq(&mut self, ui: &mut egui::Ui) {
@@ -148,28 +156,30 @@ impl Chart {
     /// «청산» 탭 «남은 매물 일봉별» 한 장(feed.rem_only) -- 위 = 지표 줄(.lq-rib) · 가운데 = svg 상자 cfg.w_all×h_all(fill 이면 창 − 지표 − 범례) · 아래 = 범례 · 간격 5(.lq-b gap)
     /// Macro Trend 카드(feed.mt) -- 본문 = cfg.w_all×h_all(fill 이면 창 · 1920 화면 #mtBody 1838×917) · 머리 요약(head) = 오른쪽 붙임 · 줄을 누르면 그 지표
     /// 본문은 원본처럼 응답이 올 때 지은 시각(Store::drawn)으로 · 머리 요약은 다음 발표까지 남은 시간이 흐르니 1초마다
-    pub fn ui_mt(&mut self, ui: &mut egui::Ui, now: f64) {
+    /// 반환 = 머리 요약이면 그린 (폭, 높이)
+    pub fn ui_mt(&mut self, ui: &mut egui::Ui, now: f64) -> Option<(f64, f64)> {
         if self.fill { let r = ui.ctx().content_rect(); (self.cfg.w_all, self.cfg.h_all) = ((r.width() - 2.0 * self.origin.x) as f64, (r.height() - 2.0 * self.origin.y) as f64); }
         let (w, h, o, tz) = (self.cfg.w_all, self.cfg.h_all, self.origin, self.cfg.tz_off_min);
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
-        let Some(m) = self.feed.mt.as_mut() else { return };
+        let Some(m) = self.feed.mt.as_mut() else { return None };
         if m.head {
             let (v, hw, hh) = mt::head(&m.input(now, tz), &measure);
             let all = [0.0, 0.0, hw, hh];
             draw::paint(p, &mt::prims(&v, &measure), o + vec2((w - hw) as f32, 0.0), all, all, 1.0);
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-            return;
+            return Some((hw, hh));
         }
         if let Some(c) = click { if m.click((c.x - o.x) as f64, (c.y - o.y) as f64, now) { ui.ctx().request_repaint(); } }
         let out = mt::body(&m.input(if m.drawn > 0.0 { m.drawn } else { now }, tz), w, h, &measure);
         (m.sel, m.rows, m.left) = (out.sel, out.rows, out.left);
         draw::paint(p, &mt::prims(&out.items, &measure), o, out.det, out.det, 1.0);
+        None
     }
     /// Option 카드 한 장(feed.opt.on) -- 폭 = cfg.w_all(fill 이면 창) · 사다리 높이 = cfg.h_all(0 이면 1080 창 fitLadderFormula 514) · /api/gex 가 온 시각·가격으로 그린다(원본도 그때만 다시 그린다)
-    pub fn ui_opt(&mut self, ui: &mut egui::Ui) {
+    pub fn ui_opt(&mut self, ui: &mut egui::Ui) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
@@ -177,13 +187,14 @@ impl Chart {
         let c: Vec<(i64, f64)> = f.candles.iter().map(|c| (c.time, c.close)).collect();
         let i = opt::In { asset: &f.asset, now: f.opt.at, tz: self.cfg.tz_off_min as f64, price: f.opt.px, gex: f.opt.gex.as_ref(), smile: &f.opt.smile, candles: &c,
                           acct: f.acct.as_ref(),
-                          lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: 0.9 };
+                          lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: if f.opt.ck > 0.0 { f.opt.ck } else { 0.9 } };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;
         let o = opt::card(&i, w, &measure);
         let all = [0.0, 0.0, w, o.h];
         draw::paint(p, &o.html, self.origin, all, all, 1.0);
         for (x, y, v) in &o.svgs { draw::paint(p, v, self.origin + vec2(*x as f32, *y as f32), all, all, 1.0); }
+        o.h
     }
     pub fn ui_rem(&mut self, ui: &mut egui::Ui, now: f64) {
         let pa = ui.painter();
