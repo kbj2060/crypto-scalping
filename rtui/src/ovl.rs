@@ -926,7 +926,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
         let s = s.borrow();
         let read = crate::dirb::read_now(s.sit.as_ref(), asset, now);
         let g = &sc.g;
-        let board = [g.ml + 6.0, g.mt + 6.0, crate::dirb::W, 210.0 + crate::dirb::read_h(read.as_ref())]; // fpBoardBox(접힘 = 48 · 늘 펼침)
+        let board = [g.ml + 6.0, g.mt + 6.0, crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) }]; // fpBoardBox(접힘 = 48)
         let bars = live_bars(c5, &sc.candles, tf_k);
         let lv = levels(map, s.all.as_ref(), s.trend.as_ref(), price, cs, tf_k, asset, &sc.candles);
         let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv };
@@ -942,7 +942,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("ovl_veto", vt);
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
-    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), false, sc.g.ml + 6.0, sc.g.mt + 6.0, m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
+    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + 6.0, m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
     sc.add("board", b);
     sc
 }

@@ -72,6 +72,7 @@ pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, fold: bool, l: f64, 
     let mut v = vec![E::R { x: l, y: t0, w: W, h, rx: 10.0, c: PANEL, a: 0.92 * 0.95, stroke: true }];
     t(&mut v, l + 12.0, t0 + 19.0, "지표 방향", 11.0, 700, Col::Muted, false);
     v.push(E::R { x: l + W - 30.0, y: t0 + 5.0, w: 24.0, h: 20.0, rx: 6.0, c: Col::Text, a: 0.06, stroke: false });
+    FOLD.with(|f| f.set((f.get().0, Some([l + W - 30.0, t0 + 5.0, 24.0, 20.0]))));
     let (cx, cy) = (l + W - 18.0, t0 + 15.0);
     v.push(E::Chev(if fold { [[cx - 4.0, cy - 2.0], [cx, cy + 2.0], [cx + 4.0, cy - 2.0]] } else { [[cx - 4.0, cy + 2.0], [cx, cy - 2.0], [cx + 4.0, cy + 2.0]] }));
     if !rows.is_empty() {
@@ -169,6 +170,13 @@ struct Store { sit: Option<Value>, at: f64 }
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 const POLL_MS: f64 = 1000.0; // SITUATION_POLL_MS
 pub fn enable() { ST.with(|s| *s.borrow_mut() = Some(Store { sit: None, at: f64::NEG_INFINITY })); }
+// 접기(7664 dirFold · 7750 flip): 지난 장 판의 접기 단추 자리(차트 상자 안 px · board 가 적는다) -- 누르면 머리줄만. ponytail: 기억(localStorage dirBoardFold) 안 함 -- 새로 열면 펼침
+thread_local! { static FOLD: std::cell::Cell<(bool, Option<[f64; 4]>)> = const { std::cell::Cell::new((false, None)) }; }
+pub fn fold() -> bool { FOLD.with(|f| f.get().0) }
+/// 지난 장 접기 단추 자리(없으면 판을 안 그렸다) · 다음 장 전에 비운다
+pub fn fold_btn() -> Option<[f64; 4]> { FOLD.with(|f| f.get().1) }
+pub fn fold_clear() { FOLD.with(|f| f.set((f.get().0, None))); }
+pub fn fold_flip() { FOLD.with(|f| f.set((!f.get().0, f.get().1))); }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
 /// refreshSituation(1초 · 숨으면 안 묻는다) -- 이 판은 ETH 만 읽어 ETH 만 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {

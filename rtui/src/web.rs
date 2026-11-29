@@ -55,6 +55,7 @@ fn flush(ch: &mut Chart, at: u32) {
     crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale)
     let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 지표·코인·알림·메모 할 일(inp.rs)
     let io = crate::ord::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 주문 층 요청(ord.rs · ?orders=1 일 때만 생긴다)
+    let io = crate::tick::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 틱 보기 기억(tickOrd)
     if !ch.feed.out.is_empty() { rtui_io(&serde_json::to_string(&std::mem::take(&mut ch.feed.out)).unwrap(), at); }
     if ch.feed.take_dirty() { CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 }
@@ -86,6 +87,8 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
     if crate::inp::with(|s| s.stale(kind)) { return; } // 코인을 바꾸기 전에 나간 응답(inp.rs)
     with_at(at.unwrap_or(0) as usize, |c| match kind {
         k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
+        "OrdAll" => crate::ord::with(|s| s.on_all(body.as_deref())).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
+        "TickBars" => { crate::tick::on_get(body.as_deref()); c.feed.dirty = true; }
         k if k.starts_with("Ord") => { // 주문 층 답 = {"s": 상태, "b": 글} · 끊김 = null
             let r = body.as_deref().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).map(|v| (v["s"].as_u64().unwrap_or(0) as u16, v["b"].as_str().unwrap_or("").to_string()));
             crate::ord::with(|s| s.on_resp(k, r, date_now())); c.feed.dirty = true;
@@ -98,7 +101,7 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
         "Liq" => c.feed.on_liq(body.as_deref()),
         "LiqTail" => c.feed.on_liq_tail(body.as_deref()),
         "Mc" => c.feed.on_mc(body.as_deref()),
-        "Acct" => { crate::ord::with(|s| s.on_acct(body.as_deref())); c.feed.on_acct(body.as_deref()) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
+        "Acct" => { crate::ord::with(|s| s.on_acct(body.as_deref())); crate::tick::on_acct(body.as_deref()); c.feed.on_acct(body.as_deref()) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
         "Srl" => c.feed.on_srl(body.as_deref(), date_now()),
         "DirShort" => c.feed.on_dirs(body.as_deref()),
         "PredRec" => c.feed.on_pred(body.as_deref()),
@@ -167,7 +170,7 @@ pub fn tf(k: i32) { with(|c| c.tf(k as i64, date_now())); }
 pub fn tabs_on() { with(crate::tabs::enable); }
 /// localStorage 값(JSON {snapPins, mcLine, dashTheme, ncSeenAt} · 없으면 null) -- start 바로 뒤(inp.rs init)
 #[wasm_bindgen]
-pub fn inp_init(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); with(|c| { crate::inp::with(|s| s.init(&v)); c.feed.dirty = true; }); }
+pub fn inp_init(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); crate::tick::init(&v); with(|c| { crate::inp::with(|s| s.init(&v)); c.feed.dirty = true; }); }
 /// 맨 위 줄 오른쪽 지표·코인·테마·알림을 켠다(혼자 뜨는 풋프린트 페이지 · inp.rs)
 #[wasm_bindgen]
 pub fn inp_on() { with(|c| { let (a, api) = (c.feed.asset.clone(), c.feed.urls.api.clone()); crate::inp::enable(&a, date_now(), &api); }); }
@@ -199,10 +202,13 @@ pub fn orders_on(store: &str) {
 /// 하네스(compare/ord_e2e.py): 주문 층 단추 자리 [이름, x, y, w, h] · 자리·지금가·선 값
 #[wasm_bindgen]
 pub fn ord_hits() -> String { crate::ordui::test_hits() }
+/// 접착: 창 pointerdown(잡기 단계)의 pointerType -- 주문 층 터치 규칙(원본 linePt · entryPop touched)
+#[wasm_bindgen]
+pub fn ord_pt(pt: &str) { crate::ordui::set_pt(pt); }
 #[wasm_bindgen]
 pub fn ord_state() -> String {
     crate::ord::with(|s| serde_json::json!({"geo": s.geo.map(|g| [g.ymax, g.ymin, g.mt, g.pb, g.ml, g.cw, g.e, g.f]), "price": s.price, "asset": s.asset,
-        "tool": s.tool.as_ref().map(|t| serde_json::json!({"tp": t.tp, "sl": t.sl, "entry": t.entry, "placed": t.placed})), "pop": s.pop, "acct": !s.acct.is_null(), "armed": s.armed().map(|a| a.0), "edit": s.edit.as_ref().map(|e| format!("{e:?}")), "adrag": s.adrag, "drag": s.drag.is_some(), "shown": s.armed_shown()}).to_string()).unwrap_or_default()
+        "tool": s.tool.as_ref().map(|t| serde_json::json!({"tp": t.tp, "sl": t.sl, "entry": t.entry, "placed": t.placed, "arm": t.arm})), "pt": s.pt, "pop": s.pop, "acct": !s.acct.is_null(), "armed": s.armed().map(|a| a.0), "edit": s.edit.as_ref().map(|e| format!("{e:?}")), "adrag": s.adrag, "drag": s.drag.is_some(), "shown": s.armed_shown(), "focus": crate::ordui::focus_name(), "tick": s.tick, "alt": s.alt}).to_string()).unwrap_or_default()
 }
 #[wasm_bindgen]
 pub fn inp_act(name: &str) { with(|c| { let api = c.feed.urls.api.clone(); crate::inp::act(name, &api); c.feed.dirty = true; }); }
@@ -244,14 +250,18 @@ pub fn first_paint() -> Vec<f64> { FIRST.with(|f| f.borrow().to_vec()) }
 /// 시험(compare/page_layout.py): 지난 장에 그린 카드 상자(페이지 px · 흐름 0) + 누르기 자리(tabs · inp -- 화면 px) + 흐름
 #[wasm_bindgen]
 pub fn page_boxes() -> String {
-    let (b, y) = PG.with(|p| p.borrow().as_ref().map(|p| { let p = p.borrow(); (p.drawn.clone(), p.y) })).unwrap_or_default();
+    let (b, y, lock) = PG.with(|p| p.borrow().as_ref().map(|p| { let p = p.borrow(); (p.drawn.clone(), p.y, p.lock) })).unwrap_or_default();
     let inp: Vec<_> = crate::inp::with(|s| s.hits.iter().map(|(r, h)| serde_json::json!([r[0], r[1] + y, r[2], r[3], crate::inp::hit_name(h)])).collect());
     let tabs: Vec<_> = crate::tabs::test_hits().into_iter().map(|(r, n)| serde_json::json!([r[0], r[1] + y, r[2], r[3], n])).collect();
-    serde_json::json!({"y": y, "boxes": b.into_iter().map(|(n, r)| (n.to_string(), serde_json::json!(r))).collect::<serde_json::Map<_, _>>(), "inp": inp, "tabs": tabs}).to_string()
+    let z = CTX.with(|c| c.borrow().as_ref().map_or(1.0, |c| c.zoom_factor())); // 점 → CSS px(작은 창 맞춤 확대 -- page.rs)
+    serde_json::json!({"y": y, "z": z, "lock": lock, "boxes": b.into_iter().map(|(n, r)| (n.to_string(), serde_json::json!(r))).collect::<serde_json::Map<_, _>>(), "inp": inp, "tabs": tabs}).to_string()
 }
+/// 시험: Option 사다리 범위(opt.rs 칩) · 지난 장 칩 자리
+#[wasm_bindgen]
+pub fn opt_scope() -> String { crate::opt::scope_dbg() }
 /// 시험: 흐름을 바로(페이지 px)
 #[wasm_bindgen]
-pub fn page_scroll(y: f64) { with_page(|p| { p.y = y.max(0.0); }); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
+pub fn page_scroll(y: f64) { with_page(|p| { p.y = y.max(0.0); p.goal = None; }); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 
 /// 한 화면(?card 없이 -- page.rs): 창 = 1920×1080 데스크톱 배치 · 카드 열하나가 제 주소로 받는다(같은 주소 한 번 = 접착) · api·ws·hub = start 와 같다
 #[wasm_bindgen]
@@ -266,9 +276,12 @@ pub async fn start_page(canvas_id: String, asset: String, tz: i32, api: String, 
     PG.with(|p| *p.borrow_mut() = Some(pg.clone()));
     let canvas = eframe::web_sys::window().unwrap().document().unwrap().get_element_by_id(&canvas_id).unwrap()
         .dyn_into::<eframe::web_sys::HtmlCanvasElement>()?;
-    eframe::WebRunner::new().start(canvas, eframe::WebOptions::default(), Box::new(move |cc| {
+    // 확대 = 브라우저 몫(원본처럼): Ctrl+휠·핀치는 브라우저로 넘기고(eframe 기본은 막는다) · egui 키보드 확대(Ctrl +/−)는 끈다(브라우저 확대와 겹쳐 두 번 커졌다) -- 작은 창 맞춤 확대는 page.rs 하나만
+    let opts = eframe::WebOptions { should_prevent_default: Box::new(|e| !matches!(e, egui::Event::Zoom(_) | egui::Event::MouseWheel { modifiers: egui::Modifiers { ctrl: true, .. }, .. })), ..Default::default() };
+    eframe::WebRunner::new().start(canvas, opts, Box::new(move |cc| {
         cc.egui_ctx.set_fonts(draw::fonts());
         draw::canvas_like(&cc.egui_ctx);
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
         Ok(Box::new(PageApp(pg)))
     })).await

@@ -33,7 +33,12 @@ def cut(a, b):
 i0 = html.index('<div id="ordStat"'); STAT = html[i0:html.index("</div>\n", html.index('<button type="button" class="ord-x"', i0)) + 6]
 CODE = "\n".join([cut("const ASSET_CONFIG = {", "\n// 풋프린트·1초"), line("const coinUnit = "), line("const API_BINANCE_ACCOUNT_URL"), fn("escapeHtml"), fn("execSymbolFor"), fn("snapshotAccountPosition"),
                   fn("entryUsdt"), fn("posMarginShare"), fn("fmtUsd"), line("const acctPx = "), fn("refreshBinanceAccount"),
-                  cut("function ordFrame()", "async function refreshPositionProfile"), cut("function entryNote(text, tone)", "// 계좌 강제 조회")])
+                  cut("function ordFrame()", "async function refreshPositionProfile"), cut("function entryNote(text, tone)", "// 계좌 강제 조회"), fn("riskRadarNow")])
+# 24h 닿을 확률(window.liqReach) = 원본 liq_tab.js 의 Phi·reach·allOf·liqReach 그대로 · S.all = 장면 걸음 ["all", …]
+LQ = (W / "dashboard/live/liq_tab.js").read_text()
+lq = lambda head: LQ[LQ.index(head):LQ.index("\n", LQ.index(head))]
+CODE += "\n(function () { var S = window.__LQ = { all: null };\n" + "\n".join([lq("  var Phi = "), lq("  var reach = "), lq("  var allOf = ")]) \
+    + "\n" + LQ[LQ.index("  window.liqReach = function"):LQ.index("\n  };\n", LQ.index("  window.liqReach = function")) + 5] + "\n})();"
 
 PRE = r"""
 const T = { now: __NOW, q: [], seq: 0 };
@@ -55,7 +60,7 @@ window.fetch = async (url, opt) => {
 };
 let chartGeo = null, latestLivePriceByAsset = {}, activeSnapshotAsset = "eth", latestBinanceAccount = null, lastGoodAccount = null, fpProfileSpan = null, fpIndOpen = false, latestRiskRadar = null, m0 = {};
 let binanceAccountLastFetchAt = 0, accountReqSeq = 0, accountAppliedSeq = 0; const BINANCE_ACCOUNT_POLL_MS = 10000, MARKER_W = 8;
-const el = (id) => document.getElementById(id), isMobileChartMode = () => false, fpAltOn = () => false, fpIndSet = () => {}, riskRadarNow = () => null;
+const el = (id) => document.getElementById(id), isMobileChartMode = () => false, fpAltOn = () => false, fpIndSet = () => {}, activePageTab = "snapshot";
 function renderBinanceAccount(j) { latestBinanceAccount = j && j.ok ? j : null; renderLineTool(); renderArmedLines(); }
 """
 POST = r"""
@@ -90,7 +95,10 @@ function __snap() {
   const am = el("lineArmed"), dr = el("lineDraft"), e = armedEdit, d = lineDraft;
   return { lt, parked: lineParked.map((o) => [o.wid || 1, o.entry]), busy: manualOrderBusy, pct: linePct, lev: [lineLevAuto, lineLev, lineLevMax],
     res: nt("snapEntryResult"), wait: nt("snapWait"), say: nt("ordSay"), peg: pegOrder ? [pegOrder.side, pegOrder.action] : null,
-    edit: e ? { k: e.k || null, tp: __num(e.tp), sl: __num(e.sl), busy: !!e.busy, cfm: !!e.cfm, err: e.err || "" } : null,
+    edit: e ? { k: e.k || null, tp: __num(e.tp), sl: __num(e.sl), busy: !!e.busy, cfm: !!e.cfm, err: e.err || "", hint: e.hint || "" } : null,
+    tags: __vis(am) ? [...am.querySelectorAll(".lt-tag:not(.en)")].filter((t) => t.style.display !== "none" && t.style.top)   // 겹침 정리 뒤 자리(화면 y = 상자 기준 + 상자 위) · 글
+      .map((t) => [t.dataset.k, t.dataset.i != null ? Number(t.dataset.i) : null, parseFloat(t.style.top) + am.parentElement.getBoundingClientRect().top, t.textContent]) : null,
+    dtag: __vis(dr) ? dr.querySelector(".lt-tag").textContent : null,
     note: __vis(am) ? am.querySelector(".lt-am-note").textContent : null,
     draft: d ? { leg: d.leg, level: d.level, busy: !!d.busy, err: d.err || "", cfm: !!d.cfm, note: __vis(dr) ? dr.querySelector(".lt-am-note").textContent : null } : null,
     pop: el("entryPop") ? el("entryPop").dataset.pk : null, arm: epLnArm.k, epBusy: epLnBusy };
@@ -100,11 +108,20 @@ window.__do = async (s) => {
   const lt = el("lineTool");
   if (a === "wait") await __adv(b);
   else if (a === "toggle") { const n = __q(`#fpLineBtn [data-lines="${b}"]`); __C(n); }
-  else if (a === "down") {
+  else if (a === "down" || a === "tdown") {
     const [w, k] = b.split(":");
     const n = w === "lt" ? lt && lt.querySelector(`.lt-tag.${k}`) : w === "am" ? __q(k.includes(".") ? `#lineArmed .lt-legs .lt-tag.${k.split(".")[0]}[data-i="${k.split(".")[1]}"]` : `#lineArmed .lt-tag.${k}:not(.lt-leg)`) : __q("#lineDraft .lt-tag");
-    if (!__dis(n)) { __P(n, "pointerdown", c); __drag = n.closest(".lt"); } else __drag = null;
+    if (!__dis(n)) { __P(n, "pointerdown", c, a === "tdown" ? { pointerType: "touch" } : null); __drag = n.closest(".lt"); } else __drag = null;
   }
+  else if (a === "kgo") { const n = lt && lt.querySelector(".lt-go"); if (__vis(n) && !n.disabled) __C(n, 0); }   // 키보드 Enter·Space = click detail 0
+  else if (a === "tgo") { const n = lt && lt.querySelector(".lt-go"); if (__vis(n) && !n.disabled) { const t = { pointerType: "touch" }; __P(n, "pointerdown", 0, t); __P(n, "pointerup", 0, t); __C(n); } }
+  else if (a === "kclose") { const n = __q(`#entryPop button[data-pct="${b}"]`); if (n) __C(n, 0); }
+  else if (a === "tclose") { const n = __q(`#entryPop button[data-pct="${b}"]`); if (n) { __P(n, "pointerdown", 0, { pointerType: "touch" }); __C(n); } }
+  else if (a === "badge") { const s = el("candleSvgSnapshot"), x = d == null ? 1430 : d, o = { bubbles: true, cancelable: true, clientX: x, clientY: b };   // 차트 svg 오른쪽 가격 배지 칸(d = x · 없으면 1430) · c = 누름~뗌 사이 움직인 px
+    s.dispatchEvent(new PointerEvent("pointerdown", { ...o, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: 1 })); s.dispatchEvent(new MouseEvent("click", { ...o, clientX: x + (c || 0), detail: 1 })); }
+  else if (a === "geo") { chartGeo = { ymax: b.ymax, ymin: b.ymin, mt: b.mt, pb: b.pb, ml: b.ml, cw: b.cw }; el("candleSvgSnapshot").getScreenCTM = () => ({ a: 1, b: 0, c: 0, d: 1, e: b.e, f: b.f }); }   // 끝에서 끝: 틱 보기 주문 칸 자리(ordFrame)
+  else if (a === "radar") latestRiskRadar = b;
+  else if (a === "all") window.__LQ.all = b;
   else if (a === "move") { if (__drag) __P(__drag, "pointermove", b); }
   else if (a === "up") { if (__drag) __P(__drag, "pointerup", __drag._lastY || 0); __drag = null; }
   else if (a === "go") { const n = lt && lt.querySelector(".lt-go"); if (__vis(n) && !n.disabled) { __P(n, "pointerdown", 0); __P(n, "pointerup", 0); __C(n); } }

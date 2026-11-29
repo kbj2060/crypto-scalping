@@ -4,13 +4,17 @@
 //!   MANAGE 막대(청산 25·50·100 · 선 칩) · 차트 위 상태 줄(#ordStat: 결과·대기·말풍선 · 대기 취소 두 번 · peg ✕) · 대기 조회(status?asset · 3초).
 //! 요청 = 원본과 같은 주소·방법(같은 출처 · rtserve 가 rtorder 로 넘긴다) -- 접착 할 일 {"Ord":{kind,url,method}} → 답 {"s":상태,"b":글} · 끊김 = null(원본 fetch 예외 «Failed to fetch»).
 //! 시계 = 부르는 쪽의 Date.now(ms) · setTimeout = 이 파일 안 타이머 표(같은 마감이면 건 차례 -- 브라우저와 같다) · tick 이 돌린다.
-//! 안 옮김(데스크톱 마우스만): 터치 꾹 누름·두 번 확인 · 키보드 진입 확인 · 휴대폰 자리 · 15분·24h 닿을 확률 덧말(위험 레이더·청산 탭 자료) · M0 주문 왕복 측정 · 틱 보기 주문 칸.
+//! 키보드·터치(11-29 둘째): 진입 단추 = 마우스는 누르면 바로 · 키보드(click detail 0)·터치 = 두 번(30초 확인) · 청산 = 키보드·터치는 click(src ep-key·ep-touch) ·
+//!   터치로 실주문 선(대기 지정가·들어간 선)을 0.25초 안에 쓸면 안 옮기고 «잠깐 누른 뒤» 안내 · 꼬리표 «15분·24h 안 닿을 확률» 덧말 · 차트 진입 배지 누름 = MANAGE 막대 · 들어간 꼬리표 겹침 정리(26px).
+//! 틱 보기(tick.rs)면 geo = 주문 칸 자리(tick = true) · alt = 체결 버블·청산·일봉이 차트를 덮음(원본 ordAltOn -- 층을 숨긴다).
+//! 안 옮김: 휴대폰 자리 · M0 주문 왕복 측정.
 use serde_json::{json, Value};
 
 pub const CONFIRM_WINDOW_MS: f64 = 30000.0;
 const STATUS_POLL_MS: f64 = 3000.0;
 const TAKER_ARM_MS: f64 = 5000.0;
 const MANUAL_LEV_AUTO: f64 = 10.0;
+const ARMED_TOUCH_HOLD_MS: f64 = 250.0;
 pub const LINE_RR: [f64; 4] = [1.0, 1.5, 2.0, 3.0];
 
 // ── JS 값 흉내(Number(x) || 0 · 참거짓 · 글자로) ──
@@ -90,11 +94,11 @@ pub struct Lt {
 }
 impl Lt { pub fn wid1(&self) -> i64 { if self.wid != 0 { self.wid } else { 1 } } }
 #[derive(Clone, Debug)]
-pub struct Drag { pub k: &'static str, pub y0: f64, pub off: f64, pub moved: bool }
+pub struct Drag { pub k: &'static str, pub y0: f64, pub off: f64, pub moved: bool, pub t0: f64, pub touch: bool }
 /// 들어간 선 끌기·보내기·결과(원본 armedEdit -- 결과만 남은 것도 같은 칸)
 #[derive(Clone, Debug, Default)]
 pub struct Edit { pub key: String, pub k: &'static str, pub tp: f64, pub sl: f64, pub tpi: Option<usize>, pub sli: Option<usize>, pub y0: f64, pub off: f64, pub moved: bool,
-    pub busy: bool, pub cfm: bool, pub slup_fix: Option<u8>, pub err: String, pub ok_at: f64, pub tp_ok: Option<bool>, pub warn: String, pub err_shown: f64 }
+    pub busy: bool, pub cfm: bool, pub slup_fix: Option<u8>, pub err: String, pub ok_at: f64, pub tp_ok: Option<bool>, pub warn: String, pub err_shown: f64, pub t0: f64, pub touch: bool, pub hint: String }
 #[derive(Clone, Debug, Default)]
 pub struct Draft { pub id: u64, pub key: String, pub leg: &'static str, pub side: String, pub level: f64, pub busy: bool, pub err: String, pub drag: bool, pub y0: f64, pub lv0: Option<f64>, pub moved: bool, pub cfm: bool, pub slup_fix: Option<u8> }
 #[derive(Clone, Debug, Default)]
@@ -106,8 +110,16 @@ pub struct Peg { pub side: String, pub price: f64, pub qty: f64, pub filled: f64
 pub struct Note { pub hidden: bool, pub text: String, pub tone: String, pub btn: Option<(String, bool, bool)>, pub done_at: String, ah: u64, gn: u64 }
 impl Note { fn key(&self) -> String { format!("{}|{}|{:?}", self.tone, self.text, self.btn) } fn bad(&self) -> bool { self.tone == "bad" || self.text.contains('🔴') || self.text.contains('⚠') || self.btn.as_ref().is_some_and(|b| b.0.contains('🔴') || b.0.contains('⚠')) } }
 
+/// 들어간 선 꼬리표 하나(armed_tags): 글 = off + amt + pc + st + reach(원본 textContent 차례 -- 그릴 땐 «·» 로 가른다)
 #[derive(Clone, Debug)]
-enum Tm { Preview(u64), Render, PollStatus, WaitPoll, EntryCancelDisarm, EpDisarm, BusyReset, Hide(u8, String), PopClose }
+pub struct ATag { pub k: &'static str, pub i: Option<usize>, pub v: f64, pub y: f64, pub off: &'static str, pub amt: String, pub pc: Option<String>, pub st: String, pub reach: String, pub cross: bool }
+impl ATag {
+    pub fn text(&self) -> String { format!("{}{}{}{}{}", self.off, self.amt, self.pc.as_deref().unwrap_or(""), self.st, self.reach) }
+    /// 그릴 글(.lt-m 덧말마다 앞에 «·»)
+    pub fn label(&self) -> String { let mut s = format!("{}{}", self.off, self.amt); for m in [self.pc.as_deref().unwrap_or(""), &self.st, &self.reach] { if !m.is_empty() { s += " · "; s += m; } } s }
+}
+#[derive(Clone, Debug)]
+enum Tm { Preview(u64), Render, PollStatus, WaitPoll, EntryCancelDisarm, EpDisarm, BusyReset, Hide(u8, String), PopClose, HintClear(String) }
 #[derive(Clone, Debug)]
 enum Cont { Preview { tid: u64, seq: u64 }, Submit(Pending), PollStatus, WaitPoll(String), WaitAction { action: String, busy_reset: bool }, Taker { tid: u64, a: String }, Amend(u64),
     EntryCancel(u64), PegCancel, DraftAdd { id: u64, key: String, leg: &'static str }, Modify(String), Legs { kind: &'static str, rm: bool, key: String }, LinePress { k: String, act: String, key: String }, Acct }
@@ -123,6 +135,10 @@ pub struct St {
     timers: Vec<(f64, u64, Tm)>, tseq: u64, conts: Vec<(u64, Cont)>, cseq: u64, ids: u64,
     /// 할 일(접착 · 차례대로): {"Ord":{kind,url,method}} · {"Get":{kind:"Acct",url}} · {"Store":{key,val}}
     pub out: Vec<Value>, pub api: String,
+    /// 마지막으로 선 도구를 누른 손(linePt -- 키보드는 안 바꾼다) · 막대 누름이 터치였나(entryPop touched)
+    pub pt: String, pub pop_touch: bool,
+    /// latestRiskRadar(/api/risk-radar -- 한 화면 ⑤ 줄 카드가 받은 것) · S.all(/api/liq-tab?asset=all 10분 -- 여기서 묻는다) · 덮음(ordAltOn) · 틱 주문 칸 위(ordTick)
+    pub radar: Value, pub all: Value, all_at: f64, pub alt: bool, pub tick: bool,
 }
 
 impl St {
@@ -135,7 +151,8 @@ impl St {
             lev_auto: true, lev: 10.0, lev_max: 50.0, busy: false, peg: None, cancel_armed: false, cancel_t: 0, cancel_live: false,
             res: Note { hidden: true, ..Default::default() }, wait: Note { hidden: true, ..Default::default() }, say: Note { hidden: true, ..Default::default() }, wait_hid: String::new(),
             wait_timer: 0, wait_live: false, wait_asset: "eth".into(), wait_wid: 1, edit: None, adrag: false, draft: None, ep_arm: String::new(), ep_arm_t: 0, ep_busy: false, pop: None, anote: Default::default(), px_by: Default::default(),
-            timers: vec![], tseq: 0, conts: vec![], cseq: 0, ids: 0, out: vec![], api: api.into() };
+            timers: vec![], tseq: 0, conts: vec![], cseq: 0, ids: 0, out: vec![], api: api.into(), pt: String::new(), pop_touch: false,
+            radar: Value::Null, all: Value::Null, all_at: f64::NEG_INFINITY, alt: false, tick: false };
         s.set_timeout(now, 1500.0, Tm::WaitPoll); // 12742 새로고침·재접속 뒤에도 걸린 대기 주문을 다시 보인다
         s
     }
@@ -151,7 +168,13 @@ impl St {
     fn refresh_acct(&mut self) { self.req("GET", "/api/binance-account?fresh=1".into(), Cont::Acct); }
     pub fn take_out(&mut self) -> Vec<Value> { std::mem::take(&mut self.out) }
     /// 시계 → 마감 지난 타이머 차례대로(하나마다 다시 그리기 몫)
-    pub fn tick(&mut self, now: f64) { while self.tick_one(now) {} self.sync(now); }
+    pub fn tick(&mut self, now: f64) {
+        if now - self.all_at >= 600000.0 { self.all_at = now; self.out.push(json!({"Get": {"kind": "OrdAll", "url": format!("{}/api/liq-tab?asset=all", self.api)}})); } // liq_tab.js fetchAll(10분 · 탭이 꺼져도 -- 24h 닿을 확률)
+        while self.tick_one(now) {}
+        self.sync(now);
+    }
+    /// fetchAll 답: ok 면 갈아 끼움 · 실패·ok 아님 = 옛 값
+    pub fn on_all(&mut self, body: Option<&str>) { if let Some(j) = body.and_then(|b| serde_json::from_str::<Value>(b).ok()).filter(|j| truthy(&j["ok"])) { self.all = j; } }
     pub fn next_due(&self) -> Option<f64> { self.timers.iter().map(|t| t.0).min_by(f64::total_cmp) }
     /// 마감이 end 안인 가장 이른 타이머 하나(그 마감 시각으로) -- 없으면 false
     pub fn tick_one(&mut self, end: f64) -> bool {
@@ -172,6 +195,7 @@ impl St {
             Tm::BusyReset => if let Some(t) = self.tool.as_mut() { if t.busy { t.busy = false; } },
             Tm::Hide(w, key) => { let n = self.note(w); if n.key() == key { n.hidden = true; if w == 1 { let d = n.done_at.clone(); self.wait_hid = d; } } }
             Tm::PopClose => self.pop = None,
+            Tm::HintClear(h) => if let Some(t) = self.tool.as_mut() { if t.err == h { t.err.clear(); } },
         }
     }
     fn note(&mut self, w: u8) -> &mut Note { match w { 0 => &mut self.res, 1 => &mut self.wait, _ => &mut self.say } }
@@ -241,7 +265,7 @@ impl St {
         }
         None
     }
-    fn show_ok(&self) -> bool { self.geo.is_some_and(|g| g.ok()) && self.coin_ok() }
+    fn show_ok(&self) -> bool { self.geo.is_some_and(|g| g.ok()) && !self.alt && self.coin_ok() }
     fn val_at(&self, cy: f64) -> Option<f64> { self.geo.map(|g| g.val_at(cy)) }
 
     // ── 선 도구 계산(436~444) ──
@@ -268,7 +292,7 @@ impl St {
         let pos = self.pos().cloned();
         if let Some(d) = &self.draft { if !pos.as_ref().is_some_and(|p| Self::pos_key(p) == d.key && nz(&p["qty"]) != 0.0) { self.draft = None; } }
         if self.pop.is_some() {
-            let on = pos.as_ref().is_some_and(|p| nz(&p["qty"]) != 0.0) && self.coin_ok();
+            let on = pos.as_ref().is_some_and(|p| nz(&p["qty"]) != 0.0) && self.coin_ok() && !self.alt;
             if !on || pos.as_ref().is_some_and(|p| self.pop.as_deref() != Some(&Self::pos_key(p))) { self.pop = None; }
         }
         let a = self.armed();
@@ -536,18 +560,25 @@ impl St {
 
     // ── 선 도구 손(522 lineToolEl 처리기) -- y = 화면 y(clientY) ──
     /// 꼬리표 누름(k = "tp" | "sl" | "en")
-    pub fn tag_down(&mut self, k: &'static str, cy: f64) {
+    pub fn tag_down(&mut self, k: &'static str, cy: f64, touch: bool, now: f64) {
+        self.pt = if touch { "touch" } else { "mouse" }.into();
         let p = self.price;
         let Some(t) = self.tool.as_ref() else { return };
         let lv = match k { "en" => Self::line_ref(t, p), "tp" => t.tp, _ => t.sl };
         let v0 = self.val_at(cy);
-        self.drag = Some(Drag { k, y0: cy, off: match v0 { Some(v) if lv > 0.0 => lv - v, _ => 0.0 }, moved: false });
+        self.drag = Some(Drag { k, y0: cy, off: match v0 { Some(v) if lv > 0.0 => lv - v, _ => 0.0 }, moved: false, t0: now, touch });
     }
-    pub fn tag_move(&mut self, cy: f64) {
+    pub fn tag_move(&mut self, cy: f64, now: f64) {
         let (Some(d), Some(g)) = (self.drag.clone(), self.geo) else { return };
         if self.tool.is_none() { return; }
         let v1 = g.val_at(cy);
         let far = (cy - d.y0).abs() > 3.0;
+        if self.tool.as_ref().unwrap().placed && far && !d.moved && d.touch && now - d.t0 < ARMED_TOUCH_HOLD_MS { // 대기 지정가 = 실주문 -- 쓸다 걸린 손가락은 무시
+            let h = "선을 옮기려면 잠깐 누른 뒤 끄세요".to_string();
+            self.drag = None; self.tool.as_mut().unwrap().err = h.clone();
+            self.set_timeout(now, 3000.0, Tm::HintClear(h));
+            return;
+        }
         let dd = self.drag.as_mut().unwrap(); dd.moved = dd.moved || far;
         let v = (v1 + d.off).max(0.01);
         let p = self.price;
@@ -565,7 +596,16 @@ impl St {
         if self.tool.as_ref().is_some_and(|t| t.placed) { if d.moved && up { self.amend(); } } else { self.preview(now); }
     }
     /// 진입 단추(마우스 누름 = 바로 · HOLD_FIRE_MS 0)
-    pub fn go(&mut self, now: f64) { if !self.go_view().0 { self.fire_line(now); } }
+    pub fn go(&mut self, now: f64) { self.pt = "mouse".into(); if !self.go_view().0 { self.fire_line(now); } }
+    /// 진입 단추 click(612) -- detail 0 = 키보드(Enter·Space) · 마우스 click 은 위 누름이 이미 보냈다 · 터치·키보드 = 두 번(30초 안 한 번 더)
+    pub fn go_click(&mut self, detail: u32, now: f64) {
+        if self.tool.is_none() || self.go_view().0 || (self.pt == "mouse" && detail > 0) { return; }
+        if now < self.tool.as_ref().unwrap().arm { self.fire_line(now); return; }
+        self.tool.as_mut().unwrap().arm = now + CONFIRM_WINDOW_MS;
+        self.set_timeout(now, CONFIRM_WINDOW_MS + 50.0, Tm::Render);
+    }
+    /// 진입 단추 터치 누름(마우스만 바로 보낸다 -- 터치는 손만 적는다)
+    pub fn go_touch(&mut self) { self.pt = "touch".into(); }
     /// ✕(상자 · 꼬리표 ✕ = tx -- 꼬리표 쪽은 막힘이 없다: 원본 span)
     pub fn x(&mut self, tx: bool) {
         if !tx && self.tool.as_ref().is_some_and(|t| t.busy) { return; } // lx.disabled
@@ -655,25 +695,32 @@ impl St {
         p.action = "cancel".into();
         self.req("POST", "/api/manual-entry/cancel?confirm=1".into(), Cont::PegCancel);
     }
-    pub fn peg_shown(&self) -> bool { self.peg.as_ref().is_some_and(|o| o.asset == self.asset) && self.geo.is_some_and(|g| g.ok()) && self.price > 0.0 && self.coin_ok() }
+    pub fn peg_shown(&self) -> bool { self.peg.as_ref().is_some_and(|o| o.asset == self.asset) && self.geo.is_some_and(|g| g.ok()) && self.price > 0.0 && !self.alt && self.coin_ok() }
 
     // ── 들어간 선(1150 armedEl) ──
     /// 꼬리표 누름: k = tp|sl · i = 조각 차례
-    pub fn armed_down(&mut self, k: &'static str, i: Option<usize>, cy: f64) {
+    pub fn armed_down(&mut self, k: &'static str, i: Option<usize>, cy: f64, touch: bool, now: f64) {
         let Some((key, _, b, _)) = self.armed() else { return };
         if self.edit.as_ref().is_some_and(|e| e.busy || e.cfm) || self.tool_blocks_armed() { return; }
         let leg = i.and_then(|i| b[format!("{k}_legs")].as_array().and_then(|a| a.get(i)).cloned());
         let mut e = Edit { key, k, tp: if k == "tp" && leg.is_some() { nz(&leg.as_ref().unwrap()["level"]) } else { nz(&b["tp_level"]) }, sl: if k == "sl" && leg.is_some() { nz(&leg.as_ref().unwrap()["level"]) } else { nz(&b["sl_level"]) },
-            tpi: if k == "tp" && leg.is_some() { i } else { None }, sli: if k == "sl" && leg.is_some() { i } else { None }, y0: cy, ..Default::default() };
+            tpi: if k == "tp" && leg.is_some() { i } else { None }, sli: if k == "sl" && leg.is_some() { i } else { None }, y0: cy, t0: now, touch, ..Default::default() };
         let v0 = self.val_at(cy);
         e.off = v0.map_or(0.0, |v| (if k == "tp" { e.tp } else { e.sl }) - v);
         self.edit = Some(e); self.adrag = true;
     }
-    pub fn armed_move(&mut self, cy: f64) {
+    pub fn armed_move(&mut self, cy: f64, now: f64) {
         if !self.adrag { return; }
         let Some(v) = self.val_at(cy) else { return };
         let Some(e) = self.edit.as_mut() else { return };
         let far = (cy - e.y0).abs() > 3.0;
+        if far && !e.moved && e.touch && now - e.t0 < ARMED_TOUCH_HOLD_MS { // 휴대폰에서 차트를 쓸다 꼬리표에 걸린 손가락 -- 아무것도 안 바꾼다
+            let key = e.key.clone();
+            self.adrag = false;
+            self.edit = Some(Edit { key, hint: "선을 옮기려면 잠깐 누른 뒤 끄세요".into(), ok_at: now, ..Default::default() });
+            self.set_timeout(now, 3000.0, Tm::Render);
+            return;
+        }
         let x = (v + e.off).max(0.01);
         if e.k == "tp" { e.tp = x; } else { e.sl = x; }
         e.moved = e.moved || far;
@@ -774,7 +821,7 @@ impl St {
     }
 
     // ── MANAGE 막대(1493 entryPopOpen · 1405 epLinesHtml 단추) ──
-    pub fn pm_on(&self) -> bool { self.pos().is_some_and(|p| nz(&p["qty"]) != 0.0) && self.coin_ok() }
+    pub fn pm_on(&self) -> bool { self.pos().is_some_and(|p| nz(&p["qty"]) != 0.0) && self.coin_ok() && !self.alt }
     pub fn pm_click(&mut self) {
         if self.pop.is_some() { self.pop = None; return; }
         let Some(p) = self.pos().cloned() else { return };
@@ -783,10 +830,31 @@ impl St {
     }
     /// 청산 25·50·100(마우스 누름 = 바로 · 60ms 뒤 막대 닫음)
     pub fn close_pct(&mut self, pct: f64, now: f64) {
+        self.pop_touch = false;
         if self.pop.is_none() || self.busy { return; }
         let side = self.pos().map(Self::side_of).unwrap_or_default();
         self.fire_now(&side, "exit", pct, false, String::new(), String::new(), String::new(), false, "ep-mouse".into(), now);
         self.set_timeout(now, 60.0, Tm::PopClose);
+    }
+    /// 막대 위 누름(1525 pointerdown) -- 터치면 청산 단추는 click 이 보낸다 · pct = 누른 청산 단추(마우스면 바로)
+    pub fn pop_down(&mut self, touch: bool, pct: Option<f64>, now: f64) { match pct { Some(p) if !touch => self.close_pct(p, now), _ => self.pop_touch = touch } }
+    /// 청산 단추 click(1533) -- 터치 뒤 click 또는 키보드(detail 0) = 바로 막대 닫고 청산(마우스 click 은 위 누름이 이미 보냈다)
+    pub fn close_click(&mut self, pct: f64, detail: u32, now: f64) {
+        if self.pop.is_none() || !(self.pop_touch || detail == 0) || self.busy { return; }
+        let src = if self.pop_touch { "ep-touch" } else { "ep-key" };
+        self.pop_touch = false; self.pop = None;
+        let side = self.pos().map(Self::side_of).unwrap_or_default();
+        self.fire_now(&side, "exit", pct, false, String::new(), String::new(), String::new(), false, src.into(), now);
+    }
+    /// 차트 오른쪽 가격 배지 칸 진입선 ±11px 누름(1546 hitSvg -- 5분 차트만 · 누르고 4px 넘게 움직였으면 아님) → 막대 열고 닫기 · 반환 = 맞음
+    pub fn badge(&mut self, cx: f64, cy: f64, moved: f64) -> bool {
+        let (Some(g), Some(pos)) = (self.geo, self.pos().cloned()) else { return false };
+        if self.tick || self.alt || nz(&pos["qty"]) == 0.0 || g.ymax <= g.ymin || moved > 4.0 { return false; }
+        let en = self.entry_usdt(&pos, self.price);
+        let (x, y) = (cx - g.e, cy - g.f);
+        if !(en > 0.0 && x >= g.ml + g.cw && (y - (g.mt + (g.ymax - en) * (g.pb - g.mt) / (g.ymax - g.ymin))).abs() <= 11.0) { return false; }
+        if self.pop.is_some() { self.pop = None; } else if self.coin_ok() { self.pop = Some(Self::pos_key(&pos)); }
+        true
     }
     /// 선 칩 단추 막힘(청산 진행 중 · 보내는 중 · 조각 청산 중)
     pub fn ep_dis(&self, key: &str, leg: Option<(&str, usize)>) -> bool {
@@ -984,7 +1052,9 @@ impl St {
 
     // ── 보이는 글(renderLineTool 의 글 몫 -- 그리기·시험) ──
     /// 진입 단추: (막힘, 글)
-    pub fn go_view(&self) -> (bool, String) {
+    pub fn go_view(&self) -> (bool, String) { self.go_view_at(f64::NEG_INFINITY) }
+    /// now = 지금(두 번 확인 무장 «확인: …» 글 · 무장 모르면 NEG_INFINITY)
+    pub fn go_view_at(&self, now: f64) -> (bool, String) {
         let Some(t) = self.tool.as_ref() else { return (true, String::new()) };
         let p = self.price; let side = Self::line_side(t, p); let lim = t.entry > 0.0; let stp = lim && Self::line_stop(t, p);
         let kind_ko = if stp { if t.trig { "닿음 · 따라가는 중" } else { "감시" } } else if t.trig { "따라가는 중" } else { "지정가" };
@@ -992,6 +1062,7 @@ impl St {
         let dis = side.is_empty() || !t.err.is_empty() || qty == 0.0 || t.placed;
         let ko = if side == "LONG" { "롱" } else { "숏" };
         let txt = if t.placed { format!("✓ {ko} {kind_ko}{}", if t.trig { "" } else if stp { " 중" } else { " 대기 중" }) }
+            else if now < t.arm { format!("확인: {} {} {} {}", if side == "LONG" { "롱" } else { "숏" }, num_str(qty), self.unit(), if lim { format!("{kind_ko} {}", line_fmt(Self::line_ref(t, p))) } else { "주문".into() }) }
             else { format!("{} {}{} 누르면 바로", if side.is_empty() { "진입" } else { side }, if t.add { "추가 " } else { "" }, if stp { "감시 진입" } else if lim { "지정가 대기" } else { "진입 · peg" }) };
         (dis, txt)
     }
@@ -1028,6 +1099,83 @@ impl St {
         let eq = self.tool.as_ref().and_then(|t| t.plan.as_ref()).map_or(0.0, |p| nz(&p["projection"]["equity_usdt"])); let eq = if eq != 0.0 { eq } else { nz(&self.balance()["margin"]) };
         (format!("{}%", num_str(self.pct)), if eq > 0.0 { format!("${}", loc((eq * self.pct / 100.0).round(), 0)) } else { String::new() })
     }
+    /// 959 reach15 -- 15분 안 닿을 확률 %(위험 레이더 σ15 의 몇 배 거리 → touch_k·touch 표 직선 보간)
+    pub fn reach15(&self, v: f64) -> Option<i64> {
+        let r = &self.radar;
+        let o = &r["coins"][&self.asset];
+        if !(truthy(&r["ok"]) && !truthy(&r["stale"]) && truthy(o) && truthy(&o["valid"]) && !truthy(&o["error"])) { return None; }
+        let (k_, t_) = (r["touch_k"].as_array()?, o["touch"].as_array()?);
+        let (kk, tt): (Vec<f64>, Vec<f64>) = (k_.iter().map(nz).collect(), t_.iter().map(nz).collect());
+        let (p, s) = (self.price, nz(&o["sigma15_pct"]));
+        if kk.is_empty() || tt.is_empty() || !(p > 0.0) || !(s > 0.0) || !(v > 0.0) { return None; }
+        let k = (v / p - 1.0).abs() * 100.0 / s;
+        let rd = |x: f64| (x * 100.0 + 0.5).floor() as i64;
+        if k <= kk[0] { return Some(rd(1.0 - k / kk[0] * (1.0 - tt[0]))); } // ponytail: 0~첫 칸 = (0σ = 100%) 와 직선(원본 그대로)
+        for i in 1..kk.len() { if k <= kk[i] { return Some(rd(tt[i - 1] + (k - kk[i - 1]) / (kk[i] - kk[i - 1]) * (tt[i] - tt[i - 1]))); } }
+        Some(rd(*tt.last().unwrap()))
+    }
+    /// 952 reach24 -- 24시간 안 닿을 확률 %(liq_tab.js liqReach · 하루 σ 무작위 보행)
+    pub fn reach24(&self, v: f64) -> Option<i64> {
+        let e = &self.all["coins"][&self.asset];
+        let (sd, p) = (nz(&e["sigma_d"]), self.price);
+        if !truthy(e) || !(sd > 0.0) || !(v > 0.0) || !(p > 0.0) { return None; }
+        Some((crate::liqx::reach((v / p).ln().abs() / sd) * 100.0 + 0.5).floor() as i64)
+    }
+    /// 968 reachSpan 의 글(15분 먼저 · 없으면 24h · 둘 다 없으면 빈 글)
+    pub fn reach_span(&self, v: f64) -> String {
+        let pc = |r: i64| if r < 1 { "<1%".to_string() } else { format!("{r}%") };
+        self.reach15(v).map(|r| format!("15분 {}", pc(r))).or_else(|| self.reach24(v).map(|r| format!("24h {}", pc(r)))).unwrap_or_default()
+    }
+    /// 1336~1344 들어간 선 꼬리표(분할 조각 포함 · 진입 꼬리표 뺌): 화면 y(겹침 정리 뒤 -- 끄는 중엔 안 한다) · 글 조각 · 넘어간 손절 확인 중
+    pub fn armed_tags(&self) -> Vec<ATag> {
+        let (Some((_, pos, b, side)), Some(g)) = (self.armed(), self.geo) else { return vec![] };
+        let ed = self.edit.as_ref().filter(|e| self.adrag || e.busy || e.cfm);
+        let (tp, sl) = ed.map_or((nz(&b["tp_level"]), nz(&b["sl_level"])), |e| (e.tp, e.sl));
+        let en = nz(&pos["entry_price"]) / Self::armed_basis(&b, 1.0);
+        let (qty, sgn, p) = (nz(&pos["qty"]).abs(), if side == "SHORT" { -1.0 } else { 1.0 }, self.price);
+        let (top, bot) = (g.f + g.mt, g.f + g.pb);
+        let sg = |x: f64| if x >= 0.0 { "+" } else { "−" };
+        let amt = |v: f64, share: f64| { let d = v / en - 1.0; if qty != 0.0 { format!("{}${}", sg(d * sgn), to_fixed(((v - en) * qty * share).abs(), 1)) } else { format!("{}{}%", sg(d), to_fixed((100.0 * d).abs(), 2)) } };
+        let watch = |up: &Value| (if up.is_null() { side == "SHORT" } else { truthy(up) }) == (side == "LONG");
+        let mut v: Vec<ATag> = vec![];
+        let tag = |k: &'static str, i: Option<usize>, lv: f64, pc: Option<String>, st: &str, cross: bool| {
+            let y = g.y_of(lv);
+            ATag { k, i, v: lv, y: y.clamp(top, bot), off: if y < top { "↑ " } else if y > bot { "↓ " } else { "" }, amt: String::new(), pc, st: st.into(), reach: self.reach_span(lv), cross }
+        };
+        for (k, lv) in [("tp", tp), ("sl", sl)] {
+            if truthy(&b[format!("{k}_off")]) || Self::legs(&b, k).is_some() { continue; } // display none
+            let up = if ed.is_some() && p > 0.0 { json!(lv > p) } else { b["sl_up"].clone() };
+            let st = if k == "tp" { if truthy(&b["tp_resting"]) { "" } else { "서버 감시" } } else if truthy(&b["sl_off"]) { "꺼짐" } else if watch(&up) { "감시" } else { "" };
+            let mut t = tag(k, None, lv, None, st, ed.is_some_and(|e| e.cfm && k == "sl" && e.sli.is_none()));
+            t.amt = amt(lv, 1.0); v.push(t);
+        }
+        for k in ["tp", "sl"] {
+            let Some(gs) = Self::legs(&b, k) else { continue };
+            let tw = gs.iter().map(|q| if truthy(&q["merged"]) { 0.0 } else { let w = nz(&q["w"]); if w == 0.0 { 1.0 } else { w } }).sum::<f64>();
+            let tw = if tw == 0.0 { 1.0 } else { tw };
+            for (i, q) in gs.iter().enumerate() {
+                let lv = if ed.is_some_and(|e| if k == "tp" { e.tpi == Some(i) } else { e.sli == Some(i) }) { if k == "tp" { tp } else { sl } } else { nz(&q["level"]) };
+                let share = if truthy(&q["merged"]) { 0.0 } else { (if nz(&q["w"]) == 0.0 { 1.0 } else { nz(&q["w"]) }) / tw };
+                let st = if k == "tp" { if truthy(&q["merged"]) { "합침" } else if truthy(&q["resting"]) { "" } else { "서버 감시" } } else if truthy(&q["fired"]) { "청산 중" } else if watch(&q["up"]) { "감시" } else { "" };
+                let mut t = tag(k, Some(i), lv, Some(format!("{}%", (share * 100.0 + 0.5).floor())), st, ed.is_some_and(|e| e.cfm && k == "sl" && e.sli == Some(i)));
+                t.amt = amt(lv, share); v.push(t);
+            }
+        }
+        if !self.adrag { // 1338 겹침 정리: 위→아래 한 번 · 아래→위 한 번(26px · 끝에서 11px 안)
+            let mut ix: Vec<usize> = (0..v.len()).collect();
+            ix.sort_by(|a, b| v[*a].y.total_cmp(&v[*b].y));
+            let (gap, lo, hi) = (26.0, top + 11.0, bot - 11.0);
+            for j in 0..ix.len() { let prev = if j > 0 { v[ix[j - 1]].y + gap } else { lo }; let t = &mut v[ix[j]]; t.y = t.y.max(lo).max(prev); }
+            for j in (0..ix.len()).rev() { let next = if j + 1 < ix.len() { v[ix[j + 1]].y - gap } else { hi }; let t = &mut v[ix[j]]; t.y = t.y.min(hi).min(next); }
+        }
+        v
+    }
+    /// 선 초안 꼬리표 글(renderLineDraft)
+    pub fn draft_tag(&self) -> String {
+        let Some(d) = self.draft.as_ref() else { return String::new() };
+        let dp = if self.price > 0.0 { (d.level / self.price - 1.0) * 100.0 } else { 0.0 };
+        format!("{} 초안 {} · {}{}%{}", if d.leg == "sl" { "손절" } else { "익절" }, line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, to_fixed(dp.abs(), 2), self.reach_span(d.level))
+    }
     /// 들어간 선 아래 한 줄(renderArmedLines note)
     pub fn armed_note(&self, now: f64) -> (String, bool) {
         let a = self.armed();
@@ -1036,6 +1184,7 @@ impl St {
         let t = match e {
             Some(e) if e.busy => "주문 수정 중…".into(),
             Some(e) if !e.err.is_empty() => format!("수정 실패 — {}", e.err),
+            Some(e) if !e.hint.is_empty() => if now - e.ok_at < 3000.0 { e.hint.clone() } else { String::new() },
             Some(e) if e.ok_at != 0.0 && now - e.ok_at < 6000.0 => if !e.warn.is_empty() { format!("수정됨 — {}", e.warn) } else if e.tp_ok == Some(false) { "수정됨 — 익절 지정가를 못 걸어 서버가 닿으면 닫습니다".into() } else { "수정됨".into() },
             _ => if let Some(t) = self.tool.as_ref() { if t.add { if t.placed { "추가 진입 대기 중 — 익절·손절선을 끌면 그 선으로 체결됩니다".into() } else { String::new() } } else { "선 주문 도구를 닫으면 들어간 선을 옮길 수 있습니다".into() } }
                  else if slo || tpo { format!("{} 없음 — 추가 = 위 MANAGE 탭", [slo.then_some("손절"), tpo.then_some("익절")].into_iter().flatten().collect::<Vec<_>>().join("·")) } else { String::new() },

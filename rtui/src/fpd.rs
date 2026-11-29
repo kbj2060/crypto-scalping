@@ -181,7 +181,7 @@ fn ink_on(c: &str) -> &'static str {
     } else { None };
     match rgb { Some((r, g, b)) if 0.299 * r + 0.587 * g + 0.114 * b > 128.0 => "#111318", Some(_) => "#ffffff", None => "#111318" }
 }
-fn density(t: f64) -> String { match crate::rem::density(t) { Col::Rgb(r, g, b) => format!("rgb({r},{g},{b})"), _ => unreachable!() } }
+pub(crate) fn density(t: f64) -> String { match crate::rem::density(t) { Col::Rgb(r, g, b) => format!("rgb({r},{g},{b})"), _ => unreachable!() } }
 
 impl St {
     fn n(&self) -> usize { self.d.as_ref().map_or(0, |d| d.d.len()) }
@@ -1133,7 +1133,7 @@ pub fn on_get(kind: &str, body: Option<&str>, api: &str, out: &mut Vec<Req>) {
 fn col(c: &str) -> Col {
     match c {
         "--good" => Col::Good, "--bad" => Col::Bad, "--warn" | "--amber" => Col::Amber, "--text" => Col::Text, "--accent" => Col::Accent, "--muted" => Col::Muted,
-        "--line" => Col::Line, "--soft-line" => Col::SoftLine, "--chart-bg" => Col::ChartBg, "--spot" => Col::Spot, "--turnover" => Col::Turnover,
+        "--line" => Col::Line, "--soft-line" => Col::SoftLine, "--chart-bg" => Col::ChartBg, "--spot" => Col::Spot, "--turnover" => Col::Turnover, "--on-fill" => Col::OnFill,
         s if s.starts_with("rgba(") => colr(s).0,
         s if s.starts_with("rgb(") => { let v: Vec<u8> = s[4..s.len() - 1].split(',').map(|x| x.trim().parse().unwrap_or(0)).collect(); Col::Rgb(v[0], v[1], v[2]) }
         s if s.starts_with('#') && s.len() == 7 => { let p = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(0); Col::Rgb(p(1), p(3), p(5)) }

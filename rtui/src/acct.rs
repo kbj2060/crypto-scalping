@@ -49,7 +49,8 @@ fn pnl(a: &Value, p: &Value, prices: &HashMap<String, f64>) -> f64 {
     if en > 0.0 { (cur - en) * qty * if up(p) == "SHORT" { -1.0 } else { 1.0 } } else { or(num(&p["unrealized_pnl"]), 0.0) }
 }
 
-pub struct Chip { pub label: String, pub val: String, pub c: Col }
+/// a = 코인(소문자 -- 원본 .it data-a · 누르면 그 코인 탭)
+pub struct Chip { pub label: String, pub val: String, pub c: Col, pub a: String }
 
 /// 3905 renderPnlTicker 의 칸 글자·색 -- 빈 목록 = 숨김. acct = /api/binance-account 응답(ok 인 것만 -- feed 가 거른다)
 pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
@@ -58,7 +59,7 @@ pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
         let u = pnl(a, p, prices);
         let s = p["symbol"].as_str().unwrap_or("");
         let abs = if u.is_finite() { to_fixed(u.abs(), 2) } else { "Infinity".into() };
-        Chip { label: format!("{} {}", coin(s), if p["side"] == "LONG" { "롱" } else { "숏" }), val: format!("{}${abs}", if u >= 0.0 { "+" } else { "−" }), c: if u >= 0.0 { Col::Good } else { Col::Bad } }
+        Chip { a: coin(s).to_lowercase(), label: format!("{} {}", coin(s), if p["side"] == "LONG" { "롱" } else { "숏" }), val: format!("{}${abs}", if u >= 0.0 { "+" } else { "−" }), c: if u >= 0.0 { Col::Good } else { Col::Bad } }
     }).collect()
 }
 
@@ -67,15 +68,27 @@ pub const H: f64 = 42.0;
 const CW: f64 = 132.0;
 const PAD: f64 = 16.0;
 
+/// 줄 자리: (보이는 상자 왼쪽, 폭, 첫 칸 왼쪽) -- 칸 셋까지 · 덜 차면 가운데
+fn row(n: usize, x0: f64, w: f64) -> (f64, f64, f64) {
+    let bw = w.min(3.0 * CW);
+    let bx = x0 + (w - bw) / 2.0;
+    let total = n as f64 * CW;
+    (bx, bw, bx + if total <= bw { (bw - total) / 2.0 } else { 0.0 })
+}
+/// 누른 x 의 칸 차례(paint 와 같은 자리 · 보이는 상자 밖 = None)
+pub fn at(n: usize, x0: f64, w: f64, x: f64) -> Option<usize> {
+    let (bx, bw, sx) = row(n, x0, w);
+    if x < bx || x >= bx + bw || x < sx { return None; }
+    let i = ((x - sx) / CW) as usize;
+    (i < n).then_some(i)
+}
+
 /// 한 장 -- (x0, y0) = 상자 왼쪽 위 · w = 쓸 수 있는 폭 · t = 시각(ms, 흐름) · 반환 = 흐르는 중(다시 그려야 한다)
 pub fn paint(p: &eframe::egui::Painter, cs: &[Chip], x0: f32, y0: f32, w: f64, t: f64) -> bool {
     use crate::draw::{fid, mono, rgba};
     use eframe::egui::{Align2, Rect, Stroke, pos2, vec2};
     if cs.is_empty() { return false; }
-    let bw = w.min(3.0 * CW);
-    let bx = x0 as f64 + (w - bw) / 2.0;
-    let total = cs.len() as f64 * CW;
-    let sx = bx + if total <= bw { (bw - total) / 2.0 } else { 0.0 };
+    let (bx, bw, sx) = row(cs.len(), x0 as f64, w);
     let pb = p.with_clip_rect(Rect::from_min_size(pos2(bx as f32, y0), vec2(bw as f32, H as f32)).intersect(p.clip_rect()));
     // grid align-content center: 이름 줄 14.3 + 손익 줄 20.7 = 35 → 위 3.5
     let (ly, vy) = (y0 as f64 + 3.5 + 14.3 / 2.0, y0 as f64 + 3.5 + 14.3 + 20.7 / 2.0);
@@ -117,6 +130,14 @@ mod t {
             }
         }
         assert!(n >= 10, "{n}");
+    }
+
+    /// 칸 누르기 자리: 두 칸(264)은 폭 396 가운데 · 넷이면 셋만 보인다 · 칸 사이·밖 = None
+    #[test]
+    fn hit() {
+        assert_eq!([0.0, 65.0, 66.0, 197.0, 198.0, 329.0, 330.0, 395.0].map(|x| at(2, 0.0, 396.0, x)), [None, None, Some(0), Some(0), Some(1), Some(1), None, None]);
+        assert_eq!([0.0, 131.0, 132.0, 395.0, 396.0].map(|x| at(4, 0.0, 396.0, x)), [Some(0), Some(0), Some(1), Some(2), None]);
+        assert_eq!(at(0, 0.0, 396.0, 200.0), None);
     }
 
     /// 10초마다 계좌 · 허브는 구독 없이 붙어 «모든 종목» 가격만 · Prices 번호가 비면 다시 붙는다(심볼 번호와 따로)

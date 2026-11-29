@@ -1,5 +1,7 @@
 //! 주문 층 그리기·손(ord.rs 상태 위 · 한 화면 풋프린트 카드 · ?orders=1 일 때만): 원본 styles.css .fp-line-btn · .lt*(선 도구·들어간 선·초안·peg) · .entry-pop.pm-strip · .ord-stat 의 자리·색을 따라 그린다.
 //! 손 = 원본 처리기와 같은 사건: 꼬리표·진입 단추·청산·초안 ✕ = 누르는 순간(pointerdown) · 나머지 단추 = 누르고 같은 자리에서 뗌(click) · 끌기 = 움직임 · 뗌 · 슬라이더 = 값이 바뀔 때마다(input) · Esc.
+//!   누른 손(마우스·터치) = 접착 ord_pt(창 pointerdown 잡기 단계) · 터치는 pointerdown·touchstart 두 누름이 와서 한 번만 받는다 · 바깥 누름 = 진입 배지면 막대 열고 닫기(hitSvg) 아니면 닫기.
+//!   키보드 = Tab·Shift+Tab 초점(그린 차례 ≈ 원본 DOM 차례 · 강조색 테) · Enter·Space = click detail 0 · 슬라이더 화살표·Home·End = 한 눈금 · 확인 상자는 «제자리로»에 초점.
 //! 차트 끌기와 안 겹치게: 지난 장 단추 자리 위 누르기는 차트가 못 받는다(input 이 사건을 지운다 -- inp.rs 와 같은 꼴).
 //! ponytail: 글꼴·여백은 원본 CSS 값을 옮겼지만 1px 대조는 안 했다(주문 동작 대조가 먼저) -- 자리를 맞출 때 compare/page_layout.py 에 #fpLineBtn·#lineTool .lt-tk·#ordStat 을 더한다.
 use crate::draw::{fid, mono, rgba};
@@ -11,9 +13,25 @@ use std::cell::RefCell;
 #[derive(Clone, Debug, PartialEq)]
 enum A { Toggle(&'static str), Pm, LtTag(&'static str), Go, X, Tx, Rr(f64), Slider(bool, [f32; 4]), LevAuto, Fold(bool), Taker(&'static str), Parked(i64), ParkedX(i64),
     AmTag(&'static str, Option<usize>), Act(bool, &'static str, Option<usize>), Cf(bool), DraftTag, DraftX, PegX, StatX, ECancel, Close(f64), Ep(&'static str, &'static str), EpLeg(&'static str, &'static str, usize), Box }
+/// focus = 키보드 초점(Tab · 원본 단추 차례 ≈ 그린 차례) · down = 누른 자리(눌린 동안 -- 터치는 pointerdown·touchstart 가 둘 다 누름을 내 한 번만 받는다) · touch = 다음 누름이 터치(접착 ord_pt) · cfm = 지난 장 확인 상자
 #[derive(Default)]
-struct Ui { hits: Vec<(Rect, A)>, press: Option<(A, Pos2)>, drag: u8 }
+struct Ui { hits: Vec<(Rect, A)>, press: Option<(A, Pos2)>, drag: u8, focus: Option<A>, down: Option<Pos2>, touch: bool, cfm: bool }
 thread_local! { static U: RefCell<Ui> = RefCell::new(Ui::default()); }
+/// 접착(index.html): 창 pointerdown(잡기 단계 -- 캔버스보다 먼저)의 pointerType(원본 linePt · entryPop touched 가 보는 것)
+pub fn set_pt(pt: &str) { U.with(|u| u.borrow_mut().touch = pt == "touch"); }
+/// 키보드로 누를 수 있는 것(원본 button·input · tabindex 0 span 도 초점은 받는다) -- 상자 바탕 빼고 전부
+fn focusable(a: &A) -> bool { !matches!(a, A::Box) }
+/// 초점 이름(슬라이더는 칸 자리를 빼고 -- 상자가 움직여도 같은 단추)
+fn fkey(a: &A) -> String { match a { A::Slider(p, _) => format!("Slider({p})"), a => format!("{a:?}") } }
+/// 키보드 Enter·Space(원본 click detail 0): 마우스와 다른 것 = 진입(두 번 확인) · 청산(src ep-key) · 꼬리표·span(✕·PEG·TAKER)·초안 ✕ 는 click 처리기가 없다(아무것도 안 함)
+fn key_act(s: &mut St, a: A, now: f64) {
+    match a {
+        A::Go => s.go_click(0, now),
+        A::Close(p) => s.close_click(p, 0, now),
+        A::LtTag(_) | A::AmTag(..) | A::DraftTag | A::DraftX | A::Taker(_) | A::Tx | A::ParkedX(_) | A::Slider(..) | A::Box => {}
+        a => click(s, a, now),
+    }
+}
 /// 차트 svg 안 y(원본 #fpLineBtn 줄 가운데 = 지표 단추 줄 가운데 · 1920 실측 page 160 − 차트 위 136)
 const ROW_DY: f32 = 24.0;
 
@@ -27,39 +45,86 @@ pub fn input(ui: &egui::Ui, now: f64) {
     for ev in evs {
         match ev {
             Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => {
+                if U.with(|u| u.borrow().down.is_some()) { eat |= at(pos).is_some(); continue; } // 터치 = pointerdown + touchstart 두 번
                 let h = at(pos);
                 eat |= h.is_some() || U.with(|u| u.borrow().drag != 0);
-                ord::with(|s| down(s, h.clone(), pos, now));
+                let touch = U.with(|u| { let mut u = u.borrow_mut(); u.down = Some(pos); u.focus = None; u.touch });
+                ord::with(|s| down(s, h.clone(), pos, touch, now));
                 U.with(|u| u.borrow_mut().press = h.map(|a| (a, pos)));
             }
             Event::PointerMoved(pos) => { let d = U.with(|u| u.borrow().drag); if d != 0 { eat = true; ord::with(|s| moved(s, d, pos, now)); } }
             Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, .. } => {
+                let Some(p0) = U.with(|u| u.borrow_mut().down.take()) else { eat |= at(pos).is_some(); continue };
                 let (d, pr) = U.with(|u| { let mut u = u.borrow_mut(); (std::mem::take(&mut u.drag), u.press.take()) });
                 if d != 0 { eat = true; ord::with(|s| match d { 1 => s.tag_up(true, now), 2 => s.armed_up(true), 3 => s.draft_up(true), _ => {} }); }
                 let h = at(pos);
                 if let Some((a, _)) = pr.filter(|p| Some(&p.0) == h.as_ref()) { eat = true; ord::with(|s| click(s, a, now)); }
-                else if h.is_none() && d == 0 { ord::with(|s| s.pop = None); } // 바깥 누르기 = 막대 닫기(문서 click → entryPopClose)
+                else if h.is_none() && d == 0 { // 문서 click: 차트 진입 배지(가격 칸 ±11px)면 막대 열고 닫기 · 아니면 닫기(entryPopClose)
+                    let mv = (pos - p0).length() as f64;
+                    ord::with(|s| if !s.badge(pos.x as f64, pos.y as f64, mv) { s.pop = None; });
+                }
             }
             _ => {}
         }
     }
+    keys(ui, now);
     if esc { ord::with(|s| s.esc()); }
     if eat { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. } | Event::PointerMoved(_)))); ui.ctx().request_repaint(); }
     let hov = ui.input(|i| i.pointer.hover_pos());
     if let Some(a) = hov.and_then(at) { ui.ctx().set_cursor_icon(match a { A::LtTag(_) | A::AmTag(..) | A::DraftTag => egui::CursorIcon::ResizeVertical, A::Box => egui::CursorIcon::Default, _ => egui::CursorIcon::PointingHand }); }
 }
+/// 키보드: Tab·Shift+Tab = 다음·앞 단추 · Enter·Space = 누름(click detail 0) · 슬라이더 = 화살표 한 눈금·Home·End -- 다른 입력칸(egui 글칸)에 초점이 있으면 손대지 않는다
+fn keys(ui: &egui::Ui, now: f64) {
+    use egui::Key;
+    if ui.ctx().memory(|m| m.focused().is_some()) { return; }
+    let hits: Vec<A> = U.with(|u| u.borrow().hits.iter().map(|h| h.1.clone()).filter(focusable).collect());
+    let mut ks = vec![];
+    ui.input(|i| for e in &i.events { if let Event::Key { key, pressed: true, modifiers, .. } = e { ks.push((*key, modifiers.shift)); } });
+    let mut used = false;
+    for (k, sh) in ks {
+        let fi = U.with(|u| u.borrow().focus.as_ref().map(fkey)).and_then(|f| hits.iter().position(|h| fkey(h) == f));
+        let f = fi.map(|i| hits[i].clone()); // 이번 장 자리(슬라이더 칸은 상자를 따라 움직인다)
+        match k {
+            Key::Tab if !hits.is_empty() => {
+                let i = fi;
+                let n = hits.len();
+                let j = match (i, sh) { (None, false) => 0, (None, true) => n - 1, (Some(i), false) => (i + 1) % n, (Some(i), true) => (i + n - 1) % n };
+                U.with(|u| u.borrow_mut().focus = Some(hits[j].clone())); used = true;
+            }
+            Key::Enter | Key::Space => if let Some(a) = f { ord::with(|s| key_act(s, a, now)); used = true; },
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End => if let Some(A::Slider(pct, _)) = f {
+                ord::with(|s| { // input type=range: 한 눈금(step) · 끝
+                    let (mn, mx, st) = rng(s, pct);
+                    let v = if pct { s.pct } else { s.lev_eff() };
+                    let nv = match k { Key::Home => mn, Key::End => mx, Key::ArrowLeft | Key::ArrowDown => v - st, _ => v + st }.clamp(mn, mx);
+                    if pct { if nv != s.pct { s.pct_input(nv, now); } } else if nv != v { s.lev_input(nv, now); }
+                });
+                used = true;
+            },
+            _ => {}
+        }
+    }
+    // 넘어간 손절 확인 상자가 막 떴으면 «제자리로»에 초점(1137 -- Enter 한 번에 감시 손절이 걸리지 않게)
+    let cfm = ord::with(|s| s.edit.as_ref().is_some_and(|e| e.cfm) || s.draft.as_ref().is_some_and(|d| d.cfm)).unwrap_or(false);
+    U.with(|u| { let mut u = u.borrow_mut(); if cfm && !u.cfm { u.focus = Some(A::Cf(false)); } u.cfm = cfm; });
+    if used { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::Key { key: egui::Key::Tab | egui::Key::Enter | egui::Key::Space | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Home | egui::Key::End, .. }))); ui.ctx().request_repaint(); }
+}
+/// 하네스: 키보드 초점 이름(없으면 빈 글)
+pub fn focus_name() -> String { U.with(|u| u.borrow().focus.as_ref().map_or(String::new(), |a| format!("{a:?}"))) }
 /// 지난 장 주문 층 단추 위인가(차트가 누르기를 안 받는다)
 pub fn grabs(q: Pos2) -> bool { ord::on() && U.with(|u| { let u = u.borrow(); u.drag != 0 || u.hits.iter().any(|(r, _)| r.contains(q)) }) }
 
-fn down(s: &mut St, h: Option<A>, q: Pos2, now: f64) {
+fn down(s: &mut St, h: Option<A>, q: Pos2, touch: bool, now: f64) {
     let y = q.y as f64;
     let mut d = 0;
+    if matches!(h, Some(A::X | A::Tx | A::Rr(_) | A::Slider(..) | A::LevAuto | A::Fold(_) | A::Taker(_))) { s.pt = if touch { "touch" } else { "mouse" }.into(); } // 선 도구 안 누름 = linePt
     match h {
-        Some(A::LtTag(k)) => { s.tag_down(k, y); d = 1; }
-        Some(A::AmTag(k, i)) => { s.armed_down(k, i, y); d = 2; }
+        Some(A::LtTag(k)) => { s.tag_down(k, y, touch, now); d = 1; }
+        Some(A::AmTag(k, i)) => { s.armed_down(k, i, y, touch, now); d = 2; }
         Some(A::DraftTag) => { s.draft_down(y); d = 3; }
-        Some(A::Go) => s.go(now),
-        Some(A::Close(p)) => s.close_pct(p, now),
+        Some(A::Go) => if touch { s.go_touch() } else { s.go(now) },
+        Some(A::Close(p)) => s.pop_down(touch, Some(p), now),
+        Some(A::Ep(..) | A::EpLeg(..)) => s.pop_down(touch, None, now),
         Some(A::DraftX) => s.draft_x(),
         Some(A::Slider(pct, r)) => { slide(s, pct, r, q.x, now); d = if pct { 4 } else { 5 }; U.with(|u| u.borrow_mut().press = None); }
         _ => {}
@@ -68,7 +133,7 @@ fn down(s: &mut St, h: Option<A>, q: Pos2, now: f64) {
 }
 fn moved(s: &mut St, d: u8, q: Pos2, now: f64) {
     match d {
-        1 => s.tag_move(q.y as f64), 2 => s.armed_move(q.y as f64), 3 => s.draft_move(q.y as f64),
+        1 => s.tag_move(q.y as f64, now), 2 => s.armed_move(q.y as f64, now), 3 => s.draft_move(q.y as f64),
         4 | 5 => if let Some(r) = U.with(|u| u.borrow().hits.iter().find_map(|(_, a)| match a { A::Slider(p, r) if *p == (d == 4) => Some(*r), _ => None })) { slide(s, d == 4, r, q.x, now) },
         _ => {}
     }
@@ -83,6 +148,8 @@ fn slide(s: &mut St, pct: bool, r: [f32; 4], x: f32, now: f64) {
 fn rng(s: &St, pct: bool) -> (f64, f64, f64) { if pct { let m = s.max_pct(); (m.min(5.0), m, 5.0) } else { let lk = s.lev_locked().is_some(); (if lk { 1.0 } else { 5.0 }, s.lev_max, if lk { 1.0 } else { 5.0 }) } }
 fn click(s: &mut St, a: A, now: f64) {
     match a {
+        A::Go => s.go_click(1, now), // 마우스 = 위 누름이 보냈다(무시) · 터치 = 두 번 확인
+        A::Close(p) => s.close_click(p, 1, now), // 터치 뒤 click 만
         A::Toggle(w) => s.toggle(w, now),
         A::Pm => s.pm_click(),
         A::X => s.x(false), A::Tx => s.x(true),
@@ -127,10 +194,16 @@ pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip
     if !ord::on() { return; }
     let p = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_ord"))).with_clip_rect(clip);
     let mut pen = Pen { p: &p, hits: vec![] };
+    let (tf, alt) = (crate::tick::frame(), crate::tabs::alt()); // 틱 보기 = 주문 칸 자리(ordFrame) · 체결 버블·청산·일봉 = 층 숨김(ordAltOn)
     ord::with(|s| {
-        if let Some(g) = g { s.geo = Some(ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 }); if g.cur > 0.0 { s.price = g.cur; } }
+        (s.alt, s.tick) = (alt > 0, tf.is_some());
+        if let Some((fg, px)) = tf { s.geo = Some(fg); if px > 0.0 { s.price = px; } }
+        else if let Some(g) = g { s.geo = Some(ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 }); if g.cur > 0.0 { s.price = g.cur; } }
         s.tick(now);
-        if let Some(g) = g { draw(&mut pen, s, g, o, svg_w, now); }
+        if let Some(g) = g.filter(|_| alt < 2) { draw(&mut pen, s, g, o, svg_w, now); } // 청산 보기 = 차트 상자째 숨김(#fpCard.lq-on)
+        if let Some(r) = U.with(|u| u.borrow().focus.as_ref().map(fkey)).and_then(|f| pen.hits.iter().find(|h| fkey(&h.1) == f).map(|h| h.0)) { // :focus-visible(2px 강조색 · 2px 밖)
+            p.rect_stroke(r.expand(2.0), 6.0, Stroke::new(2.0, rgba(Col::Accent, 1.0)), StrokeKind::Outside);
+        }
         if let Some(d) = s.next_due() { ui.ctx().request_repaint_after(std::time::Duration::from_millis((d - now).clamp(16.0, 60000.0) as u64)); }
         if s.taker_armed(now) || s.edit.as_ref().is_some_and(|e| e.ok_at != 0.0) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); }
     });
@@ -140,22 +213,23 @@ pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip
 }
 
 fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64) {
-    let (e, f) = (o.x, o.y);
-    let gy = s.geo.unwrap();
+    let (e0, f0) = (o.x, o.y); // 5분 차트 상자(위 줄·상태 줄 · 틱 보기여도 그 자리)
+    let gy = s.geo.unwrap(); // 층 자리(ordFrame: 5분 차트 또는 틱 주문 칸)
+    let (e, f) = (gy.e as f32, gy.f as f32);
     let y_of = |v: f64| gy.y_of(v) as f32;
-    let (top, bot) = (f + g.mt as f32, f + g.pb as f32);
+    let (top, bot) = (f + gy.mt as f32, f + gy.pb as f32);
     let cy = |v: f64| y_of(v).clamp(top, bot);
-    let (l, r) = (e + g.ml as f32, e + (g.ml + g.cw) as f32);
-    let rp = r.max(e + g.side_x as f32);
+    let (l, r) = (e + gy.ml as f32, e + (gy.ml + gy.cw) as f32);
+    let rp = if s.tick { r } else { r.max(e0 + g.side_x as f32) }; // 틱 칸엔 5분 프로파일 띠가 없다
     let x0 = l + (r - l) * 0.58;
     let cx = x0 + (r - x0) / 2.0;
     let (good, bad, acc, amb, mu, tx) = (rgba(Col::Good, 1.0), rgba(Col::Bad, 1.0), rgba(Col::Accent, 1.0), rgba(Col::Amber, 1.0), rgba(Col::Muted, 1.0), rgba(Col::Text, 1.0));
     let p = pen.p;
-    let ok = s.geo.is_some_and(|g| g.ok()) && s.coin_ok();
+    let ok = s.geo.is_some_and(|g| g.ok()) && !s.alt && s.coin_ok();
     let price = s.price;
 
-    // ── 차트 위 줄 [LONG | SHORT | MANAGE] ──
-    {
+    // ── 차트 위 줄 [LONG | SHORT | MANAGE] -- 체결 버블·일봉이 덮으면 숨김(.fp-line-btn · fp-alt-on) ──
+    if !s.alt {
         let cur = s.tool.as_ref().filter(|_| price > 0.0).map_or("", |t| St::line_side(t, price));
         let f12 = mono(12.0, 700);
         let lw = |t: &str| pen.w(t, &f12) + 2.4 * t.chars().count() as f32 + 54.0;
@@ -166,7 +240,7 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         let nosl = pos.as_ref().is_some_and(|q| { let b = &s.acct["bracket_armed"][St::pos_key(q)]; !(nz(&b["sl_price"]) > 0.0 && !truthy(&b["sl_off"])) });
         let ws = [lw("LONG"), lw("SHORT"), if pm { pen.w(&pm_s, &f12) + 40.0 + if nosl { 60.0 } else { 0.0 } } else { 0.0 }];
         let tw = ws[0] + ws[1] + 8.0 + if pm { ws[2] + 17.0 } else { 0.0 } + 12.0;
-        let (mut x, ry) = (e + (g.ml + g.cw / 2.0) as f32 - tw / 2.0 + 6.0, f + ROW_DY);
+        let (mut x, ry) = (e0 + (g.ml + g.cw / 2.0) as f32 - tw / 2.0 + 6.0, f0 + ROW_DY);
         p.line_segment([pos2(x - 6.0, ry + 17.0), pos2(x - 6.0 + tw, ry + 17.0)], Stroke::new(1.0, rgba(Col::Line, 1.0)));
         for (k, w) in [("LONG", ws[0]), ("SHORT", ws[1])] {
             let rr = Rect::from_min_size(pos2(x, ry - 17.0), vec2(w, 34.0));
@@ -191,7 +265,7 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
             if s.pop.is_some() { pop(pen, s, rr, price); }
         }
     }
-    if !ok { status(pen, s, e + svg_w / 2.0, f + 10.0, now); return; }
+    if !ok { status(pen, s, e0 + svg_w / 2.0, f0 + 10.0, now); return; }
 
     // ── 세워 둔 추가 진입 대기 ──
     for t in s.parked.iter().filter(|t| t.placed && t.entry > 0.0 && t.asset == s.asset) {
@@ -214,49 +288,23 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
     // ── 들어간 선 ──
     if let Some((key, pos, b, side)) = s.armed() {
         let ed = s.edit.as_ref().filter(|e| s.adrag || e.busy || e.cfm);
-        let (tp, sl) = ed.map_or((nz(&b["tp_level"]), nz(&b["sl_level"])), |e| (e.tp, e.sl));
         let en = nz(&pos["entry_price"]) / St::armed_basis(&b, 1.0);
-        let qty = nz(&pos["qty"]).abs(); let sgn = if side == "SHORT" { -1.0 } else { 1.0 };
+        let sgn = if side == "SHORT" { -1.0 } else { 1.0 };
         let adding = s.tool.as_ref().is_some_and(|t| t.add && !t.placed);
         let ye = cy(en);
         hline(p, l, rp, ye, 1.0, acc.gamma_multiply(0.8), false);
         if !adding {
-            let mut tags: Vec<(Rect, &'static str, Option<usize>)> = vec![];
-            for (k, v) in [("tp", tp), ("sl", sl)] {
-                let legs = St::legs(&b, k);
+            // 선·띠(제자리) → 꼬리표(겹침 정리 뒤 자리 · 1338)
+            let at = s.armed_tags();
+            for k in ["tp", "sl"] {
+                if truthy(&b[format!("{k}_off")]) { continue; }
                 let col = if k == "tp" { good } else { bad };
-                let rail = |y1: f32| p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7));
-                if St::line_off(&b, k) && truthy(&b[format!("{k}_off")]) { continue; }
-                let watch_of = |up: &serde_json::Value| (if up.is_null() { side == "SHORT" } else { truthy(up) }) == (side == "LONG");
-                match legs {
-                    None => {
-                        rail(cy(v));
-                        let cr = ed.is_some_and(|e| e.cfm && k == "sl" && e.sli.is_none());
-                        hline(p, l, rp, cy(v), 1.5, if cr { amb } else { col }, true);
-                        let up = if ed.is_some() && price > 0.0 { serde_json::json!(v > price) } else { b["sl_up"].clone() };
-                        let st = if k == "tp" { if truthy(&b["tp_resting"]) { "" } else { " 서버 감시" } } else if watch_of(&up) { " 감시" } else { "" };
-                        let d = v / en - 1.0;
-                        let amt = if qty != 0.0 { format!("{}${}", if d * sgn >= 0.0 { "+" } else { "−" }, ord::to_fixed(((v - en) * qty).abs(), 1)) } else { format!("{}{}%", if d >= 0.0 { "+" } else { "−" }, ord::to_fixed((100.0 * d).abs(), 2)) };
-                        tags.push((pen.pill(pos2(cx, cy(v)), &format!("{}{amt}{st}", s.off_arrow(v)), if cr { amb } else { col }, false, false), k, None));
-                    }
-                    Some(gs) => {
-                        let ei = |i| ed.is_some_and(|e| if k == "tp" { e.tpi == Some(i) } else { e.sli == Some(i) });
-                        let lv: Vec<f64> = gs.iter().enumerate().map(|(i, q)| if ei(i) { if k == "tp" { tp } else { sl } } else { nz(&q["level"]) }).collect();
-                        let far = if (k == "tp") == (sgn > 0.0) { lv.iter().cloned().fold(f64::MIN, f64::max) } else { lv.iter().cloned().fold(f64::MAX, f64::min) };
-                        rail(cy(far));
-                        let tw: f64 = gs.iter().map(|q| if truthy(&q["merged"]) { 0.0 } else { let w = nz(&q["w"]); if w == 0.0 { 1.0 } else { w } }).sum::<f64>().max(1e-9);
-                        for (i, q) in gs.iter().enumerate() {
-                            let v = lv[i]; let share = if truthy(&q["merged"]) { 0.0 } else { (if nz(&q["w"]) == 0.0 { 1.0 } else { nz(&q["w"]) }) / tw };
-                            let cr = ed.is_some_and(|e| e.cfm && k == "sl" && e.sli == Some(i));
-                            hline(p, l, rp, cy(v), 1.5, if cr { amb } else { col }, true);
-                            let d = v / en - 1.0;
-                            let amt = if qty != 0.0 { format!("{}${}", if d * sgn >= 0.0 { "+" } else { "−" }, ord::to_fixed(((v - en) * qty * share).abs(), 1)) } else { format!("{}{}%", if d >= 0.0 { "+" } else { "−" }, ord::to_fixed((100.0 * d).abs(), 2)) };
-                            let st = if k == "tp" { if truthy(&q["merged"]) { " 합침" } else if truthy(&q["resting"]) { "" } else { " 서버 감시" } } else if truthy(&q["fired"]) { " 청산 중" } else if watch_of(&q["up"]) { " 감시" } else { "" };
-                            tags.push((pen.pill(pos2(cx, cy(v)), &format!("{}{amt} {}%{st}", s.off_arrow(v), (share * 100.0).round()), if cr { amb } else { col }, false, false), k, Some(i)));
-                        }
-                    }
-                }
+                let mine: Vec<&ord::ATag> = at.iter().filter(|t| t.k == k).collect();
+                let far = if (k == "tp") == (sgn > 0.0) { mine.iter().map(|t| t.v).fold(f64::MIN, f64::max) } else { mine.iter().map(|t| t.v).fold(f64::MAX, f64::min) };
+                if !mine.is_empty() { let y1 = cy(far); p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7)); }
+                for t in &mine { hline(p, l, rp, cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
             }
+            let tags: Vec<(Rect, &'static str, Option<usize>)> = at.iter().map(|t| (pen.pill(pos2(cx, t.y as f32), &t.label(), if t.cross { amb } else if t.k == "tp" { good } else { bad }, false, false), t.k, t.i)).collect();
             let busy = s.edit.as_ref().is_some_and(|e| e.busy);
             for (rr, k, i) in &tags { if !busy && !s.tool_blocks_armed() { pen.hit(*rr, A::AmTag(k, *i)); } }
             // 칩 «+ ✕»
@@ -278,7 +326,7 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
             }
             if let Some(ce) = ed.filter(|q| q.cfm) {
                 let i = ce.sli;
-                if let Some((rr, ..)) = tags.iter().find(|t| t.1 == "sl" && t.2 == i) { cfm(pen, &side, ce.sl, *rr, top, bot, e + svg_w); }
+                if let Some((rr, ..)) = tags.iter().find(|t| t.1 == "sl" && t.2 == i) { cfm(pen, &side, ce.sl, *rr, top, bot, e0 + svg_w); }
             }
         }
         let (nt, nb) = s.anote.clone();
@@ -292,7 +340,8 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         let name = if d.leg == "sl" { "손절" } else { "익절" };
         let dp = if price > 0.0 { (d.level / price - 1.0) * 100.0 } else { 0.0 };
         let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
-        let rr = pen.pill(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, ord::to_fixed(dp.abs(), 2)), col, true, false);
+        let rs = s.reach_span(d.level);
+        let rr = pen.pill(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%{}", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, ord::to_fixed(dp.abs(), 2), if rs.is_empty() { String::new() } else { format!(" · {rs}") }), col, true, false);
         if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
         let xr = Rect::from_min_size(pos2(rr.right() + 4.0, y - 11.0), vec2(22.0, 22.0));
         p.circle(xr.center(), 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, mu));
@@ -300,7 +349,7 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         pen.hit(xr, A::DraftX);
         let nt = s.draft_note();
         if !nt.is_empty() { pen.t(pos2(rr.left(), if y + 26.0 <= bot { y + 18.0 } else { y - 18.0 }), Align2::LEFT_CENTER, &nt, fid(11.0, 600), if d.err.is_empty() { mu } else { bad }); }
-        if d.cfm { cfm(pen, &d.side, d.level, rr, top, bot, e + svg_w); }
+        if d.cfm { cfm(pen, &d.side, d.level, rr, top, bot, e0 + svg_w); }
     }
     // ── 선 주문 도구 ──
     if let Some(t) = s.tool.as_ref().filter(|_| s.tool_shown()) {
@@ -312,7 +361,8 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
             for (k, v, c) in [("tp", t.tp, good), ("sl", t.sl, bad)] {
                 let off = s.off_arrow(v);
                 if off.is_empty() { hline(p, l, rp, cy(v), 1.5, c, true); }
-                let rr = pen.pill(pos2(cx, cy(v)), &format!("{off}{}", s.tag_amt(v)), c, false, false);
+                let rs = s.reach_span(v);
+                let rr = pen.pill(pos2(cx, cy(v)), &format!("{off}{}{}", s.tag_amt(v), if rs.is_empty() { String::new() } else { format!(" · {rs}") }), c, false, false);
                 pen.hit(rr, A::LtTag(k));
             }
         }
@@ -349,7 +399,7 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         // 상자(.lt-tk · 플롯 왼쪽 · 두 꼬리표 띠를 피한 빈 칸)
         if !(t.placed && s.fold) { tool_box(pen, s, t, l, top, bot, yt, ys, now); }
     }
-    status(pen, s, e + svg_w / 2.0, f + 10.0, now);
+    status(pen, s, e0 + svg_w / 2.0, f0 + 10.0, now);
 }
 
 /// 넘어간 손절 확인 상자(.lt-cfm 236 · 꼬리표 오른쪽 · 안 들어가면 왼쪽)
@@ -440,7 +490,7 @@ fn tool_box(pen: &mut Pen, s: &St, t: &ord::Lt, l: f32, top: f32, bot: f32, yt: 
         if !t.placed { pen.hit(b, A::Rr(*rv)); }
     }
     y += 32.0;
-    let (dis, gt) = s.go_view();
+    let (dis, gt) = s.go_view_at(now);
     let gb = Rect::from_min_size(pos2(ix, y), vec2(iw, 38.0));
     let gc = if side == "SHORT" { bad } else { good };
     p.rect(gb, 19.0, gc.gamma_multiply(if dis { 0.045 } else { 0.1 }), Stroke::new(1.5, gc.gamma_multiply(if dis { 0.45 } else { 1.0 })), StrokeKind::Inside);

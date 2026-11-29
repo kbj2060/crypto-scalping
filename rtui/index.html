@@ -82,6 +82,7 @@ if (q.get("mode") === "bench") {
       if (r.Push) { rtuiPush(r.Push).then((v) => m.inp_push(JSON.stringify(v))); continue; }   // 서비스워커·PushManager(app.js setupNotifyPage 와 같은 호출)
       const { kind, url } = r.Get;
       if (kind.startsWith("Bbm")) { get(url, { cache: "no-store" }, kind, at, (res) => (res.ok ? res.text() : res.status === 400 ? "400" : null)); continue; }   // 체결 버블: 400 = 안 모으는 코인(bubble_map.js 48·62)
+      if (kind === "TickBars") { get(url, { cache: "no-store" }, kind, at, (res) => (res.ok ? res.text() : "HTTP " + res.status)); continue; }   // 틱 보기: 실패 상태 = 칸 글 «HTTP n»(tick_charts.js poll)
       get(url, { cache: "no-cache" }, kind, at, (res) => (res.ok ? res.text() : null));
     }
   };
@@ -97,9 +98,9 @@ if (q.get("mode") === "bench") {
   if (one) await m.start_page("c", q.get("asset") || "eth", N("tz", new Date().getTimezoneOffset()), q.get("api") || "", q.get("ws") || "", q.get("hub") || "");
   else await m.start("c", q.get("asset") || "eth", N("x", 8), N("y", 8), N("w", 0), N("h", 0), N("tz", new Date().getTimezoneOffset()), bg,
           N("wk", shot ? 0 : 1) === 1, q.get("api") || "", q.get("ws") || "", q.get("src") === "push" || viaHub, q.get("hub") || "", q.get("card") === "liq" ? "liq" + (q.get("lad") || "7") : q.get("card") === "rem" ? "rem" + (q.get("win") || "60") : q.get("card") || "");
-  { const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }; m.inp_init(JSON.stringify(Object.fromEntries(["snapPins", "mcLine", "dashTheme", "ncSeenAt"].map((k) => [k, ls(k)])))); }   // 지표 스위치·코인 고정·테마(inp.rs)
+  { const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }; m.inp_init(JSON.stringify(Object.fromEntries(["snapPins", "mcLine", "dashTheme", "ncSeenAt", "tickOrd"].map((k) => [k, ls(k)])))); }   // 지표 스위치·코인 고정·테마(inp.rs) · 틱 주문 칸(tick.rs)
   if (fpPage) m.inp_on();
-  if (one && q.get("orders") === "1") { const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }; m.orders_on(JSON.stringify({ linePct: ls("linePct"), ltFold: ls("ltFold") })); }   // 주문 칸(ord.rs) -- 기본 끔 · 켜기 전엔 «주문 = 원래 화면» 링크
+  if (one && q.get("orders") === "1") { const ls = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }; m.orders_on(JSON.stringify({ linePct: ls("linePct"), ltFold: ls("ltFold") })); addEventListener("pointerdown", (e) => m.ord_pt(e.pointerType), true); }   // 주문 칸(ord.rs) -- 기본 끔 · 켜기 전엔 «주문 = 원래 화면» 링크 · 누름 손(마우스·터치 -- 캔버스보다 먼저)
   if (one || fpPage) setInterval(() => m.inp_tick(document.hidden), 500);   // 맨 위 줄 오른쪽 지표·코인·테마·알림(inp.rs)
   const tick = () => m.tick(document.hidden);
   tick(); setInterval(tick, 500);
