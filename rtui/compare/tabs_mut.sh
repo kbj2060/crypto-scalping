@@ -15,6 +15,7 @@ run() {   # $1 이름 · $2 js|css · $3 sed 식
 }
 if [ -z "${ONLY_R:-}" ]; then
 run j_label  js  's/if (lab) lab.textContent = inPop ? onTab.textContent.trim() : "전체";/if (lab) lab.textContent = "전체";/'
+# 못 잡음(원본에서 효과 없음): «전체» 단추가 셋째 칸이라 CSS :has(nth-child(3).active)::before { --i: 2 } 가 JS 의 --i 를 늘 덮는다
 run j_idx    js  's/idx = inPop ? bar.indexOf(more) : Math.max(0, bar.indexOf(onTab));/idx = inPop ? bar.indexOf(more) - 1 : Math.max(0, bar.indexOf(onTab));/'
 run j_zoom   js  's/host.classList.toggle("zoomed", !daily \&\& fpZoomed());/host.classList.toggle("zoomed", false);/'
 run j_daily  js  's/const on = btn.id === "fpDailyBtn" ? daily \&\& per === "1d"/const on = btn.id === "fpDailyBtn" ? daily \&\& per !== "4h" \&\& false/'

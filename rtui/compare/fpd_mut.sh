@@ -25,6 +25,7 @@ run heat_alpha 's/g.globalAlpha = 0.85 \* Math.pow(t, 2.5);/g.globalAlpha = 0.85
 run heat_top2  's/ks.slice(0, 2).forEach/ks.slice(0, 3).forEach/'
 run heat_money 's/: v >= 1e6 ? Math.round(v \/ 1e6) + "M"/: v >= 2e6 ? Math.round(v \/ 1e6) + "M"/'
 run cell_imb   's/g.globalAlpha = 0.42 + 0.5 \* Math.pow(Math.abs(imb), 0.7);/g.globalAlpha = 0.4 + 0.5 * Math.pow(Math.abs(imb), 0.7);/'
+# 못 잡음(원본에서도 거의 안 닿음): rowFor 가 행을 ≥ 11px 로 고르니 «행 9px» 문턱은 마지막 단계(ETH 500)에서만 -- 지어낸 입력에 없음
 run cell_txt   's/var txt = hRow >= 9 \&\& /var txt = hRow >= 10 \&\& /'
 run cell_poc   's/if (t > top) { top = t; poc = k; }/if (t >= top) { top = t; poc = k; }/'
 run cqty       's/v >= 9950 ? Math.round(v \/ 1e3) + "k"/v >= 9900 ? Math.round(v \/ 1e3) + "k"/'
@@ -54,6 +55,7 @@ rmut() {   # Rust 쪽 변이: fpd.rs 를 바꿔 지금 정답지로
   cp "$T/fpd.rs.bak" $f
 }
 rmut r_clamp   's/self.i0 = (-self.span \* 0.6).max(/self.i0 = (-self.span * 0.5).max(/'
+# 못 잡음: 가치 영역 넓히기에서 위·아래 칸 합이 같은 동점이 지어낸 입력(정수 칸 포함)에 안 나옴
 rmut r_va      's/if u >= dd { up += 1;/if u > dd { up += 1;/'
 rmut r_stable  's/ks.sort_by(|x, y| h.2\[\*y\].total_cmp(\&h.2\[\*x\]));/ks.sort_by(|x, y| h.2[*x].total_cmp(\&h.2[*y]));/'
 rmut r_week    's/((ms \/ 86_400_000.0).floor() as i64 + 4).rem_euclid(7)) == Some(1)/((ms \/ 86_400_000.0).floor() as i64 + 3).rem_euclid(7)) == Some(1)/'
