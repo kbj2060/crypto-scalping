@@ -32,6 +32,8 @@ fn with<R>(f: impl FnOnce(&mut Chart) -> R) -> Option<R> {
 }
 /// 쌓인 할 일을 접착에 넘기고, 그릴 것이 바뀌었으면 다시 그리기를 부른다(바뀐 게 없으면 egui 는 프레임을 안 돈다)
 fn flush(ch: &mut Chart) {
+    crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale)
+    let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string()); } // 지표·코인·알림·메모 할 일(inp.rs)
     if !ch.feed.out.is_empty() { rtui_io(&serde_json::to_string(&std::mem::take(&mut ch.feed.out)).unwrap()); }
     if ch.feed.take_dirty() { CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 }
@@ -47,7 +49,9 @@ pub fn tick(hidden: bool) { with(|c| { let w = c.view.want_week(); c.feed.tick(d
 /// kind = "Footprint" | "History" | "Week" | "LiqSig" | "Liq" | "LiqTail" · body = 응답 글자(실패면 null)
 #[wasm_bindgen]
 pub fn on_get(kind: &str, body: Option<String>) {
+    if crate::inp::with(|s| s.stale(kind)) { return; } // 코인을 바꾸기 전에 나간 응답(inp.rs)
     with(|c| match kind {
+        k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
         "Footprint" => c.feed.on_footprint(body.as_deref()),
         "History" => c.feed.on_history(body.as_deref(), date_now()),
         "Week" => c.feed.on_week(body.as_deref(), date_now()),
@@ -110,6 +114,17 @@ pub fn tf(k: i32) { with(|c| c.tf(k as i64, date_now())); }
 /// 카드 머리 보기·봉 단추 줄을 켠다(혼자 뜨는 풋프린트 페이지 · tabs.rs -- 차트 상자를 줄 높이만큼 내린다)
 #[wasm_bindgen]
 pub fn tabs_on() { with(crate::tabs::enable); }
+/// localStorage 값(JSON {snapPins, mcLine, dashTheme, ncSeenAt} · 없으면 null) -- start 바로 뒤(inp.rs init)
+#[wasm_bindgen]
+pub fn inp_init(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); with(|c| { crate::inp::with(|s| s.init(&v)); c.feed.dirty = true; }); }
+/// 맨 위 줄 오른쪽 지표·코인·테마·알림을 켠다(혼자 뜨는 풋프린트 페이지 · inp.rs)
+#[wasm_bindgen]
+pub fn inp_on() { with(|c| { let (a, api) = (c.feed.asset.clone(), c.feed.urls.api.clone()); crate::inp::enable(&a, date_now(), &api); }); }
+#[wasm_bindgen]
+pub fn inp_tick(hidden: bool) { with(|c| { let api = c.feed.urls.api.clone(); crate::inp::tick(date_now(), hidden, &api); }); }
+/// 접착의 서비스워커·PushManager 답(inp.rs St::on_push)
+#[wasm_bindgen]
+pub fn inp_push(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); with(|c| { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_push(&v, &api)); c.feed.dirty = true; }); }
 /// 측정: [ui() 끝 시각..] NaN [ui() 시간 ms..] 를 비우며 돌려준다
 #[wasm_bindgen]
 pub fn take_lat() -> Vec<f64> { LAT.with(|l| { let mut l = l.borrow_mut(); let mut v = std::mem::take(&mut l.0); v.push(f64::NAN); v.extend(std::mem::take(&mut l.1)); v }) }

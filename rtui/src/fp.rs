@@ -385,6 +385,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     // 9578-9587 봉별 POC 선(한 봉 넘게 벌어지면 끊는다) · lineSt("poc") = 1.5 · 실선 · amber · 불투명 0.75 · 둥근 이음
     let mut seg: Vec<[f64; 2]> = vec![];
     let poc_line = |pts: Vec<[f64; 2]>| Prim::Line { pts, c: Col::Amber, a: 0.75, lw: 1.5, dash: None, clip: Clip::Plot };
+    let poc_pts = if crate::inp::line_on("poc") { poc_pts } else { vec![] }; // 지표 팝업 «POC 선»(inp.rs mcLine)
     for (i, p) in poc_pts.iter().enumerate() {
         if i > 0 && p[0] - poc_pts[i - 1][0] > bw * 1.8 {
             if seg.len() > 1 { fg.push(poc_line(std::mem::take(&mut seg))); }
