@@ -137,7 +137,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
 }
 
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 pub struct Candle {
     pub time: i64,
     pub open: f64,
@@ -152,6 +152,24 @@ pub struct Candle {
     /// 서버가 마감봉에 붙이는 SMA144(없으면 «아직 안 붙었다» -- feed::history_retry_due 의 증상)
     #[serde(default)]
     pub sma: Option<f64>,
+    /// 추세 veto(server.py trend_veto_rows · 마감봉만): ATR144 · 측면 ±1/0 · 창에서 빠질 종가 · SMA 길이 · 밴드 배수 -- 차트 겹침(ovl.rs)
+    #[serde(default)]
+    pub atr: Option<f64>,
+    #[serde(default)]
+    pub veto: Option<f64>,
+    #[serde(default)]
+    pub drop: Option<f64>,
+    #[serde(default)]
+    pub vn: Option<f64>,
+    #[serde(default)]
+    pub vk: Option<f64>,
+    /// 하루 VWAP · 거래량 가중 표준편차 · 누적 거래량(market_ctx.py -- 형성 봉 포함)
+    #[serde(default)]
+    pub vwap: Option<f64>,
+    #[serde(default)]
+    pub vsd: Option<f64>,
+    #[serde(default)]
+    pub vcum: Option<f64>,
 }
 
 impl Candle {

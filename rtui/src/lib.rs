@@ -338,6 +338,7 @@ impl Chart {
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
         let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, &self.feed.asset, now, &measure); // 차트 겹침 + «지표 방향» 판(ovl.rs)
+        let sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
         let g = &sc.g;
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
         self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr }); // 8589 fpProfileSpan[1]

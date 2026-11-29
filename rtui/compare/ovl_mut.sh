@@ -5,8 +5,9 @@ set -u
 export PATH=$HOME/.cargo/bin:$PATH
 W=$PWD; T=$W/tmp/mut_ovl; mkdir -p "$T"
 A=$W/dashboard/live/app.js
-run() {   # $1 이름 · $2 sed 식
+run() {   # $1 이름 · $2 sed 식 · ONLY=<정규식> 이면 이름이 맞는 것만
   local n=$1 ex=$2 aj=$T/app.js
+  [[ -n "${ONLY:-}" && ! $n =~ $ONLY ]] && return
   sed "$ex" "$A" > "$aj"; cmp -s "$A" "$aj" && { echo "✗ $n: 바뀐 곳 없음"; return; }
   APP_JS=$aj OUT=$T/js.json node rtui/compare/ovl_js.mjs > /dev/null || { echo "? $n: 정답지 실패"; return; }
   if (cd rtui && ulimit -v 14000000 && OVL_JS=$T/js.json cargo test --release -j 4 --offline --lib ovl::t::js_parity > "$T/$n.log" 2>&1); then echo "✗ $n: 못 잡음"; else echo "✓ $n: 잡음 -- $(grep -m1 -A1 'panicked' "$T/$n.log" | tail -1 | cut -c1-100)"; fi
@@ -38,3 +39,38 @@ run tri_off 's/y = e.d > 0 ? yP(e.bl) + 5 : yP(e.bh) - 5, c = col(e.d);/y = e.d 
 run xc_mid 's/(Math.floor(measIdx(G.bars, tEnd - 1)) + G.off + 0.5) \* slot/(Math.floor(measIdx(G.bars, tEnd)) + G.off + 0.5) * slot/'
 run sw_dash 's/sw1h: \["1h 스윙", 1.5, "12 4"/sw1h: ["1h 스윙", 1.5, "10 4"/'
 run orb_box 's/"fill-opacity": big ? 0.05 : 0.04, stroke: "var(--muted)"/"fill-opacity": big ? 0.06 : 0.04, stroke: "var(--muted)"/'
+# ── 11-29 여덟째: VWAP · 추세 veto · 오더블록 · 레벨 5분 ──
+# 계산
+run vwap_sigma 's/yAt(v.vwap + k \* v.vsd)/yAt(v.vwap + k * v.vsd * 1.01)/'
+run vwap_seg 's/if (v.seg !== seg) { flush(); seg = v.seg; }/if (false) { flush(); seg = v.seg; }/'
+run fv_newday 's/if (newDay) m = sd = C = 0;/if (false) m = sd = C = 0;/'
+run fv_vol 's/const v = Math.max(+c.volume || 0, c.lvol || 0)/const v = Math.max(+c.volume || 0, c.lvol || 0) + 1/'
+run tf_assign 's/if (a \&\& a.time === t) Object.assign(a, c, {/if (a \&\& a.time === t) Object.assign(a, { sma: undefined, atr: undefined, veto: undefined }, c, {/'
+run veto_atr 's/const atr = prevP.atr + (tr - prevP.atr) \/ n;/const atr = prevP.atr + (tr - prevP.atr) \/ (n \/ 9);/'
+run veto_hyst 's/v: dev > eps ? 1 : dev < -eps ? -1 : prevP.v/v: dev > eps ? 1 : dev < -eps ? -1 : 0/'
+run veto_vk 's/\.vk) || 1;/.vk) * 0 || 1;/'
+run ob_piv 's/for (let j = p - OB_N; j <= p + OB_N; j++)/for (let j = p - OB_N; j <= p + 5; j++)/'
+run ob_kpick 's/let k = t - 1; if (t - topI > 1)/let k = t - 1; if (t - topI > 1e9)/'
+run ob_touch 's/if (z.d > 0 ? b.l <= z.hi : b.h >= z.lo) { z.ti = j; break; }/if (z.d > 0 ? b.l <= z.hi - 1 : b.h >= z.lo + 1) { z.ti = j; break; }/'
+# ob_atr(ATR14 창 길이): 못 잰다 -- 지어낸 봉의 TR 이 고르게 퍼져 창 1·14·300 봉 평균이 같은 봉에서 판정 남 · ATR 크기는 ob_hold 가 잰다
+run ob_hold 's/b.h >= z.hi + a/b.h >= z.hi + 2 * a/'
+# ob_near(가장 가까운 존 고르기): 못 닿는다 -- 살아 있는 존은 한쪽에 많아야 하나(닿지 않은 지지 존은 늘 지금가 아래 · 저항은 위 · 지어낸 벌 144개 × 30 창 = 둘 이상 0) · 살아 있음 거르기는 ob_life 가 잰다
+run ob_life 's/z.ti == null \&\& z.age < OB_LIFE/z.ti == null \&\& z.age < 50/'
+run srl_hz 's/SR_LEAN_HZ = 305/SR_LEAN_HZ = 200/'
+run srl_stale 's/live = q.st === "live" \&\& !r.stale/live = q.st === "live"/'
+# 판 줄·글
+run ob_left 's/`${Math.round(h)}시간 남음`/`${Math.floor(h)}시간 남음`/'
+run veto_grade 's/zAbs >= 2 ? " · 강"/zAbs >= 9 ? " · 강"/'
+# 그림
+run veto_refk 's/const refK = bandK < 1.8 ? 2 : 1;/const refK = bandK < 1.8 ? 2 : 1.5;/'
+run veto_tag 's/Math.max(yAt(last.sma) - 5, mt + 10)/Math.max(yAt(last.sma) - 6, mt + 10)/'
+run ob_res2h 's/z.rt + M >= tEnd - 2 \* 3600/z.rt + M >= tEnd - 1 * 3600/'
+run ob_bump 's/T = cl(T0 + o); }   \/\/ 15m/T = cl(T0 + o + 1); }   \/\/ 15m/'
+run ob_dm_place 's/.concat(\[...svg.querySelectorAll("#obfvg rect\[rx\]")\]/.concat([...svg.querySelectorAll("#obfvgX rect[rx]")]/'
+run ob_hollow 's/fill: hollow ? "none" : c/fill: c/'
+run srl_shift 's/x += 14;   \/\//x += 15;   \/\//'
+run srl_cont 's/const y0 = q.cont ? y - d \* 7/const y0 = q.cont ? y - d * 8/'
+run srl_left 's/Math.min(1, q.left \/ 300)/Math.min(1, q.left \/ 305)/'
+run srl_boxes 's/#obfvg rect\[rx\], #dirmk rect\[rx\]/#obfvg rect[rx]/'
+run srl_bump 's/for (const o of \[21, -21, 42, -42, 63, -63\])/for (const o of [22, -21, 42, -42, 63, -63])/'
+run srl_miss 's/"stroke-dasharray", "2.5 3"/"stroke-dasharray", "2 3"/'

@@ -152,7 +152,10 @@ pub fn tf_candles(full: &[Candle], k: i64) -> Vec<Candle> {
         match out.last_mut() {
             Some(a) if a.time == t => {
                 let (open, high, low, vol, partial) = (a.open, a.high.max(c.high), a.low.min(c.low), a.volume + c.volume, c.partial.or(a.partial));
-                *a = Candle { time: t, open, high, low, volume: vol, partial, ..*c };
+                // Object.assign: c 에 없는 키(형성 봉의 sma·veto 등)는 앞 5분봉 값이 남는다
+                let o = |x: Option<f64>, y: Option<f64>| x.or(y);
+                *a = Candle { time: t, open, high, low, volume: vol, partial, sma: o(c.sma, a.sma), atr: o(c.atr, a.atr), veto: o(c.veto, a.veto), drop: o(c.drop, a.drop), vn: o(c.vn, a.vn), vk: o(c.vk, a.vk),
+                              vwap: o(c.vwap, a.vwap), vsd: o(c.vsd, a.vsd), vcum: o(c.vcum, a.vcum), ..*c };
             }
             _ => out.push(Candle { time: t, ..*c }),
         }
@@ -190,7 +193,7 @@ pub fn js_round(x: f64) -> i64 { (x + 0.5).floor() as i64 }
 #[cfg(test)]
 mod t {
     use super::*;
-    fn c(t: i64, o: f64, h: f64, l: f64, cl: f64) -> Candle { Candle { time: t, open: o, high: h, low: l, close: cl, partial: None, volume: 1.0, sma: None } }
+    fn c(t: i64, o: f64, h: f64, l: f64, cl: f64) -> Candle { Candle { time: t, open: o, high: h, low: l, close: cl, partial: None, volume: 1.0, sma: None, ..Default::default() } }
     #[test]
     fn pan_zoom() {
         let full: Vec<Candle> = (0..144).map(|i| c(i * 300, 1.0, 2.0, 0.5, 1.5)).collect();
