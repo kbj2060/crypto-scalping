@@ -10,7 +10,7 @@
 use crate::data::{iso_ms, iso_of};
 use crate::feed::{Kind, Req};
 use crate::fp::{Anchor, Clip, Col, Prim};
-use crate::mt::fixed;
+use crate::mt::{fixed, El, It, Measure};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -84,6 +84,8 @@ impl<'a> G<'a> {
 pub struct Days {
     pub d: Vec<String>, pub o: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub bv: Vec<f64>, pub sv: Vec<f64>, pub bq: Vec<f64>, pub sq: Vec<f64>,
     #[serde(default)] pub oi: Vec<Option<f64>>, #[serde(default)] pub part: Vec<Option<f64>>,
+    /// 원천(a = aggTrades 아카이브 · t = 체결 테이프) -- 범례 꼬리
+    #[serde(default)] pub src: Vec<Option<String>>,
 }
 /// 칸 [하한, 매수[], 매도[]] · 히트맵 [하한, 밀도[], 몫[]]
 pub type Cell = (f64, Vec<f64>, Vec<f64>);
@@ -106,12 +108,14 @@ pub struct St {
     drag: Option<(f64, f64, f64, f64, f64, bool)>,
     /// S.PP(/api/position-profile 응답 + asset·from_s·to_s·nVis) · PPK · PPT(NaN = 방금 받음 -- pump 가 지금 시각으로) · 받는 중 · 보이는 봉 범위가 바라는 것(키, 주소 조각, nVis) · S.ppR
     pub pp: Option<Value>, pp_key: String, pp_t: f64, pp_loading: bool, pp_want: Option<(String, String, usize, f64, f64)>, pub pp_r: Option<PpR>,
+    /// 그리기마다 다시 짓는 범례 줄(legend) · 리본(renderRibbon) · 그때 시계(분)
+    pub leg: Vec<(String, &'static str)>, pub rib: Option<Rib>, tz: i64, rib_h: f64,
 }
 impl Default for St {
     fn default() -> Self {
         Self { on: false, period: "1d", asset: "eth".into(), d: None, i0: 0.0, span: 30.0, y_off: 0.0, cells: HashMap::new(), heat: HashMap::new(), stale: HashSet::new(), x: None,
                heat_on: true, lanes_big: false, hover: None, view: None, want: None, want_at: 0.0, cells_busy: None, heat_want: None, heat_at: 0.0, heat_q: vec![], heat_busy: None,
-               days_busy: false, days_at: 0.0, first: false, x_at: 0.0, x_busy: false, drag: None, pp: None, pp_key: String::new(), pp_t: f64::NEG_INFINITY, pp_loading: false, pp_want: None, pp_r: None }
+               days_busy: false, days_at: 0.0, first: false, x_at: 0.0, x_busy: false, drag: None, pp: None, pp_key: String::new(), pp_t: f64::NEG_INFINITY, pp_loading: false, pp_want: None, pp_r: None, leg: vec![], rib: None, tz: -540, rib_h: 46.0 }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -297,6 +301,9 @@ impl St {
         g.restore();
         for tags in after { draw_tags(&mut g, &gg, &tags); }
         self.draw_profile(&mut g, &gg, a, b, row, &y_of);
+        self.tz = tz_off_min;
+        self.rib = Some(self.ribbon(va, vb as usize));
+        self.leg = self.legend(self.hover.map_or(n - 1, |h| h.0.max(0) as usize));
         let dp = acfg(&self.asset).unwrap().2;
         let pxf = |v: f64| if v >= 1000.0 { fixed(v, 0) } else { fixed(v, dp) };
         let last = d.c[n - 1];
@@ -835,6 +842,267 @@ fn heat_chunks(keys: &[String], h4: bool) -> Vec<Vec<String>> {
     out
 }
 
+// ── 범례 줄(940 legend) · 롱·숏 리본(461 lsVerdict · 492 renderRibbon) ──
+/// 리본 한 장 -- 칸 넷(판정 · 펀딩 · 사분면 · 남은 계약)
+#[derive(Clone, Debug)]
+pub struct Rib { pub up: usize, pub dn: usize, pub ne: usize, pub word: &'static str, pub side: i32, pub f: Option<RFund>, pub q: Option<RQuad>, pub l: RL, coin: String }
+#[derive(Clone, Debug)]
+pub struct RFund { pub fm: f64, pub f1: f64, pub pr: Option<f64>, pub fh: Vec<f64>, pub f_end: String, pub v: i32, pub l: String }
+#[derive(Clone, Debug)]
+pub struct RQuad { pub daily: Vec<(String, &'static str, f64)>, pub net_l: f64, pub net_s: f64, pub n: usize, pub v: i32, pub l: String }
+/// rb-l: 남은 계약(모델 몫 · 평균 진입 · 저울 · 최대 칸) 또는 한 줄 글
+#[derive(Clone, Debug)]
+pub enum RL { Full { sh: Option<(f64, i32)>, avg: String, pct: String, dn_u: f64, up_u: f64, top: String, tip: String }, Msg(&'static str) }
+fn sgq(v: f64) -> String { format!("{}{}", if v >= 0.0 { "+" } else { "−" }, qty(v.abs())) }
+fn pct2(v: f64) -> String { format!("{}{}%", if v > 0.0 { "+" } else { "" }, fixed(v * 100.0, 2)) }
+fn esc(t: &str) -> String { t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
+fn tag_h(v: i32) -> &'static str { if v > 0 { r#"<b class="g">롱</b>"# } else if v < 0 { r#"<b class="r">숏</b>"# } else { r#"<b class="n">중립</b>"# } }
+fn tag_w(v: i32) -> (&'static str, Col) { if v > 0 { ("롱", Col::Good) } else if v < 0 { ("숏", Col::Bad) } else { ("중립", Col::Muted) } }
+/// 펀딩 막대 svg 요소(500-504) -- (x, y, 폭, 높이 · 양수) · 점선 y(0.01%)
+fn fund_bars(f: &RFund) -> (Vec<([f64; 4], bool)>, f64) {
+    let fmx = f.fh.iter().map(|v| v.abs()).fold(F_BASE * 1.2, f64::max);
+    let (sw, shh, n) = (150.0, 26.0, if f.fh.is_empty() { 1.0 } else { f.fh.len() as f64 });
+    let t1 = |v: f64| fixed(v, 1).parse::<f64>().unwrap();
+    let yb = t1(shh / 2.0 - (F_BASE / fmx) * shh / 2.0);
+    (f.fh.iter().enumerate().map(|(i, &v)| { let hh = 1f64.max((v / fmx).abs() * shh / 2.0); let y = if v >= 0.0 { shh / 2.0 - hh } else { shh / 2.0 };
+        ([t1(i as f64 * sw / n + 0.5), t1(y), t1(1f64.max(sw / n - 1.0)), t1(hh)], v >= 0.0) }).collect(), yb)
+}
+fn t1s(v: f64) -> String { fixed(v, 1) }
+impl St {
+    fn fund_day(&self, d: &str) -> Option<f64> {
+        let x = self.x.as_ref()?;
+        let (mut t, mut n) = (0.0, 0);
+        for k in ["bn_fund", "okx_fund", "bybit_fund"] { if let Some(v) = x[k][d].as_f64() { t += v; n += 1; } }
+        if n > 0 { Some(t / n as f64) } else { None }
+    }
+    fn lab(&self, k: &str) -> String {
+        if self.period != "4h" { return k.into(); }
+        let loc = iso_ms(&format!("{k}:00:00Z")).map(|ms| iso_of((ms / 1000.0) as i64 - self.tz * 60)).unwrap_or_default();
+        format!("{}/{} {}시", loc[5..7].parse::<i64>().unwrap_or(0), loc[8..10].parse::<i64>().unwrap_or(0), &loc[11..13])
+    }
+    /// 940 legend(i) -- (글, 꼴: date · k · v · pos · neg · tag)
+    pub fn legend(&self, i: usize) -> Vec<(String, &'static str)> {
+        let Some(d) = self.d.as_ref() else { return vec![] };
+        if i >= d.d.len() { return vec![]; }
+        let dp = acfg(&self.asset).unwrap().2;
+        let px = |v: f64| pxs(v, dp);
+        let delta = d.bv[i] - d.sv[i];
+        let mut v = vec![(self.lab(&d.d[i]), "date")];
+        for (k, x) in [("시", d.o[i]), ("고", d.h[i]), ("저", d.l[i]), ("종", d.c[i])] { v.push((k.into(), "k")); v.push((px(x), "v")); }
+        if i > 0 { let chg = d.c[i] / d.c[i - 1] - 1.0; v.push((pct2(chg), if chg >= 0.0 { "pos" } else { "neg" })); }
+        v.push(("델타".into(), "k")); v.push((sgn_usd(delta), if delta >= 0.0 { "pos" } else { "neg" }));
+        v.push(("거래대금".into(), "k")); v.push((usd(d.bv[i] + d.sv[i]), "v"));
+        let part = d.part.get(i).copied().flatten();
+        let src_t = d.src.get(i).cloned().flatten().as_deref() == Some("t");
+        let tags: Vec<&str> = [if part == Some(1.0) { "형성 중 · 1분마다 갱신" } else { "" }, if src_t { "체결 테이프" } else { "aggTrades 아카이브" }, if part == Some(2.0) { "청산 수집 첫날(반쪽)" } else { "" }].into_iter().filter(|t| !t.is_empty()).collect();
+        v.push((tags.join(" · "), "tag"));
+        v
+    }
+    /// 461 lsVerdict + 492 renderRibbon 의 값
+    fn ribbon(&self, a: usize, b: usize) -> Rib {
+        let d = self.d.as_ref().unwrap();
+        let mut evs: Vec<i32> = vec![];
+        let (mut f3, mut f_end) = (vec![], None::<String>);
+        let mut i = b as i64;
+        while i >= 0 && f3.len() < 3 { if let Some(fd) = self.fund_day(&d.d[i as usize]) { f3.push(fd); if f_end.is_none() { f_end = Some(d.d[i as usize].clone()); } } i -= 1; }
+        let mut f = None;
+        if !f3.is_empty() {
+            let fe = f_end.clone().unwrap();
+            let fm = f3.iter().fold(0.0, |t, v| t + v) / f3.len() as f64;
+            let keys: Vec<String> = self.x.as_ref().and_then(|x| x["bn_fund"].as_object()).map(|o| o.keys().filter(|k| **k <= fe).cloned().collect()).unwrap_or_default();
+            let tail = |n: usize| keys[keys.len().saturating_sub(n)..].iter().filter_map(|k| self.fund_day(k)).collect::<Vec<f64>>();
+            let hist = tail(90);
+            let pr = if hist.len() >= 30 { Some(hist.iter().filter(|v| **v <= fm).count() as f64 / hist.len() as f64) } else { None };
+            let v = match pr { Some(p) => if p >= 0.7 { 1 } else if p <= 0.3 { -1 } else { 0 }, None => if fm > F_BASE + 1e-5 { 1 } else if fm < F_BASE - 1e-5 { -1 } else { 0 } };
+            let l = format!("펀딩 3일{} {}/8h({}{})", if b < d.d.len() - 1 { format!("(~{})", fe[5..].replacen('-', "/", 1)) } else { String::new() }, fmt_f(fm),
+                            pr.map_or(String::new(), |p| format!("최근 {}일 중 {}분위 · ", hist.len(), round(p * 100.0))),
+                            if fm < F_BASE - 1e-5 { "0.01% 아래 = 선물 할인" } else if fm > F_BASE + 1e-5 { "0.01% 위 = 선물 웃돈" } else { "0.01% = 현물 근처" });
+            evs.push(v);
+            f = Some(RFund { fm, f1: f3[0], pr, fh: tail(30), f_end: fe, v, l });
+        }
+        let (mut nl, mut ns, mut cv, mut cl, mut daily) = (0.0, 0.0, 0.0, 0.0, vec![]);
+        for j in a.max(1)..=b {
+            let (Some(o1), Some(o0)) = (d.oi[j], d.oi[j - 1]) else { continue };
+            let (doi, dl) = (o1 - o0, d.bq[j] - d.sq[j]);
+            if doi > 0.0 { if dl > 0.0 { nl += doi; } else { ns += doi; } } else if dl > 0.0 { cv -= doi; } else { cl -= doi; }
+            daily.push((d.d[j].clone(), if doi > 0.0 { if dl > 0.0 { "nl" } else { "ns" } } else if dl > 0.0 { "cv" } else { "cl" }, doi.abs()));
+        }
+        let (gross, net_l, net_s, c) = (nl + ns + cv + cl, nl - cl, ns - cv, coin(&self.asset));
+        let mut q = None;
+        if gross > 0.0 {
+            let n = (b as i64 - a.max(1) as i64 + 1) as usize;
+            let v = if (net_l - net_s).abs() < 0.1 * gross { 0 } else if net_l > net_s { 1 } else { -1 };
+            evs.push(v);
+            q = Some(RQuad { daily, net_l, net_s, n, v, l: format!("사분면 {n}봉(바이낸스 선물) 롱 순증 {} · 숏 순증 {} {c}", sgq(net_l), sgq(net_s)) });
+        }
+        let r = self.pp_r.as_ref();
+        let mut model = None;
+        if let Some(r) = r.filter(|r| r.l_t + r.s_t > 0.0) { let sh = r.l_t / (r.l_t + r.s_t); let v = if sh > 0.55 { 1 } else if sh < 0.45 { -1 } else { 0 }; evs.push(v); model = Some((sh, v)); }
+        let (up, dn) = (evs.iter().filter(|v| **v > 0).count(), evs.iter().filter(|v| **v < 0).count());
+        let word = if up > 0 && dn > 0 { "엇갈림" } else if up >= 2 { "롱 우세" } else if dn >= 2 { "숏 우세" } else if up > 0 { "롱 쪽 약하게" } else if dn > 0 { "숏 쪽 약하게" } else { "중립" };
+        let dp = acfg(&self.asset).unwrap().2;
+        let l = match r.filter(|r| r.tot > 0.0 && r.avg_l.is_some()) {
+            Some(r) => {
+                let (p, avg) = (r.p, r.avg_l.unwrap());
+                let (tl, ts) = (pp_top(&r.liq_l, r.row, p), pp_top(&r.liq_s, r.row, p));
+                let (dn_u, up_u) = (r.liq_dn * p, r.liq_up * p);
+                let tip = format!("추정 · 보이는 {}봉에 열려 남은 계약 {} {c}(OI 의 {}%){}\n지금가 아래 롱 {} {c} · {}\n아래 롱 청산 대기 {} {c} · {}\n위 숏 청산 대기 {} {c} · {}\n청산가 = 레버리지 10~100배 같은 비중",
+                                  r.n_vis, qty(r.tot), round(100.0 * r.tot / r.oi), if r.out_n != 0.0 { format!(" · 앞 {}봉은 모델 밖", r.out_n) } else { String::new() },
+                                  qty(r.l_dn), usd(r.l_dn * p), qty(r.liq_dn), usd(dn_u), qty(r.liq_up), usd(up_u));
+                let top = format!("청산 대기 · 최대 {} / {}", tl.map_or("-".into(), |t| format!("{} {}%", pxs(t.0, dp), t1s(t.2))), ts.map_or("-".into(), |t| format!("{} +{}%", pxs(t.0, dp), t1s(t.2))));
+                RL::Full { sh: model, avg: pxs(avg, dp), pct: pct2(p / avg - 1.0), dn_u, up_u, top, tip }
+            }
+            None => RL::Msg(if self.pp_t == f64::NEG_INFINITY || self.pp_loading { "청산 대기 받는 중" } else { "청산 대기 없음 · 보이는 봉이 포지션 모델 밖(최근 30일만)" }),
+        };
+        Rib { up, dn, ne: evs.len() - up - dn, word, side: if up > 0 && dn > 0 { 0 } else { up as i32 - dn as i32 }, f, q, l, coin: c }
+    }
+}
+/// #fpDaily 안 자리(styles.css 2522 .fp-overlay 위 안쪽 2 · 머리 줄 28 = 도구 단추 · 사이 8 -- 잰 값): 범례 줄 위 · 리본 위(캔버스 = 리본 아래 8)
+pub const LEG_Y: f64 = 6.75;
+pub const RIB_Y: f64 = 38.0;
+fn cell_s(v: f64, mx: f64) -> f64 { round(6.0 + 10.0 * (v / mx).sqrt()) }
+const QN: usize = 40;
+type Piece = (String, f64, u16, bool, Col, f64); // 글 · 크기 · 굵기 · 고정폭 · 색 · 줄 위에서 어긋남
+enum Row { Line(Vec<Piece>, f64), Svg, Qd, Bal }
+impl Rib {
+    /// renderRibbon 의 HTML(정답지 대조용 -- 원본 글과 한 글자도 같아야 한다)
+    pub fn html(&self) -> String {
+        let c = &self.coin;
+        let mut h = format!(r#"<div class="rb-v"><span class="t">롱·숏 우세 · 근거 롱 {} 숏 {} 중립 {}</span><span class="w {}">{}</span></div>"#, self.up, self.dn, self.ne, if self.side > 0 { "g" } else if self.side < 0 { "r" } else { "" }, self.word);
+        if let Some(f) = &self.f {
+            let (bars, yb) = fund_bars(f);
+            let bars: String = bars.iter().map(|(r, g)| format!(r#"<rect x="{}" y="{}" width="{}" height="{}" class="{}"/>"#, t1s(r[0]), t1s(r[1]), t1s(r[2]), t1s(r[3]), if *g { "g" } else { "r" })).collect();
+            let fs = if f.f1 > 0.0 { 1 } else if f.f1 < 0.0 { -1 } else { 0 };
+            let fday = f.f_end[5..].replacen('-', "/", 1);
+            let ftip = format!("{}\n{fday} 거래소 평균 {}/8h · 양수 = 롱이 숏에게 냄 · 음수 = 숏이 롱에게 냄 · 0.01% = 선물 ≈ 현물(기본값)\n분위 = 최근 90일 중 3일 평균의 자리(≥70 롱 · ≤30 숏 근거) · 막대 = 최근 30일 그날 평균(초록 양수 · 빨강 음수) · 점선 0.01% · 실선 0", f.l, fmt_f(f.f1));
+            h += &format!(r#"<div class="rb-f" title="{}"><span class="t">펀딩 {fday} <b class="fv {}">{}</b>/8h {} · 3일 {}{} {}</span><svg width="150" height="26" viewBox="0 0 150 26" aria-hidden="true">{bars}<line x1="0" x2="150" y1="{}" y2="{}"/><line class="z" x1="0" x2="150" y1="13.0" y2="13.0"/></svg></div>"#,
+                          esc(&ftip), if fs > 0 { "g" } else if fs < 0 { "r" } else { "n" }, fmt_f(f.f1), if fs > 0 { "양수 · 롱이 냄" } else if fs < 0 { "음수 · 숏이 냄" } else { "0" }, fmt_f(f.fm),
+                          f.pr.map_or(String::new(), |p| format!(" · {}분위", round(p * 100.0))), tag_h(f.v), t1s(yb), t1s(yb));
+        }
+        if let Some(q) = &self.q {
+            let mx = q.daily.iter().map(|r| r.2).fold(1f64, f64::max);
+            let nm = |k: &str| match k { "nl" => "새 롱", "ns" => "새 숏", "cv" => "숏 커버", _ => "롱 정리" };
+            let cells: String = q.daily[q.daily.len().saturating_sub(QN)..].iter().map(|r| { let s = cell_s(r.2, mx); format!(r#"<i class="{}" style="width:{s}px;height:{s}px" title="{} {} {} {c}"></i>"#, r.1, r.0, nm(r.1), qty(r.2)) }).collect();
+            h += &format!(r#"<div class="rb-q" title="{}"><span class="t">사분면 {}봉{} · 꽉 찬 칸 = 새로 열림 · 빈 칸 = 정리 · 크기 = OI 변화 · 롱 {} 숏 {} {c} {}</span><span class="qd">{cells}</span></div>"#,
+                          esc(&q.l), q.n, if q.daily.len() > QN { format!("(칸 = 최근 {QN}봉)") } else { String::new() }, sgq(q.net_l), sgq(q.net_s), tag_h(q.v));
+        }
+        match &self.l {
+            RL::Full { sh, avg, pct, dn_u, up_u, top, tip } => h += &format!(r#"<div class="rb-l" title="{}"><span class="t">남은 계약 롱 {} · 평균 진입 {avg} ({pct})</span><span class="bal"><span class="r" style="flex:{}">↓ {}</span><span class="g" style="flex:{}">{} ↑</span></span><span class="t">{top}</span></div>"#,
+                                                                             esc(tip), sh.map_or("-".into(), |(s, v)| format!("{}% {}", round(s * 100.0), tag_h(v))), fixed(*dn_u, 0), usd(*dn_u), fixed(*up_u, 0), usd(*up_u)),
+            RL::Msg(m) => h += &format!(r#"<div class="rb-l"><span class="t">{m}</span></div>"#),
+        }
+        h
+    }
+    /// 칸들(세로 줄 목록 · rb-q 면 늘어남)
+    fn cols(&self) -> Vec<(Vec<Row>, bool)> {
+        let t = |s: &str| (s.to_string(), 10.5, 500u16, false, Col::Muted, 0.0);
+        let tb = |v: i32| { let (s, c) = tag_w(v); (s.to_string(), 10.5, 700u16, false, c, 0.0) };
+        let mut cols: Vec<(Vec<Row>, bool)> = vec![(vec![Row::Line(vec![t(&format!("롱·숏 우세 · 근거 롱 {} 숏 {} 중립 {}", self.up, self.dn, self.ne))], 13.125),
+                                                       Row::Line(vec![(self.word.into(), 15.0, 700, false, if self.side > 0 { Col::Good } else if self.side < 0 { Col::Bad } else { Col::Text }, -1.0)], 16.5)], false)];
+        if let Some(f) = &self.f {
+            let fs = if f.f1 > 0.0 { 1 } else if f.f1 < 0.0 { -1 } else { 0 };
+            let fday = f.f_end[5..].replacen('-', "/", 1);
+            let tail = format!("/8h {} · 3일 {}{} ", if fs > 0 { "양수 · 롱이 냄" } else if fs < 0 { "음수 · 숏이 냄" } else { "0" }, fmt_f(f.fm), f.pr.map_or(String::new(), |p| format!(" · {}분위", round(p * 100.0))));
+            cols.push((vec![Row::Line(vec![t(&format!("펀딩 {fday} ")), (fmt_f(f.f1), 12.5, 700, true, tag_w(fs).1, -3.0), t(&tail), tb(f.v)], 13.125), Row::Svg], false));
+        }
+        if let Some(q) = &self.q {
+            let head = format!("사분면 {}봉{} · 꽉 찬 칸 = 새로 열림 · 빈 칸 = 정리 · 크기 = OI 변화 · 롱 {} 숏 {} {} ", q.n, if q.daily.len() > QN { format!("(칸 = 최근 {QN}봉)") } else { String::new() }, sgq(q.net_l), sgq(q.net_s), self.coin);
+            cols.push((vec![Row::Line(vec![t(&head), tb(q.v)], 13.125), Row::Qd], true));
+        }
+        match &self.l {
+            RL::Full { sh, avg, pct, top, .. } => {
+                let a = match sh { Some((s, v)) => vec![t(&format!("남은 계약 롱 {}% ", round(s * 100.0))), tb(*v), t(&format!(" · 평균 진입 {avg} ({pct})"))], None => vec![t(&format!("남은 계약 롱 - · 평균 진입 {avg} ({pct})"))] };
+                cols.push((vec![Row::Line(a, 13.125), Row::Bal, Row::Line(vec![t(top)], 13.125)], false));
+            }
+            RL::Msg(s) => cols.push((vec![Row::Line(vec![t(s)], 13.125)], false)),
+        }
+        cols
+    }
+    /// 그림(styles.css 2554-2573 · 1920 넓은 줄 -- 칸이 다 들어갈 때) -- 상자 왼쪽 위 기준 · w = #fpdRibbon 폭 · 반환 (그림, 높이)
+    pub fn items(&self, w: f64, m: Measure) -> (Vec<It>, f64) {
+        let cols = self.cols();
+        let width = |ps: &[Piece]| ps.iter().map(|p| m(&p.0, p.1, p.2, p.3)).sum::<f64>();
+        // 펀딩 svg = 머리 글 폭(150 이상)에 늘어난 높이(26/150) · 그 칸 폭 = 칸 높이 × 150/26(크로미움 세로 flex 의 svg 비율 몫 -- 잰 값으로 맞춤)
+        let svg_h = |c: &[Row]| match &c[0] { Row::Line(ps, _) => width(ps).max(150.0) * 26.0 / 150.0, _ => 26.0 };
+        let row_h = |r: &Row, c: &[Row]| match r { Row::Line(_, h) => *h, Row::Svg => svg_h(c), Row::Qd => 16.0, Row::Bal => 15.0 };
+        let col_h = |c: &[Row]| c.iter().map(|r| row_h(r, c)).sum::<f64>() + 4.0 * (c.len() as f64 - 1.0);
+        let col_w = |c: &[Row]| c.iter().map(|r| match r { Row::Line(ps, _) => width(ps), Row::Svg => col_h(c) * 150.0 / 26.0, Row::Qd => 0.0, Row::Bal => 220.0 }).fold(0f64, f64::max);
+        let hh = cols.iter().map(|c| col_h(&c.0)).fold(46f64, f64::max);
+        let pad = |i: usize| if i == 0 { 16.0 } else { 29.0 }; // 왼쪽 2(첫 칸) · 테 1 + 14 · 오른쪽 14
+        let fixed_w: f64 = cols.iter().enumerate().filter(|(_, c)| !c.1).map(|(i, c)| col_w(&c.0) + pad(i)).sum();
+        let mut v: Vec<It> = vec![];
+        let mut x = 0.0;
+        for (i, (c, grow)) in cols.iter().enumerate() {
+            let cw = if *grow { w - fixed_w - pad(i) } else { col_w(c) };
+            if i > 0 { v.push(It::B { x, y: 0.0, w: 1.0, h: hh, c: Col::SoftLine, a: 1.0, rad: 0.0, k: false }); }
+            let cx = x + if i == 0 { 2.0 } else { 15.0 };
+            let mut y = (hh - col_h(c)) / 2.0;
+            for r in c {
+                let rh = row_h(r, c);
+                match r {
+                    Row::Line(ps, lh) => { let mut px = cx; for p in ps { v.push(It::T { x: px, y: y + p.5, s: p.0.clone(), size: p.1, wt: p.2, mono: p.3, ls: 0.0, c: p.4, a: 1.0, k: *lh != 16.5 || *grow }); px += m(&p.0, p.1, p.2, p.3); } }
+                    Row::Svg => {
+                        let (bars, yb) = fund_bars(self.f.as_ref().unwrap());
+                        let mut els: Vec<El> = bars.iter().map(|(r, g)| El::Rect { r: *r, c: if *g { Col::Good } else { Col::Bad }, a: if *g { 0.75 } else { 0.6 } }).collect();
+                        els.push(El::Line { p: [0.0, yb, 150.0, yb], c: Col::Muted, a: 0.7, sw: 1.0, dash: Some([2.0, 2.0]), ns: false });
+                        els.push(El::Line { p: [0.0, 13.0, 150.0, 13.0], c: Col::Muted, a: 0.45, sw: 1.0, dash: None, ns: false });
+                        v.push(It::S { x: cx, y, w: cw, h: rh, vb: [150.0, 26.0], meet: true, a: 1.0, k: false, els });
+                    }
+                    Row::Qd => {
+                        let q = self.q.as_ref().unwrap();
+                        let mx = q.daily.iter().map(|r| r.2).fold(1f64, f64::max);
+                        let mut qx = cx;
+                        for d in &q.daily[q.daily.len().saturating_sub(QN)..] {
+                            let s = cell_s(d.2, mx);
+                            let (yy, (c, a)) = (y + (16.0 - s) / 2.0, if d.1 == "nl" || d.1 == "cv" { (Col::Good, 0.8) } else { (Col::Bad, 0.75) });
+                            if d.1 == "nl" || d.1 == "ns" { v.push(It::B { x: qx, y: yy, w: s, h: s, c, a, rad: 3.0, k: true }); } else { v.push(It::O { x: qx, y: yy, w: s, h: s, lw: 1.5, c, a, rad: 3.0, k: true }); }
+                            qx += s + 3.0;
+                        }
+                    }
+                    Row::Bal => {
+                        let RL::Full { dn_u, up_u, .. } = &self.l else { unreachable!() };
+                        let (td, tu) = (format!("↓ {}", usd(*dn_u)), format!("{} ↑", usd(*up_u)));
+                        let tw = [m(&td, 10.5, 700, true), m(&tu, 10.5, 700, true)];
+                        let mins = [tw[0] + 12.0, tw[1] + 12.0];
+                        let gr = [fixed(*dn_u, 0).parse::<f64>().unwrap(), fixed(*up_u, 0).parse::<f64>().unwrap()];
+                        let tot = gr[0] + gr[1];
+                        let mut ws = [0, 1].map(|j| 12.0 + if tot > 0.0 { 196.0 * gr[j] / tot } else { 0.0 }); // 바탕 0% + 안쪽 12 · 남는 196 을 flex 비율로
+                        for j in 0..2 { if ws[j] < mins[j] { ws[j] = mins[j]; ws[1 - j] = (220.0 - mins[j]).max(mins[1 - j]); } } // flex 얼리기(최소 = 글 + 안쪽 12)
+                        v.push(It::B { x: cx, y, w: ws[0], h: 15.0, c: Col::Bad, a: 0.18, rad: 0.0, k: true });
+                        v.push(It::B { x: cx + ws[0], y, w: ws[1], h: 15.0, c: Col::Good, a: 0.15, rad: 0.0, k: true });
+                        v.push(It::T { x: cx + 6.0, y, s: td, size: 10.5, wt: 700, mono: true, ls: 0.0, c: Col::Bad, a: 1.0, k: true });
+                        v.push(It::T { x: cx + ws[0] + ws[1] - 6.0 - tw[1], y, s: tu, size: 10.5, wt: 700, mono: true, ls: 0.0, c: Col::Good, a: 1.0, k: true });
+                    }
+                }
+                y += rh + 4.0;
+            }
+            x += cw + pad(i);
+        }
+        (v, hh)
+    }
+}
+/// 범례 줄 그림(styles.css 2530-2537) -- 상자 왼쪽 위 기준
+pub fn legend_items(parts: &[(String, &'static str)], m: Measure) -> Vec<It> {
+    let mut x = 0.0;
+    let mut v = vec![];
+    for (j, (s, k)) in parts.iter().enumerate() {
+        let (z, wt, c, ml, mr) = match *k {
+            "date" => (12.0, 700, Col::Text, 0.0, 2.0), "k" => (11.0, 400, Col::Muted, 10.0, 4.0), "tag" => (11.0, 400, Col::Muted, 12.0, 0.0),
+            _ => (12.0, 600, if *k == "pos" { Col::Good } else if *k == "neg" { Col::Bad } else { Col::Text }, if j > 1 && parts[j - 1].1 != "k" { 8.0 } else { 0.0 }, 0.0),
+        };
+        x += ml;
+        v.push(It::T { x, y: if z == 12.0 { 2.0 } else { 3.0 }, s: s.clone(), size: z, wt, mono: false, ls: 0.0, c, a: 1.0, k: false });
+        x += m(s, z, wt, false) + mr;
+    }
+    v
+}
+pub fn legend_html(parts: &[(String, &'static str)]) -> String {
+    parts.iter().map(|(s, k)| match *k {
+        "date" => format!(r#"<b class="fpd-date">{s}</b>"#), "k" => format!(r#"<span class="fpd-k">{s}</span>"#), "tag" => format!(r#"<span class="fpd-tag">{s}</span>"#),
+        "pos" => format!(r#"<span class="fpd-v fpd-pos">{s}</span>"#), "neg" => format!(r#"<span class="fpd-v fpd-neg">{s}</span>"#), _ => format!(r#"<span class="fpd-v">{s}</span>"#),
+    }).collect()
+}
+
 // ── 조작(955-996) ──
 impl St {
     fn idx_at(&self, x: f64, w: f64, h: f64) -> f64 { let g = self.layout(w, h); self.i0 + (x - g.l) / (g.plot_w / self.span) - 0.5 }
@@ -929,6 +1197,11 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     use eframe::egui::{Event, MouseWheelUnit, PointerButton};
     let p = ui.painter();
     let measure = |s: &str, z: f64, wt: u16| crate::draw::measure(p, s, z, wt);
+    let m4 = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
+    // 머리 줄(범례) · 리본 · 캔버스(리본 아래 8) -- 리본 높이는 지난 그림의 것
+    let (o0, w0) = (o, w);
+    let off = RIB_Y + ST.with(|s| s.borrow().rib_h) + 8.0;
+    let (o, h) = (o + eframe::egui::vec2(0.0, off as f32), h - off);
     let (events, hover, dbl, down) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.pointer.button_double_clicked(PointerButton::Primary), i.pointer.primary_down()));
     let sv = |q: eframe::egui::Pos2| ((q.x - o.x) as f64, (q.y - o.y) as f64);
     let inb = |q: eframe::egui::Pos2| { let (x, y) = sv(q); x >= 0.0 && y >= 0.0 && x <= w && y <= h };
@@ -968,6 +1241,13 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         let ops = st.draw(w, h, ch.cfg.tz_off_min, &measure);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if st.pump(now, hidden, &api, &mut ch.feed.out) { 60 } else { 5000 })); // 미룬 받기(140·160ms) · 60초 갱신
         paint_ops(p, &ops, o);
+        let all = [-1e5, -1e5, 2e5, 2e5];
+        let leg = legend_items(&st.leg, &m4);
+        crate::draw::paint(p, &crate::mt::prims(&leg, &m4), o0 + eframe::egui::vec2(0.0, LEG_Y as f32), all, all, 1.0);
+        if let Some((ri, hh)) = st.rib.as_ref().map(|r| r.items(w0, &m4)) {
+            crate::draw::paint(p, &crate::mt::prims(&ri, &m4), o0 + eframe::egui::vec2(0.0, RIB_Y as f32), all, all, 1.0);
+            if (hh - st.rib_h).abs() > 0.01 { st.rib_h = hh; ui.ctx().request_repaint(); }
+        }
         if st.d.is_none() { crate::draw::text(p, o + eframe::egui::vec2(12.0, 24.0), &format!("{} 불러오는 중…", if st.period == "4h" { "4시간봉" } else { "일봉" }), 12.0, 600, crate::draw::rgba(Col::Muted, 1.0), Anchor::Start, false); }
         if hover.is_some_and(inb) { ui.ctx().set_cursor_icon(if st.drag.is_some_and(|d| d.5) { eframe::egui::CursorIcon::Grabbing } else { eframe::egui::CursorIcon::Crosshair }); }
     });
@@ -1085,6 +1365,43 @@ pub(crate) mod t {
         assert!(st.d.is_none() && st.cells.is_empty(), "봉 길이가 바뀌면 비운다");
         st.set_on(true, "4h", "sol");
         assert!(!st.on, "SOL 은 일봉 풋프린트가 없다");
+    }
+    /// 범례 줄·리본: ① 글 = 원본 legend()·renderRibbon() 이 지은 HTML 과 한 글자도 같다(compare/fpd_js.mjs → fpd_rib.json · 17장)
+    /// ② 자리 = 그 HTML 을 원본 styles.css 로 헤드리스 크로미움에서 잰 것(compare/fpd_rib_layout.py) -- 글·칠·테·고리·svg 하나씩 짝(글 x ±0.6 · 나머지 ±0.07) · 리본 높이 · 캔버스 자리
+    ///   (폭 1000 미만 두 장 = 머리 줄·리본이 두 줄로 접히는 좁은 배치 -- 1920 데스크톱만 옮김이라 ②에서 뺀다)
+    #[test]
+    fn rib_parity() {
+        use crate::mt::t::{actual, expected, lookup, pair, show, TOL};
+        let inp = fx("fpd_in.json");
+        let rib = std::env::var("RIB").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx("fpd_rib.json"));
+        let lay = std::env::var("RIB_LAY").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx("fpd_rib_layout.json"));
+        let all: Vec<&Value> = lay.as_array().unwrap().iter().flat_map(|o| [&o["leg"], &o["rib"]]).collect();
+        let none = Value::Array(vec![]);
+        let m = lookup(&all, &none);
+        let (mut n, mut nl) = (0, 0);
+        for (k, ((s, r), o)) in inp.as_array().unwrap().iter().zip(rib.as_array().unwrap()).zip(lay.as_array().unwrap()).enumerate() {
+            let mut st = state(s);
+            st.pp_t = 0.0; // 받은 뒤
+            let w = s["W"].as_f64().unwrap();
+            st.draw(w, s["H"].as_f64().unwrap(), -540, &fw);
+            let (rb, lg) = (st.rib.clone().unwrap(), st.leg.clone());
+            assert_eq!(rb.html(), r["rib"].as_str().unwrap(), "입력 {k} 리본 글");
+            assert_eq!(legend_html(&lg), r["leg"].as_str().unwrap(), "입력 {k} 범례 글");
+            if w < 1000.0 { continue; }
+            let (ri, hh) = rb.items(w, &m);
+            for (nm, items, d) in [("범례", legend_items(&lg, &m), &o["leg"]), ("리본", ri, &o["rib"])] {
+                let (act, sa) = actual(&items, &m);
+                let (exp, se) = expected(d);
+                let (extra, miss, ps) = pair(&act, &exp);
+                assert!(extra.is_empty() && miss.is_empty(), "입력 {k} {nm}\n남은 rtui {}\n{}\n못 찾은 원본 {}\n{}", extra.len(), show(&extra), miss.len(), show(&miss));
+                for (a, e) in ps { for (x, y) in sa[a].iter().zip(&se[e]) { assert!(x.1.len() == y.1.len() && x.1.iter().zip(&y.1).all(|(p, q)| (p - q).abs() < 1e-6), "입력 {k} {nm} svg {}\n{:?}\n{:?}", x.0, x.1, y.1); nl += y.1.len(); } }
+                n += exp.len();
+            }
+            let pg = |q: &str, i: usize| o["page"][q][i].as_f64().unwrap();
+            assert!((pg("leg", 1) - LEG_Y).abs() < TOL && (pg("rib", 1) - RIB_Y).abs() < TOL && (pg("rib", 3) - hh).abs() < TOL && (pg("cv", 1) - RIB_Y - hh - 8.0).abs() < TOL, "입력 {k} 자리 {} vs {hh}", o["page"]);
+        }
+        assert!(n > 300, "{n}");
+        eprintln!("fpd rib_parity: 단위 {n} · svg 수 {nl}");
     }
     #[test]
     fn fmt() {
