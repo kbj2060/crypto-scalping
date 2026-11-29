@@ -75,7 +75,7 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
 
 // ── 페이지 ──
 #[derive(Default)]
-struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)>, /** 한 화면(page.rs): 줄 왼쪽 위 = 차트 상자 + 이것(없으면 차트 바로 위 ROW) */ off: Option<[f32; 2]> }
+struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)>, /** 한 화면(page.rs): 줄 왼쪽 위 = 차트 상자 + 이것(없으면 차트 바로 위 ROW) */ off: Option<[f32; 2]>, /** 지난 장 줄 폭(보기 + 사이 + 봉) -- page.rs 잠금 단추 자리 */ row_w: f64 }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) && crate::cur(crate::slot::MAIN) }
 /// 시험(compare/liqv_e2e.py): 보기·봉 단추 자리 · 이름(View:liq · Win:M5 · More)
@@ -84,6 +84,8 @@ pub fn test_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().hits.clon
 pub fn enable(ch: &mut crate::Chart) { ST.with(|s| s.borrow_mut().on = true); ch.origin.y += ROW as f32; }
 /// 한 화면(page.rs): 줄 자리를 차트 상자 왼쪽 위에서 (dx, dy) -- 차트 상자는 그대로
 pub fn place(dx: f32, dy: f32) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = true; s.off = Some([dx, dy]); }); }
+/// 지난 장 줄 폭(아직 안 그렸으면 0)
+pub fn row_w() -> f64 { ST.with(|s| s.borrow().row_w) }
 
 /// 1975 setChartWindow(12, k) + 1990 chartPanReset · 일봉 끄기(fp_daily.js 1146)
 fn set_window(ch: &mut crate::Chart, k: i64, m1: bool, now: f64) {
@@ -112,6 +114,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
              else if ch.view.bars > crate::view::FP_BARS { None } else if crate::fp1m::on() { Some(Win::M1) } else { Some(match ch.view.tf_k { 6 => Win::M30, 12 => Win::H1, _ => Win::M5 }) };
     let (pop, view) = ST.with(|s| { let s = s.borrow(); (s.pop, if s.view.is_empty() { "fp" } else { s.view }) });
     let out = build(view, on, pop, &measure);
+    ST.with(|s| s.borrow_mut().row_w = out.view_w + out.win.as_ref().map_or(0.0, |_| GAP + out.win_w));
     ST.with(|s| s.borrow_mut().hits = out.hits.iter().map(|(r, h)| ([r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]], match h { Hit::View(v) => format!("View:{v}"), Hit::Win(w) => format!("Win:{w:?}"), Hit::More => "More".into() })).collect());
     let (press, click) = ui.input(|i| (if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }));
     let hit = |q: eframe::egui::Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); out.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };

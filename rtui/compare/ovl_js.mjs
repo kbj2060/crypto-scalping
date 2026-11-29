@@ -1,10 +1,14 @@
 // 풋프린트 차트 겹침 정답지: 지금 화면의 실제 코드(app.js DIRCALC 묶음 · renderCandleSvg 안 «③ 일봉 SMA50 ~ 1h·30m 스윙» 조각 · renderDirMarks · dirPill · dirTri · measIdx · measDur ·
 // fpBoardBox · dirReadNow · lineSt)를 가짜 전역·가짜 DOM 에서 그대로 돌린다 → fixture/ovl_in.json(입력) · fixture/ovl_js.json(사건 목록 · 판 줄 · svg 요소).
-// 글 폭 = 지어낸 식(글자 수 × 크기 × .55 + 굵기/1000) -- rtui 시험이 같은 식을 쓴다. 캔들·응답은 전부 지어낸 값.
+// 글 폭 = 지어낸 식(글자 수 × 크기 × .55 + 굵기/1000 · bold = 700) -- rtui 시험이 같은 식을 쓴다. 캔들·응답은 전부 지어낸 값.
+// 11-29 열둘째: 가격 꼬리표 칸 통째(riskLevels = nearestLiquidationLevel·srLevelsLive · painFarLevels·liq_tab.js liqPainFar · trendFlipLevels · reach24 →
+//   priceLabels 화면 밖 빼기·겹침 회피·그리기 전부) · 가짜 DOM 이 .edge-l·현재가 숫자([data-live=label][data-with-price=num]) 고르기와 textContent(<title> 글 포함)를 흉내 낸다.
 // 실행: node rtui/compare/ovl_js.mjs   (바깥 접속 없음) · APP_JS=<app.js 사본> OUT=<출력 json> 로 변이 시험
 import fs from "node:fs";
 const here = new URL(".", import.meta.url).pathname;
 const src = fs.readFileSync(process.env.APP_JS || here + "../../dashboard/live/app.js", "utf8");
+const lts = fs.readFileSync(process.env.LIQ_TAB_JS || here + "../../dashboard/live/liq_tab.js", "utf8");
+const ltSnip = lts.slice(lts.indexOf("  var PERS = ["), lts.indexOf("  var pullTxt"));   // liqReach · liqPainFar(painOf · sweptRange) -- S.all · asset() 는 가짜
 const fn = (name) => { const i = src.indexOf(`\nfunction ${name}(`); if (i < 0) throw name; return src.slice(i, src.indexOf("\n}\n", i) + 3); };
 const line = (head) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf("\n", i + 1)); };
 const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw a; return src.slice(i, j); };
@@ -12,13 +16,17 @@ const lib = [cut("// DIRCALC-BEGIN", "// DIRCALC-END"), fn("measIdx"), fn("measD
   line("const FPB_W = "), line("const OB_ASSETS = "), line("const DIRMK_ASSETS = "), line("const dirOn = "), line("const dirWant = "), line("let dirMemo = "), line("const mcLine = "),
   cut("\nconst LINE_DEF = ", "\nconst LS_DASH"), line("const LS_DASH = "), line("const LS_COL = "), fn("lineSt"), fn("renderDirMarks"),
   fn("formingVwap"), line("const tfT = "), line("const tfCMemo = "), fn("tfCandles"), fn("mcVwapOf"), line("const obWant = "), line("const OB_N = "), line("const obMemo = "), line("const OB_STAT = "),
-  fn("obFvgCalc"), fn("renderObFvg"), line("const SR_LEAN_POLL_MS = "), line("let latestSrLean = "), line("const srLeanNowS = "), fn("srLeanRead"), fn("renderSrLean")].join("\n");
+  fn("obFvgCalc"), fn("renderObFvg"), line("const SR_LEAN_POLL_MS = "), line("let latestSrLean = "), line("const srLeanNowS = "), fn("srLeanRead"), fn("renderSrLean"),
+  fn("reach24"), line("const pctTxt = "), line("const lineDig = "), line("const lineFmt = "), fn("srLevelsLive"), fn("liqSweepIdx"), fn("liqMapKnownUntilSec"), fn("painFarLevels"),
+  fn("nearestLiquidationLevel"), fn("trendFlipLevels"), line("const MARKER_W = "), fn("markerPoints")].join("\n");
 const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ③ 볼린저") + cut("      // ③ 일봉 SMA50", "      // ④ HL 고래");   // VWAP ±σ 포함
 const vetoSnip = cut("  // ── 추세 veto", "\n  // ── 청산맵 신호 마커");
 // 선 이름 꼬리표 칸(fpNotes): 현재가 꼬리표 자리 미리 셈(+ 첫 겹침 회피) · 꼬리표 칸 합류·다시 겹침 회피 · 범례/색 눈금 정의 · 색 눈금 갈래(legOn) · 위 범례 두 줄
-const noteSnip = [fn("declutterTagY"), fn("fmtNum"), line("const pxDp = "), "{ " + cut("  priceLabels.forEach(p => {\n    const rawY = yAt(p.val);", "  // 2026-11-12 사용자 «오른쪽"),
-  line("  declutterTagY(priceLabels, mt + 9, plotBottom - 9, 22);"), cut("  if (gutOn && fpNotes.length) {", "  const tagX = ml + cw + 4"), cut("  const tagX = ml + cw + 4", "  priceLabels.forEach(p => {\n    const labelYRaw"),
-  "  priceLabels.forEach(p => {\n    const labelYRaw = p.adjustedY !== undefined ? p.adjustedY : p.realY;\n" + cut("    if (p.note && legOn && inR) {", "    if (p.note) {   // 겹침 선 이름") + "  });\n",
+// 11-29 열둘째: riskLevels 넣기(최대 고통 띠 = bgI) · 화면 밖 지지·저항·고통 빼기 · 레벨 꼬리표 그리기(지지·저항 띠 · 고통 점선 · 추세 전환 삼각형 · 판 옆 왼쪽 상자)까지 루프 통째
+const noteSnip = [fn("declutterTagY"), fn("fmtNum"), line("const pxDp = "), "{ " + cut("  (riskLevels || []).forEach((level) => {", "  // Precompute clamped"),
+  cut("  priceLabels.forEach(p => {\n    const rawY = yAt(p.val);", "  // 🔴2026-09-26 비평"),
+  line("  declutterTagY(priceLabels, mt + 9, plotBottom - 9, 2"), cut("  if (gutOn && fpNotes.length) {", "  const tagX = ml + cw + 4"), cut("  const tagX = ml + cw + 4", "  priceLabels.forEach(p => {\n    const labelYRaw"),
+  cut("  priceLabels.forEach(p => {\n    const labelYRaw", "  if (legItems.length && mt >= 44) {"),
   cut("  if (legItems.length && mt >= 44) {", "  // 2026-09-22 사용자 지시: 모바일은 배지 대신"), " }"].join("\n");
 
 // ── 지어낸 5분봉 1주일+(2026-10-28 ~ 11-04 UTC -- 뉴욕 서머타임 끝(11-01)을 걸친다) · 구멍 2곳(묶음 버림 갈래) ──
@@ -106,20 +114,36 @@ const cases = [
   { src: c5b, tfK: 1, n: 288, endAt: 0, ml: { fvg: true }, trend: { ok: false }, swing: null, price: 0, ypad: [-500, 500] },
   { tfK: 1, n: 72, endAt: 0, sit, formVwap: true, srl: srl(), ml: { vwap: false, veto: false, sma50: false, sw1h: false, ob: false, orb: false, srl: false, rdiv: true }, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 3001.2 },
   { src: c5b, tfK: 12, n: 168, endAt: 0, ml: { cci: false, rsi2: false, sw30m: false, rdiv: true, fvg: true }, trend: { ok: true, sma50: sma(-60, 2900) }, swing: swing(), price: 2990, ypad: [-400, 40] },
+  // 11-29 열둘째 가격 꼬리표: 선 이름 없음(겹침 간격 22) · 위가 잘린 축(추세 전환 화면 밖 ↑ · 흐린 삼각형) · 판 옆으로 비키는 꼬리표 · 지금가 없음(닿을 확률·고통 없음)
+  { tfK: 1, n: 60, endAt: 0, ml: { vwap: false }, trend: { ok: false }, swing: null, price: 3001.2 },
+  { tfK: 1, n: 60, endAt: 0, ml: { vwap: false }, trend: { ok: true, sma50: sma(0, 3000) }, swing: null, price: 3001.2, ypad: [0, -45] },
+  { src: c5k, tfK: 6, n: 40, endAt: 0, trend: { ok: true, sma50: sma(0) }, swing: swing(), price: 3001.2, ypad: [-30, -20] },
+  { src: c5r, tfK: 1, n: 90, endAt: 300, ml: { vwap: false }, trend: { ok: true, sma50: sma(0, 3000) }, swing: null, price: 0 },
 ];
-const mkEl = (tag) => ({ tag, attrs: {}, kids: [], textContent: "", style: {}, classList: { add() {} },
+// 가짜 요소: _t = 제 글 · textContent = 제 글 + 아이들 글(<title> 포함 -- 진짜 DOM) · 쓰면 아이들을 지운다 · firstChild = 글 마디
+const mkEl = (tag) => { const e = { tag, attrs: {}, kids: [], _t: "", style: {}, dataset: {}, cls: new Set(),
+  get textContent() { return this._t + this.kids.map((k) => k.textContent).join(""); }, set textContent(v) { this._t = String(v); this.kids = []; },
+  get firstChild() { return this._t !== "" ? { nodeValue: this._t } : this.kids[0] || null; },
+  getComputedTextLength() { return fw(this._t, `${this.attrs["font-weight"] || 400} ${this.attrs["font-size"] || 16}px x`); },
   setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
   appendChild(c) { this.kids.push(c); return c; }, insertBefore(c, r) { const i = this.kids.indexOf(r); this.kids.splice(i < 0 ? this.kids.length : i, 0, c); return c; },
   get childNodes() { return this.kids; },
   addEventListener() {}, querySelector() { return null; }, querySelectorAll(sel) {
-    const ids = [...sel.matchAll(/#(\w+) rect\[rx\]/g)].map((m) => m[1]), out = [];
-    const walk = (e, on) => { for (const k of e.kids) { const o = on || ids.includes(k.attrs.id); if (o && k.tag === "rect" && k.attrs.rx != null) out.push(k); walk(k, o); } };
+    const out = [];
+    if (sel.includes(".edge-l")) {   // '.edge-l, [data-live="label"][data-with-price="num"]' -- 문서 차례
+      const walk = (q) => { for (const k of q.kids) { if (k.cls.has("edge-l") || /(^| )edge-l( |$)/.test(k.attrs.class || "") || (k.dataset.live === "label" && k.dataset.withPrice === "num")) out.push(k); walk(k); } };
+      walk(this); return out;
+    }
+    const ids = [...sel.matchAll(/#(\w+) rect\[rx\]/g)].map((m) => m[1]);
+    const walk = (q, on) => { for (const k of q.kids) { const o = on || ids.includes(k.attrs.id); if (o && k.tag === "rect" && k.attrs.rx != null) out.push(k); walk(k, o); } };
     walk(this, false); return out;
-  }, remove() {}, focus() {} });
-const fw = (s, font) => { const [wt, z] = font.split(" "); return s.length * parseFloat(z) * 0.55 + Number(wt) / 1000; };
+  }, remove() {}, focus() {} };
+  e.classList = { add: (c) => e.cls.add(c) };
+  return e; };
+const fw = (s, font) => { const [wt, z] = font.split(" "); return s.length * parseFloat(z) * 0.55 + (wt === "bold" ? 700 : Number(wt)) / 1000; };
 // 요소 → [종류, 수, 글] (색 = var 이름 · 없는 투명도·굵기 = 1)
 const nums = (s) => (s.match(/-?[\d.]+(e-?\d+)?/g) || []).map(Number);
-const v = (s) => (s == null ? "" : s.replace(/^var\(--(.*)\)$/, "$1"));
+const v = (s) => (s == null ? "" : s.replace(/^var\(--(.*)\)$/, "$1").replace(/^liq-support$/, "good").replace(/^liq-resistance$/, "bad"));   // styles.css 44: --liq-support = --good · --liq-resistance = --bad
 const dash = (s) => (s && s !== "none" ? nums(s) : []);
 const mix = (s) => { const m = /^color-mix\(in srgb, var\(--(.*?)\) (\d+)%, transparent\)$/.exec(s || ""); return m ? [m[1], m[2] / 100] : [v(s), 1]; };
 const flat = (e, out = []) => {
@@ -132,17 +156,39 @@ const flat = (e, out = []) => {
   else if (e.tag === "path" && a.d.includes("h")) { const q = nums(a.d); out.push(["chip", [q[0] - 5, q[1], q[2] + 5, q[3]], `${v(a.fill)}|${v(a.stroke)}`]); }
   else if (e.tag === "path" && a.fill === "none") out.push(["spath", [...nums(a.d), op("stroke-width"), op("opacity"), ...dash(a["stroke-dasharray"])], v(a.stroke)]);
   else if (e.tag === "path") out.push(["path", [...nums(a.d), op("stroke-width")], `${v(a.fill)}|${v(a.stroke)}`]);
-  else if (e.tag === "text") out.push(["text", [+a.x, +a.y, +a["font-size"], +(a["font-weight"] || 400)], `${e.textContent}|${a["text-anchor"] || "start"}|${a["dominant-baseline"] || ""}|${v(a.fill)}${a.stroke ? "|halo" : ""}`]);
+  else if (e.tag === "text") out.push(["text", [+a.x, +a.y, +a["font-size"], +(a["font-weight"] || 400)], `${e._t}|${a["text-anchor"] || "start"}|${a["dominant-baseline"] || ""}|${v(a.fill)}${a.stroke ? "|halo" : ""}`]);
   for (const k of e.kids) flat(k, out);
   return out;
 };
-const noteFlat = (gs) => gs.flatMap((g) => g.kids).flatMap((e) => {
-  const a = e.attrs;
+// 꼬리표 칸: 선 이름 묶음(g)은 그 아이들 · 레벨 요소는 바로(현재가 알약 = data-live 는 fp.rs 몫이라 뺀다)
+const op1 = (a, k) => (a[k] == null ? 1 : Number(a[k]));
+const noteFlat = (gs) => gs.flatMap((g) => (g.tag === "g" ? g.kids : g.dataset.live ? [] : [g])).flatMap((e) => {
+  const a = e.attrs, o = op1(a, "opacity");
   if (e.tag === "path" && / h10$/.test(a.d)) { const [x, y] = nums(a.d); return [["rect", [x - 1.5, y - 1.5, 13, 3, 1.5, 1, 0], `${v(a.stroke)}|`]]; }
   if (e.tag === "path") return [["poly", [...nums(a.d), +a["stroke-opacity"], 1, ...dash(a["stroke-dasharray"])], v(a.stroke)]];
-  if (e.tag === "text") return [["text", [+a.x, +a.y, +a["font-size"], +a["font-weight"]], `${e.textContent}|start||${v(a.fill)}`]];
+  if (e.tag === "text") return [["text", [+a.x, +a.y, +a["font-size"], a["font-weight"] === "bold" ? 700 : +a["font-weight"]], `${e._t}|${a["text-anchor"] || "start"}||${v(a.fill)}`]];
+  if (e.tag === "rect") return [["rect", [+a.x, +a.y, +a.width, +a.height, +(a.rx || 0), op1(a, "fill-opacity") * o, op1(a, "stroke-opacity") * o, +a["stroke-width"]], `${v(a.fill)}|${v(a.stroke)}`]];
+  if (e.tag === "line") return [["poly", [+a.x1, +a.y1, +a.x2, +a.y2, op1(a, "stroke-opacity") * o, op1(a, "stroke-width"), ...dash(a["stroke-dasharray"])], v(a.stroke)]];
+  if (e.tag === "polygon") { const q = nums(a.points); return [["band", [...q, q[0], q[1], o], v(a.fill)]]; }   // 닫힌 세 점(rtui = 첫 점을 끝에 한 번 더)
   throw e.tag;
 });
+// 꼬리표 자료(지어낸 것 · 입력 차례 ix 로 갈래): 1일 지도(지지·저항 6개씩 · 지도 끝 시각 · 칸 40개) · S.all(하루 σ · 주기 다섯 봉우리) · 추세 뒤집힘 가격 다섯
+const lvIn = (k, ix, full, bars, asset) => {
+  const P = k.price > 0 ? k.price : full[full.length - 1].close, tEnd = full[full.length - 1].time;
+  const lo = Math.min(...bars.map((b) => b.low)), hi = Math.max(...bars.map((b) => b.high)), sp = Math.max(hi - lo, 1), m = 1 + (ix % 3) * 0.35;
+  const W = [0.31, 0.9, 0.5, 0.05, 0.7, 0.2], lvl = (sg, fr) => fr.map((f, j) => ({ price: P + sg * sp * f * m, weight_pct: W[(j + ix) % 6], distance_pct: 0 }));
+  const iso = (t) => new Date(t * 1000).toISOString().replace(".000Z", "+00:00");
+  const map = { warmed_up: ix % 9 !== 8, current_price: P + 0.7, bin_width: 1,
+    levels_known_until: ix % 4 === 0 ? undefined : iso(tEnd - 300 * (3 + (ix * 7) % 40)), heatmap_history: ix % 8 === 4 ? [{ ts_utc: iso(tEnd - 3 * 3600 - 120) }] : [],
+    support_levels: lvl(-1, [0.04, 0.09, 0.15, 0.3, 0.55, 1.4]), resistance_levels: lvl(1, [0.05, 0.11, 0.2, 0.33, 0.7, 1.6]),
+    heatmap_bins: Array.from({ length: 40 }, (_, j) => ({ price: P * (1 + (j - 20) * 0.0021 * m), weight_pct: ((j * 37 + ix * 11) % 100) / 100 })) };
+  const pk = (f, a) => [P + sp * f, a];
+  const all = ix % 7 === 5 ? null : { ok: true, coins: { [asset]: { sigma_d: 0.012 + (ix % 5) * 0.004, generated_ms: (tEnd - 7200) * 1000, k3: ix % 2 ? [[tEnd - 3 * 3600, 0, 0, 0, 0]] : [],
+    per: { "12H": { dn: [pk(-0.2 * m, 5e8), pk(-0.9, 4.8e8)], up: [pk(0.3 * m, 3e8)] }, "24H": { dn: [pk(-0.2 * m - P * 0.002 * (ix % 2) / sp, 6e8)], up: [pk(2.5, 1e8)] },
+      "48H": { dn: [pk(-0.1, 9e9)] }, "1W": ix % 3 ? { dn: [pk(-0.45, 2e8), pk(-0.46, 1.9e8)], up: [pk(0.3 * m + P * 0.001 / sp, 2e8)] } : { up: [pk(0.6, 1e8)] }, "1M": { dn: [pk(-3, 1e8)] } } } } };
+  if (k.trend && k.trend.ok) k.trend.votes = [{ L: 7, flip_price: lo + sp * 0.5 }, { L: 14, flip_price: lo + sp * 0.3 }, { L: 28, flip_price: hi + 5 }, { L: 56, flip_price: lo + sp * (0.05 + (ix % 5) * 0.2) }, { L: 90, flip_price: lo }];
+  return { map, all };
+};
 const inputs = [], outs = [];
 for (const k of cases) {
   const src = k.src || c5, endAt = k.endAt === "day" ? src.length - 1 - src.findLastIndex((c, i) => c.time % 86400 === 0 && i < src.length - 30) : k.endAt;
@@ -160,24 +206,31 @@ for (const k of cases) {
   const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = k.ylo ?? Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = k.yhi ?? Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
   const slot = cw / k.n, ySpan = Math.max(hi - lo, 1e-5), nowMs = full[full.length - 1].time * 1000 + 40e3, asset = k.asset || "eth";
   const svg = mkEl("svg"); svg.id = "candleSvgSnapshot"; svg.getBoundingClientRect = () => ({ left: 0 });
+  const { map: lvMap, all: lvAll } = lvIn(k, inputs.length, full, bars, k.asset || "eth"), bgI = [];
   const xrr = ml + cw + 190, cur = k.price > 0 ? [{ val: k.price, color: "var(--accent)", label: "현재", dashed: true, width: 1, marker: false, behindCells: true }] : [], cur0 = cur[0];   // cur 는 declutterTagY 가 제자리 정렬한다 -- 현재가 꼬리표는 cur0
   const fpBoard = { rows: [], cond: [], top: 6 };
   const env = { el: (id) => (id === "fpLineBtn" ? null : svg), priceLabels: cur, w: xrr + 10, mr: 8, LBL: "C", TRADE_W: 66, BOOK_W: 0, __k2: 0, __k3: 0, chartGeo: { ml, cw, n: k.n, mt, pb: mt + ch, ymin: lo, ymax: hi, off: x0b, bars }, chartFull: () => full, fpAltOn: () => false, chartTfK: k.tfK,
     activeSnapshotAsset: asset, fpBoard, dirFold: false, latestSituation: k.sit || null, measureTextW: fw, document: { createElementNS: (ns, t) => mkEl(t) }, fpTipOn() {}, showTooltip() {}, hideTooltip() {},
-    Date: { now: () => nowMs }, latestTrend: k.trend, latestSwing: k.swing ? { ...k.swing, asset } : null, latestLivePriceByAsset: { [asset]: k.price }, ASSET_CONFIG: { [asset]: { dp: 1 } },
+    Date: { now: () => nowMs, parse: Date.parse }, latestTrend: k.trend, latestSwing: k.swing ? { ...k.swing, asset } : null, latestLivePriceByAsset: { [asset]: k.price }, ASSET_CONFIG: { [asset]: { dp: 1 } },
     chartPanEnd: k.pan ? 5 : null, candles: bars, xAt: (i) => ml + (i + x0b) * slot, yAt: (q) => mt + ((hi - q) * ch) / ySpan, bw: slot * 0.86, mt, plotBottom: mt + ch, ml, cw,
-    LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true, ch, __srl: srlIn, __ml: k.ml || null, __skew: k.skew || 0, __k0: 0, __k1: 0 };
+    LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true, ch, __srl: srlIn, __ml: k.ml || null, __skew: k.skew || 0, __k0: 0, __k1: 0,
+    // 꼬리표 칸 루프 통째: 1일 지도 · S.all · 5분봉 · 그리기 붓(bg = 기록만)
+    latestLiquidationMap: lvMap, S: { all: lvAll }, asset: () => asset, window: {}, candleHistoryByAsset: { [asset]: full }, riskLevels: [], __lv: [], footprint: true, bgI, bgBehind: 0, CV_ALL: {},
+    cvRect: (q, x, y, w, h, c, a) => q.push(["rect", [x, y, w, h, 0, a, 0], `${v(c)}|`]), cvStroke() {}, cvLiveLine: null, post: [], quadY: mt + ch - 132 + 4, tradeX0: ml + cw, TRADE_L: 0,
+    inkOnFill: () => "var(--on-fill)", pillW: (tw) => tw + 18, PROF: false, textW: (t) => fw(t.firstChild ? t.firstChild.nodeValue || "" : "", `${t.getAttribute("font-weight") || 400} ${t.getAttribute("font-size") || 16}px x`) };
   const px = new Proxy(env, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
-  const ev = new Function("px", `with (px) { ${lib}\n if (__ml) Object.assign(mcLine, __ml);\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
+  const ev = new Function("px", `with (px) { ${lib}\n${ltSnip}\n if (__ml) Object.assign(mcLine, __ml);\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
+    + `riskLevels = [...nearestLiquidationLevel(), ...painFarLevels(), ...trendFlipLevels(true, candles)]; __lv = riskLevels.map((l) => ({ ...l }));\n`
     + `__k2 = svg.kids.length;\n${noteSnip}\n __k3 = svg.kids.length;\n`
     + `renderObFvg(); renderDirMarks(); renderSrLean(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
   const byId = (id) => { const e = svg.kids.find((q) => q.attrs.id === id); return e ? flat(e) : []; };
   outs.push({ ev, bars,
     rows: fpBoard.rows.map(({ d, name, sub }) => ({ d, name, sub })), cond: fpBoard.cond, lines: flat(svg.__lines),
     pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)),
-    notes: noteFlat(svg.kids.slice(env.__k2, env.__k3)), curY: cur0 ? cur0.adjustedY : null, obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
-  inputs.push({ c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs, ml: k.ml || null });
+    notes: noteFlat(svg.kids.slice(env.__k2, env.__k3)), curY: cur0 ? cur0.adjustedY : null,
+    lv: env.__lv.map((l) => ({ val: l.val, c: v(l.color), label: l.label, width: l.width, marker: !!l.marker, band: l.band || null })), band: bgI.filter((q) => !("y0" in q)).flatMap((q) => { const o = []; q.p(o); return o; }), obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
+  inputs.push({ map: lvMap, all: lvAll, c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr, quadY: mt + ch - 132 + 4 }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs, ml: k.ml || null });
 }
 if (!process.env.OUT) fs.writeFileSync(here + "fixture/ovl_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/ovl_js.json", JSON.stringify(outs) + "\n");
-console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} 꼬리표 ${o.notes.length} OB ${o.obfvg.length} 레벨 ${o.srlean.length}`).join("\n"));
+console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} 꼬리표 ${o.notes.length} OB ${o.obfvg.length} 레벨 ${o.srlean.length} 가격줄 ${o.lv.length} 고통띠 ${o.band.length}`).join("\n"));
