@@ -5,9 +5,10 @@
 //! 원천 = rtserve 가 이미 내는 /api/flow/heatmap?cols=300&agg=1(bbm.rs 체결 버블 1초판과 같은 주소 -- 새 REST·새 수집 없음) · 1초마다(답이 오기 전엔 다시 안 묻는다).
 //!   ponytail: 초마다 300열 통째(gzip ~38KB · 서버 ~1ms, 2026-11-29 실측) -- 무거워지면 서버에 «since 뒤 열만» 덧붙여 받기를 낸다.
 //! 정답지 = compare/book_js.mjs(같은 규칙을 JS 로 따로 쓴 재구성 · 원본 화면엔 이 칸이 없다).
-//! 2026-11-29 «지금» 저울(사용자 시안 C · tmp/ofv/mock): 띠 오른쪽 끝(지금)에 현재가를 중심으로 위 = 매수 우세 · 아래 = 매도 우세로 뻗는 막대 +
-//!   30·60초 전 눈금 + 값 글. 값 = 거리 가중 OBI-25(rtcore tilt.rs · 호가 diff 북 · /api/tilt 1초). 현재가 알약 왼쪽 꺾쇠 = QI(bookTicker · fp.rs).
-//!   근거 docs/experiments/eth_orderflow_report_verify_20261129.md: OBI-25 는 1초~5분 · QI 는 1~15초 앞 방향을 가격 통제 뒤에도 맞힌다 -- 진입 규칙이 아니라 «지금 기울기».
+//! 2026-11-29 호가 기울기(사용자 시안 C → B 로 바꿈 · tmp/ofv/mock): 띠 안 중간가 선을 그 열의 기울기 방향색으로(초록 = 매수 우세 · 빨강 = 매도 우세 ·
+//!   굵기·진하기 = |OBI-25|/0.5 네 단 · 값 없는 열은 원래 흰 선) + 색 선 아래 어두운 테두리(칸 색 위 대비) + «호가» 머리 오른쪽 = 지금 값.
+//!   값 = 거리 가중 OBI-25(rtcore tilt.rs · 호가 diff 북 · /api/tilt 1초 · 이력 330건). 현재가 알약 테두리색 = QI(bookTicker · fp.rs).
+//!   근거 docs/experiments/eth_orderflow_report_verify_20261129.md §7~9: OBI-25 는 1초~5분(코인마다 다름) · QI 는 1~15초 앞 방향을 가격 통제 뒤에도 맞힌다 -- 진입 규칙이 아니라 «지금 기울기».
 use crate::bbm::{Ras, ras};
 use crate::data::to_fixed;
 use crate::feed::{Kind, Req};
@@ -22,8 +23,8 @@ const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // fp.rs 칸과 같은 단
 pub struct Tilt { pub ts: f64, pub obi25: f64, pub qi: Option<f64>, pub hist: Vec<(f64, f64)> }
 struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt> }
 thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None, tbusy: false, tilt: None }) }; }
-/// 저울 막대 끝 = |OBI| 0.6(검증 구간 상위 1% 근처) · 기울기가 «지금»보다 이만큼 넘게 묵으면 안 그린다(초)
-const FULL: f64 = 0.6;
+/// 선 세기 끝 = |OBI| 0.5 · 기울기가 «지금»보다 이만큼 넘게 묵으면 안 칠한다(초)
+const FULL: f64 = 0.5;
 const STALE_S: f64 = 5.0;
 /// 꺾쇠를 그리는 |QI| 문턱(반 스프레드의 30%)
 pub const QI_MIN: f64 = 0.3;
@@ -62,40 +63,53 @@ pub fn on_tilt(body: Option<&str>) {
 fn fresh<T>(f: impl FnOnce(&Tilt) -> T) -> Option<T> {
     ST.with(|t| { let s = t.borrow(); let (r, _) = s.ras.as_ref()?; let tl = s.tilt.as_ref()?; ((r.t0 + r.cols as f64 * r.dt - tl.ts).abs() <= STALE_S).then(|| f(tl)) })
 }
-/// 현재가 알약 왼쪽 꺾쇠(fp.rs)가 읽는 QI -- 문턱 아래·낡음 = None
+/// 현재가 알약 테두리(fp.rs)가 읽는 QI -- 문턱 아래·낡음 = None
 pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >= QI_MIN) }
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) {
     let (mut v, i) = ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw(g, r, *sc); (v, Some(i)) }));
-    if let Some(i) = &i { if let Some(gv) = fresh(|t| gauge(g, i.x1, t)) { v.extend(gv); } }
+    if let Some(i) = &i {
+        // 중간가 선(흰 Ink 선 하나)을 기울기 색 선으로 갈아 끼운다 -- 칸 위 · 글 아래 같은 자리
+        if let Some(k) = v.iter().position(|p| matches!(p, Prim::Line { c: Col::Ink, .. })) {
+            if let Some(tv) = fresh(|t| { let Prim::Line { pts, .. } = &v[k] else { unreachable!() }; tint(g, i, pts, t) }) { v.splice(k..=k, tv); }
+        }
+    }
     (v, i)
 }
 
-/// «지금» 저울: x1 = 띠 오른쪽 끝 · 중심 = 현재가 높이 · 길이 = |OBI-25|/FULL × L(최대 L = 띠 높이의 30% · 150px)
-pub fn gauge(g: &Geo, x1: f64, t: &Tilt) -> Vec<Prim> {
-    let (top, bot) = (g.mt, g.plot_bottom);
-    let y0 = g.y_at(g.current);
-    if !(y0 > top && y0 < bot) { return vec![]; }
-    let l = ((bot - top) * 0.3).min(150.0);
-    let len = |o: f64| (o.abs() / FULL).min(1.0) * l;
-    let y_of = |o: f64| if o > 0.0 { y0 - len(o) } else { y0 + len(o) };
-    let col = |o: f64| if o > 0.0 { Col::Good } else { Col::Bad };
-    let gx = x1 - 6.0;
-    let mut v = vec![Prim::Rect { x: gx - 2.0, y: (y0 - l).max(top), w: 9.0, h: (y0 + l).min(bot) - (y0 - l).max(top), c: Col::ChartBg, a: 0.7, rx: 0.0, clip: Clip::No }];
-    let o = t.obi25;
-    let h = len(o).max(1.0);
-    v.push(Prim::Rect { x: gx, y: if o > 0.0 { y0 - h } else { y0 }, w: 5.0, h, c: col(o), a: 0.95, rx: 0.0, clip: Clip::No });
-    // 30·60초 전 눈금(그 시각 이전 마지막 값)
-    for (lag, a) in [(30.0, 0.55), (60.0, 0.35)] {
-        if let Some(&(_, p)) = t.hist.iter().rev().find(|x| x.0 <= t.ts - lag) {
-            v.push(Prim::Rect { x: gx - 3.0, y: y_of(p) - 0.75, w: 11.0, h: 1.5, c: Col::White, a, rx: 0.0, clip: Clip::No });
+/// 기울기 색 중간가 선: pts = 원래 흰 선의 점(열마다 하나 · x = x0 + px + 0.5) · 열 시각의 OBI-25 평균(그 열 폭 안 이력) → 네 단으로 묶어 같은 단끼리 한 선
+pub fn tint(g: &Geo, i: &Info, pts: &[[f64; 2]], t: &Tilt) -> Vec<Prim> {
+    let span = i.cols as f64 * i.dt / i.w as f64;
+    let obi = |x: f64| {
+        let tc = i.t0 + (x - i.x0) / i.w as f64 * i.cols as f64 * i.dt;
+        let v: Vec<f64> = t.hist.iter().filter(|h| (h.0 + 0.5 - tc).abs() < span.max(1.0) / 2.0).map(|h| h.1).collect();
+        (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+    };
+    // 단: 0 = 값 없음(흰 선) · ±1..4 = 방향 × 세기
+    let lvl = |o: Option<f64>| o.map_or(0i32, |o| { let k = ((o.abs() / FULL).min(1.0) * 4.0).ceil().max(1.0) as i32; if o >= 0.0 { k } else { -k } });
+    let mut v = vec![Prim::Line { pts: pts.to_vec(), c: Col::ChartBg, a: 0.6, lw: 3.6, dash: None, clip: Clip::No }];
+    let mut run: Vec<[f64; 2]> = vec![];
+    let mut cur = i32::MIN;
+    let flush = |run: &mut Vec<[f64; 2]>, l: i32, v: &mut Vec<Prim>| {
+        if run.len() > 1 {
+            let k = l.abs() as f64 / 4.0;
+            v.push(match l { 0 => Prim::Line { pts: run.clone(), c: Col::Ink, a: 0.9, lw: 1.2, dash: None, clip: Clip::No },
+                             _ => Prim::Line { pts: run.clone(), c: if l > 0 { Col::Good } else { Col::Bad }, a: 0.35 + 0.65 * k, lw: 1.0 + 1.6 * k, dash: None, clip: Clip::No } });
         }
+        let last = run.last().copied();
+        run.clear();
+        if let Some(p) = last { run.push(p); } // 다음 선이 이 점에서 이어진다
+    };
+    for (j, p) in pts.iter().enumerate() {
+        let l = lvl(obi(p[0]));
+        if j > 0 && l != cur { flush(&mut run, cur, &mut v); }
+        cur = l;
+        run.push(*p);
     }
-    // 값 글(어두운 알약 위) -- 막대가 뻗은 쪽에
-    let s = format!("{}{}", if o > 0.0 { "+" } else if o < 0.0 { "−" } else { "" }, to_fixed(o.abs(), 2));
-    let ly = if o > 0.0 { y0 - 16.0 } else { y0 + 4.0 };
-    let w = 8.0 + 6.2 * s.chars().count() as f64;
-    v.push(Prim::Rect { x: gx - 6.0 - w, y: ly, w, h: 14.0, c: Col::ChartBg, a: 0.88, rx: 5.0, clip: Clip::No });
-    v.push(Prim::Mono { x: gx - 10.0, y: ly + 10.5, s, size: 10.0, wt: 600, c: col(o), a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
+    flush(&mut run, cur, &mut v);
+    // «호가» 머리 오른쪽 = 지금 값
+    let o = t.obi25;
+    v.push(Prim::Mono { x: i.x1, y: g.mt - 4.0, s: format!("{}{}", if o > 0.0 { "+" } else if o < 0.0 { "−" } else { "" }, to_fixed(o.abs(), 2)), size: 9.0, wt: 700,
+                        c: if o >= 0.0 { Col::Good } else { Col::Bad }, a: 1.0, anchor: Anchor::End, halo: true, clip: Clip::No });
     v
 }
 
@@ -176,24 +190,24 @@ mod t {
     use super::*;
     use serde_json::json;
 
-    /// «지금» 저울: 막대 길이·방향·색 · 30초 전 눈금 · 현재가가 판 밖이면 안 그림
+    /// 기울기 색 선: 열 시각의 이력 평균 → 단(방향·세기) · 값 없는 열 = 흰 선 · 머리 값 글
     #[test]
-    fn gauge_bar() {
-        let g = Geo { w: 1500.0, h: 900.0, ml: 1.0, mr: 8.0, mt: 0.0, mb: 100.0, cw: 1200.0, ch: 800.0, plot_bottom: 800.0, quad_y: 0.0, lane_top: 0.0,
+    fn tint_line() {
+        let g = Geo { w: 1500.0, h: 900.0, ml: 1.0, mr: 8.0, mt: 20.0, mb: 100.0, cw: 1200.0, ch: 800.0, plot_bottom: 820.0, quad_y: 0.0, lane_top: 0.0,
                       y_min: 1600.0, y_max: 1700.0, y_span: 100.0, slot: 10.0, x0b: 0.0, bw: 8.0, row_size: 0.5, off: 0.0, row_px: 4.0, current: 1650.0, draw_cells: true,
                       trade_x0: 1201.0, trade_w: 66.0, dt_w: 48.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 1490.0 };
-        let t = Tilt { ts: 100.0, obi25: 0.3, qi: Some(0.5), hist: vec![(60.0, -0.2), (70.0, 0.1), (100.0, 0.3)] };
-        let v = gauge(&g, 1300.0, &t);
-        assert_eq!(v.len(), 5, "바탕 · 막대 · 30초 눈금 · 값 알약 · 글");
-        // y0 = 400 · L = min(240, 150) = 150 · 0.3/0.6 → 75px 위로
-        match &v[1] { Prim::Rect { y, h, c, .. } => assert!((*y - 325.0).abs() < 1e-9 && (*h - 75.0).abs() < 1e-9 && *c == Col::Good), _ => panic!() }
-        match &v[2] { Prim::Rect { y, .. } => assert!((*y - (375.0 - 0.75)).abs() < 1e-9, "30초 전(70초) 값 0.1 → 25px 위"), _ => panic!() }
-        match &v[4] { Prim::Mono { s, .. } => assert_eq!(s, "+0.30"), _ => panic!() }
-        let d = gauge(&g, 1300.0, &Tilt { obi25: -0.9, ..t });
-        match &d[1] { Prim::Rect { y, h, c, .. } => assert!((*y - 400.0).abs() < 1e-9 && (*h - 150.0).abs() < 1e-9 && *c == Col::Bad, "아래로 · 끝에서 자름"), _ => panic!() }
-        assert!(gauge(&Geo { current: 1750.0, ..g }, 1300.0, &Tilt { ts: 1.0, obi25: 0.1, qi: None, hist: vec![] }).is_empty());
+        // 열 4개(x0 = 100 · 열 하나 = 1초) · 초 0·1 은 이력 없음 · 2 = +0.5(세기 4) · 3 = −0.1(세기 1)
+        let i = Info { x0: 100.0, x1: 104.0, w: 4, k_lo: 0, nk: 1, bs: 0.5, off: 0.0, sum: vec![], t0: 0.0, dt: 1.0, cols: 4, scale: 1.0 };
+        let pts: Vec<[f64; 2]> = (0..4).map(|px| [100.0 + px as f64 + 0.5, 400.0]).collect();
+        let t = Tilt { ts: 3.0, obi25: -0.1, qi: None, hist: vec![(2.0, 0.5), (3.0, -0.1)] };
+        let v = tint(&g, &i, &pts, &t);
+        let lines: Vec<(Col, usize, f64)> = v.iter().filter_map(|p| if let Prim::Line { c, pts, lw, .. } = p { Some((*c, pts.len(), *lw)) } else { None }).collect();
+        assert_eq!(lines[0].0, Col::ChartBg, "어두운 테두리 먼저");
+        assert_eq!(lines[1], (Col::Ink, 2, 1.2), "값 없는 앞 두 열 = 흰 선");
+        assert_eq!(lines[2], (Col::Good, 2, 2.6), "+0.5 = 초록 끝 세기");
+        assert_eq!(lines[3], (Col::Bad, 2, 1.4), "−0.1 = 빨강 1단");
+        match v.last() { Some(Prim::Mono { s, c, .. }) => assert!(s == "−0.10" && *c == Col::Bad), _ => panic!() }
     }
-
     fn fx(f: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     fn geo(g: &Value) -> Geo {
         let n = |k: &str| g[k].as_f64().unwrap();

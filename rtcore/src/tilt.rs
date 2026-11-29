@@ -58,6 +58,11 @@ impl Book {
         self.levels(m, "b", "a");
         Step::Ok
     }
+    /// (최우선 매수가, 최우선 매도가) -- 동기화 전·빈 북 = None
+    pub fn best(&self) -> Option<(f64, f64)> {
+        if !self.synced { return None; }
+        Some((*self.bid.keys().next_back()? as f64 / K, *self.ask.keys().next()? as f64 / K))
+    }
     /// (OBI-10, OBI-25). 동기화 전·교차·빈 북 = None.
     pub fn obi(&self) -> Option<(f64, f64)> {
         if !self.synced { return None; }
