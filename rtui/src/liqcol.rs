@@ -3,7 +3,7 @@
 //!   그리는 식·값은 원본 그대로(compare/liqcol_js.mjs 가 원본 함수를 colX0·colW 만 바꿔 돌린 정답지와 1e-6).
 //! 자료 = 같은 출처·주기: 1일 /api/liquidation-map(30초) · 7·30일 /api/liquidation-map/tiers?days=(60초) · /api/liq-tab(10분 · 실측 탄력 beta) ·
 //!   /api/market-context(1초 · 호가 sweep · HL 고래 · mid) · 지나간 칸 = 지도 뒤 5분봉 고저 + 허브 가격(liq.rs live_tp).
-//! 안 옮긴 것: 기간 단추(1d·7d·30d -- 원본 기본값 1일 고정 · ponytail: 단추를 옮기면 win 을 바꾼다).
+//! 기간 단추(1d·7d·30d · win_btns): 원본 자리 그대로(체결 기둥 왼쪽 위 -- 기둥은 오른쪽으로 옮겼어도 단추는 원본 화면과 같은 곳) · ponytail: 고른 기간을 안 기억(원본 localStorage liqDays) -- 새로 열면 1일.
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
 use crate::liq::{self, Map, Tp, round, usd};
 use serde_json::Value;
@@ -11,6 +11,29 @@ use serde_json::Value;
 const F4: usize = 400;
 const LEV: [Col; 4] = [Col::Lev10, Col::Lev25, Col::Lev50, Col::Amber];
 pub const DAYS: [u32; 3] = [1, 7, 30];
+thread_local! { static WIN: std::cell::Cell<u32> = const { std::cell::Cell::new(1) }; }
+/// 막대 기간(app.js fpLiqWin · 기본 1일)
+pub fn win() -> u32 { WIN.with(|w| w.get()) }
+pub fn set_win(d: u32) { WIN.with(|w| w.set(d)); }
+/// 기간 단추 [1d][7d][30d](app.js fpColTogEl · placeFpColTog 9316 · styles.css 2593-2603 .fp-col-tog · 원본 1920 실측 1029·176 26/28/35×15):
+///   오른쪽 끝 = colX0 − 2(원본 청산 기둥 왼쪽 = trade_x0 + 4) − 빈 «SLTP» 묶음 앞 간격 6 · 위 = mt − 16 · 높이 15 · 사이 2 · 안쪽 6 · 테 1 · 반지름 4 ·
+///   글 10px · 고른 것 = 800 on-fill · muted 바탕 / 나머지 = 600 muted · 차트 바탕 + 선 테. 반환 (그리기, 누르기 상자 [x, y, w, h] · 날)
+pub fn win_btns(g: &Geo, measure: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Prim>, Vec<([f64; 4], u32)>) {
+    let cur = win();
+    let lab = |d: u32| format!("{d}d");
+    let ws: Vec<f64> = DAYS.iter().map(|&d| measure(&lab(d), 10.0, if d == cur { 800 } else { 600 }) + 14.0).collect();
+    let (y, mut x) = (g.mt - 16.0, g.trade_x0 + 4.0 - 2.0 - 6.0 - ws.iter().sum::<f64>() - 4.0);
+    let (mut v, mut hits) = (vec![], vec![]);
+    for (k, &d) in DAYS.iter().enumerate() {
+        let (w, on) = (ws[k], d == cur);
+        v.push(Prim::Rect { x, y, w, h: 15.0, c: if on { Col::Muted } else { Col::ChartBg }, a: 1.0, rx: 4.0, clip: Clip::No });
+        if !on { v.push(Prim::StrokeRect { x: x + 0.5, y: y + 0.5, w: w - 1.0, h: 14.0, c: Col::Line, a: 1.0, lw: 1.0, clip: Clip::No }); }
+        v.push(Prim::Text { x: x + w / 2.0, y: y + 7.5 + 3.6, s: lab(d), size: 10.0, wt: if on { 800 } else { 600 }, c: if on { Col::OnFill } else { Col::Muted }, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
+        hits.push(([x, y, w, 15.0], d));
+        x += w + 2.0;
+    }
+    (v, hits)
+}
 
 /// 기둥 칸: 왼쪽 끝 · 폭(app.js colX0·colW) -- 자리만 옛 TPO 칸
 pub fn col(g: &Geo) -> (f64, f64) { (g.c_tpo, g.dt_w) }
@@ -200,6 +223,114 @@ pub fn tip(f: &Info, price_at: f64, g: &Geo, cur: f64, dp: usize) -> Vec<Vec<(St
         }
     }
     out
+}
+
+// ── 청산 밀도 층 + 가격축 자(1일 지도 heatmap_history) ──
+/// liquidationDensityHistory(app.js 8484) + renderCandleSvg 9035-9060 의 자료 몫: 스냅숏(시각순 · ms, 칸 [가격, 무게%]) · 칸 폭 · clip(양수 무게 90 분위) · 가격 합집합(처음 나온 차례)
+pub struct Dens { snaps: Vec<(f64, Vec<(f64, f64)>)>, bw: f64, clip: f64, union: Vec<f64> }
+/// 지도 응답 → 밀도 자료(warmed_up · bin_width 없으면 None = 층 없음)
+fn dens_of(map: &Value) -> Option<Dens> {
+    let bw = map["bin_width"].as_f64().filter(|&b| b != 0.0)?;
+    if !map["warmed_up"].as_bool().unwrap_or(false) { return None; }
+    let mut snaps: Vec<(f64, Vec<(f64, f64)>)> = map["heatmap_history"].as_array()?.iter().map(|s| (
+        s["ts_utc"].as_str().and_then(crate::data::iso_ms).unwrap_or(f64::NAN),
+        s["bins"].as_array().map_or(vec![], |b| b.iter().map(|b| (b["price"].as_f64().unwrap_or(f64::NAN), b["weight_pct"].as_f64().unwrap_or(0.0))).collect()))).collect();
+    if snaps.is_empty() { return None; }
+    let mut pos: Vec<f64> = snaps.iter().flat_map(|s| s.1.iter().map(|b| b.1)).filter(|&v| v > 0.0).collect();
+    pos.sort_by(f64::total_cmp);
+    let clip = if pos.is_empty() { 1.0 } else { pos[((pos.len() as f64 * 0.9).floor() as usize).min(pos.len() - 1)] };
+    snaps.sort_by(|a, b| a.0.total_cmp(&b.0)); // JS sort((a, b) => a.tsMs − b.tsMs) -- 안정 정렬
+    let (mut union, mut seen) = (vec![], std::collections::HashSet::new());
+    for s in &snaps { for b in &s.1 { if seen.insert(b.0.to_bits()) { union.push(b.0); } } }
+    Some(Dens { snaps, bw, clip, union })
+}
+/// (bg 캔버스 칸 = 9062-9161 · 가격축 자 svg = 10551-10585): k = tf 배수(tfT) · cur = 차트 currentPrice · dp = pxDp
+pub fn dens_draw(g: &Geo, candles: &[crate::data::Candle], d: &Dens, k: i64, cur: f64, dp: usize) -> (Vec<Prim>, Vec<Prim>) {
+    let n = candles.len();
+    let last = d.snaps.len() - 1;
+    // 9104-9113 마지막 스냅숏이 모르는 구간(그 시각이 든 tf 봉부터)에 가격이 지나간 칸 → 그 봉에서 끊는다
+    let tft = |t: i64| if k > 1 { t - t.rem_euclid(300 * k) } else { t };
+    let since = tft(((d.snaps[last].0) / 1000.0).floor() as i64);
+    let sweep: std::collections::HashMap<u64, usize> = d.snaps[last].1.iter().filter(|b| b.1 > 0.0)
+        .filter_map(|b| candles.iter().position(|c| c.time >= since && c.low <= b.0 && b.0 <= c.high).map(|i| (b.0.to_bits(), i))).collect();
+    // 9092-9098 스냅숏 경계 = 그 시각 이상인 첫 봉
+    let mut dbi = 0;
+    let bnd: Vec<usize> = d.snaps.iter().map(|s| { let ts = (s.0 / 1000.0).floor() as i64; while dbi < n && candles[dbi].time < ts { dbi += 1; } dbi }).collect();
+    // 9076-9086 같은 줄 · 같은 농도(64단)로 바로 이어지는 칸은 하나로(Map 넣은 차례 = 처음 나온 줄 차례)
+    let mut runs: Vec<(u64, [f64; 5])> = vec![]; // (줄 키, [x0, x1, q, 위, 아래])
+    let mut rects: Vec<[f64; 5]> = vec![];
+    let mut seg = |x0: f64, x1: f64, top: f64, bot: f64, t: f64| {
+        if x1 <= x0 || !(t > 0.0) { return; }
+        let (q, key) = ((t * 64.0).round(), top.to_bits() ^ bot.to_bits().rotate_left(17));
+        match runs.iter_mut().find(|r| r.0 == key && r.1[3] == top && r.1[4] == bot) {
+            Some(r) if r.1[2] == q && (r.1[1] - x0).abs() < 0.01 => r.1[1] = x1,
+            Some(r) => { rects.push(r.1); r.1 = [x0, x1, q, top, bot]; }
+            None => runs.push((key, [x0, x1, q, top, bot])),
+        }
+    };
+    let mut gx0: Option<f64> = None;
+    for (si, s) in d.snaps.iter().enumerate() {
+        let (xs, xe) = (bnd[si], if si + 1 < bnd.len() { bnd[si + 1] } else { n });
+        if xe <= xs { continue; }
+        let x0 = *gx0.get_or_insert(g.x_at(xs));
+        let x1 = g.x_at(xe);
+        if x1 - x0 < 1.5 && si < last { continue; }
+        gx0 = None;
+        let w: std::collections::HashMap<u64, f64> = s.1.iter().map(|b| (b.0.to_bits(), b.1)).collect();
+        for &p in &d.union {
+            let half = d.bw / 2.0;
+            let (top, bot) = (g.y_at(p + half).max(g.mt), g.y_at(p - half).min(g.plot_bottom));
+            if bot <= top { continue; }
+            let pct = w.get(&p.to_bits()).copied().unwrap_or(0.0).clamp(0.0, 1.0); // clamp01(weight || 0)
+            let t = if d.clip > 0.0 { (pct / d.clip).min(1.0) } else { 0.0 };
+            match (si == last).then(|| sweep.get(&p.to_bits())).flatten() {
+                Some(&cut) if cut >= xs => { let xc = x1.min(x0.max(g.x_at(cut) + g.bw / 2.0)); seg(x0, xc, top, bot, t); seg(xc, x1, top, bot, 0.0); }
+                _ => seg(x0, x1, top, bot, t),
+            }
+        }
+    }
+    rects.extend(runs.into_iter().map(|r| r.1));
+    // 9151-9160 bg 캔버스: 불투명 0.85 · 가장자리 = 장치 px 반올림(crispEdges) · 플롯 자르기
+    let bg = rects.iter().filter_map(|r| { let (x0, x1, y0, y1) = (r[0].round(), r[1].round(), r[3].round(), r[4].round());
+        (x1 > x0 && y1 > y0).then(|| Prim::Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0, c: crate::rem::density(r[2] / 64.0), a: 0.85, rx: 0.0, clip: Clip::Plot }) }).collect();
+    // 10551-10585 가격축 자: 마지막 스냅숏에서 보이는 칸(무게/clip ≥ 0.25 · 안 쓸림)의 위·아래 첫 가장자리까지 세로 자 + 거리 글(체결 기둥 왼쪽 끝)
+    let mut svg = vec![];
+    if cur > 0.0 {
+        let (mut up, mut dn): (Option<f64>, Option<f64>) = (None, None);
+        for b in &d.snaps[last].1 {
+            if !(d.clip > 0.0) || !(b.1 / d.clip >= 0.25) || sweep.contains_key(&b.0.to_bits()) { continue; }
+            let (lo, hi) = (b.0 - d.bw / 2.0, b.0 + d.bw / 2.0);
+            if lo > cur && up.is_none_or(|u| lo < u) { up = Some(lo); }
+            if hi < cur && dn.is_none_or(|v| hi > v) { dn = Some(hi); }
+        }
+        let (du, dd) = (up.map_or(f64::INFINITY, |u| u - cur), dn.map_or(f64::INFINITY, |v| cur - v));
+        let (bx, cy) = (g.trade_x0 + 3.0, g.y_at(cur));
+        for (is_up, edge, dist) in [(true, up, du), (false, dn, dd)] {
+            let Some(edge) = edge else { continue };
+            let near = if is_up { du <= dd } else { dd < du };
+            let col = if is_up { Col::Bad } else { Col::Good }; // --liq-resistance = --bad · --liq-support = --good
+            let y_raw = g.y_at(edge);
+            let ye = y_raw.clamp(g.mt, g.plot_bottom);
+            svg.push(Prim::Line { pts: vec![[bx, cy], [bx, ye]], c: col, a: 1.0, lw: if near { 2.5 } else { 1.5 }, dash: None, clip: Clip::No });
+            if ye == y_raw { svg.push(Prim::Line { pts: vec![[bx - 7.0, ye], [bx + 4.0, ye]], c: col, a: 1.0, lw: 2.0, dash: None, clip: Clip::No }); }
+            let ty = if is_up { (cy - 8.0).min((cy + ye) / 2.0 + 4.0) } else { (cy + 16.0).max((cy + ye) / 2.0 + 4.0) };
+            let s = format!("{}{} · {}%", if is_up { "+" } else { "−" }, crate::data::to_fixed(dist, dp), crate::data::to_fixed(dist / cur * 100.0, 2));
+            svg.push(Prim::Text { x: g.trade_x0 + 4.0, y: ty, s: crate::fp::tnum(&s), size: 11.5, wt: if near { 700 } else { 600 }, c: col, a: if near { 1.0 } else { 0.62 }, anchor: Anchor::Start, halo: true, clip: Clip::No });
+        }
+    }
+    (bg, svg)
+}
+thread_local! { static DC: std::cell::RefCell<Option<(String, std::rc::Rc<Dens>)>> = const { std::cell::RefCell::new(None) }; }
+/// 지도 신원(생성 시각 · 스냅숏 수)이 같으면 지난 자료(원본 renderCandleSvg._dens 의 payload 신원 기억과 같은 몫)
+pub fn dens(map: &Value) -> Option<std::rc::Rc<Dens>> {
+    let key = format!("{}|{}", map["generated_at"], map["heatmap_history"].as_array().map_or(0, |a| a.len()));
+    DC.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((k, d)) = c.as_ref() { if *k == key { return Some(d.clone()); } }
+        let d = std::rc::Rc::new(dens_of(map)?);
+        *c = Some((key, d.clone()));
+        Some(d)
+    })
 }
 
 #[cfg(test)]

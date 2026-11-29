@@ -1,21 +1,21 @@
 //! 풋프린트 아래 레인(플롯 안 바닥 · 데스크톱 2단 LANE_IN): 봉 색 줄(리본) · CVD 캔들(11-23) · 거래대금 선 · 범례. app.js 11405-11478.
-//! ponytail: 신규계약(OI) 응답이 없는 경로만(리본 = «매수/매도 우위» 흐린 칸) -- OI 를 받으면 11184-11185 의 꽉 찬 칸·테두리 칸과 QNAME 넷을 더한다.
+//! 리본 = 델타 부호 색 · 신규(OI↑) = 꽉 찬 칸(이름 on-fill) · 정리(OI↓) = 옅은 칸 + 둥근 테두리 · OI 모름 = 흐린 칸(«매수/매도 우위»).
 //! DENSE(봉 칸 8px 밑): 리본·델타 몸통 = 색·농도별 한 칠(cvUnion 8199) -- 여기선 같은 순서의 사각형 목록(겹치는 1px 밑 델타 몸통은 egui 가 겹쳐 칠해 조금 진하다: 1주일 창만).
 use crate::data::{Candle, lv};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
 use std::collections::HashMap;
 
-pub struct Row { pub turn: f64, pub delta: f64, pub dhl: Option<[f64; 3]> }
+pub struct Row { pub turn: f64, pub delta: f64, pub dhl: Option<[f64; 3]>, /** 11392 oiByTs 에 그 봉이 있으면 ΔOI(없으면 모름) */ pub oi: Option<f64> }
 
 /// laneBarsOf 11134-11147 + supplyFlowOfBar 6852 (더하는 순서까지 같게 -- 델타 = 고래 + 중형 + 리테일)
 /// by_t = fpBars 시각 → (칸, 봉 안 델타) -- 부르는 쪽이 같은 시각이면 먼저 온 것으로 만든다(11136)
-pub fn rows(by_t: &HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)>, candles: &[Candle]) -> Vec<Option<Row>> {
+pub fn rows(by_t: &HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)>, oi: &HashMap<i64, f64>, candles: &[Candle]) -> Vec<Option<Row>> {
     candles.iter().map(|c| by_t.get(&c.time).map(|&(levels, dhl)| {
         let (mut buy, mut sell, mut wb, mut ws, mut rb, mut rs, mut turn) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         for l in levels { buy += lv(l, 1); sell += lv(l, 2); wb += lv(l, 3); ws += lv(l, 4); rb += lv(l, 5); rs += lv(l, 6); }
         for l in levels { turn += lv(l, 0) * (lv(l, 1) + lv(l, 2)); }
         let (whale, retail, mid) = (wb - ws, rb - rs, (buy - wb - rb) - (sell - ws - rs));
-        Row { turn, delta: whale + mid + retail, dhl }
+        Row { turn, delta: whale + mid + retail, dhl, oi: oi.get(&c.time).copied() }
     })).collect()
 }
 
@@ -26,8 +26,10 @@ fn union(v: Vec<(Col, f64, [f64; 4])>, l: Clip) -> Vec<Prim> {
     keys.iter().flat_map(|k| v.iter().filter(move |e| (e.0, e.1) == *k).map(move |e| Prim::Rect { x: e.2[0], y: e.2[1], w: e.2[2], h: e.2[3], c: k.0, a: k.1, rx: 0.0, clip: l })).collect()
 }
 
-/// 11130 QNAME(OI 모름)
-pub fn qname(d: f64) -> &'static str { if d >= 0.0 { "매수 우위" } else { "매도 우위" } }
+/// 11377 QNAME
+pub fn qname(d: f64, oi: Option<f64>) -> &'static str {
+    match oi { None => if d >= 0.0 { "매수 우위" } else { "매도 우위" }, Some(o) => match (d >= 0.0, o >= 0.0) { (true, true) => "신규 롱", (true, false) => "숏 정리", (false, true) => "신규 숏", (false, false) => "롱 정리" } }
+}
 
 /// (fg 캔버스 칠하기, svg 글자)
 pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Prim>, Vec<Prim>) {
@@ -52,14 +54,16 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
             match rib_col.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 = i, None => rib_col.push((k, i)) }
             continue;
         }
-        if dense { un.push((col, 0.12, [g.x_at(i), top, g.slot.max(0.6), rib])); continue; }
+        let fresh = r.oi.is_some_and(|o| o >= 0.0);
+        if dense { un.push((col, match r.oi { None => 0.12, Some(o) if o >= 0.0 => 0.85, _ => 0.4 }, [g.x_at(i), top, g.slot.max(0.6), rib])); continue; }
         let (x, wd) = (g.x_at(i) + 1.0, (g.slot - 2.0).max(1.0));
-        fg.push(rect(x, top, wd, rib, col, 0.12, 3.0));
+        fg.push(rect(x, top, wd, rib, col, if r.oi.is_none() { 0.12 } else if fresh { 0.85 } else { 0.14 }, 3.0));
+        if r.oi.is_some() && !fresh { fg.push(Prim::Line { pts: round_rect(x, top, wd, rib, 3f64.min(wd / 2.0).min(rib / 2.0)), c: col, a: 0.8, lw: 1.2, dash: None, clip: l }); } // cvStrokeRect 1.2 · .8 · 둥근 3
         if g.slot >= 52.0 {
-            svg.push(Prim::Text { x: x + wd / 2.0, y: top + rib / 2.0 + 4.5, s: qname(r.delta).into(), size: 12.0, wt: 700, c: col, a: 1.0, anchor: Anchor::Middle, halo: false, clip: l });
+            svg.push(Prim::Text { x: x + wd / 2.0, y: top + rib / 2.0 + 4.5, s: qname(r.delta, r.oi).into(), size: 12.0, wt: 700, c: if fresh { Col::OnFill } else { col }, a: 1.0, anchor: Anchor::Middle, halo: false, clip: l });
         }
     }
-    for (k, i) in rib_col { let r = rows[i].as_ref().unwrap(); un.push((if r.delta >= 0.0 { Col::Good } else { Col::Bad }, 0.12, [k as f64, top, 1.0, rib])); }
+    for (k, i) in rib_col { let r = rows[i].as_ref().unwrap(); un.push((if r.delta >= 0.0 { Col::Good } else { Col::Bad }, match r.oi { None => 0.12, Some(o) if o >= 0.0 => 0.85, _ => 0.4 }, [k as f64, top, 1.0, rib])); }
     fg.extend(union(std::mem::take(&mut un), l));
     // 11443-11467 CVD 캔들(11-23): 창 첫 봉부터 누적 · 시가 = 앞 봉까지 누적 · 종가 = 시가 + 마감 델타 · 꼬리 = 시가 + 봉 안 최고·최저 · 풋프린트 없는 봉은 건너뛰고 누적은 이어 감 · 축 = 보이는 누적 최저~최고(선형)
     let (lg, cx) = (12.0, |i: usize| g.x_at(i) + g.bw / 2.0);
@@ -111,3 +115,12 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
     (fg, svg)
 }
 
+/// 둥근 사각형 테두리 길(캔버스 roundRect 와 같은 모양 · 모서리 4 마디) -- 닫힌 선
+fn round_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
+    let mut v = vec![];
+    for (cx, cy, a0) in [(x + w - r, y + r, -90.0f64), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 90.0), (x + r, y + r, 180.0)] {
+        for k in 0..=4 { let a = (a0 + 22.5 * k as f64).to_radians(); v.push([cx + r * a.cos(), cy + r * a.sin()]); }
+    }
+    v.push(v[0]);
+    v
+}

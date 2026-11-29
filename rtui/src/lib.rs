@@ -373,7 +373,9 @@ impl Chart {
         let pill_w = |tw: f64, len: usize| { let w = ((tw + 18.0) / 4.0).ceil() * 4.0; let mut m = self.pill_max.borrow_mut(); let e = m.entry(len).or_insert(w); *e = e.max(w); *e };
         let liq = view::tf_liq(&self.feed.liq_full(), k); // 8284 tfLiq(weekJoin("liq", latestLiquidation5mHist))
         let liq = if m1.is_some() { vec![] } else { liq }; // 8524 청산 원 = 5분 원천 -- 1m 에선 끔
-        let inp = fp::Input { full: &full, bucket, by_time, lane, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq: &liq, pill_w: &pill_w };
+        // 8757 oiBars: 풋프린트 차트 · 흐름 코인 · 1m 아님 -- tfOi(weekJoin) · 같은 시각이면 뒤 것(new Map)
+        let oi: HashMap<i64, f64> = if m1.is_some() { HashMap::new() } else { view::tf_oi(&self.feed.oi_full(), k as i64).iter().map(|b| (b[0] as i64, b[1])).collect() };
+        let inp = fp::Input { full: &full, bucket, by_time, lane, oi, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq: &liq, pill_w: &pill_w };
 
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
@@ -387,7 +389,7 @@ impl Chart {
             let tps: Vec<Option<liq::Tp>> = (0..3).map(|ix| f.fpl_maps[ix].as_ref().and_then(|m| liq::live_tp(m, &mut f.fpl_sw[ix], live, &f.candles))).collect();
             let maps: Vec<Option<liq::Map>> = tps.iter().map(|t| t.as_ref().and_then(|t| liq::map_of(t, p))).collect();
             let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
-            let win = 1; // fpLiqWin 기본(단추 안 옮김)
+            let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
             let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
             let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
             sc.liqi = info;
@@ -395,10 +397,24 @@ impl Chart {
             sc.booki = bi;
             sc.insert_before("profile", "book", bv);
             sc.insert_before("profile", "liqcol", lv);
+            // 청산 밀도 층(bg 맨 아래 · 격자 앞) + 가격축 자(svg · 체결 기둥 왼쪽) -- 1일 지도 heatmap_history(app.js liquidationDensityHistory)
+            if let Some(d) = f.fpl_maps[0].as_ref().and_then(liqcol::dens) {
+                let (bg, ruler) = liqcol::dens_draw(&sc.g, &sc.candles, &d, k as i64, sc.g.current, sc.dp);
+                sc.insert_before("bg", "dens", bg);
+                sc.insert_before("lane_text", "ruler", ruler);
+            }
         }
         let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, &self.feed.asset, now, &measure); // 차트 겹침 + «지표 방향» 판(ovl.rs)
         let sc = ovl::add_notes(sc, or_close(self.feed.shown), &measure); // 선 이름 꼬리표 칸(fpNotes · 색 눈금·위 범례 · 현재가 알약 겹침 회피)
-        let sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
+        let mut sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
+        { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
+            let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
+            let o = self.origin;
+            let hit = |q: Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
+            if ui.input(|i| i.pointer.hover_pos()).and_then(hit).is_some() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+            if let Some(d) = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }).and_then(hit) { liqcol::set_win(d); ui.ctx().request_repaint(); }
+            sc.add("liqwin", bv);
+        }
         let g = &sc.g;
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
         self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr }); // 8589 fpProfileSpan[1]

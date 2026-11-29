@@ -15,6 +15,8 @@ pub struct Input<'a> {
     pub by_time: BTreeMap<i64, &'a Vec<Vec<f64>>>,
     /// 레인 입력(fpBars = tfFpBars(fpBarsNow()) -- 서버 봉 그대로, 형성 봉도 서버 값) 시각 → (칸, 봉 안 델타)
     pub lane: HashMap<i64, (&'a Vec<Vec<f64>>, Option<[f64; 3]>)>,
+    /// 신규계약 Δ(oiBars = tfOi(weekJoin("oi", latestOi5m.bars)) · 8758) 시각 → ΔOI -- 없으면 리본 = OI 모름
+    pub oi: HashMap<i64, f64>,
     /// 축·미완 경매가 쓰는 현재가(latestLivePriceByAsset || 마지막 종가) · 선·알약이 그리는 값(80ms 규칙 -- feed::Feed::shown)
     pub current: f64,
     pub shown: f64,
@@ -441,7 +443,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
 
     // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 → 미완 경매 11332) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
     let candles = candles.to_vec();
-    let lane_rows = crate::lane::rows(&inp.lane, &candles);
+    let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = inp.liq.iter().filter_map(|b| Some((crate::data::iso_sec(&b.ts)?, b))).collect(); // 11248 byTs(같은 초면 뒤 것)
