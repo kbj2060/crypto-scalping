@@ -28,6 +28,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, Mc, Acct, Srl, L
     /** Account 카드(acc.rs): /api/binance-account · /api/cycle-path */ AccAcct, AccPath,
     /** 일봉·4시간봉 풋프린트(fpd.rs): /api/footprint-{daily|4h} · /cells · /heat · /api/footprint-daily/xcvd */ FpdDays, FpdCells, FpdHeat, FpdX,
     /** 일봉 오른쪽 벽 «청산 대기»(fpd.rs): /api/position-profile */ FpdPp,
+    /** 1분봉 풋프린트(fp1m.rs): /api/footprint?tf=1m */ Fp1m,
     /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
     /** 체결 버블(bbm.rs): /api/bubble-tape · /api/flow/heatmap 1초판·2초판 */ BbmTape, BbmHeatF, BbmHeatC,
     /** 알림 센터 아이스버그 칩(ice.rs): /api/iceberg */ Ice,
@@ -178,6 +179,7 @@ impl Feed {
 
     /// 11553 tick()(500ms · 숨으면 아무것도 안 한다)의 이 카드 몫 + 4556 ensurePriceWs
     pub fn tick(&mut self, now: f64, hidden: bool, want_week: bool) {
+        crate::fp1m::tick(now, &self.asset, &self.urls.api, &mut self.out); // 11830 refreshFootprint1m(1m 을 골랐을 때만)
         if crate::dirb::on() { crate::dirb::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); return; }
         if let Some(m) = self.mt.as_mut() { m.tick(now, hidden, &self.urls.api, &mut self.out); return; }
         if crate::news::tick(now, hidden, &self.urls.api, &self.asset, &mut self.out) { return; }
@@ -607,6 +609,7 @@ impl Feed {
     }
     /// 6713 chartFull: 라이브 캔들 앞에 1주일 몫(라이브 첫 시각보다 앞)
     pub fn chart_full(&self) -> Vec<Candle> {
+        if let Some(c) = crate::fp1m::candles_if_on() { return c; } // 6958 chart1m ? fp1mCandles()
         match self.week.as_ref().filter(|w| !w.0.is_empty()) {
             None => self.candles.clone(),
             Some(w) => {

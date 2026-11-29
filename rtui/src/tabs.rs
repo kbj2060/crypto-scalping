@@ -1,10 +1,10 @@
 //! 풋프린트 카드 머리 보기·봉 단추(app.js renderChartWindowTabs · liq_profile.js setView 의 모양) -- 혼자 뜨는 풋프린트 페이지 맨 위 줄.
 //!   보기 = [풋프린트][체결 버블][청산][틱] · 봉 = [5m][1d][전체▾] + «전체» 목록 [1m][30m][1h][4h](고른 칸이 목록 안이면 «전체» 자리가 그 이름으로 켜진다) · 선택 조각(::before) · 넓힌 창 = 조각 숨김.
-//! 누르기(원본 처리기 그대로): 5m·30m·1h = setChartWindow(12, tfk) + 이동 되돌리기 → 기존 풋프린트 차트(feed 가 /api/footprint 를 바로 다시) · 1d·4h = fpd.rs(일봉·4시간봉 풋프린트 켜고 끄기) ·
+//! 누르기(원본 처리기 그대로): 1m = setChartWindow(12, 1, m1) → fp1m.rs · 5m·30m·1h = setChartWindow(12, tfk) + 이동 되돌리기 → 기존 풋프린트 차트(feed 가 /api/footprint 를 바로 다시) · 1d·4h = fpd.rs(일봉·4시간봉 풋프린트 켜고 끄기) ·
 //!   «전체» = 목록 열고 닫기(안에서 고르거나 바깥을 누르면 닫힘).
 //! 자리·크기 = 원본 styles.css 를 헤드리스 크로미움에서 잰 값(compare/tabs_layout.py → 시험 js_parity): 칸 = 가장 넓은 칸에 맞춘 등폭(grid 1fr) · 칸 안쪽 13 · 트랙 안쪽 3 · 높이 32 ·
 //!   두 묶음 사이 18 · 목록 = 오른쪽 끝 붙임 아래 6 · 안쪽 4 · 테 1 · 칸 27 · 간격 2.
-//! 보기 «체결 버블» = bbm.rs(차트 자리 · 봉 줄 숨김). 안 옮김: 청산·틱 보기(단추 모양만 · 누르기 없음) · 1m(1분봉 풋프린트 -- 단추 모양만) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
+//! 보기 «체결 버블» = bbm.rs(차트 자리 · 봉 줄 숨김). 안 옮김: 청산·틱 보기(단추 모양만 · 누르기 없음) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
 use crate::fp::Col;
 use crate::mt::{It, Measure};
 use std::cell::RefCell;
@@ -82,11 +82,15 @@ pub fn on() -> bool { ST.with(|s| s.borrow().on) }
 pub fn enable(ch: &mut crate::Chart) { ST.with(|s| s.borrow_mut().on = true); ch.origin.y += ROW as f32; }
 
 /// 1975 setChartWindow(12, k) + 1990 chartPanReset · 일봉 끄기(fp_daily.js 1146)
-fn set_window(ch: &mut crate::Chart, k: i64, now: f64) {
+fn set_window(ch: &mut crate::Chart, k: i64, m1: bool, now: f64) {
     crate::fpd::set_on(false, crate::fpd::period(), &ch.feed.asset);
+    let was = crate::fp1m::on();
+    if m1 != was { crate::fp1m::set_on(m1); }
+    let (a, api) = (ch.feed.asset.clone(), ch.feed.urls.api.clone());
+    crate::fp1m::tick(now, &a, &api, &mut ch.feed.out); // 1991 refreshFootprint1m() 바로
     let v = &mut ch.view;
     v.fling = None;
-    let changed = !(v.bars == 12.0 && v.tf_k == k);
+    let changed = !(v.bars == 12.0 && v.tf_k == k && m1 == was);
     if changed { (v.bars, v.tf_k) = (12.0, k); }
     if v.pan_end.is_some() || v.pan_y != 0.0 || v.pan_right != 0.0 { v.reset(); }
     if changed { let w = ch.view.want_week(); ch.feed.kick_footprint(now, w); }
@@ -101,7 +105,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     let measure = |s: &str, z: f64, wt: u16, _mono: bool| crate::draw::measure(&p, s, z, wt);
     let daily = crate::fpd::on();
     let on = if daily { Some(if crate::fpd::period() == "4h" { Win::H4 } else { Win::D1 }) }
-             else if ch.view.bars > crate::view::FP_BARS { None } else { Some(match ch.view.tf_k { 6 => Win::M30, 12 => Win::H1, _ => Win::M5 }) };
+             else if ch.view.bars > crate::view::FP_BARS { None } else if crate::fp1m::on() { Some(Win::M1) } else { Some(match ch.view.tf_k { 6 => Win::M30, 12 => Win::H1, _ => Win::M5 }) };
     let (pop, view) = ST.with(|s| { let s = s.borrow(); (s.pop, if s.view.is_empty() { "fp" } else { s.view }) });
     let out = build(view, on, pop, &measure);
     let (press, click) = ui.input(|i| (if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }));
@@ -113,9 +117,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
             Hit::Win(w) => {
                 ST.with(|s| s.borrow_mut().pop = false);
                 match w {
-                    Win::M5 => set_window(ch, 1, now), Win::M30 => set_window(ch, 6, now), Win::H1 => set_window(ch, 12, now),
+                    Win::M5 => set_window(ch, 1, false, now), Win::M30 => set_window(ch, 6, false, now), Win::H1 => set_window(ch, 12, false, now), Win::M1 => set_window(ch, 1, true, now),
                     Win::D1 | Win::H4 => { let per = if w == Win::H4 { "4h" } else { "1d" }; let was = daily && crate::fpd::period() == per; crate::fpd::set_on(!was, per, &ch.feed.asset); ch.feed.dirty = true; }
-                    Win::M1 => {} // ponytail: 1분봉 풋프린트(/api/footprint?tf=1m)는 안 옮김 -- 단추 모양만
                 }
             }
             Hit::View(v @ ("fp" | "bubble")) => { ST.with(|s| { let mut s = s.borrow_mut(); s.view = v; s.pop = false; }); crate::bbm::set_on(v == "bubble"); ch.feed.dirty = true; } // liq_profile.js setView

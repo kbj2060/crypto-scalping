@@ -12,6 +12,7 @@ pub mod draw;
 pub mod feed;
 pub mod fp;
 pub mod fpd;
+pub mod fp1m;
 pub mod head;
 pub mod ice;
 pub mod hover;
@@ -320,6 +321,8 @@ impl Chart {
         if full.is_empty() { return None; }
         let (bucket, merged) = self.feed.for_chart(want)?; // ponytail: 풋프린트가 없으면(웜업·첫 응답 전) 그리지 않는다 -- 지금 화면은 채운 캔들로 그린다
         let bars = self.feed.bars_now(want);
+        let m1 = fp1m::chart_if_on(&self.feed.asset); // 6964 chart1m = 1분봉 칸 · 형성 봉 합치기 없음(fp1m.rs)
+        let ((bucket, merged), bars) = match &m1 { Some(Some((b, v))) => ((*b, None), v.iter().collect()), Some(None) => return None, None => ((bucket, merged), bars) };
         let mut by5: BTreeMap<i64, &Vec<Vec<f64>>> = bars.iter().filter(|b| !b.levels.is_empty()).map(|b| (b.time, &b.levels)).collect();
         if let Some((tm, lv)) = &merged { by5.insert(*tm, lv); }
         let tf_cells = if k > 1 { Some(view::tf_levels(&by5, bucket, k)) } else { None };
@@ -336,6 +339,7 @@ impl Chart {
         let or_close = |v: f64| if v > 0.0 { v } else { last_close };
         let pill_w = |tw: f64, len: usize| { let w = ((tw + 18.0) / 4.0).ceil() * 4.0; let mut m = self.pill_max.borrow_mut(); let e = m.entry(len).or_insert(w); *e = e.max(w); *e };
         let liq = view::tf_liq(&self.feed.liq_full(), k); // 8284 tfLiq(weekJoin("liq", latestLiquidation5mHist))
+        let liq = if m1.is_some() { vec![] } else { liq }; // 8524 청산 원 = 5분 원천 -- 1m 에선 끔
         let inp = fp::Input { full: &full, bucket, by_time, lane, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq: &liq, pill_w: &pill_w };
 
         let p = ui.painter();
