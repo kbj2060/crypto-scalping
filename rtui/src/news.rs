@@ -207,8 +207,21 @@ fn timeline(i: &In, w: f64) -> Vec<El> {
     v
 }
 
+thread_local! { static NAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 한 화면 fit1 밖(page.rs): 카드 높이 = 내용(⑤ = 제 높이 · 목록 최대 520 − ⑤) -- 높이는 natural(w)
+pub fn set_natural(on: bool) { NAT.with(|c| c.set(on)); }
+/// fit1 밖 본문 높이·⑤ 높이(폭 w): 머리 38 + 12시간 축(150 × 칸 ÷ 반올림 칸) + 6 + 목록(최대 520 − (⑤ offsetHeight + 위 10) · nwWhenFit) + 10 + ⑤(테 1 + 판 테 1 + 10 + h4 20.7 + 6 + 시간축 48 × 칸 ÷ (칸 − 8) + 8)
+///   -- 왼쪽 요약은 그 높이로 늘어난다(.nw-sum flex) · ponytail: ⑤ 없는 코인(목록 520)도 같은 값
+pub fn natural(w: f64) -> (f64, f64) {
+    let mw = w - 380.0 - 32.0;
+    let lane = 150.0 * mw / mw.round().max(320.0);
+    let when = 46.7 + 48.0 * mw / (mw - 8.0).round().max(320.0);
+    (38.0 + lane + 6.0 + 520.0 - (when.round() + 10.0) + 10.0 + when, when)
+}
+
 /// 3763 renderNews(+ ⑤ #mcWhen 이 .nw-main 끝) → #newsBody(폭 w · 높이 h) 안 그림 -- 응답이 ok 가 아니면 카드가 숨는다(빈 그림)
 pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
+    let when_h = if NAT.with(|c| c.get()) { natural(w).1 } else { 116.0 }; // #mcWhen(fit1 = 116 고정)
     let mut out = Out::default();
     let Some(p) = i.news.filter(|p| p["ok"] == true) else { return out };
     let mut cx = Cx { m, v: vec![] };
@@ -391,7 +404,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     // ⑤ 가 있으면(지금 코인 응답이 available · ETH·XRP -- styles.css body.not-eth:not([data-coin=xrp]) #mcWhen 숨김) 목록 바닥이 그만큼 올라간다
     let when = i.mc.is_some_and(|d| truthy(&d["available"]) && d["asset"] == i.asset) && (i.asset == "eth" || i.asset == "xrp");
     let ly0 = top0 + lane_h + 6.0;
-    let wy = h - 116.0;
+    let wy = h - when_h;
     let lhh = if when { wy - 10.0 - ly0 } else { h - ly0 };
     let kl: K = Some([mx, ly0, mw, lhh]);
     out.list = [mx, ly0, mw, lhh];

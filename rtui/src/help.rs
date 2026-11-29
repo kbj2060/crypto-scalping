@@ -17,6 +17,7 @@ fn key(title: &str) -> Option<(&'static str, &'static str)> {
         "블록 거래 · 지난 24시간" => ("opt", "blocks"), "오늘 큰 체결 · 주식 환산 상위" => ("opt", "eqflow"), "오늘 체결 누적 · 콜·풋" => ("opt", "eqflow2"),
         "옵션 순매수 흐름 · 지난 24시간" => ("opt", "flow"), "옵션 만기 · 지금 ~ +120h" => ("opt", "lane"),
         "⑤ 다음 24시간" => ("mc", "when"), "⑤ 예측 · 지금에서 멀리" => ("mc", "q_fc"),
+        "① 레버리지 과열?" => ("mc", "q_lev"), "② 누가 밀고 있나 · 30분" => ("mc", "q_flow"), "④ 벽 · 교차 · 위치" => ("mc", "q_wall"), // 1단 시장 맥락(mc::wide)
         _ => return None,
     })
 }

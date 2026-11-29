@@ -19,11 +19,14 @@ const TOP_L: f64 = 96.0;
 const TOP_W: f64 = 1800.0;
 const TOP_CY: f64 = 32.0;
 const HEAD_CY: f64 = 107.0;
-thread_local! { static TW: std::cell::Cell<f64> = const { std::cell::Cell::new(TOP_W) }; }
-/// 한 화면(page.rs): 맨 위 줄·카드 폭 = 창 − 135(카드 고정 html.fp-lock 의 scrollbar-gutter 15 포함 · 1920 → 1785) -- 가운데 덩이(코인 이름 · 머리 포지션)가 그 가운데
-pub fn set_top_w(w: f64) { TW.with(|c| c.set(w)); }
-fn top_w() -> f64 { TW.with(|c| c.get()) }
-fn head_cx() -> f64 { TOP_L + top_w() / 2.0 }
+thread_local! { static TW: std::cell::Cell<(f64, f64, bool)> = const { std::cell::Cell::new((TOP_L, TOP_W, false)) }; }
+/// 한 화면(page.rs): 맨 위 줄·카드 왼쪽·폭 = 창 − 135(카드 고정 html.fp-lock 의 scrollbar-gutter 15 포함 · 1920 → 1785) -- 가운데 덩이(코인 이름 · 머리 포지션)가 그 가운데 ·
+///   narrow = 1단(폭 < 1700 · styles.css 2241 밖): 코인 이름(.fp-coin-name)·경보 칸 없음(가운데는 코인 탭 -- inp.rs mid)
+pub fn set_top(x: f64, w: f64, narrow: bool) { TW.with(|c| c.set((x, w, narrow))); }
+fn top_l() -> f64 { TW.with(|c| c.get().0) }
+fn top_w() -> f64 { TW.with(|c| c.get().1) }
+fn narrow() -> bool { TW.with(|c| c.get().2) }
+fn head_cx() -> f64 { top_l() + top_w() / 2.0 }
 /// .snap-head 에서 경보 칸·코인 탭 말고 고정 폭: 간격 20×4 + «전체» 단추 67.03125 + 다크·알림 66×2 − «전체» 왼쪽 여백 12
 const SNAP_FIXED: f64 = 267.03125;
 const TABS_W: f64 = 230.0;
@@ -124,7 +127,7 @@ pub struct Room { pub l0: f64, pub s: f64, pub tb: f64, pub tmin: f64 }
 /// 맨 위 그리드(1fr auto 1fr · 간격 20): 가운데 칸 = 코인 이름 폭 cw
 pub fn room(cw: f64) -> Room {
     let col = (top_w() - 40.0 - cw) / 2.0;
-    Room { l0: TOP_L + col + 20.0 + cw + 20.0, s: col - SNAP_FIXED, tb: TABS_W, tmin: TABS_MIN }
+    Room { l0: top_l() + col + 20.0 + cw + 20.0, s: col - SNAP_FIXED, tb: TABS_W, tmin: TABS_MIN }
 }
 /// .session-alert-center(flex · 간격 8 · 줄바꿈 · 높이 32 넘침 숨김) -- 배지(경보 주황 · 맥박 = pulse 불투명) + 칩 → (그림, 칸 왼쪽, 폭, 높이)
 pub fn alerts(badge: bool, chips: &[(Col, String)], r: Room, pulse: f64, m: Measure) -> (Vec<It>, f64, f64, f64) {
@@ -237,13 +240,14 @@ pub struct In<'a> { pub asset: &'a str, pub now: f64, pub sess: Option<[bool; 3]
 /// 덩이 넷을 페이지 자리에 -- (세션 · 코인 · 경보 · 포지션) 각 (그림, [x, y, 폭, 높이])
 pub type Block = (Vec<It>, [f64; 4]);
 pub fn blocks(i: &In, rm: Option<Room>, pulse: f64, m: Measure) -> [Option<Block>; 4] {
-    let s = i.sess.map(|on| { let (v, w, h) = session(on, m); (v, [TOP_L, TOP_CY - h / 2.0, w, h]) });
+    let s = i.sess.map(|on| { let (v, w, h) = session(on, m); (v, [top_l(), TOP_CY - h / 2.0, w, h]) });
     let (cv, cw, ch) = coin(i.asset, m);
-    let c = (cv, [TOP_L + (top_w() - 40.0 - cw) / 2.0 + 20.0, TOP_CY - ch / 2.0, cw, ch]);
+    let c = (cv, [top_l() + (top_w() - 40.0 - cw) / 2.0 + 20.0, TOP_CY - ch / 2.0, cw, ch]);
     let chips = spike_chips(i.spk, i.now / 1000.0 + i.skew);
     let (av, ax, aw, ah) = alerts(i.alert, &chips, rm.unwrap_or_else(|| room(cw)), pulse, m);
     let a = (aw > 0.0).then(|| (av, [ax, TOP_CY - ah / 2.0, aw, ah]));
     let p = fp_pos(i.acct, i.prices, i.asset).map(|p| { let (v, w, h) = pos(&p, m); (v, [head_cx() - w / 2.0, HEAD_CY - h / 2.0, w, h]) });
+    if narrow() { return [s, None, None, p]; }
     [s, Some(c), a, p]
 }
 pub fn card(i: &In, pulse: f64, m: Measure) -> Vec<It> {
@@ -301,7 +305,7 @@ pub fn ui_at(ch: &mut crate::Chart, ui: &eframe::egui::Ui, now: f64, top: (&efra
             let mut v = crate::mt::prims(&mv(v, r[0], r[1]).collect::<Vec<_>>(), &measure);
             for q in &mut v { if let crate::fp::Prim::Text { s, .. } = q { if s.contains('\u{fe0f}') { *s = s.replace('\u{fe0f}', ""); } } } // ⚠️ 의 글꼴 고르개(egui 는 네모로 그린다)
             let (pp, o) = if k < 3 { top } else { card };
-            let w = TOP_L + top_w() + 120.0; crate::draw::paint(pp, &v, o, [0.0, 0.0, w, H], [0.0, 0.0, w, H], 1.0);
+            let w = top_l() + top_w() + 120.0; crate::draw::paint(pp, &v, o, [0.0, 0.0, w, H], [0.0, 0.0, w, H], 1.0);
         }
         st.alert
     });
@@ -314,7 +318,7 @@ pub fn ticker_x(asset: &str, m: Measure) -> Option<(f64, f64)> {
     let (_, cw, _) = coin(asset, m);
     let (l, r) = (sw + 28.0, (top_w() - 40.0 - cw) / 2.0 + 20.0 - 28.0); // 맨 위 줄 왼쪽(96) 기준
     let w = (r - l).min(3.0 * 132.0);
-    Some((TOP_L + ((l + r - w) / 2.0).round(), w))
+    Some((top_l() + ((l + r - w) / 2.0).round(), w))
 }
 
 #[cfg(test)]

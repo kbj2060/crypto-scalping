@@ -74,6 +74,7 @@ pub struct St {
     /** 시험(test_hits): 지난 장의 메모·오답노트 칸 자리(화면 px) */ pub rects: (Option<[f64; 4]>, Option<[f64; 4]>),
     /** 한 화면(page.rs): 차트 상자 왼쪽 위에서 [줄 오른쪽 끝 dx, 줄 위 dy, 지표 단추 오른쪽 끝 dx, 지표 단추 위 dy] -- 원본 1920 은 지표 단추가 차트 위(#fpLineSwitch) · 나머지는 맨 위 줄 */ pub at: Option<[f64; 4]>,
     /** 그 화면 px(지표 단추 오른쪽 끝, 위) -- ui 가 at 에서 매 장 */ ind_at: Option<(f64, f64)>,
+    /** 한 화면 1단(page.rs Narrow): 코인 탭 묶음 가운데(차트 상자 왼쪽에서 dx) · ui 가 화면 px 로 */ pub mid: Option<f64>, mid_at: Option<f64>,
 }
 
 impl St {
@@ -507,6 +508,10 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     x -= 20.0;
     let more = format!("전체 {} ▾", ASSETS.len());
     let mw = m(&more, 12.0, 700, false) + 26.0;
+    let chips = s.chips();
+    let cw = chips.iter().map(|a| m(&a.to_uppercase(), 11.0, if *a == s.active { 800 } else { 600 }, false) + 26.0).fold(0f64, f64::max); // 칸 = 제 굵기로 잰 가장 넓은 칸(grid 1fr)
+    let trw = 6.0 + chips.len() as f64 * cw;
+    if let Some(c) = s.mid_at { x = c + (trw + 8.0 + mw) / 2.0; } // 1단(page.rs Narrow): 코인 탭 + «전체» 묶음 = 맨 위 줄 가운데
     x -= mw;
     hits.push(([x, y + 1.0, mw, BH - 2.0], Hit::More));
     let more_x = x;
@@ -515,9 +520,6 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     txt(&mut v, x + 13.0, y + 9.0, &more, 12.0, 700, if s.pop { Col::Text } else { Col::Muted }, 1.0);
     x -= 8.0;
     // 코인 칩 = 세그먼트(트랙 안쪽 3 · 칸 = 가장 넓은 칸 등폭 · 켜진 칸 조각)
-    let chips = s.chips();
-    let cw = chips.iter().map(|a| m(&a.to_uppercase(), 11.0, if *a == s.active { 800 } else { 600 }, false) + 26.0).fold(0f64, f64::max); // 칸 = 제 굵기로 잰 가장 넓은 칸(grid 1fr)
-    let trw = 6.0 + chips.len() as f64 * cw;
     x -= trw;
     bx(&mut v, x, y, trw, BH, Col::White, 0.035, 999.0);
     for (k, a) in chips.iter().enumerate() {
@@ -670,7 +672,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let (api, tz) = (ch.feed.urls.api.clone(), ch.cfg.tz_off_min as f64);
     let (o, at) = (ch.origin, ST.with(|s| s.borrow().at));
     let (x1, y) = at.map_or((r.width() as f64 - 8.0, o.y as f64 - crate::tabs::ROW), |a| (o.x as f64 + a[0], o.y as f64 + a[1]));
-    with(|s| s.ind_at = at.map(|a| (o.x as f64 + a[2], o.y as f64 + a[3])));
+    with(|s| { s.ind_at = at.map(|a| (o.x as f64 + a[2], o.y as f64 + a[3])); s.mid_at = s.mid.map(|c| o.x as f64 + c); });
     let (out, modal) = ST.with(|s| { let s = s.borrow(); (build(&s, x1, y, r.width() as f64, now, tz, &measure), s.nc_open) });
     with(|s| s.hits = out.hits.clone());
     let within = |b: &[f64; 4], q: egui::Pos2| { let (x, y) = (q.x as f64, q.y as f64); x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3] };

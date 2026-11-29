@@ -134,6 +134,192 @@ pub fn scene(d: Option<&Value>, asset: &str, w: f64) -> Vec<Prim> {
     v
 }
 
+/// 6197 ratio(now, prev) 로그 눈금 0.5~4 · 1 가운데 · 빈 점 = 하루 전(w×16)
+fn ratio(now: Option<f64>, prev: Option<f64>, w: f64) -> Vec<Prim> {
+    let Some(now) = now else { return pct(None, w) };
+    let x = |v: f64| 4.0 + (w - 8.0) * ((v / 0.5).ln() / (4.0f64 / 0.5).ln()).clamp(0.0, 1.0);
+    let mut o = vec![rect(4.0, 7.0, w - 8.0, 2.0, Col::White, 0.1, 0.0), vline(x(1.0), 2.0, 14.0, Col::Muted, None)];
+    if let Some(p) = prev.filter(|p| *p != 0.0) {
+        o.push(Prim::Line { pts: vec![[x(p), 8.0], [x(now), 8.0]], c: Col::Muted, a: 1.0, lw: 1.0, dash: None, clip: Clip::No });
+        o.push(Prim::Circle { x: x(p), y: 8.0, r: 4.0, c: Col::Rgb(35, 41, 50), a: 0.82, clip: Clip::No }); // fill var(--panel)
+        o.push(Prim::Ring { x: x(p), y: 8.0, r: 4.0, c: Col::Muted, lw: 1.0, clip: Clip::No });
+    }
+    o.push(Prim::Circle { x: x(now), y: 8.0, r: 5.0, c: Col::Text, a: 1.0, clip: Clip::No });
+    o
+}
+/// 6206 seg4(two = false · 한 줄 네 칸 · w×16) -- 칸 폭 44 이상이면 이름
+fn seg4_line(key: Option<&str>, w: f64) -> Vec<Prim> {
+    let cw = (w - 6.0) / 4.0;
+    let txt = cw >= 44.0;
+    let mut o = vec![];
+    for (i, (k, t)) in [("up_up", "신규 롱"), ("up_dn", "숏커버"), ("dn_up", "신규 숏"), ("dn_dn", "롱정리")].into_iter().enumerate() {
+        let (on, col) = (key == Some(k), if k.starts_with("up") { Col::Good } else { Col::Bad });
+        let x = i as f64 * (cw + 2.0);
+        let dx = r1(if txt { x + 9.0 } else { x + cw / 2.0 });
+        o.push(if on { rect(r1(x), 1.0, r1(cw), 14.0, col, 0.16, 3.0) } else { rect(r1(x), 1.0, r1(cw), 14.0, Col::White, 0.06, 3.0) });
+        if on { o.push(Prim::StrokeRect { x: r1(x), y: 1.0, w: r1(cw), h: 14.0, c: col, a: 0.55, lw: 1.0, clip: Clip::No }); }
+        o.push(Prim::Circle { x: dx, y: 8.0, r: 3.5, c: col, a: if on { 1.0 } else { 0.22 }, clip: Clip::No });
+        if on { o.push(Prim::Circle { x: dx, y: 8.0, r: 6.0, c: col, a: 0.25, clip: Clip::No }); }
+        if txt { o.push(Prim::Text { x: r1(x + 17.0), y: 11.5, s: t.into(), size: 9.5, wt: if on { 700 } else { 400 }, c: if on { Col::Text } else { Col::Muted }, a: if on { 1.0 } else { 0.7 }, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
+    }
+    o
+}
+/// 6226 book(sw, bps, w, mid, dp) -- 매수벽 | 매도벽 거울 막대(줄 21 · 글 10 · 막대 13) · 높이 4 + 줄 수 × 21
+fn book(sw: &Value, bps: &[f64], w: f64, mid: f64, dp: usize) -> (Vec<Prim>, f64) {
+    let arr = |k: &str| -> Vec<f64> { sw[k].as_array().map_or(vec![], |a| a.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect()) };
+    let (b, a) = (arr("bid"), arr("ask"));
+    let mx = b.iter().chain(&a).fold(1.0f64, |m, v| m.max(*v));
+    let (c, gap, p) = (w / 2.0, if mid > 0.0 { 6.0 } else { 18.0 }, if mid > 0.0 { 56.0 } else { 0.0 });
+    let kq = |v: f64| if v >= 1e3 { format!("{}k", to_fixed(v / 1e3, 1)) } else { format!("{}", round(v)) };
+    let t = |x: f64, y: f64, s: String, c: Col, anchor| Prim::Text { x, y, s, size: 10.0, wt: 400, c, a: 1.0, anchor, halo: false, clip: Clip::No };
+    let mut o = vec![];
+    for (i, bp) in bps.iter().enumerate() {
+        let (bv, av) = (b.get(i).copied().unwrap_or(0.0), a.get(i).copied().unwrap_or(0.0));
+        let y = 4.0 + i as f64 * 21.0;
+        let ty = y + round(13.0 / 2.0 + 10.0 * 0.36);
+        let room = (c - gap - 46.0 - p).max(10.0);
+        let (bw, aw) = (r1(room * bv / mx), r1(room * av / mx));
+        o.push(rect(r1(c - gap - bw), y, bw, 13.0, Col::Good, 0.75, 2.0));
+        o.push(rect(c + gap, y, aw, 13.0, Col::Bad, 0.75, 2.0));
+        o.push(t(r1(c - gap - 4.0 - bw), ty, kq(bv), Col::Text, Anchor::End));
+        o.push(t(r1(c + gap + 4.0 + aw), ty, kq(av), Col::Text, Anchor::Start));
+        if mid > 0.0 {
+            o.push(t(0.0, ty, n(mid * (1.0 - bp / 1e4), dp), Col::Good, Anchor::Start));
+            o.push(t(w - 1.0, ty, n(mid * (1.0 + bp / 1e4), dp), Col::Bad, Anchor::End));
+        } else { o.push(t(c, ty, format!("±{bp}"), Col::Muted, Anchor::Middle)); }
+    }
+    (o, 4.0 + bps.len() as f64 * 21.0)
+}
+
+/// 1단(창 폭 < 1700 -- #mcBody 가 mc-cmp 아님) 시장 맥락 판 셋(renderMarketCtx 6458~6612 htmlB = ① · ② · ④ + .mc-body 격자 · 칸 = floor((폭 + 22) / 322) · 사이 22) →
+///   (그림, 높이 = #mcBody 위 테 ~ 판 바닥 -- ⑤ 예측 줄 위). 자리 = styles.css 2137~2178(.mc-sec 위 테 · 안쪽 10/8 · h4 20.7 + 6 · .mc-state 22(위 −2 아래 6) ·
+///   .mc-g 22(96 | 그림 gw | 값 오른쪽 · 사이 8) · .mc-note 11px 줄 1.4 · 위 3) -- 헤드리스 1440×900 실측(DOM 상자)과 같게.
+///   now = Date.now(ms · 정산까지 남은 시간) · dp·unit = ASSET_CONFIG(호가 가격 자리 · coinUnit)
+pub fn wide(d: Option<&Value>, asset: &str, bw: f64, now: f64, dp: usize, unit: &str, m: crate::mt::Measure) -> (Vec<Prim>, f64) {
+    use crate::mt::It;
+    let txt = |x: f64, y: f64, s: String, size: f64, wt: u16, ls: f64, c: Col, a: f64| It::T { x, y, s, size, wt, mono: false, ls, c, a, k: false };
+    let mut it: Vec<It> = vec![It::B { x: 0.0, y: 0.0, w: bw, h: 1.0, c: Col::Line, a: 1.0, rad: 0.0, k: false }]; // #mcBody.mc-in-fp 위 테
+    let d = d.filter(|d| d["asset"].as_str() == Some(asset));
+    let Some(d) = d.filter(|d| d["available"].as_bool() == Some(true)) else {
+        let s = match d.and_then(|d| d.get("error")).filter(|e| !e.is_null()) { Some(e) => format!("시장 맥락 지연 ({})", e.as_str().map_or(e.to_string(), str::to_string)), None => "불러오는 중…".into() };
+        it.push(txt(0.0, 2.0, s, 11.0, 400, 0.0, Col::Muted, 0.85));
+        return (crate::mt::prims(&it, m), 20.0);
+    };
+    let cols = ((bw + 22.0) / 322.0).floor().clamp(1.0, 3.0);
+    let cw = (bw - (cols - 1.0) * 22.0) / cols; // 격자 칸(1fr)
+    let col_w = cw.floor(); // 6460 colW(그림 폭 계산)
+    let gw = (col_w - 96.0 - 90.0 - 16.0).clamp(110.0, 300.0);
+    let (fu, b, oi, fl, bk) = (&d["funding"], &d["basis"], &d["oi"], &d["flow"], &d["book"]);
+    let z = [&fl["z30h_all"], &fl["z30h"]].into_iter().find(|v| v.is_object()).unwrap_or(&Value::Null);
+    let oia = (oi["all"].is_object() && !oi["all"]["z30m"].is_null()).then(|| &oi["all"]);
+    let oz = f(&oia.unwrap_or(oi)["z30m"]);
+    let cvd = or(&fl["cvd30_all_z"], &fl["cvd30_z"]);
+    let at_base = fu["bn_at_base"].as_bool() == Some(true);
+    let ls = &d["ls"];
+    // 판 = (제목, 상태 칩(글, 경고), 줄들, 끝 글들) · 줄 = (이름, 그림, 값, 값 색) · ④ = 호가 막대 그림
+    type Rw = (&'static str, Vec<Prim>, String, Option<Col>);
+    let row = |nm: &'static str, g: Vec<Prim>, v: String, c: Option<Col>| -> Rw { (nm, g, v, c) };
+    let mut lev: Vec<Rw> = vec![
+        row("펀딩 분위", pct(if at_base { None } else { f(&fu["bn_pct180"]) }, gw), if at_base { "기본값".into() } else { format!("{}%", round(f(&fu["bn_pct180"]).unwrap_or(0.0) * 100.0)) }, None),
+        row("베이시스 분위", pct(f(&b["pct7d"]), gw), sg(f(&b["bp"]), 1, "bp"), None),
+        row("델타 30분", sig(cvd, gw), sg(cvd, 1, "σ"), tone(cvd, 0.5)),
+        row("OI 30분", sig(oz, gw), sg(oz, 1, "σ"), tone(oz, 1.5)),
+    ];
+    if ls.is_object() {
+        lev.push(row("계정 롱숏", ratio(f(&ls["global"]), f(&ls["global_24h"]), gw), n2(f(&ls["global"])), None));
+        lev.push(row("탑트레이더", ratio(f(&ls["top_pos"]), f(&ls["top_pos_24h"]), gw), n2(f(&ls["top_pos"])), None));
+    }
+    let left = |ms: Option<f64>| ms.filter(|v| *v != 0.0).map_or("-".into(), |ms| { let s = ((ms - now) / 1000.0).max(0.0); if s >= 3600.0 { format!("{}시간 {}분", (s / 3600.0).floor(), ((s % 3600.0) / 60.0).floor()) } else { format!("{}분", (s / 60.0).ceil()) } });
+    let fr = |v: Option<f64>| v.map_or("-".into(), |v| format!("{}{}%", if v >= 0.0 { "+" } else { "−" }, to_fixed((v * 100.0).abs(), 4)));
+    let mm = |v: Option<f64>| n(v.unwrap_or(0.0) / 1e6, 2);
+    let lev_note = format!("정산까지 {} · 펀딩 OKX {} / HL {} · OI {}M + OKX {}M + HL {} {unit}", left(f(&fu["next_ms"])), fr(f(&fu["okx"])), fr(f(&fu["hl_8h"])), mm(f(&oi["oi"])), mm(f(&oi["okx"])),
+                           f(&oi["hl"]).map_or("-".into(), |h| format!("{}M", n(h / 1e6, 2))));
+    let lk = d["lev"]["key"].as_str().unwrap_or("");
+    let chip = (d["lev"]["label"].as_str().unwrap_or("-").split(" —").next().unwrap_or("-").to_string(), ["long_crowd", "short_crowd", "deleverage"].contains(&lk));
+    let mut flow: Vec<Rw> = vec![];
+    let mut flow_notes = vec![];
+    if f(&z["whale"]).is_none() { flow_notes.push("크기별 기준 쌓는 중(6시간)".to_string()); } else {
+        for (nm, k) in [("고래", "whale"), ("중형", "mid"), ("리테일", "retail")] { let v = f(&z[k]); flow.push(row(nm, sig(v, gw), sg(v, 1, "σ"), tone(v, 0.5))); }
+    }
+    if let Some(tk) = f(&fl["taker_all"]).or_else(|| f(&ls["taker"])) { flow.push(row("테이커 매수÷매도", ratio(Some(tk), None, gw), n2(Some(tk)), tone(Some(tk - 1.0), 0.1))); }
+    flow.push(row("가격×OI 1h", seg4_line(d["quad"]["key"].as_str(), gw), String::new(), None));
+    flow_notes.push(format!("30분 체결 · 바이낸스 {} / OKX {} {unit}", sg(f(&fl["bn30"]), 0, ""), sg(f(&fl["okx30"]), 0, "")));
+    let sdp = dp.max(2);
+    let (b25, a25) = (f(&bk["bid25_pct"]), f(&bk["ask25_pct"]));
+    let thin = match (b25, a25) { (Some(bb), Some(aa)) if bb.min(aa) <= 0.1 => Some(if aa <= bb { "위쪽(매도호가)이 얇다" } else { "아래쪽(매수호가)이 얇다" }), _ => None };
+    let spread = f(&bk["spread"]);
+    let wall_note = format!("스프레드 {}{}{}", spread.map_or("-".into(), |s| format!("${}", to_fixed(s, sdp))), if spread.is_some_and(|s| s > 1.5 * 10f64.powi(-(sdp as i32))) { " — 평소(1틱)보다 넓다" } else { "" },
+                            match (b25, a25) { (Some(bb), Some(aa)) => format!(" · 얇은 쪽 매수 {} · 매도 {}분위{}", round(bb * 100.0), round(aa * 100.0), thin.map_or(String::new(), |t| format!(" — {t}"))), _ => String::new() });
+    let bps: Vec<f64> = bk["bps"].as_array().map_or(vec![25.0, 50.0, 100.0], |a| a.iter().filter_map(|v| v.as_f64()).collect());
+    let mut wall = bk["sweep"].is_object().then(|| book(&bk["sweep"], &bps, col_w.min(560.0), d["mid"].as_f64().unwrap_or(0.0), dp));
+    let has_wall = wall.is_some();
+    let secs: [(&str, Option<(String, bool)>, Vec<Rw>, Vec<String>); 3] = [
+        ("① 레버리지 과열?", Some(chip), lev, vec![lev_note]),
+        ("② 누가 밀고 있나 · 30분", None, flow, flow_notes),
+        ("④ 벽 · 교차 · 위치", None, vec![], if has_wall { vec![wall_note] } else { vec!["호가 래스터 대기".into(), wall_note] }),
+    ];
+    let mut gp: Vec<Prim> = vec![];
+    let mut bottom = 0.0f64;
+    let tw = |s: &str, z: f64, wt: u16, ls: f64| m(s, z, wt, false) + ls * s.chars().count() as f64;
+    for (k, (title, chip, rows, notes)) in secs.into_iter().enumerate() {
+        let (x0, y0) = (k as f64 * (cw + 22.0), 1.0); // ponytail: 판 셋 = 한 줄(칸 셋 -- 1단 하한 1200 에선 늘 셋 · 폭 < 944 의 둘째 줄은 안 옮김)
+        it.push(It::B { x: x0, y: y0, w: cw, h: 1.0, c: Col::SoftLine, a: 1.0, rad: 0.0, k: false }); // .mc-sec 위 테
+        // h4 = .mc-q(12px 700 · 자간 .02em) + 사이 6 + «?» 동그라미 15(테 --line · 글 10px)
+        let tl = tw(title, 12.0, 700, 0.24);
+        it.push(txt(x0, y0 + 15.0, title.into(), 12.0, 700, 0.24, Col::Text, 1.0));
+        it.push(It::O { x: x0 + tl + 6.0, y: y0 + 14.7, w: 15.0, h: 15.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 7.5, k: false });
+        it.push(txt(x0 + tl + 6.0 + (15.0 - m("?", 10.0, 400, false)) / 2.0, y0 + 16.2, "?".into(), 10.0, 400, 0.0, Col::Muted, 1.0));
+        crate::help::reg(x0, y0 + 12.0, tl + 21.0, 19.0, title);
+        let mut y = y0 + 11.0 + 20.7 + 6.0;
+        if let Some((s, warn)) = chip { // .mc-state(12px · 위 −2 · 높이 22 · 사이 6) «상태» + 칩(11px 600 · 안쪽 0 8 · 테 1 · 바탕 --glass · 반지름 7)
+            y -= 2.0;
+            it.push(txt(x0, y + 4.0, "상태".into(), 12.0, 400, 0.0, Col::Muted, 1.0));
+            let cx = x0 + tw("상태 ", 12.0, 400, 0.0) + 6.0;
+            let cwid = tw(&s, 11.0, 600, 0.0) + 18.0;
+            it.push(It::B { x: cx, y, w: cwid, h: 22.0, c: Col::White, a: 0.05, rad: 7.0, k: false });
+            if warn { it.push(It::O { x: cx, y, w: cwid, h: 22.0, lw: 1.0, c: Col::Amber, a: 0.5, rad: 7.0, k: false }); }
+            it.push(txt(cx + 9.0, y + 4.5, s, 11.0, 600, 0.0, if warn { Col::Amber } else { Col::Muted }, 1.0));
+            y += 22.0 + 6.0;
+        }
+        for (nm, g, v, c) in rows { // .mc-g: 위아래 3 · 이름 96(13px muted) | 그림 gw × 16 | 값(13px 700 오른쪽)
+            it.push(txt(x0, y + 3.5, nm.into(), 13.0, 400, 0.0, Col::Muted, 1.0));
+            gp.extend(g.into_iter().map(|p| place(p, x0 + 104.0, y + 3.0, 1.0)));
+            if !v.is_empty() { let v = crate::fp::tnum(&v); it.push(txt(x0 + cw - m(&v, 13.0, 700, false), y + 3.5, v, 13.0, 700, 0.0, c.unwrap_or(Col::Text), 1.0)); }
+            y += 22.0;
+        }
+        if k == 2 { if let Some((g, h)) = wall.take() { gp.extend(g.into_iter().map(|p| place(p, x0, y, 1.0))); y += h; } }
+        for s in notes { // .mc-note 11px · 줄 15.4 · 위 3 · 흐림 .85
+            y += 3.0;
+            for line in wrap(&s, cw, &|q: &str| m(q, 11.0, 400, false)) { it.push(txt(x0, y + 1.0, line, 11.0, 400, 0.0, Col::Muted, 0.85)); y += 15.39; }
+        }
+        bottom = bottom.max(y + 8.0);
+    }
+    let mut v = crate::mt::prims(&it, m);
+    v.extend(gp);
+    (v, bottom)
+}
+/// n(v, 2) -- 없으면 "-"
+fn n2(v: Option<f64>) -> String { v.map_or("-".into(), |v| n(v, 2)) }
+/// 크로미움 줄바꿈(빈칸 · 한글 옆 -- mt::brk) 탐욕 · 줄 끝 빈칸 버림
+fn wrap(s: &str, w: f64, m: &dyn Fn(&str) -> f64) -> Vec<String> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = vec![];
+    let mut st = 0;
+    while st < cs.len() {
+        let mut end = cs.len();
+        let fits = |a: usize, b: usize| m(cs[a..b].iter().collect::<String>().trim_end()) <= w;
+        if !fits(st, end) {
+            let mut best = None;
+            for q in st + 1..cs.len() { if crate::mt::brk(cs[q - 1], cs[q]) { if fits(st, q) { best = Some(q); } else { break; } } }
+            end = best.unwrap_or(cs.len());
+        }
+        out.push(cs[st..end].iter().collect::<String>().trim_end().to_string());
+        st = end;
+        while st < cs.len() && cs[st] == ' ' { st += 1; }
+    }
+    out
+}
+
 /// svg 좌표 → 카드 좌표(옮기고 s 배)
 fn place(p: Prim, ox: f64, oy: f64, s: f64) -> Prim {
     let q = |x: f64, y: f64| [ox + x * s, oy + y * s];
@@ -144,7 +330,8 @@ fn place(p: Prim, ox: f64, oy: f64, s: f64) -> Prim {
         Prim::Dashed { pts, c, a, lw, on, off, clip } => Prim::Dashed { pts: pts.iter().map(|p| q(p[0], p[1])).collect(), c, a, lw, on: on * s, off: off * s, clip },
         Prim::Circle { x, y, r, c, a, clip } => { let [x, y] = q(x, y); Prim::Circle { x, y, r: r * s, c, a, clip } }
         Prim::Text { x, y, s: st, size, wt, c, a, anchor, halo, clip } => { let [x, y] = q(x, y); Prim::Text { x, y, s: st, size: size * s, wt, c, a, anchor, halo, clip } }
-        p @ (Prim::Area { .. } | Prim::Mono { .. } | Prim::Diamond { .. } | Prim::Ring { .. }) => p, // 시장 맥락은 안 쓴다
+        Prim::Ring { x, y, r, c, lw, clip } => { let [x, y] = q(x, y); Prim::Ring { x, y, r: r * s, c, lw, clip } }
+        p @ (Prim::Area { .. } | Prim::Mono { .. } | Prim::Diamond { .. }) => p, // 시장 맥락은 안 쓴다
     }
 }
 
@@ -241,6 +428,36 @@ mod t {
         // 4분면: s = min(196/196, 29.25/32) → 높이가 정한다 · 켜진 칸 «신규 롱» 글자 굵게
         assert!(v.iter().any(|p| matches!(p, Prim::Text { s, wt: 700, size, .. } if s == "신규 롱" && (*size - 11.0 * 29.25 / 32.0).abs() < 1e-9)));
         assert_eq!(scene(Some(&serde_json::json!({"asset": "sol", "available": true})), "eth", 404.0).len(), 1, "다른 코인 응답 = 불러오는 중");
+    }
+
+    /// 1단 판 셋(mc::wide) 자리 = 원본 1440×900 실측 DOM(#mcBody 폭 1271 · 칸 409 × 3 · 사이 22): 제목 글 위 16 · «상태» 40.7 · 첫 줄 이름 68.2(상태 없는 판 42.2) · 줄 22 ·
+    ///   값 오른쪽 끝 = 칸 끝 · 덧말 위 = 줄 끝 + 3 + 1(줄 15.39) · 판 높이 = 덧말 끝 + 8 · ④ 호가 막대 판(4 + 3 × 21) 아래 덧말 108.7
+    #[test]
+    fn wide_layout() {
+        let d = serde_json::json!({"asset": "eth", "available": true, "lev": {"key": "long_crowd", "label": "롱 과밀 — x"}, "funding": {"bn_pct180": 0.86, "next_ms": 3.6e6 * 3.0},
+            "basis": {"bp": -3.1, "pct7d": 0.8}, "oi": {"z30m": 0.1}, "flow": {"cvd30_z": -0.3, "z30h": {"whale": -0.5, "mid": -0.1, "retail": 0.0}, "taker_all": 0.92, "bn30": -169.0, "okx30": -1415.0},
+            "ls": {"global": 2.7, "global_24h": 2.5, "top_pos": 1.85, "top_pos_24h": 1.9}, "quad": {"key": "dn_up"}, "mid": 1642.0,
+            "book": {"sweep": {"bid": [12.3e3, 21.6e3, 35.2e3], "ask": [13.3e3, 21.2e3, 30.4e3]}, "bps": [25, 50, 100], "spread": 0.01, "bid25_pct": 0.24, "ask25_pct": 0.42}});
+        let m = |s: &str, z: f64, _wt: u16, _mono: bool| s.chars().count() as f64 * z * 0.3; // 좁게(덧말이 한 줄에 들어가게)
+        let (v, h) = wide(Some(&d), "eth", 1271.0, 0.0, 1, "ETH", &m);
+        let base = |s: &str| v.iter().find_map(|p| match p { Prim::Text { x, y, s: t, .. } if t == s => Some((*x, *y)), _ => None }).unwrap_or_else(|| panic!("{s} 없음"));
+        let asc = |z: f64| crate::mt::asc(z, false);
+        assert_eq!(base("①"), (0.0, 16.0 + asc(12.0)), "제목(글자마다 -- 자간)");
+        assert_eq!(base("상태"), (0.0, 40.7 + asc(12.0)));
+        assert_eq!(base("펀딩 분위"), (0.0, 68.2 + asc(13.0)));
+        assert_eq!(base("탑트레이더"), (0.0, 68.2 + 5.0 * 22.0 + asc(13.0)));
+        assert_eq!(base("고래"), (431.0, 42.2 + asc(13.0)), "둘째 칸 = 409 + 22 · 상태 줄 없음");
+        let v86 = crate::fp::tnum("86%");
+        assert!((base(&v86).0 + m(&v86, 13.0, 700, false) - 409.0).abs() < 1e-9, "값 오른쪽 끝 = 칸 끝");
+        let note = base("정산까지 3시간 0분 · 펀딩 OKX - / HL - · OI 0.00M + OKX 0.00M + HL - ETH");
+        assert!((note.1 - (196.7 + 3.0 + 1.0 + asc(11.0))).abs() < 1e-9, "① 덧말 {note:?}");
+        let sp = base("스프레드 $0.01 · 얇은 쪽 매수 24 · 매도 42분위");
+        assert!((sp.0 - 862.0).abs() < 1e-9 && (sp.1 - (108.7 + 1.0 + asc(11.0))).abs() < 1e-9, "④ 덧말 {sp:?}");
+        assert!((h - (199.7 + 15.39 + 8.0)).abs() < 1e-9, "높이 = ① 덧말 한 줄 끝 + 8: {h}");
+        // 양성 대조: 칸 수 = floor((폭 + 22) / 322) -- 폭 900 이면 둘(③ 판이 둘째 줄로 가야 하지만 ponytail 로 한 줄)
+        let (v2, _) = wide(Some(&d), "eth", 900.0, 0.0, 1, "ETH", &m);
+        assert!(v2.iter().any(|p| matches!(p, Prim::Text { s, x, .. } if s == "고래" && (*x - 461.0).abs() < 1e-9)), "칸 (900 − 22) / 2 = 439 + 22");
+        assert_eq!(wide(None, "eth", 1271.0, 0.0, 1, "ETH", &m).1, 20.0, "불러오는 중");
     }
 
     /// 1초마다 한 번 · 숨으면 안 묻는다 · 실패 = 불러오는 중

@@ -151,6 +151,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     if !daily && !matches!(view, "bubble" | "liq" | "tick") { return false; }
     let r = ui.ctx().content_rect();
     let (w, h) = if ch.fill { ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64) } else { (ch.cfg.w_all, ch.cfg.h_all) }; // 한 화면 = 차트 상자
+    // 1단(split 0 · page.rs Narrow): 교체 영역 = 1초 수급 칸 위까지(fpRegion h = 상자 − 368 − 8 · fp.rs) -- 틱 보기만 상자 전체
+    let h = if ch.cfg.split == 0.0 && view != "tick" { h - 376.0 } else { h };
     let pa = ui.painter();
     if ch.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, ch.bg); }
     let at = ch.origin;

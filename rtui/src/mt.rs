@@ -96,6 +96,8 @@ pub struct In<'a> {
     /// mtIntra = {at(초), p} · mtTreas = {at(ms), p}
     pub intra: Option<(f64, &'a Value)>, pub treas: Option<(f64, &'a Value)>,
     pub sel: Option<&'a str>,
+    /// 한 단(styles.css 3009 «max-width 1500»: 표 위 · 상세 아래 -- 한 화면 page.rs 1단 창 ≤ 1500)
+    pub one: bool,
 }
 impl In<'_> {
     fn ns(&self) -> f64 { self.now / 1000.0 }
@@ -395,7 +397,7 @@ fn overlay(r: &Value, a: &str) -> Option<Vec<El>> {
 
 // ── 본문 ──
 /// 한 장 결과: 그림 · 고른 지표(mtSel) · 줄 자리 [(위, 아래, 이름)](누르기) · 왼쪽 표 폭 · 상세 칸 상자
-pub struct Out { pub items: Vec<It>, pub sel: Option<String>, pub rows: Vec<(f64, f64, String)>, pub left: f64, pub det: [f64; 4] }
+pub struct Out { pub items: Vec<It>, pub sel: Option<String>, pub rows: Vec<(f64, f64, String)>, pub left: f64, pub det: [f64; 4], /** 본문 높이(채움 = 받은 h · 내용 높이 갈래 = 그린 높이) */ pub h: f64 }
 
 const MUTED10: St = st(10.0, 700, false, 0.8, Col::Muted);
 
@@ -403,7 +405,7 @@ const MUTED10: St = st(10.0, 700, false, 0.8, Col::Muted);
 pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let mut cx = Cx { m, v: vec![], k: false };
     let p = i.trend;
-    let mut out = Out { items: vec![], sel: i.sel.map(str::to_string), rows: vec![], left: w, det: [0.0; 4] };
+    let mut out = Out { items: vec![], sel: i.sel.map(str::to_string), rows: vec![], left: w, det: [0.0; 4], h };
     let Some(p) = p.filter(|p| p["ok"] == true) else {
         let s = match p { None => "불러오는 중…".into(), Some(p) => format!("매크로 데이터를 불러오지 못했다{}. 1분 뒤 다시 시도한다.", p["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!(" — {e}")).unwrap_or_default()) };
         let t = st(12.5, 400, false, 0.0, Col::Muted);
@@ -431,9 +433,10 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
             c.first().copied().unwrap_or_default().to_string()
         }
     };
-    // 자리: 두 단(1.25fr · 1fr · 사이 28) · 꼬리 줄 13(위 14) · 위 여백 10
-    let lw = (w - 28.0) * 1.25 / 2.25;
-    let wrap_h = h - 10.0 - 14.0 - 13.0;
+    // 자리: 두 단(1.25fr · 1fr · 사이 28) · 꼬리 줄 13(위 14) · 위 여백 10 -- h ≤ 0 = 내용 높이(fit1 밖: 지표 줄 28 · 상세 = 제 내용) · 한 단 = 표 전폭 · 상세는 아래(사이 16 · 위 테 · 안쪽 14)
+    let nat = h <= 0.0 || i.one;
+    let lw = if i.one { w } else { (w - 28.0) * 1.25 / 2.25 };
+    let mut wrap_h = h - 10.0 - 14.0 - 13.0;
     // ── 왼쪽: 범례(아래) 먼저 -- 높이가 표 높이를 정한다 ──
     let key_t = st(11.0, 400, false, 0.0, Col::Muted);
     let txt = "테두리만 = 안 셈 · 칸에 올리거나 줄을 누르면 이유 · ";
@@ -451,7 +454,9 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     }
     let lhs: Vec<f64> = lines.iter().map(|l| l.iter().map(|&k| items[k].1).fold(0.0, f64::max)).collect();
     let key_h = lhs.iter().sum::<f64>() + 6.0 * (lines.len() as f64 - 1.0);
-    let mx_h = wrap_h - 12.0 - key_h;
+    let nrows: usize = fams.iter().map(|q| q.1.len()).sum();
+    let auto = 26.0 + 16.5 + 23.0 + 24.5 * fams.len() as f64;
+    let mx_h = if nat { auto + nrows as f64 * 28.0 } else { wrap_h - 12.0 - key_h }; // .mt-r > * 28(fit1 밖) · fit1 = 남는 높이를 1fr
     let mut ky = 10.0 + mx_h + 12.0;
     for (l, lh) in lines.iter().zip(&lhs) {
         let mut x = 0.0;
@@ -477,8 +482,6 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let cw = [c0, 66.0, 118.0, 84.0, 52.0, 52.0, 52.0, 52.0, 96.0];
     let mut cxs = [0.0; 9];
     for k in 1..9 { cxs[k] = cxs[k - 1] + cw[k - 1] + 10.0; }
-    let nrows: usize = fams.iter().map(|q| q.1.len()).sum();
-    let auto = 26.0 + 16.5 + 23.0 + 24.5 * fams.len() as f64;
     let fr = ((mx_h - auto) / nrows as f64).max(22.0);
     // 머리 1(26): 지표 · 13주 변화 · 오늘 24h · 위치(σ) · [지금 국면 ?] · [13주 뒤 편향 ?] · 수신
     let y1 = 10.0;
@@ -579,12 +582,15 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let r0 = rs[rs.len() - 1];
     let l0 = &r0["live"];
     let dx0 = lw + 28.0;
-    cx.b(dx0, 10.0, 1.0, wrap_h, Col::SoftLine, 1.0, 0.0);
-    let dx = dx0 + 29.0;
+    let left_h = mx_h + 12.0 + key_h;
+    let dtop = if i.one { 10.0 + left_h + 16.0 } else { 10.0 }; // 한 단: 상세 위 테
+    if i.one { cx.b(0.0, dtop, w, 1.0, Col::SoftLine, 1.0, 0.0); } else if !nat { cx.b(dx0, 10.0, 1.0, wrap_h, Col::SoftLine, 1.0, 0.0); }
+    let dx = if i.one { 0.0 } else { dx0 + 29.0 };
     let dw = w - dx;
-    out.det = [dx0 + 1.0, 10.0, w - dx0 - 1.0, wrap_h];
+    out.det = if i.one { [0.0, dtop + 1.0, w, 0.0] } else { [dx0 + 1.0, 10.0, w - dx0 - 1.0, wrap_h] };
     cx.k = true;
-    let mut y = 10.0;
+    let y0 = if i.one { dtop + 1.0 + 14.0 } else { 10.0 };
+    let mut y = y0;
     let ht = st(16.0, 700, false, 0.0, Col::Text);
     cx.t(dx, y, sel.clone(), ht, 1.0);
     let zs = num(&l0["z"]).map_or("–".into(), |z| format!("{}{}σ", pm(z), fixed(z.abs(), 1)));
@@ -695,7 +701,12 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
         cx.s(ix, yi + 14.0 + 6.0, iw, 120.0, [520.0, 120.0], false, 1.0, els);
         y += 162.0 + 12.0;
     }
-    para(&mut cx, dx, y, dw, &[("굵은 선 = 지표 13주 변화(위 = 코인 강세 쪽) · 회색 = 코인 13주 수익 · 52주 안 표준화(모양만) · 표본내 연구(13주 독립 관측 ≈11), 신호 아님".into(), meta)], 18.6);
+    let y_end = y + para(&mut cx, dx, y, dw, &[("굵은 선 = 지표 13주 변화(위 = 코인 강세 쪽) · 회색 = 코인 13주 수익 · 52주 안 표준화(모양만) · 표본내 연구(13주 독립 관측 ≈11), 신호 아님".into(), meta)], 18.6);
+    if nat { // 내용 높이: 두 단 = 표·범례와 상세 중 긴 쪽 · 한 단 = 표·범례 + 16 + 테 + 14 + 상세
+        wrap_h = if i.one { y_end - 10.0 } else { left_h.max(y_end - y0) };
+        if i.one { out.det[3] = y_end - out.det[1]; } else { out.det[3] = wrap_h; cx.k = false; cx.b(dx0, 10.0, 1.0, wrap_h, Col::SoftLine, 1.0, 0.0); }
+        out.h = 10.0 + wrap_h + 14.0 + 13.0;
+    }
     // ── 꼬리 줄 ──
     cx.k = false;
     let week = rows.iter().filter_map(|r| r["live"]["week"].as_str().filter(|s| !s.is_empty())).max();
@@ -855,6 +866,8 @@ pub struct Store {
     trend_at: f64, cal_at: f64, today_at: f64, xyz_at: f64, xyz_busy: bool, treas_req: f64,
     /// 마지막 본문의 줄 자리(누르기)
     pub rows: Vec<(f64, f64, String)>, pub left: f64,
+    /// 한 단(In::one) · 지난 본문 높이(Out::h -- 한 화면 fit1 밖 카드 높이)
+    pub one: bool, pub h: f64,
 }
 const MT_POLL_MS: f64 = 600_000.0;
 const CAL_POLL_MS: f64 = 6.0 * 3600e3;
@@ -906,7 +919,7 @@ impl Store {
     }
     pub fn input(&self, now: f64, tz: i64) -> In<'_> {
         In { now, tz, trend: self.trend.as_ref(), events: self.events.as_ref(), xyz: &self.xyz, xyz_live: self.xyz_live.as_ref(), skew: self.skew,
-             intra: self.intra.as_ref().map(|(a, p)| (*a, p)), treas: self.treas.as_ref().map(|(a, p)| (*a, p)), sel: self.sel.as_deref() }
+             intra: self.intra.as_ref().map(|(a, p)| (*a, p)), treas: self.treas.as_ref().map(|(a, p)| (*a, p)), sel: self.sel.as_deref(), one: self.one }
     }
     /// 줄 누르기(3621: 줄 어디든 -- 왼쪽 표 안) → 다시 짓기
     pub fn click(&mut self, x: f64, y: f64, now: f64) -> bool {
@@ -927,7 +940,7 @@ pub(crate) mod t {
     fn bars(v: &Value) -> Vec<[f64; 2]> { v.as_array().into_iter().flatten().map(|b| [f(&b[0]), f(&b[1])]).collect() }
     fn input<'a>(s: &'a Value, xyz: &'a [[f64; 2]]) -> In<'a> {
         In { now: f(&s["now"]) * 1000.0, tz: -540, trend: nn(&s["trend"]), events: nn(&s["events"]), xyz, xyz_live: s["xyz"].get("live").filter(|v| !v.is_null()), skew: 0.0,
-             intra: nn(&s["intra"]).map(|v| (f(&v["at"]), &v["p"])), treas: nn(&s["treas"]).map(|v| (f(&v["at"]), &v["p"])), sel: s["sel"].as_str() }
+             intra: nn(&s["intra"]).map(|v| (f(&v["at"]), &v["p"])), treas: nn(&s["treas"]).map(|v| (f(&v["at"]), &v["p"])), sel: s["sel"].as_str(), one: false }
     }
     pub(crate) fn wb(wt: f64, mono: bool) -> u16 { if wt == crate::draw::DISPLAY as f64 { 400 } else if mono { if wt >= 600.0 { 700 } else { 400 } } else if wt <= 500.0 { 400 } else if wt < 750.0 { 700 } else { 800 } }
     pub(crate) fn r4(v: &Value) -> [f64; 4] { let a = v.as_array().unwrap(); [f(&a[0]), f(&a[1]), f(&a[2]), f(&a[3])] }
@@ -1111,6 +1124,26 @@ pub(crate) mod t {
         for (k, ((s, d), h)) in inp.as_array().unwrap().iter().zip(cases).zip(html.as_array().unwrap()).enumerate() { let (a, b) = check(k, s, d, &h[2], &m); n += a; nums += b; }
         assert!(n > 4000 && nums > 25_000, "{n} {nums}");
         eprintln!("mt js_parity: 단위 {n} · svg 수 {nums}");
+    }
+
+    /// fit1 밖 내용 높이(h = 0): 지표 줄 28 · 두 단 = 표·범례와 상세 중 긴 쪽 · 한 단 = 표 아래 상세(더 높다) -- 채움(h > 0)이면 받은 h 그대로
+    #[test]
+    fn natural() {
+        let inp = fx("mt_in.json");
+        let m = |s: &str, z: f64, _wt: u16, _mono: bool| s.chars().count() as f64 * z * 0.6; // 폭은 대강(자리 논리만 본다)
+        let s = inp.as_array().unwrap().iter().find(|s| s["trend"]["ok"] == true).unwrap();
+        let xyz = bars(&s["xyz"]["bars"]);
+        let mut i = input(s, &xyz);
+        let w = 1271.0;
+        assert_eq!(body(&i, w, 917.0, &m).h, 917.0, "채움");
+        let two = body(&i, w, 0.0, &m);
+        let rows = two.rows.len() as f64;
+        assert!(two.rows.iter().all(|r| (r.1 - r.0 - 28.0).abs() < 1e-9), "지표 줄 28");
+        assert!(two.h >= 10.0 + 26.0 + 16.5 + 23.0 + rows * 28.0 + 12.0 + 16.0 + 27.0, "두 단 = 표 이상 {}", two.h);
+        i.one = true;
+        let one = body(&i, w, 0.0, &m);
+        assert!(one.h > two.h + 300.0 && one.det[1] > two.rows.last().unwrap().1, "한 단 = 상세가 표 아래 {} {:?}", one.h, one.det);
+        assert_eq!(one.left, w, "한 단 표 = 전폭");
     }
 
     /// JS toFixed(정확한 이진값 · 동점 올림) · 미국 시간대(일광 절약 경계) · ISO 읽기
