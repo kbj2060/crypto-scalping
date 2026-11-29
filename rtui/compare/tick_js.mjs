@@ -26,7 +26,8 @@ function bars(n, o) {   // [번호, 첫 ms, 끝 ms, 시, 고, 저, 종, 거래�
   for (let i = 0; i < o.k; i++) {
     const op = p, cl = o.flat ? p : r2(p * (1 + (rnd() - 0.5) * o.vol), o.dp), hi = o.flat ? p : r2(Math.max(op, cl) * (1 + rnd() * o.vol * 0.4), o.dp), lo = o.flat ? p : r2(Math.min(op, cl) * (1 - rnd() * o.vol * 0.4), o.dp);
     const dt = Math.round(200 + rnd() * n * 40), vol = o.zeroVol ? 0 : r2(n * (0.2 + rnd()), 3), lv = [];
-    for (let j = 0; j < 3; j++) lv.push([r2(lo + (hi - lo) * rnd(), o.dp > 2 ? 3 : 1), r2(rnd() * 20, 3)]);
+    if (o.tie) lv.push([lo, 1], [hi, 1]);   // 체결량 동률(POC = 먼저 넘은 가격)
+    else for (let j = 0; j < 3; j++) lv.push([r2(lo + (hi - lo) * rnd(), o.dp > 2 ? 3 : 1), r2(rnd() * 20, 3)]);
     rows.push([o.id0 + i, t, t + dt, op, hi, lo, cl, vol, r2((rnd() - 0.48) * vol, 3), n, lv]);
     t += dt + Math.round(rnd() * 50); p = cl;
   }
@@ -59,6 +60,7 @@ const CASES = [
   { big: { on: 2000, n: 70, q: 900 }, ord: 100, hover: { n: 2000, i: 55, y: 120, onBig: true }, acct: { tp_level: 3200, sl_level: 2700 } },
   { flat: true, zeroVol: true, hover: { n: 5000, i: 20, y: 200 }, acct: { tp_level: 3000.5, sl_level: 2999.5 } },
   { k: 260, hover: { n: 100, i: 250, y: 30 }, W: [700, 700, 700, 1060, 1060], H: [420, 420, 420, 420, 420] },
+  { tie: true, hover: null, dens: false },
 ].map((c) => ({ ...base, ...c }));
 
 // ── 가짜 캔버스(bbm_js.mjs 와 같은 꼴 · 글꼴 굵기 없음 = 400) ──

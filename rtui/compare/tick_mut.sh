@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 양성 대조(틱 보기 tick.rs): Rust 구현을 한 군데씩 망가뜨리면 원본 정답지 대조(tick::t::js_parity · fetch_flow)가 실패해야 한다.
 #   POC 동률 · 고래 합치기 끔 · 위아래 여유 · 주문 칸 가격선 · 커서 가격 칸(다른 칸까지) · 봉 찾기 경계 · since 번호 · 거래량 높이.
-# 실행: bash rtui/compare/tick_mut.sh   (작업 폴더 = 워크트리 · 고친 tick.rs 는 끝나면 되돌린다 · M=<정규식> 이면 이름이 맞는 것만)
+# 실행: unshare -rn bash -c 'ip link set lo up; bash rtui/compare/tick_mut.sh'   (작업 폴더 = 워크트리 · 고친 tick.rs 는 끝나면 되돌린다 · M=<정규식> 이면 이름이 맞는 것만 · DRY=1 = 식이 걸리는지만)
+# 11-29 결과 8/8 잡음(처음 7/8 -- poc_tie 는 체결량 동률 입력(tick_js.mjs tie)을 넣어 잡음)
 set -u
 export PATH=$HOME/.cargo/bin:$PATH
 W=$PWD; F=$W/rtui/src/tick.rs; T=$W/tmp/mut_tick; mkdir -p "$T"

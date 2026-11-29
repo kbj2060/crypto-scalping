@@ -260,6 +260,7 @@ impl Page {
         let mut sc = None;
         let mut want: Option<String> = None; // 전광판 칸이 고른 코인
         let (opt_top, acc_top) = (t[3], t[4]);
+        let tick = crate::tick::on(); // 틱 보기 = svg 상자 전체(오른쪽 수급·맥락·예측 칸도 덮는다 -- fp_daily.js placeOverlay full · styles.css fp-tick-on)
         for i in 0..self.cards.len() {
             let k = self.cards[i].k;
             crate::set_cur(k.slot());
@@ -304,9 +305,9 @@ impl Page {
                         if press(ui, Rect::from_min_size(off(l.mth[0] - w, l.mth[1]), vec2(w as f32, h as f32))).is_some() { self.goal = Some((t[1] - APP_H).clamp(0.0, (tops(&l, self.opt_h)[4] + l.card_h + FOOT - sr.height() as f64).max(0.0))); }
                     } }
                 }
-                K::S1 => { ch.origin = off(l.s1[0], l.s1[1]); if vis(l.s1[1], l.s1[3]) { ch.ui_s1(ui); } drawn.push(("s1", l.s1)); }
-                K::Mc => { ch.origin = off(l.mc[0], l.mc[1]); if vis(l.mc[1], crate::mc::H) { ch.ui_mc(ui); } drawn.push(("mc", [l.mc[0], l.mc[1], l.mc[2], crate::mc::H])); }
-                K::Fc => { ch.origin = off(l.fc[0], l.fc[1]); if vis(l.fc[1], 400.0) { crate::help::origin(ch.origin); let h = ch.ui_dirs(ui, now); drawn.push(("fc", [l.fc[0], l.fc[1], l.fc[2], h])); } }
+                K::S1 => { ch.origin = off(l.s1[0], l.s1[1]); if vis(l.s1[1], l.s1[3]) && !tick { ch.ui_s1(ui); } drawn.push(("s1", l.s1)); }
+                K::Mc => { ch.origin = off(l.mc[0], l.mc[1]); if vis(l.mc[1], crate::mc::H) && !tick { ch.ui_mc(ui); } drawn.push(("mc", [l.mc[0], l.mc[1], l.mc[2], crate::mc::H])); }
+                K::Fc => { ch.origin = off(l.fc[0], l.fc[1]); if vis(l.fc[1], 400.0) && !tick { crate::help::origin(ch.origin); let h = ch.ui_dirs(ui, now); drawn.push(("fc", [l.fc[0], l.fc[1], l.fc[2], h])); } }
                 K::Mt => { ch.origin = off(l.chart[0], t[1] + BODY_DY); if vis(t[1], l.card_h) { crate::help::origin(ch.origin); ch.ui_mt(ui, now); } drawn.push(("mtBody", [l.chart[0], t[1] + BODY_DY, ch.cfg.w_all, ch.cfg.h_all])); }
                 K::News => { ch.origin = off(l.chart[0], t[2] + BODY_DY); if vis(t[2], l.card_h) { crate::help::origin(ch.origin); crate::news::ui(ch, ui, now); } drawn.push(("newsBody", [l.chart[0], t[2] + BODY_DY, ch.cfg.w_all, ch.cfg.h_all])); }
                 K::Opt => { // 안 보여도 1초마다 그려 높이를 잰다(화면 밖 모양은 테셀레이션에서 버려진다) -- 높이가 Account 자리

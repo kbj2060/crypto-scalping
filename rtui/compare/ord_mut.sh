@@ -3,6 +3,7 @@
 #   확인 단계 건너뛰기(대기 취소 두 번 · TAKER 두 번 · 선 지우기 두 번) · 가격 반올림 · LONG/SHORT 뒤집기 · 취소 확인 없이 재호가(바쁨 막음 풀기) · 실패 응답 무시(주문·수정) · 넘어간 손절 확인 건너뛰기.
 # 실행: unshare -rn bash -c 'ip link set lo up; bash rtui/compare/ord_mut.sh'   (작업 폴더 = 워크트리 · 고친 ord.rs 는 끝나면 되돌린다)
 # 11-29 결과 11/11 잡음(처음 9/11 -- price_half·requote_while_busy 는 동작 열에 100~1000 가격 장면 · 취소 중 PEG 누름을 넣어 잡음)
+# 11-29 둘째 k2_ 11/11 잡음(M=k2_ · 먼저 지난 11개 식이 지금 ord.rs 에도 그대로 걸리는지 DRY=1 로 확인 -- 22/22 바뀜)
 set -u
 export PATH=$HOME/.cargo/bin:$PATH
 W=$PWD; F=$W/rtui/src/ord.rs; T=$W/tmp/mut_ord; mkdir -p "$T"

@@ -2,7 +2,7 @@
 rtui 가 그린 주문 단추 자리(rtui.ord_hits)를 진짜 마우스로 누르고 끌어, 가짜 서버가 받은 주문 요청 열을 원본 app.js 정답지(ord_js.run -- 같은 걸음·같은 Srv·rtui 가 그린 차트 자리·가격)와 맞댄다.
 11-29 둘째: 진짜 키보드(Tab 으로 초점 → Enter: 진입 두 번 · 청산 src ep-key) · 진짜 터치(has_touch · touchscreen.tap -- 진입 두 번) · 차트 진입 배지 누름 → MANAGE ·
   보기 «틱»(Srv 가 지어낸 틱 봉) → 주문 층이 주문 칸 자리로 옮겨 그 위에서 들어간 선 끌기(정답지엔 ["geo", 주문 칸 자리] 걸음).
-맞대는 요청 = /api/manual-* 전부 + 계좌 다시 받기(?fresh=1) · 같은 «대기 조회(status?asset=)»가 잇달아 오면 하나로(실제 시계라 3초 되풀이 조회가 몇 번 더 올 수 있다 -- 응답은 상태라 같다).
+맞대는 요청 = /api/manual-* 전부(대기 조회 status?asset= 빼고 -- 실제 시계에선 원본도 횟수·자리가 응답 차례 따라 달라진다) + 계좌 다시 받기(?fresh=1).
 바깥 연결 0 을 센다(페이지가 연 모든 주소·소켓의 호스트). ?orders 없이 띄우면 주문 단추·주문 요청이 하나도 없어야 한다(기본 꺼짐).
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/ord_e2e.py <worktree>'   (먼저 bash rtui/compare/build.sh)"""
 import json, os, pathlib, sys, threading, time, datetime
@@ -102,11 +102,11 @@ def serve(srv):
 
 
 def orders(log):
-    """맞대는 요청 열(주문 경로 + 계좌 다시 받기 · 잇단 대기 조회는 하나로)"""
+    """맞대는 요청 열(주문 경로 + 계좌 다시 받기) -- 대기 조회(status?asset=)는 뺀다: 읽기만이고, 실제 시계에선 응답 차례(늦게 온 옛 조회 → 3초 되풀이)에 따라 원본 화면도 횟수·자리가 달라진다(11-29 둘째 · 10번 중 2번)"""
     out = []
     for m, u in log:
         if not (u.startswith("/api/manual-") or u == "/api/binance-account?fresh=1"): continue
-        if out and [m, u] == out[-1] and u.startswith("/api/manual-entry/status?asset="): continue
+        if u.startswith("/api/manual-entry/status?asset="): continue
         out.append([m, u])
     return out
 
