@@ -138,6 +138,8 @@ pub enum E {
     Text { x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, anchor: Anchor, mid: bool, halo: bool },
     /// svg polygon = 위 곡선 → 아래 곡선 거꾸로(추세 veto 띠) · 플롯 [mt, pb] 로 자른다
     Band { pts: Vec<[f64; 2]>, c: Col, a: f64, y0: f64, y1: f64 },
+    /// FVG 빗금 몸(pattern obHg·obHb: 6px 간격 45° 선 · 굵기 1.2 의 타일 안쪽 반 = 0.6 · 불투명 .55)
+    Hatch { x: f64, y: f64, w: f64, h: f64, d: i8 },
     /// 칠 없는 path(M…L…) 여러 토막 -- «레벨 5분» 표식
     Path { segs: Vec<Vec<[f64; 2]>>, c: Col, a: f64, w: f64, dash: Option<[f64; 2]> },
 }
@@ -218,9 +220,9 @@ pub fn build(i: &In, m: Measure) -> Out {
     let cx = |k: usize| num(to_fixed(x_at(k) + g.bw / 2.0, 1));
     let f1 = |v: f64| num(to_fixed(v, 1));
     let last = &bars[bars.len() - 1];
-    vwap(i, &mut o);
+    if crate::inp::line_on("vwap") { vwap(i, &mut o); } // 지표 팝업 스위치(inp.rs mcLine)
     // ── 일봉 SMA50 (/api/trend sma50 = [{t ms, v, c}] · 날 바뀐 곳은 수직) ──
-    let s50 = i.trend.filter(|t| t["ok"] == true).and_then(|t| t["sma50"].as_array());
+    let s50 = i.trend.filter(|t| t["ok"] == true && crate::inp::line_on("sma50")).and_then(|t| t["sma50"].as_array());
     if let Some(s50) = s50.filter(|s| !s.is_empty() && last.close > 0.0) {
         let ent = |ms: f64| { let mut x = None; for e in s50 { if e["t"].as_f64().is_some_and(|t| t <= ms) { x = Some(e) } else { break } } x };
         let vals: Vec<Option<f64>> = bars.iter().map(|c| ent(c.time as f64 * 1000.0).and_then(|e| e["v"].as_f64())).collect();
@@ -246,6 +248,7 @@ pub fn build(i: &In, m: Measure) -> Out {
         let idx_at = |ms: f64| bars.iter().position(|c| c.time as f64 * 1000.0 >= ms);
         let pg = Pg { ml, mt, cw, pb };
         for (tf, w, dash) in [("1h", 1.5, [12.0, 4.0]), ("30m", 1.2, [4.0, 3.0])] {
+            if !crate::inp::line_on(if tf == "1h" { "sw1h" } else { "sw30m" }) { continue; }
             let st = &sw[tf];
             for (side, d) in [("hi", 1i8), ("lo", -1)] {
                 let lv = &st[side];
@@ -269,15 +272,15 @@ pub fn build(i: &In, m: Measure) -> Out {
     }
     obfvg(i, &mut o, m);
     marks(i, &mut o, m);
-    veto(i, &mut o);
+    if crate::inp::line_on("veto") { veto(i, &mut o); }
     o
 }
 
 /// renderDirMarks -- 사건은 chartFull 로 · 보이는 창(과거로 옮기면 그 끝까지 알려진 것만)
 fn marks(i: &In, o: &mut Out, m: Measure) {
     let (g, bars) = (i.g, i.bars);
-    let on = |k: &str| match k { "cci" => OB_ASSETS.contains(&i.asset) || i.asset == "soxl", "rdiv" => false, _ => OB_ASSETS.contains(&i.asset) }; // dirOn(mcLine 기본: rdiv 끔)
-    if !(on("orb") || on("cci") || on("rsi2")) || i.c5.len() < 300 || !(g.y_max > g.y_min) { return; }
+    let on = |k: &str| crate::inp::line_on(k) && match k { "cci" => OB_ASSETS.contains(&i.asset) || i.asset == "soxl", _ => OB_ASSETS.contains(&i.asset) }; // dirOn(mcLine · DIRMK_ASSETS)
+    if !(on("orb") || on("cci") || on("rsi2") || on("rdiv")) || i.c5.len() < 300 || !(g.y_max > g.y_min) { return; }
     let ev = dir_calc(i.c5, i.c5[i.c5.len() - 1].time); // ponytail: 매번 센다(원본 dirMemo) -- 2천 봉이라 1ms 밑 · 느리면 (길이, 첫·끝 시각) 열쇠로 기억
     let step = match i.tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
     let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
@@ -328,11 +331,12 @@ fn marks(i: &In, o: &mut Out, m: Measure) {
             pill(&mut o.marks, &pg, Some(&mut placed), ml.max(x) + 10.0, y_p(tgt), e.d, &nm, "목표선", Anchor::Start, narrow, false, m);
         }
     } }
-    for (k, short) in [("cci", "CCI 1h"), ("rsi2", "RSI2 눌림")] {
+    for (k, short) in [("cci", "CCI 1h"), ("rsi2", "RSI2 눌림"), ("rdiv", "RSI 다이버전스")] {
         if !on(k) { continue; }
         let vis: Vec<&Ev> = ev.iter().filter(|e| e.k == k && born(e)).collect();
         for (n, e) in vis.iter().enumerate() {
             let (x, y, c) = (x_c(e.tk), if e.d > 0 { y_p(e.bl) + 5.0 } else { y_p(e.bh) - 5.0 }, dcol(e.d));
+            if k == "rdiv" { o.body.push(E::Poly { pts: vec![[x_c(e.tq + 900.0), y_p(e.xq)], [x_c(e.tp + 900.0), y_p(e.xp)]], c, a: 0.8, w: 1.5, dash: None }); }
             o.body.push(E::Tri { pts: tri_d(x, y, e.d), fill: c, stroke: Some((BG, 1.0)) });
             if n != vis.len() - 1 { continue; } // 꼬리표·판 줄은 그 종류 가장 최근 것 하나
             o.rows.push(Row { d: e.d, name: short.into(), sub: ago(e.tk) });
@@ -493,14 +497,14 @@ fn veto(i: &In, o: &mut Out) {
 // ── 오더블록(obFvgCalc · OB 만 -- FVG 는 기본 끔) ──
 const OB_N: usize = 50;
 const OB_LIFE: usize = 100;
-struct Bo { t: i64, h: f64, l: f64, c: f64 }
+struct Bo { t: i64, o: f64, h: f64, l: f64, c: f64 }
 struct Ob { d: i8, t0: i64, tk: i64, k: usize, lo: f64, hi: f64, age: i64, ti: Option<usize>, res: Option<&'static str>, rt: i64 }
 /// 5분봉 → M초 봉(빠진 5분봉 묶음도 그대로 · 마지막 = 형성) · 앞뒤 50봉 큰 스윙을 종가로 깬 돌파의 출발 봉 = 오더블록 · 100봉 안 첫 닿음 → 깨짐(종가가 먼 끝 너머)/버팀(가까운 끝 ± ATR14)
 fn ob_calc(c5: &[Candle], m: i64) -> (Vec<Ob>, Vec<Bo>) {
     let mut b: Vec<Bo> = vec![];
     for c in c5 {
         let t = c.time - c.time % m;
-        match b.last_mut() { Some(x) if x.t == t => { x.h = x.h.max(c.high); x.l = x.l.min(c.low); x.c = c.close; } _ => b.push(Bo { t, h: c.high, l: c.low, c: c.close }) }
+        match b.last_mut() { Some(x) if x.t == t => { x.h = x.h.max(c.high); x.l = x.l.min(c.low); x.c = c.close; } _ => b.push(Bo { t, o: c.open, h: c.high, l: c.low, c: c.close }) }
     }
     let n = b.len();
     let closed = n.saturating_sub(1);
@@ -539,16 +543,51 @@ fn ob_calc(c5: &[Candle], m: i64) -> (Vec<Ob>, Vec<Bo>) {
     }
     (ob, b)
 }
+struct Fvg { d: i8, t0: i64, tk: i64, lo: f64, hi: f64 }
+/// obFvgCalc 의 FVG 몫(15분봉만) -- 세 봉 갭(가운데 봉이 그 쪽 몸) · 생긴 뒤 100봉 안 · 아직 안 닿은(일부라도 메우면 뺌) 것
+fn fvg_calc(b: &[Bo]) -> Vec<Fvg> {
+    let (n, mut fv) = (b.len(), vec![]);
+    let closed = n.saturating_sub(1);
+    for i in 1..closed.saturating_sub(1) {
+        let (a, m, c) = (&b[i - 1], &b[i], &b[i + 1]);
+        let mut z = None;
+        if a.h < c.l && m.c > m.o { z = Some(Fvg { d: 1, t0: m.t, tk: c.t + 900, lo: a.h, hi: c.l }); }
+        if a.l > c.h && m.c < m.o { z = Some(Fvg { d: -1, t0: m.t, tk: c.t + 900, lo: c.h, hi: a.l }); }
+        let Some(z) = z else { continue };
+        let mut hit = closed as i64 - 1 - (i as i64 + 1) >= OB_LIFE as i64;
+        let mut j = i + 2;
+        while !hit && j < n { hit = if z.d > 0 { b[j].l <= z.hi } else { b[j].h >= z.lo }; j += 1; }
+        if !hit { fv.push(z); }
+    }
+    fv
+}
 /// renderObFvg 의 오더블록 몫 -- 지금가 바로 아래·위 살아 있는 존(15분 · 5분 보기면 5분도) · 판 줄 · 닿고 판정 난 존은 2시간 알약
 fn obfvg(i: &In, o: &mut Out, m: Measure) {
     let (g, bars, c5) = (i.g, i.bars, i.c5);
-    if !OB_ASSETS.contains(&i.asset) || !(g.y_max > g.y_min) || c5.len() < 4 * OB_N { return; }
+    let (ob_on, fvg_on) = (crate::inp::line_on("ob"), crate::inp::line_on("fvg"));
+    if !(ob_on || fvg_on) || !OB_ASSETS.contains(&i.asset) || !(g.y_max > g.y_min) || c5.len() < 4 * OB_N { return; }
     let p = c5[c5.len() - 1].close;
     let (ml, mt, pb, slot, xr) = (g.ml, g.mt, g.plot_bottom, g.slot, g.ml + g.cw);
     let x_t = |t: f64| ml + (meas_idx(bars, t) + g.x0b) * slot;
     let y_p = |v: f64| mt + (g.y_max - v) * (pb - mt) / (g.y_max - g.y_min);
     let pg = Pg { ml, mt, cw: g.cw, pb };
     let mut placed: Vec<[f64; 4]> = vec![i.board];
+    if fvg_on { // FVG 15분(빗금 몸 · 빈 알약 · 판 줄) -- 지금가 바로 아래·위 하나씩
+        let fv = fvg_calc(&ob_calc(c5, 900).1);
+        let below = fv.iter().filter(|z| z.hi < p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.hi > a.hi) { Some(z) } else { a });
+        let above = fv.iter().filter(|z| z.lo > p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.lo < a.lo) { Some(z) } else { a });
+        for z in [below, above].into_iter().flatten() {
+            if x_t(z.tk as f64) > xr + 0.5 { continue; }
+            let (x0, y0, y1) = (ml.max(x_t(z.t0 as f64)), y_p(z.hi), y_p(z.lo));
+            o.ob_body.push(E::Hatch { x: x0, y: y0, w: (xr - x0).max(0.0), h: (y1 - y0).max(1.0), d: z.d });
+            let right = x0 > ml + g.cw * 0.6;
+            if !(z.hi >= g.y_min && z.lo <= g.y_max) { continue; }
+            let nm = format!("FVG {}", if z.d > 0 { "지지" } else { "저항" });
+            pill(&mut o.ob_marks, &pg, Some(&mut placed), if right { x0 - 8.0 } else { x0 + 8.0 }, (y0 + y1) / 2.0, z.d, &nm, "", if right { Anchor::End } else { Anchor::Start }, g.cw < 520.0, true, m);
+            o.rows.push(Row { d: z.d, name: nm, sub: format!("{}–{} 닿으면", to_fixed(z.lo, i.dp), to_fixed(z.hi, i.dp)) });
+        }
+    }
+    if !ob_on { return; }
     for mm in if i.tf_k == 1 { vec![900, 300] } else { vec![900] } {
         let (ob, b) = ob_calc(c5, mm);
         let (tf_n, big) = (if mm == 900 { "15m" } else { "5m" }, mm == 900);
@@ -594,7 +633,7 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
 #[allow(clippy::too_many_arguments)]
 pub fn srlean(g: &Geo, bars: &[Candle], tf_k: i64, asset: &str, r: Option<&Value>, now_s: f64, mut boxes: Vec<[f64; 4]>, m: Measure) -> Vec<E> {
     let mut out = vec![];
-    let Some(r) = r.filter(|r| r["ok"] == true) else { return out };
+    let Some(r) = r.filter(|r| r["ok"] == true && crate::inp::line_on("srl")) else { return out };
     if asset != "eth" || bars.is_empty() || !(g.y_max > g.y_min) { return out; }
     let step = match tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
     let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
@@ -666,6 +705,16 @@ pub fn prims(v: &[E], clip: Clip) -> Vec<Prim> {
             }
             E::Text { x, y, s, size, wt, c, anchor, mid, halo } => out.push(Prim::Text { x: *x, y: if *mid { y + size * 0.35 } else { *y }, s: s.clone(), size: *size, wt: *wt, c: *c, a: 1.0, anchor: *anchor, halo: *halo, clip }),
             E::Path { segs, c, a, w, dash } => for sg in segs { out.push(line(sg.clone(), *c, *a, *w, *dash)); },
+            &E::Hatch { x, y, w, h, d } => { // 선 x + y = √2(6k + 0.3) 를 상자로 자른다(타일 x 0~0.6 이 보이는 몫)
+                let c = dcol(d);
+                let k0 = ((x + y) / 2f64.sqrt() / 6.0).floor() as i64 - 1;
+                for k in k0.. {
+                    let s = 2f64.sqrt() * (6.0 * k as f64 + 0.3);
+                    if s > x + w + y + h { break; }
+                    let (ax, bx) = ((s - y - h).max(x), (s - y).min(x + w));
+                    if ax < bx { out.push(Prim::Line { pts: vec![[ax, s - ax], [bx, s - bx]], c, a: 0.55, lw: 0.6, dash: None, clip }); }
+                }
+            }
             &E::Band { ref pts, c, a, y0, y1 } => { let m = pts.len(); for k in 0..m / 2 - 1 { band(pts[k], pts[k + 1], pts[m - 1 - k], pts[m - 2 - k], y0, y1, c, a, 0, &mut out); } }
         }
     }
@@ -703,6 +752,8 @@ fn band(u0: [f64; 2], u1: [f64; 2], l0: [f64; 2], l1: [f64; 2], y0: f64, y1: f64
 struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, at: [f64; 4], /** 레벨 5분 꼬리표가 피할 #obfvg·#dirmk rect[rx] */ boxes: Vec<[f64; 4]>,
                /** 이번 장 fpNotes(add → add_notes) */ notes: Vec<(f64, String, Col)> }
 thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 4], ..Default::default() }); }
+/// 코인을 바꾸면(inp.rs switch) 받은 것·묻기 시각을 비운다
+pub fn reset() { ST.with(|s| *s.borrow_mut() = Store { at: [f64::NEG_INFINITY; 4], ..Default::default() }); }
 /// refreshTrend · refreshSwing(OB_ASSETS 만) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) · refreshSrLean(2초 · ETH 만 · 응답 = Kind::Srl → Feed::on_srl) -- 숨으면 안 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
     if hidden { return; }
@@ -799,6 +850,7 @@ mod t {
             E::Text { x, y, s, size, wt, c, anchor, mid, halo } => ("text".into(), vec![*x, *y, *size, *wt as f64],
                 format!("{s}|{}|{}|{}{}", match anchor { Anchor::Start => "start", Anchor::Middle => "middle", Anchor::End => "end" }, if *mid { "middle" } else { "" }, nm(*c), if *halo { "|halo" } else { "" })),
             E::Band { pts, c, a, .. } => ("band".into(), [pts.concat(), vec![*a]].concat(), nm(*c).into()),
+            E::Hatch { x, y, w, h, d } => ("rect".into(), vec![*x, *y, *w, *h, 0.0, 1.0, 0.0], format!("url(#{})|", if *d > 0 { "obHg" } else { "obHb" })),
             E::Path { segs, c, a, w, dash } => ("spath".into(), [segs.concat().concat(), vec![*w, *a], ds(dash)].concat(), nm(*c).into()),
         }
     }
@@ -819,6 +871,7 @@ mod t {
         let (mut n_ev, mut n_ob, mut n_sl, mut n_vt, mut n_nt) = (0, 0, 0, 0, 0);
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js.as_array().unwrap()).enumerate() {
             let (c5, bars, g) = (candles(&s["c5"]), candles(&d["bars"]), geo(&s["G"]));
+            crate::inp::set_lines(&s["ml"]); // 지표 팝업 스위치(없으면 기본값)
             // 사건
             let ev = dir_calc(&c5, c5[c5.len() - 1].time);
             let je = d["ev"].as_array().unwrap();

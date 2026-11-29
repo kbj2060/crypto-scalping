@@ -98,6 +98,14 @@ const cases = [
   { src: c5b, tfK: 12, n: 168, endAt: 0, sit, trend: { ok: true, sma50: sma(-60, 2900) }, swing: swing(), price: 2990, ypad: [-400, 40], cw: 150 },
   { tfK: 1, n: 36, endAt: 0, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 2933, yhi: 3070, ylo: 2929 },   // 현재가 바로 밑 이름이 바닥 근처 → 뒤로 되밀기(declutterTagY 둘째 돌기)
   { src: c5r, tfK: 1, n: 40, endAt: 621, yhi: 3080, ypad: [-100, 0], cw: 300, srl: srl(), trend: { ok: false }, swing: null, price: 0 },   // 버팀 알약이 판 자리 밑 → 비킨다
+  // 11-29 열한째 지표 팝업 스위치(mcLine · inp.rs): FVG 켬(빗금 몸·빈 알약·판 줄) · 기본 켠 것 끔 · RSI 다이버전스 켬(선 + 삼각형)
+  { tfK: 1, n: 144, endAt: 0, ml: { fvg: true }, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 3001.2 },
+  { src: c5b, tfK: 12, n: 168, endAt: 0, ml: { fvg: true }, sit, trend: { ok: true, sma50: sma(-60, 2900) }, swing: swing(), price: 2990, ypad: [-400, 40] },
+  { src: c5k, tfK: 6, n: 120, endAt: 0, ml: { fvg: true, ob: false }, srl: srl(), trend: { ok: false }, swing: swing(), price: 3001.2, ypad: [-200, 200] },
+  { src: c5r, tfK: 1, n: 288, endAt: 0, ml: { fvg: true }, cw: 480, trend: { ok: false }, swing: null, price: 0, ypad: [-300, 300] },
+  { src: c5b, tfK: 1, n: 288, endAt: 0, ml: { fvg: true }, trend: { ok: false }, swing: null, price: 0, ypad: [-500, 500] },
+  { tfK: 1, n: 72, endAt: 0, sit, formVwap: true, srl: srl(), ml: { vwap: false, veto: false, sma50: false, sw1h: false, ob: false, orb: false, srl: false, rdiv: true }, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 3001.2 },
+  { src: c5b, tfK: 12, n: 168, endAt: 0, ml: { cci: false, rsi2: false, sw30m: false, rdiv: true, fvg: true }, trend: { ok: true, sma50: sma(-60, 2900) }, swing: swing(), price: 2990, ypad: [-400, 40] },
 ];
 const mkEl = (tag) => ({ tag, attrs: {}, kids: [], textContent: "", style: {}, classList: { add() {} },
   setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
@@ -158,9 +166,9 @@ for (const k of cases) {
     activeSnapshotAsset: asset, fpBoard, dirFold: false, latestSituation: k.sit || null, measureTextW: fw, document: { createElementNS: (ns, t) => mkEl(t) }, fpTipOn() {}, showTooltip() {}, hideTooltip() {},
     Date: { now: () => nowMs }, latestTrend: k.trend, latestSwing: k.swing ? { ...k.swing, asset } : null, latestLivePriceByAsset: { [asset]: k.price }, ASSET_CONFIG: { [asset]: { dp: 1 } },
     chartPanEnd: k.pan ? 5 : null, candles: bars, xAt: (i) => ml + (i + x0b) * slot, yAt: (q) => mt + ((hi - q) * ch) / ySpan, bw: slot * 0.86, mt, plotBottom: mt + ch, ml, cw,
-    LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true, ch, __srl: srlIn, __skew: k.skew || 0, __k0: 0, __k1: 0 };
+    LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true, ch, __srl: srlIn, __ml: k.ml || null, __skew: k.skew || 0, __k0: 0, __k1: 0 };
   const px = new Proxy(env, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
-  const ev = new Function("px", `with (px) { ${lib}\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
+  const ev = new Function("px", `with (px) { ${lib}\n if (__ml) Object.assign(mcLine, __ml);\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
     + `__k2 = svg.kids.length;\n${noteSnip}\n __k3 = svg.kids.length;\n`
     + `renderObFvg(); renderDirMarks(); renderSrLean(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
   const byId = (id) => { const e = svg.kids.find((q) => q.attrs.id === id); return e ? flat(e) : []; };
@@ -168,7 +176,7 @@ for (const k of cases) {
     rows: fpBoard.rows.map(({ d, name, sub }) => ({ d, name, sub })), cond: fpBoard.cond, lines: flat(svg.__lines),
     pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)),
     notes: noteFlat(svg.kids.slice(env.__k2, env.__k3)), curY: cur0 ? cur0.adjustedY : null, obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
-  inputs.push({ c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs });
+  inputs.push({ c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs, ml: k.ml || null });
 }
 if (!process.env.OUT) fs.writeFileSync(here + "fixture/ovl_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/ovl_js.json", JSON.stringify(outs) + "\n");

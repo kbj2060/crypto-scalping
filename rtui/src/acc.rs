@@ -49,14 +49,14 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
 }
 fn days_civil(y: i64, m: i64, d: i64) -> i64 { let y = if m <= 2 { y - 1 } else { y }; let era = y.div_euclid(400); let yoe = y - era * 400; let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1; era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 }
-fn kday(ms: f64) -> i64 { ((ms + KST) / DAY).floor() as i64 }
+pub(crate) fn kday(ms: f64) -> i64 { ((ms + KST) / DAY).floor() as i64 }
 /// acctKey(KST 날짜 «YYYY-MM-DD»)
-fn key(ms: f64) -> String { let (y, m, d) = civil(kday(ms)); format!("{y:04}-{m:02}-{d:02}") }
+pub(crate) fn key(ms: f64) -> String { let (y, m, d) = civil(kday(ms)); format!("{y:04}-{m:02}-{d:02}") }
 fn ymd(k: &str) -> (i64, i64, i64) { (k[0..4].parse().unwrap_or(1970), k.get(5..7).and_then(|x| x.parse().ok()).unwrap_or(1), k.get(8..10).and_then(|x| x.parse().ok()).unwrap_or(1)) }
 /// acctDay0(키) = 그날 KST 0시(ms)
-fn day0(k: &str) -> f64 { let (y, m, d) = ymd(k); days_civil(y, m, d) as f64 * DAY - KST }
-fn hm(ms: f64) -> String { let m = (((ms + KST).floor() / 60000.0).floor() as i64).rem_euclid(1440); format!("{:02}:{:02}", m / 60, m % 60) }
-fn md(ms: f64) -> String { let (_, m, d) = civil(kday(ms)); format!("{m}/{d}") }
+pub(crate) fn day0(k: &str) -> f64 { let (y, m, d) = ymd(k); days_civil(y, m, d) as f64 * DAY - KST }
+pub(crate) fn hm(ms: f64) -> String { let m = (((ms + KST).floor() / 60000.0).floor() as i64).rem_euclid(1440); format!("{:02}:{:02}", m / 60, m % 60) }
+pub(crate) fn md(ms: f64) -> String { let (_, m, d) = civil(kday(ms)); format!("{m}/{d}") }
 fn su(v: f64) -> String { format!("{}${}", if v >= 0.0 { "+" } else { "−" }, loc(v.abs(), 0, if v.abs() < 100.0 { 2 } else { 0 })) }
 fn suc(v: f64) -> String { let a = v.abs(); format!("{}${}", if v >= 0.0 { "+" } else { "−" }, if a >= 1000.0 { format!("{}k", fixed(a / 1000.0, 1)) } else { fixed(a, 0) }) }
 #[derive(Clone, Copy, PartialEq)]
@@ -196,7 +196,8 @@ pub struct In<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit { Span(usize), Month(i64), Day(String), Tab(&'static str), Cy(String) }
 #[derive(Default)]
-pub struct Out { pub items: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, /** 받아야 할 순환 가격선(키 · 심볼 · 시작ms) */ pub want: Vec<(String, String, f64)> }
+pub struct Out { pub items: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, /** 받아야 할 순환 가격선(키 · 심볼 · 시작ms) */ pub want: Vec<(String, String, f64)>,
+                 /** 메모 칸 자리 · 날(inp.rs 가 그 위에 입력) · 오답노트 탭 본문 자리 */ pub note: Option<([f64; 4], String)>, pub wr: Option<[f64; 4]> }
 
 const SPANS: [(&str, f64); 4] = [("오늘", 0.0), ("1주", 7.0), ("1개월", 30.0), ("전체", -1.0)];
 const CHIP: St = st(11.5, 700, true, false, Col::Muted);
@@ -301,11 +302,12 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
         }
     }
     let open: Vec<(String, &Value, &Value)> = pick.into_iter().filter_map(|(k, t)| positions.iter().find(|p| p["symbol"] == t["symbol"] && p["side"] == t["side"]).map(|p| (k, t, *p))).collect();
-    let tab = if ["cy", "st", "cal"].contains(&i.tab) { i.tab } else if has_pos { "cy" } else { "st" };
+    let tab = if ["cy", "st", "cal", "wr"].contains(&i.tab) { i.tab } else if has_pos { "cy" } else { "st" };
     tabs(&mut cx, &mut out, bx, by, tab, Some(open.len()));
     cx.k = kb;
     match tab {
         "cy" => cycle(&mut cx, &mut out, i, &open, equity, bx, body_y, bw, body_h),
+        "wr" => out.wr = Some([bx, body_y, bw, body_h]), // 오답노트(inp.rs acc_ui 가 입력·목록)
         "st" => if sa.is_empty() { empty(&mut cx, bx, body_y, bw, "이 기간에 닫힌 왕복이 없습니다."); } else { stats(&mut cx, &sa, bx, body_y, bw, body_h); },
         _ => {
             // 달력 | 고른 날
@@ -313,12 +315,13 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
             let sel = i.sel.filter(|k| *k < today.as_str());
             calendar(&mut cx, &mut out, i, a, &tr, &today, sel, &wallet_at, inc, &inc_from, inc_cut, cols[0].0, body_y, cols[0].1, body_h);
             day_box(&mut cx, &tr, &tt, &today, sel, inc, &inc_on, &wallet_at, cols[1].0, body_y, cols[1].1, body_h);
+            out.note = Some(([cols[1].0, body_y + body_h - 106.0, cols[1].1, 106.0], sel.unwrap_or(&today).to_string())); // 메모 칸(NOTE_H)
         }
     }
     out.items = cx.v;
     out
 }
-impl In<'_> { fn tab_or<'b>(&'b self, d: &'b str) -> &'b str { if ["cy", "st", "cal"].contains(&self.tab) { self.tab } else { d } } }
+impl In<'_> { fn tab_or<'b>(&'b self, d: &'b str) -> &'b str { if ["cy", "st", "cal", "wr"].contains(&self.tab) { self.tab } else { d } } }
 /// .acct-empty(안쪽 14 · 둥근 12 · 유리 바탕 · 점선 테 · 12px 흐림)
 fn empty(cx: &mut Cx, x: f64, y: f64, w: f64, msg: &str) {
     let y = y + 12.0;
@@ -331,9 +334,10 @@ fn tabs(cx: &mut Cx, out: &mut Out, x0: f64, y: f64, on: &str, n: Option<usize>)
     let ns = n.filter(|n| *n > 0).map(|n| n.to_string());
     let mut x = x0;
     for (k, lab) in [("cy", "진행 중 순환"), ("st", "성과 통계"), ("cal", "달력·복기"), ("wr", "오답노트")] {
-        let parts: Vec<&str> = if k == "cy" { match &ns { Some(n) => vec![lab, " ", n.as_str()], None => vec![lab] } } else { vec![lab] };
+        let wn = crate::inp::wrong_n(); // 2557 acctWrongN(받기 전 = 빈칸)
+        let parts: Vec<&str> = if k == "cy" { match &ns { Some(n) => vec![lab, " ", n.as_str()], None => vec![lab] } } else if k == "wr" { match &wn { Some(n) => vec![lab, " ", n.as_str()], None => vec![lab] } } else { vec![lab] };
         let w = chip(cx, x, y, &parts, k == on);
-        if k != "wr" { out.hits.push(([x, y, w, 24.0], Hit::Tab(k))); }
+        out.hits.push(([x, y, w, 24.0], Hit::Tab(k)));
         x += w + 4.0;
     }
 }
@@ -1078,6 +1082,8 @@ thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }
 /// ?card=acc 로 켠다(web.rs start)
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
+/// 시험(compare/inp_e2e.py): 아래 탭 누르기 자리(카드 상자 기준) · 이름 = "Tab:cy" 꼴
+pub fn tab_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().as_ref().map(|st| st.hits.iter().filter_map(|(r, h)| if let Hit::Tab(k) = h { Some((*r, format!("Tab:{k}"))) } else { None }).collect()).unwrap_or_default()) }
 /// Feed::tick 의 이 카드 몫 -- 켜져 있으면 true(다른 받기는 안 한다)
 pub fn tick(now: f64, hidden: bool, api: &str, out: &mut Vec<Req>) -> bool {
     ST.with(|s| s.borrow_mut().as_mut().map(|st| st.tick(now, hidden, api, out)).is_some())
@@ -1095,9 +1101,9 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
     let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
     let api = ch.feed.urls.api.clone();
-    ST.with(|s| {
+    let inp = ST.with(|s| {
         let mut b = s.borrow_mut();
-        let Some(st) = b.as_mut() else { return };
+        let Some(st) = b.as_mut() else { return None };
         if let Some(c) = click { st.click((c.x - o.x) as f64, (c.y - o.y) as f64, now); }
         let out = body(&st.input(now), w, h, &measure);
         st.hits = out.hits;
@@ -1110,7 +1116,11 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
             run.push(pr);
         }
         paint(&run, cur);
+        let has = st.input(now).acct.is_some();
+        let day = st.sel.clone().filter(|k| *k < key(now)).unwrap_or_else(|| key(now));
+        Some((has, out.note, out.wr, day))
     });
+    if let Some((has, note, wr, day)) = inp { crate::inp::acc_ui(ui, o, has, note, wr, &day, now, &api); } // 메모·오답노트 입력(inp.rs)
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
 }
 
