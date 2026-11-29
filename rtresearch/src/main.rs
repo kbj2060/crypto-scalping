@@ -1011,6 +1011,78 @@ fn tiltcheck(hours: &[String]) {
     println!("초 {n} · 최대 차 {worst:.2e} · 상관 OBI-10 {:.6} · OBI-25 {:.6}", corr(&v10), corr(&v25));
 }
 
+/// 다른 코인 기울기 예측력(2026-11-29 · 사용자 «BTC·SOL·XRP·SOXL 도 켜줘»): 라이브 rtcore::tilt::Book 으로 호가 시각 파일을 재생해
+/// 초 끝 (중간가, OBI-10, OBI-25) → 앞 수익과의 가격 통제 편상관(직전 1·5·15·60·300초 수익 OLS 잔차 · 앞 절반 적합 · 뒤 절반 채점 · 날짜 양수)
+/// 인자: 심볼 여럿(대문자) -- 폴더 data/live/orderflow/depthdiff/<SYM> 의 11-15~28 시각 파일 전부.
+fn tiltic(syms: &[String]) {
+    const HZ: [i64; 6] = [1, 5, 15, 60, 300, 900];
+    let rows: Vec<String> = std::thread::scope(|sc| {
+        let hs: Vec<_> = syms.iter().map(|sym| sc.spawn(move || {
+            let dir = format!("data/live/orderflow/depthdiff/{sym}");
+            let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path())
+                .filter(|p| { let n = p.file_name().unwrap().to_str().unwrap(); n >= "2026-11-15" && n < "2026-11-29" }).collect();
+            files.sort();
+            let t0 = 1_794_700_800i64; // 11-15 00:00 UTC
+            let n = 14 * 86_400usize;
+            let (mut mid, mut o10, mut o25) = (vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n]);
+            for f in files {
+                let mut book: Option<rtcore::tilt::Book> = None;
+                let mut cur: Option<i64> = None;
+                let mut put = |s: i64, b: &Option<rtcore::tilt::Book>| {
+                    let i = s - t0;
+                    if i < 0 || i as usize >= n { return }
+                    if let Some((bb, ba)) = b.as_ref().and_then(|b| b.best()) {
+                        if let Some((x, y)) = b.as_ref().and_then(|b| b.obi()) { mid[i as usize] = (bb + ba) / 2.0; o10[i as usize] = x; o25[i as usize] = y; }
+                    }
+                };
+                for line in BufReader::new(flate2::read::MultiGzDecoder::new(std::fs::File::open(&f).unwrap())).split(b'\n') {
+                    let Ok(line) = line else { break };
+                    if line.starts_with(b"{\"_gap\"") { book = None; continue }
+                    let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+                    if line.starts_with(b"{\"_snapshot\"") { book = rtcore::tilt::Book::from_snapshot(&v["_snapshot"]); continue }
+                    if v["e"].as_str() != Some("depthUpdate") { continue }
+                    let sec = v["T"].as_i64().unwrap_or(0).div_euclid(1000);
+                    if cur.is_some_and(|c| sec > c) { put(cur.unwrap(), &book); }
+                    cur = Some(sec);
+                    if let Some(b) = book.as_mut() { if b.apply(&v) == rtcore::tilt::Step::Resync { book = None } }
+                }
+                if let Some(c) = cur { put(c, &book); }
+            }
+            let ret = |a: usize, b: usize| (mid[b] / mid[a] - 1.0) * 1e4;
+            let past = |i: usize| [1.0, ret(i - 1, i), ret(i - 5, i), ret(i - 15, i), ret(i - 60, i), ret(i - 300, i)];
+            let half = n / 2;
+            let valid = mid.iter().filter(|x| x.is_finite()).count();
+            let mut out = format!("| {sym} | {:.0}% |", 100.0 * valid as f64 / n as f64);
+            for (name, x) in [("OBI-25", &o25), ("OBI-10", &o10)] {
+                let mut fx = Ols::new();
+                for i in (300..half).step_by(3) { let p = past(i); if x[i].is_finite() && fin(&p) { fx.add(&p, x[i]) } }
+                fx.solve();
+                let mut cells = vec![];
+                for &h in &HZ {
+                    let mut fy = Ols::new();
+                    for i in (300..half).step_by(3) { let p = past(i); let y = ret(i, i + h as usize); if fin(&p) && y.is_finite() { fy.add(&p, y) } }
+                    fy.solve();
+                    let (mut all, mut daily) = (vec![], HashMap::<usize, Vec<(f64, f64)>>::new());
+                    for i in (half..n - h as usize).step_by((h as usize).clamp(1, 5)) {
+                        let (p, y) = (past(i), ret(i, i + h as usize));
+                        if !x[i].is_finite() || !fin(&p) || !y.is_finite() { continue }
+                        let pair = (x[i] - fx.pred(&p), y - fy.pred(&p));
+                        all.push(pair); daily.entry(i / 86_400).or_default().push(pair);
+                    }
+                    let pos = daily.values().filter(|v| v.len() > 50 && corr(v) > 0.0).count();
+                    let nd = daily.values().filter(|v| v.len() > 50).count();
+                    cells.push(format!("{:+.3} {pos}/{nd}", corr(&all)));
+                }
+                if name == "OBI-25" { out += &format!(" {} |", cells.join(" | ")); } else { out += &format!(" OBI-10 1초 {} · 60초 {} |", cells[0], cells[3]); }
+            }
+            out
+        })).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    println!("| 종목 | 유효 | OBI-25 1초 | 5초 | 15초 | 60초 | 5분 | 15분 | 참고 |\n|---|---|---|---|---|---|---|---|---|");
+    for r in rows { println!("{r}") }
+}
+
 // ───────────────────────────── RPI 표본 ─────────────────────────────
 
 fn cap(secs: u64) {
@@ -1137,6 +1209,7 @@ fn main() {
         Some("parity") => parity(),
         Some("mock") => mock(),
         Some("tiltcheck") => tiltcheck(&a[2..]),
+        Some("tiltic") => tiltic(&a[2..]),
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
         Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
         Some("selftest") => selftest(),
