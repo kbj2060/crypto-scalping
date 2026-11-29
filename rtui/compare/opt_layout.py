@@ -21,7 +21,7 @@ RUN = r"""([body, s, lad, ck]) => {
   const now = s.now;
   class D extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }
   const env = { latestGex: s.gex, latestSmile: s.smile, latestLivePriceByAsset: s.price ? { [s.asset]: s.price } : {}, activeSnapshotAsset: s.asset, candleHistoryByAsset: { [s.asset]: s.candles },
-    latestBinanceAccount: null, fitOptLadderH: lad, fitOptChartK: ck, helpKey: null, optLadderScope: "week", optBlkOpen: false, fpProfileSpan: null, renderPaper: () => {}, el: (id) => document.getElementById(id), Date: D };
+    latestBinanceAccount: s.acct, fitOptLadderH: lad, fitOptChartK: ck, helpKey: null, optLadderScope: "week", optBlkOpen: false, fpProfileSpan: null, renderPaper: () => {}, el: (id) => document.getElementById(id), Date: D };
   const px = new Proxy(env, { has: (t, k) => k !== Symbol.unscopables, get: (t, k) => (k in t ? t[k] : globalThis[k]), set: (t, k, v) => { t[k] = v; return true; } });
   new Function("px", `with (px) { ${body}\nrenderOptions(); renderOptions(); }`)(px);
   // ::before 이름표 → 같은 모양 div(레이아웃 같음 -- 글자를 잴 수 있게)

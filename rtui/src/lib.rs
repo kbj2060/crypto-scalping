@@ -165,6 +165,7 @@ impl Chart {
         let f = &self.feed;
         let c: Vec<(i64, f64)> = f.candles.iter().map(|c| (c.time, c.close)).collect();
         let i = opt::In { asset: &f.asset, now: f.opt.at, tz: self.cfg.tz_off_min as f64, price: f.opt.px, gex: f.opt.gex.as_ref(), smile: &f.opt.smile, candles: &c,
+                          acct: f.acct.as_ref(),
                           lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: 0.9 };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;

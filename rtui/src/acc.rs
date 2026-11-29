@@ -22,7 +22,7 @@ fn s(v: &Value) -> String { match v { Value::String(s) => s.clone(), Value::Null
 fn jround(x: f64) -> f64 { (x + 0.5).floor() }
 fn fx(x: f64, d: usize) -> f64 { fixed(x, d).parse().unwrap_or(f64::NAN) }
 /// toLocaleString("en-US", { minimumFractionDigits: lo, maximumFractionDigits: hi }) -- 쉼표 · 0.5 는 0 에서 먼 쪽
-fn loc(x: f64, lo: usize, hi: usize) -> String {
+pub(crate) fn loc(x: f64, lo: usize, hi: usize) -> String {
     if !x.is_finite() { return if x.is_nan() { "NaN".into() } else if x > 0.0 { "∞".into() } else { "-∞".into() }; }
     let t = fixed(x.abs(), hi);
     let (ip, fp) = t.split_once('.').map_or((t.as_str(), ""), |(a, b)| (a, b));

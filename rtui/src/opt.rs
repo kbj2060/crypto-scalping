@@ -4,7 +4,8 @@
 //! 자리 = 원본 styles.css(이 작업 시점)를 헤드리스 크로미움 1920(html.fit1 · 카드 폭 1838)에 띄워 잰 값(compare/opt_layout.py → fixture/opt_js.json · 시험 js_parity).
 //!   격자 = 4열 1 : .8 : .65 : 1.15(사이 28) · 줄 = 머리 55 · cov · 지금|사다리|거래 · 실현 감마|사다리|심리 · 만기|흐름 -- 사다리가 두 줄보다 크면 남는 몫을 두 줄에 반씩.
 //! 주식(CBOE · o.src) 판 = eq_kpi · eq_rest · eq_flow_svg(11-29 일곱째 · 격자 styles.css 2102).
-//! 안 옮긴 것: 사다리 «내 선»(청산가·지정가 -- /api/binance-account) · 툴팁(title) · «?» 설명 팝업·범위 칩 누르기(모양만) · 좁은 화면(≤720)·세로 화면 배치 ·
+//! 사다리 «내 선»(5150 optTouchFront · 청산가·지정가 = /api/binance-account 10초 · 표시용 수평선 -- 누르기·끌기 없음)은 11-29 여덟째.
+//! 안 옮긴 것: 툴팁(title) · «?» 설명 팝업·범위 칩 누르기(모양만) · 좁은 화면(≤720)·세로 화면 배치 ·
 //!   fitLayout 의 사다리 높이·그림 배율 되먹임(사다리 높이 = 입력 lad · 배율 = ck).
 //! ponytail: ::before 이름표(«지금» 등) 글자 사이 .08em 은 안 벌린다(왼쪽 끝·높이만 같다) · 칩 줄·흐름 머리 범례는 한 줄로만(넘쳐 꺾이는 폭이면 고친다).
 use crate::fp::{Anchor, Clip, Col, Prim};
@@ -48,6 +49,8 @@ impl crate::feed::Feed {
 pub struct In<'a> {
     pub asset: &'a str, pub now: f64, pub tz: f64, pub price: Option<f64>, pub gex: Option<&'a Value>, pub smile: &'a HashMap<String, Value>,
     pub candles: &'a [(i64, f64)], pub lad: f64, pub ck: f64,
+    /// latestBinanceAccount(ok 인 것만 -- 2972 · 없으면 내 선 없음)
+    pub acct: Option<&'a Value>,
 }
 /// 그릴 것: html = 카드 왼쪽 위 기준 · svgs = (svg 왼쪽 위, svg 안 그림) · h = 카드 높이
 pub struct Out { pub html: Vec<Prim>, pub svgs: Vec<(f64, f64, Vec<Prim>)>, pub h: f64 }
@@ -292,8 +295,44 @@ fn lane_svg(o: &Value, w: f64, now: f64, k: f64) -> (f64, Vec<Prim>) {
     (h, v)
 }
 
-/// 5171 optLadderSvg(+ 5136 optTouchBack) -- 내 선(5150 optTouchFront)은 안 옮김
-fn ladder_svg(o: &Value, w: f64, hh: f64, px: f64, tm: Option<&Touch>, now: f64) -> Vec<Prim> {
+/// 5124 optMyLevels → (가격, 종류 0 청산 · 1 매수 · 2 매도, 글)
+fn my_levels(a: Option<&Value>, cur: &str, lo: f64, hi: f64) -> Vec<(f64, u8, &'static str)> {
+    let Some(a) = a.filter(|a| a["ok"] == true) else { return vec![] };
+    let mine = |v: &Value| v["symbol"].as_str().is_some_and(|s| s == format!("{cur}USDT") || s == format!("{cur}USDC"));
+    let gt0 = |v: &Value| v.as_f64().filter(|x| *x > 0.0);
+    let arr = |k: &str| a[k].as_array().cloned().unwrap_or_default();
+    let mut out: Vec<(f64, u8, &str)> = arr("positions").iter().filter(|p| mine(p)).filter_map(|p| gt0(&p["liquidation_price"]).map(|x| (x, 0, "청산"))).collect();
+    out.extend(arr("open_orders").iter().filter(|o| mine(o)).filter_map(|o| gt0(&o["price"]).map(|x| if o["side"] == "BUY" { (x, 1, "매수") } else { (x, 2, "매도") })));
+    out.retain(|r| r.0 >= lo && r.0 <= hi);
+    out
+}
+fn px1(v: f64) -> String { if v >= 100.0 { crate::acc::loc(v, 0, 1) } else if v < 10.0 { fx(v, 3) } else { q(v) } }
+fn pct_t(v: f64) -> String { if v < 0.01 { "<1%".into() } else if v > 0.99 { ">99%".into() } else { format!("{}%", jr(v * 100.0)) } }
+/// 5150 optTouchFront -- 내 선(청산 주황 실선 · 매수 초록/매도 빨강 점선) + 가까운 넷 «닿음 %» 칩 · 표시만
+fn touch_front(v: &mut Vec<Prim>, m: &Touch, lv: &[(f64, u8, &str)], ya: &dyn Fn(f64) -> f64, w: f64, y0: f64, y1: f64, px: f64) {
+    if lv.is_empty() { return; }
+    let col = |k: u8| [Col::Amber, Col::Good, Col::Bad][k as usize];
+    for r in lv { v.push(ln(vec![[30.0, r1(ya(r.0))], [w - 4.0, r1(ya(r.0))]], col(r.1), 1.0, if r.1 == 0 { 1.6 } else { 1.4 }, (r.1 != 0).then_some([5.0, 3.0]))); }
+    let mut rows = lv.to_vec();
+    rows.sort_by(|a, b| (a.0 - px).abs().total_cmp(&(b.0 - px).abs()));
+    rows.truncate(4);
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (ch, cw, cx) = (6.0 + rows.len() as f64 * 14.0, 180.0, 34.0);
+    let (hi_y, lo_y) = (ya(rows[0].0), ya(rows[rows.len() - 1].0));
+    let below = rows.iter().all(|r| r.0 < px);
+    let cy = y0.max((y1 - ch).min(if below { hi_y - ch - 6.0 } else { lo_y + 6.0 }));
+    v.push(rc(cx, r1(cy), cw, ch, Col::ChartBg, 0.94, 7.0));
+    v.push(round_box(cx, r1(cy), cw, ch, 7.0, Col::Line, 1.0));
+    v.push(ln(vec![[cx + 10.0, r1(if below { cy + ch } else { cy })], [cx + 10.0, r1(if below { hi_y - 1.0 } else { lo_y + 1.0 })]], Col::Line, 1.0, 1.0, None));
+    for (i, r) in rows.iter().enumerate() {
+        let y = r1(cy + 15.0 + i as f64 * 14.0);
+        v.push(Prim::Mono { x: cx + 9.0, y, s: format!("{} {}", r.2, px1(r.0)), size: 10.5, wt: 700, c: col(r.1), a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
+        v.push(Prim::Mono { x: cx + cw - 9.0, y, s: format!("닿음 {}", pct_t(m.touch(r.0))), size: 10.5, wt: 800, c: if r.1 == 0 { Col::Amber } else { Col::Text }, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
+    }
+}
+
+/// 5171 optLadderSvg(+ 5136 optTouchBack · 5150 optTouchFront)
+fn ladder_svg(o: &Value, w: f64, hh: f64, px: f64, tm: Option<&Touch>, now: f64, mine: (Option<&Value>, &str)) -> Vec<Prim> {
     let rows = o["strikes"]["week"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let (lo, hi, y0, y1) = (px * 0.94, px * 1.06, 34.0, hh - 8.0);
     let ya = |p: f64| y1 - ((p - lo) / (hi - lo)) * (y1 - y0);
@@ -351,6 +390,7 @@ fn ladder_svg(o: &Value, w: f64, hh: f64, px: f64, tm: Option<&Touch>, now: f64)
         let share = num(&fr["oi_share"]).map_or(String::new(), |s| format!(" · 미결제 {}%", jr(s * 100.0)));
         v.push(tx(32.0, r1(ya(pn) + if pn < px { 12.0 } else { -4.0 }), format!("max pain {}{share}", q(pn)), 9.5, 700, Col::Amber, 1.0, Anchor::Start));
     }
+    if let Some(m) = tm { touch_front(&mut v, m, &my_levels(mine.0, mine.1, lo, hi), &ya, w, y0, y1, px); }
     v
 }
 
@@ -740,7 +780,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
         b.q(xb, t3 + SEC_TOP + LABEL + 1.703, "행사가 사다리");
         let cy = t3 + SEC_TOP + LABEL + H4;
         chips(b, xb, cy, touch.as_ref().map(|t| format!(" {} 만기 전 닿을 확률 50·25·10% · 옵션가 역산 · 참고", kst(t.exp, true))));
-        if st_rows { svgs.push((xb, cy + 32.0, ladder_svg(o, 640f64.min(jr(wlad)), i.lad, px, touch.as_ref(), now))); }
+        if st_rows { svgs.push((xb, cy + 32.0, ladder_svg(o, 640f64.min(jr(wlad)), i.lad, px, touch.as_ref(), now, (i.acct, &cur)))); }
         else { b.t(xb, cy + 32.0 + 7.695, "행사가 데이터 없음(수집기 다음 주기에 채워진다)", 11.0, 400, Col::Muted, 0.85); }
     };
     let lad_min = SEC_TOP + LABEL + H4 + 26.0 + 6.0 + if st_rows { i.lad } else { NOTE } + SEC_BOT;
@@ -861,7 +901,10 @@ mod t {
             let s = |k: &str| a[k].as_str().unwrap_or("");
             match e["tag"].as_str().unwrap() {
                 "rect" if s("fill") == "transparent" => {}
-                "rect" => out.push(("rect".into(), vec![n("x", 0.0), n("y", 0.0), n("width", 0.0), n("height", 0.0), n("rx", 0.0)], String::new(), rgb(var(s("fill"))), n("fill-opacity", 1.0))),
+                "rect" => {
+                    out.push(("rect".into(), vec![n("x", 0.0), n("y", 0.0), n("width", 0.0), n("height", 0.0), n("rx", 0.0)], String::new(), rgb(var(s("fill"))), n("fill-opacity", 1.0)));
+                    if !s("stroke").is_empty() { out.push(("rbox".into(), vec![n("x", 0.0), n("y", 0.0), n("width", 0.0), n("height", 0.0)], String::new(), rgb(var(s("stroke"))), 1.0)); } // 테 1px(내 선 칩)
+                }
                 "line" => out.push(("poly".into(), vec![n("x1", 0.0), n("y1", 0.0), n("x2", 0.0), n("y2", 0.0), n("stroke-width", 1.0), dash(s("stroke-dasharray"))[0], dash(s("stroke-dasharray"))[1]], String::new(), rgb(var(s("stroke"))), n("stroke-opacity", 1.0))),
                 "path" => {
                     let mut v: Vec<f64> = s("d").replace(['M', 'L'], " ").split_whitespace().map(|x| x.parse().unwrap()).collect();
@@ -888,6 +931,10 @@ mod t {
     fn svg_act(v: &[Prim]) -> Vec<El> {
         v.iter().map(|p| match p {
             &Prim::Rect { x, y, w, h, c, a, rx, .. } => ("rect".into(), vec![x, y, w, h, rx], String::new(), rgb(c), a),
+            Prim::Line { pts, c, a, .. } if is_box(p) => {
+                let (x0, x1, y0, y1) = pts.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |q, p| (q.0.min(p[0]), q.1.max(p[0]), q.2.min(p[1]), q.3.max(p[1])));
+                ("rbox".into(), vec![x0 - 0.5, y0 - 0.5, x1 - x0 + 1.0, y1 - y0 + 1.0], String::new(), rgb(*c), *a)
+            }
             Prim::Line { pts, c, a, lw, .. } => ("poly".into(), pts.iter().flatten().copied().chain([*lw, 0.0, 0.0]).collect(), String::new(), rgb(*c), *a),
             Prim::Dashed { pts, c, a, lw, on, off, .. } => ("poly".into(), pts.iter().flatten().copied().chain([*lw, *on, *off]).collect(), String::new(), rgb(*c), *a),
             &Prim::Circle { x, y, r, c, a, .. } => ("circle".into(), vec![x, y, r], String::new(), rgb(c), a),
@@ -899,7 +946,7 @@ mod t {
     fn el_same(a: &El, e: &El) -> bool { a.0 == e.0 && a.2 == e.2 && a.3 == e.3 && (a.4 - e.4).abs() < 1e-6 && a.1.len() == e.1.len() && a.1.iter().zip(&e.1).all(|(x, y)| (x - y).abs() < 1e-6) }
 
     pub(crate) fn input<'a>(s: &'a Value, smile: &'a HashMap<String, Value>, c: &'a [(i64, f64)], d: &Value) -> In<'a> {
-        In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), tz: -540.0, price: s["price"].as_f64(), gex: Some(&s["gex"]).filter(|g| !g.is_null()), smile, candles: c, lad: f(&d["lad"]), ck: f(&d["ck"]) }
+        In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), tz: -540.0, price: s["price"].as_f64(), gex: Some(&s["gex"]).filter(|g| !g.is_null()), smile, candles: c, lad: f(&d["lad"]), ck: f(&d["ck"]), acct: s.get("acct").filter(|a| !a.is_null()) }
     }
     /// 한 장 맞대기 → (남은 rtui, 못 찾은 원본, svg 남은 rtui, svg 못 찾은 원본, 높이)
     pub(crate) fn check(s: &Value, d: &Value, top: &Value) -> (Vec<It>, Vec<It>, Vec<El>, Vec<El>, f64) {

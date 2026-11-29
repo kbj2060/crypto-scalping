@@ -207,6 +207,7 @@ impl Feed {
             self.ensure_ws(now, hidden);
             if hidden { return; }
             if self.opt.due(now) { self.get(Kind::Gex, "/api/gex".into()); }
+            if now - self.acct_at >= ACCT_POLL_MS { self.acct_at = now; self.get(Kind::Acct, "/api/binance-account".into()); } // 사다리 «내 선»(5124 optMyLevels · 2991 10초)
             self.maybe_history(now);
             return;
         }
