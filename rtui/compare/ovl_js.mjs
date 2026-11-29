@@ -48,7 +48,6 @@ const gen = (sd, amp, hole) => {   // 지어낸 5분봉 2300개(구멍 = hole(i)
 };
 const c5 = gen(12345, 9, (i) => i === 700 || i === 1501), c5b = gen(777, 16, (i) => i % 61 === 7 && i < 2290);
 VK = 2; const c5k = gen(4242, 7, (i) => i === 1000), c5r = gen(88, 12, (i) => i === 900);   // 밴드 배수 2(참조선 ±1) · c5r = 오더블록 «버팀» 판정이 창 끝 2시간 안에 나는 벌
-const agg = (bars, M) => { const B = []; for (const c of bars) { const T = c.time - (c.time % M), b = B[B.length - 1]; if (!b || b.time !== T) B.push({ ...c, time: T }); else { b.high = Math.max(b.high, c.high); b.low = Math.min(b.low, c.low); b.close = c.close; } } return B; };
 const DAY = 86400e3, tEnd = c5[c5.length - 1].time * 1000;
 const sma = (k, cc) => Array.from({ length: 9 }, (_, i) => ({ t: Math.floor(tEnd / DAY) * DAY - (8 - i) * DAY, v: 2990 + i * 6 + k, ...(cc ? { c: cc + i } : {}) }));
 const swing = (o) => ({ ok: true, "1h": { hi: { price: 3061.5, known_t: tEnd - 30 * 3600e3 }, lo: { price: 2931.25, known_t: tEnd - 20 * 3600e3 }, last_break: { t: tEnd - 70 * 60e3, dir: 1, level: 3012.4 } },

@@ -800,6 +800,20 @@ mod t {
         assert!(n_ev > 200 && n_ob > 30 && n_sl > 50 && n_vt > 100, "{n_ev} {n_ob} {n_sl} {n_vt}");
     }
 
+    /// veto 띠 면 = 두 선 사이 ∩ 플롯 [y0, y1] -- 면 조각 넓이 합 = 촘촘한 표본 넓이(기운 선 · 위·아래 경계를 넘는 칸 · 가운데 h 가 안 서는 칸)
+    #[test]
+    fn band_area() {
+        let area = |v: &[Prim]| v.iter().map(|p| match p { Prim::Area { pts, base, .. } => pts.windows(2).map(|w| ((w[0][1] + w[1][1]) / 2.0 - base).abs() * (w[1][0] - w[0][0])).sum::<f64>(), _ => 0.0 }).sum::<f64>();
+        for (u0, u1, l0, l1) in [([0.0, 10.0], [10.0, 30.0], [0.0, 50.0], [10.0, 40.0]), ([0.0, 5.0], [10.0, 44.0], [0.0, 30.0], [10.0, 47.0])] {
+            let (y0, y1) = (20.0, 45.0);
+            let mut out = vec![];
+            band(u0, u1, l0, l1, y0, y1, Col::Muted, 0.14, 0, &mut out);
+            let n = 100_000;
+            let want: f64 = (0..n).map(|k| { let x = (k as f64 + 0.5) / n as f64; let (u, l) = (u0[1] + (u1[1] - u0[1]) * x, l0[1] + (l1[1] - l0[1]) * x); (l.min(y1) - u.max(y0)).max(0.0) * 10.0 / n as f64 }).sum();
+            assert!((area(&out) - want).abs() < 1e-3, "{} vs {want}", area(&out));
+        }
+    }
+
     #[test]
     fn helpers() {
         assert_eq!((meas_dur(0.0), meas_dur(89.9), meas_dur(3600.0), meas_dur(5430.0), meas_dur(90_000.0), meas_dur(86_400.0)), ("0분".into(), "1분".into(), "1시간".into(), "1시간 31분".into(), "1일 1시간".into(), "1일".into()));
