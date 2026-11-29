@@ -87,7 +87,8 @@ pub fn draw(g: &Geo, dt: &Dt) -> Vec<Prim> {
     }
     // 9342-9343 델타 0 선 · 9344-9348 기둥 머리(9px 700 · 차트 바탕색 테두리 3px)
     v.push(Prim::Line { pts: vec![[d_mid, p_top], [d_mid, p_bot]], c: Col::SoftLine, a: 1.0, lw: 1.0, dash: None, clip: n });
-    for (x, s) in [(g.trade_x0 + 4.0, "호가"), (d_x0, "체결 · 델타"), (t_x0, "청산")] { // 자리: 호가 = 옛 청산 칸 · 청산 = 옛 TPO 칸(c_tpo)
+    let book = (!g.lin()).then(|| (crate::bookcol::col(g).0, "호가")); // 1단: 오른쪽 끝 호가 기둥 머리(9585 BOOK_W 일 때 cBook -- bookcol.rs)
+    for (x, s) in [(g.trade_x0 + 4.0, "호가"), (d_x0, "체결 · 델타"), (t_x0, "청산")].into_iter().chain(book) { // 자리: 호가 = 옛 청산 칸 · 청산 = 옛 TPO 칸(c_tpo)
         v.push(Prim::Text { x, y: p_top - 4.0, s: s.into(), size: 9.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: n });
     }
     v

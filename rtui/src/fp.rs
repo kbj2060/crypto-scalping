@@ -118,6 +118,8 @@ pub struct Scene {
     pub liqi: Option<crate::liqcol::Info>,
     /// 호가 띠 호버(book.rs)
     pub booki: Option<crate::book::Info>,
+    /// 1단 호가 기둥(bookInfo) · 요약(statsGeo 툴팁) · 코인 -- bookcol.rs
+    pub bcol: Option<(crate::bookcol::Info, Option<serde_json::Value>, String)>,
     /// pxDp · coinUnit (호버 글자)
     pub dp: usize,
     pub unit: String,
@@ -194,8 +196,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let ps: f64 = if w >= 1000.0 { 0.75 } else { 0.76 }; // 8573
     let trade_w = (88.0 * ps).round(); // 8577
     let (liq_c, dt_w, dt_g) = ((72.0 * ps).round(), (64.0 * ps).round(), 6.0); // 8584
-    // 8816 BOOK_W: 원본 1단은 오른쪽 끝 호가 기둥(84 · 플롯 폭 < 1000 이면 64)을 남겼다 -- 자리는 그대로 비워 둔다(캔들 칸·기둥 셋·청산 기간 단추가 원본 자리)
-    //   ponytail: 그 기둥 안 호가 막대(bookStrip 11183~)·위 막대 계기 넷(변동·불균형·지속·이탈 statsGeo 11224)은 안 옮김 -- rtui 호가 = 옛 청산 칸 5분 띠(book.rs · 11-29 사용자)
+    // 8816 BOOK_W: 원본 1단은 오른쪽 끝 호가 기둥(84 · 플롯 폭 < 1000 이면 64) -- 그 안 호가 막대·위 막대 계기 넷 = bookcol.rs(lib.rs 가 1단만 그린다)
     let book_w = if one { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
     let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0; // 8826
     let cw = w - ml - mr - reg_w; // 8586
@@ -455,7 +456,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = inp.liq.iter().filter_map(|b| Some((crate::data::iso_sec(&b.ts)?, b))).collect(); // 11248 byTs(같은 초면 뒤 것)
-    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, dp: cfg.dp, unit: cfg.unit.clone() };
+    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
     sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });

@@ -35,7 +35,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi
     /** 틱 보기(tick.rs): /api/tick-bars */ TickBars,
     /** 알림 센터 아이스버그 칩(ice.rs): /api/iceberg */ Ice,
     /** Macro Trend(mt.rs): /api/macro-trend · macro-today · treasury-futures?h=24 · xyz100 · macro-calendar */ MtTrend, MtToday, MtTreas, MtXyz, MtCal, /** Option 카드(opt.rs) */ Gex, Smile,
-    /** 풋프린트 오른쪽 기둥(liqcol.rs · book.rs): 청산 지도 1·7·30일 · 호가 히트맵 */ FplMap1, FplMap7, FplMap30, Book }
+    /** 풋프린트 오른쪽 기둥(liqcol.rs · book.rs): 청산 지도 1·7·30일 · 호가 히트맵 */ FplMap1, FplMap7, FplMap30, Book, /** 1단 호가 기둥·막대 계기(bookcol.rs): /api/flow/heatmap mode=rows */ BookCol }
 
 /// 145 FOOTPRINT_POLL_MS · 148 FOOTPRINT_STALE_BARS · 38 CANDLE_HISTORY_POLL_MS · 1680 CHART_MAX_CANDLES · 4400 FAST_PRICE_MIN_INTERVAL_MS · 2224 FOOTPRINT_RENDER_MIN_INTERVAL_MS · 6638 FP_WEEK_REFRESH_MS
 const FP_POLL_MS: f64 = 400.0;

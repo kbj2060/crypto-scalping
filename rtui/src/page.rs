@@ -222,6 +222,10 @@ impl Page {
             crate::set_cur(c.k.slot());
             let w = c.k == K::Main && c.ch.view.want_week();
             c.ch.feed.tick(now, hidden, w);
+            if c.k == K::Main && self.l.mode == Mode::Narrow { // 1단 호가 기둥·막대 계기(refreshFlowHeatmap -- 원본 2단은 그리지 않는다)
+                let bar_s = if crate::fp1m::on() { 60.0 } else { 300.0 * c.ch.view.tf_k as f64 };
+                crate::bookcol::tick(now, hidden, &c.ch.feed.asset, &c.ch.feed.urls.api, crate::bookcol::agg(c.ch.view.bars, bar_s), &mut c.ch.feed.out);
+            }
         }
         crate::set_cur(slot::ALL);
         let rad = self.cards.iter().find(|c| c.k == K::Fc).and_then(|c| c.ch.feed.fc[4].clone()); // 원본 latestRiskRadar 하나(⑤ 줄이 30초마다 받는 것) -- 주문 꼬리표 15분 닿을 확률
