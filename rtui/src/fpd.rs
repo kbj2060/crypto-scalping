@@ -4,7 +4,8 @@
 //!   호버 십자선(레인 이름표 값) · 체결·델타 프로파일 · 가격 눈금·현재가 · 날짜 축(1d·4h) · 휠 확대·가로 이동 · 끌기(세로 = 가격) · 더블클릭 = 기본 범위.
 //! 자료 = 원본과 같은 주소·주기: /api/footprint-{daily|4h}?asset=(켤 때 · 60초마다 since) · …/cells(보이는 날 · 140ms 뒤) · …/heat(화면 칸 + 테두리 칸 · 160ms 뒤 · 4h 는 60칸씩) ·
 //!   /api/footprint-daily/xcvd(1d · 10분).
-//! 안 옮김: 오른쪽 벽 «청산 대기» 반쪽 프로파일(/api/position-profile · drawLiqWall) · 롱·숏 우세 리본(#fpdRibbon) · 범례 줄(#fpDailyLegend) · 도구 단추(축소·확대·30일·6개월·전체·히트맵·선 차트 크게) ·
+//! 오른쪽 벽 «청산 대기» 반쪽 프로파일(/api/position-profile 보이는 봉 · 60초 / 없으면 5분 · ppCalc·drawLiqWall).
+//! 안 옮김: 롱·숏 우세 리본(#fpdRibbon) · 범례 줄(#fpDailyLegend) · 도구 단추(축소·확대·30일·6개월·전체·히트맵·선 차트 크게) ·
 //!   툴팁 · 터치·키보드 · 받는 중/실패 글(#fpDailyStatus) · 좁은 화면 배치. ponytail: 상태는 이 파일의 thread_local(news.rs 와 같은 꼴 -- 공용 Feed 를 안 건드린다).
 use crate::data::{iso_ms, iso_of};
 use crate::feed::{Kind, Req};
@@ -103,12 +104,14 @@ pub struct St {
     heat_want: Option<(f64, usize, usize)>, heat_at: f64, heat_q: Vec<(f64, Vec<String>)>, heat_busy: Option<(f64, Vec<String>)>,
     days_busy: bool, days_at: f64, first: bool, x_at: f64, x_busy: bool,
     drag: Option<(f64, f64, f64, f64, f64, bool)>,
+    /// S.PP(/api/position-profile 응답 + asset·from_s·to_s·nVis) · PPK · PPT(NaN = 방금 받음 -- pump 가 지금 시각으로) · 받는 중 · 보이는 봉 범위가 바라는 것(키, 주소 조각, nVis) · S.ppR
+    pub pp: Option<Value>, pp_key: String, pp_t: f64, pp_loading: bool, pp_want: Option<(String, String, usize, f64, f64)>, pub pp_r: Option<PpR>,
 }
 impl Default for St {
     fn default() -> Self {
         Self { on: false, period: "1d", asset: "eth".into(), d: None, i0: 0.0, span: 30.0, y_off: 0.0, cells: HashMap::new(), heat: HashMap::new(), stale: HashSet::new(), x: None,
                heat_on: true, lanes_big: false, hover: None, view: None, want: None, want_at: 0.0, cells_busy: None, heat_want: None, heat_at: 0.0, heat_q: vec![], heat_busy: None,
-               days_busy: false, days_at: 0.0, first: false, x_at: 0.0, x_busy: false, drag: None }
+               days_busy: false, days_at: 0.0, first: false, x_at: 0.0, x_busy: false, drag: None, pp: None, pp_key: String::new(), pp_t: f64::NEG_INFINITY, pp_loading: false, pp_want: None, pp_r: None }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +119,19 @@ pub struct View { pub g: Lay, pub a: usize, pub b: usize, pub lo: f64, pub hi: f
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Lay { pub w: f64, pub h: f64, pub l: f64, pub r: f64, pub pw: f64, pub plot_w: f64, pub top: f64, pub price_h: f64, pub axis_y: f64, pub narrow: bool, pub big: bool, lanes: [Option<(f64, f64)>; 4] }
 
+const PP_LEVS: [f64; 6] = [10.0, 20.0, 25.0, 50.0, 75.0, 100.0];
+const PP_MMR: f64 = 0.005;
+/// S.ppR(ppCalc) -- 청산 대기 칸은 넣은 차례 그대로(원본 Map)
+#[derive(Clone, Debug)]
+pub struct PpR { pub p: f64, pub liq_l: Vec<(i64, f64)>, pub liq_s: Vec<(i64, f64)>, pub l_dn: f64, pub liq_dn: f64, pub liq_up: f64, pub avg_l: Option<f64>, pub tot: f64, pub oi: f64, pub row: f64, pub l_t: f64, pub s_t: f64, pub n_vis: f64, pub out_n: f64 }
+/// 414 ppTop -- (가격, 수량, 지금가 대비 %) · 같으면 먼저 넣은 칸
+fn pp_top(m: &[(i64, f64)], row: f64, p: f64) -> Option<(f64, f64, f64)> {
+    let mut b: Option<(i64, f64)> = None;
+    for &(k, q) in m { if b.is_none_or(|b| q > b.1) { b = Some((k, q)); } }
+    b.map(|(k, q)| ((k as f64 + 0.5) * row, q, ((k as f64 + 0.5) * row / p - 1.0) * 100.0))
+}
+/// 81 px
+fn pxs(v: f64, dp: usize) -> String { if v >= 1000.0 { fixed(v, 0) } else { fixed(v, dp) } }
 const LANES: [(&str, &str, f64); 4] = [("xcvd", "CVD · 거래소별", 5.0), ("xoi", "OI · 거래소별", 3.0), ("xfund", "펀딩 · 거래소별", 2.0), ("delta", "델타", 0.0)];
 const F_BASE: f64 = 1e-4;
 /// 15 ASSET_CFG(행 단계 · 테두리 칸 · 자릿수 · 이름)
@@ -245,6 +261,9 @@ impl St {
         while p <= hi { let y = round(y_of(p)) + 0.5; g.line(l, y, l + gg.plot_w, y); p += step; }
         g.s.a = 1.0;
         if self.heat_on { self.draw_heat(&mut g, &gg, &d, a, b, row, &x_of, bw, &y_of); }
+        let (mut va, mut vb) = (0f64.max((self.i0 - 0.5).ceil()) as usize, (n as f64 - 1.0).min((self.i0 + self.span - 0.5).floor()));
+        if vb < va as f64 { (va, vb) = (a, b as f64); }
+        self.draw_liq_wall(&mut g, &gg, row, &y_of, va, vb as usize);
         for i in a..=b {
             let x = x_of(i);
             let col = if d.c[i] >= d.o[i] { "--good" } else { "--bad" };
@@ -289,6 +308,72 @@ impl St {
         if last >= lo && last <= hi { g.font(700, 13.0); g.halo(&pxf(last), ax, y_of(last), "--text"); }
         if self.period == "4h" { draw_dates4h(&mut g, &gg, &d, a, b, &x_of, bw, tz_off_min); } else { draw_dates(&mut g, &gg, &d, a, b, &x_of, bw); }
         g.ops
+    }
+
+    /// 384 loadPP -- 보이는 봉 [첫 봉 시작, 마지막 봉 끝) 을 바란다(받기는 pump)
+    fn load_pp(&mut self, a: usize, b: usize) {
+        let d = self.d.as_ref().unwrap();
+        let ks = |k: &str| iso_ms(&if k.len() > 10 { format!("{k}:00:00Z") } else { format!("{k}T00:00:00Z") }).unwrap_or(0.0) / 1000.0;
+        let (f, t) = (ks(&d.d[a]), ks(&d.d[b]) + if self.period == "4h" { 14400.0 } else { 86400.0 });
+        self.pp_want = Some((format!("{}|{f}|{t}", self.asset), format!("asset={}&from_s={f}&to_s={t}", self.asset), b - a + 1, f, t));
+    }
+    /// 398 ppCalc -- 청산가 = 진입가 × (1 ∓ 1/레버리지 ± 0.5%) · 레버리지 6가지 같은 비중 · 지난 청산가는 뺀다
+    fn pp_calc(&self, row: f64) -> Option<PpR> {
+        let j = self.pp.as_ref()?;
+        let w = &j["win"]["range"];
+        let p = j["price"].as_f64().filter(|p| *p > 0.0)?;
+        if !w["long"].is_object() || !w["short"].is_object() { return None; }
+        let bw = j["bw"].as_f64().unwrap_or(0.0);
+        let n_vis = j["nVis"].as_f64().unwrap_or(0.0);
+        let (from, first) = (j["from_s"].as_f64().unwrap_or(0.0), w["first_s"].as_f64().filter(|v| *v != 0.0));
+        let out_n = match first { Some(fs) if from < fs => n_vis.min(((fs - from) / if self.period == "4h" { 14400.0 } else { 86400.0 }).floor()), _ => 0.0 };
+        let mut r = PpR { p, liq_l: vec![], liq_s: vec![], l_dn: 0.0, liq_dn: 0.0, liq_up: 0.0, avg_l: w["long"]["avg"].as_f64(), tot: w["tot"].as_f64().unwrap_or(0.0), oi: j["oi"].as_f64().unwrap_or(f64::NAN),
+                         row, l_t: w["long"]["tot"].as_f64().unwrap_or(0.0), s_t: w["short"]["tot"].as_f64().unwrap_or(0.0), n_vis, out_n };
+        let add = |m: &mut Vec<(i64, f64)>, price: f64, q: f64| { let k = (price / row + 1e-9).floor() as i64; match m.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 += q, None => m.push((k, q)) } };
+        for (side, is_l) in [("long", true), ("short", false)] {
+            let dd = &w[side];
+            let lo = dd["lo"].as_f64().unwrap_or(0.0);
+            for (i, q) in dd["vals"].as_array().into_iter().flatten().enumerate() {
+                let q = q.as_f64().unwrap_or(0.0);
+                if !(q > 0.0) { continue; }
+                let e = (lo + i as f64 + 0.5) * bw;
+                let wq = q / PP_LEVS.len() as f64;
+                if is_l && e < p { r.l_dn += q; }
+                for lv in PP_LEVS {
+                    let lp = if is_l { e * (1.0 - 1.0 / lv + PP_MMR) } else { e * (1.0 + 1.0 / lv - PP_MMR) };
+                    if is_l && lp < p { add(&mut r.liq_l, lp, wq); r.liq_dn += wq; }
+                    if !is_l && lp > p { add(&mut r.liq_s, lp, wq); r.liq_up += wq; }
+                }
+            }
+        }
+        Some(r)
+    }
+    /// 416 drawLiqWall -- 아래 빨강 = 롱 청산 대기 · 위 초록 = 숏 청산 대기(가격 칸 자르기 안 · 봉 뒤) · 가장 큰 칸 이름표
+    fn draw_liq_wall(&mut self, g: &mut G, gg: &Lay, row: f64, y_of: &dyn Fn(f64) -> f64, a: usize, b: usize) {
+        self.load_pp(a, b);
+        let r = if self.pp.as_ref().is_some_and(|j| j["asset"].as_str() == Some(&self.asset)) { self.pp_calc(row) } else { None };
+        self.pp_r = r.clone();
+        let Some(r) = r else { return };
+        let (xr, ww, top) = (gg.l + gg.plot_w, (if gg.narrow { 120f64 } else { 240.0 }).min(gg.plot_w * 0.22), gg.top);
+        let bot = top + gg.price_h;
+        let mx = r.liq_l.iter().chain(&r.liq_s).fold(1e-9f64, |m, e| m.max(e.1));
+        for (m, c) in [(&r.liq_l, "--bad"), (&r.liq_s, "--good")] {
+            for &(k, q) in m {
+                let (yt, yb) = (top.max(y_of((k + 1) as f64 * row)), bot.min(y_of(k as f64 * row)));
+                if yb - yt < 1.0 { continue; }
+                let w = ww * q / mx;
+                (g.s.fill, g.s.a) = (c.into(), 0.42); g.fill_rect(xr - w, yt + 0.5, w, 1f64.max(yb - yt - 1.0)); g.s.a = 1.0;
+            }
+        }
+        let dp = acfg(&self.asset).unwrap().2;
+        g.font(700, 11.0); (g.s.align, g.s.base) = ("right", "middle");
+        for (t, c, nm) in [(pp_top(&r.liq_l, row, r.p), "--bad", "롱 청산"), (pp_top(&r.liq_s, row, r.p), "--good", "숏 청산")] {
+            let Some(t) = t else { continue };
+            let y = y_of(t.0);
+            if y < top + 8.0 || y > bot - 8.0 { continue; }
+            g.halo(&format!("{nm} {} · {}{}% · {}", pxs(t.0, dp), if t.2 >= 0.0 { "+" } else { "" }, fixed(t.2, 1), usd(t.1 * r.p)), xr - ww * t.1 / mx - 6.0, y, c);
+        }
+        (g.s.align, g.s.base) = ("left", "top");
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -648,6 +733,12 @@ impl St {
             self.x_busy = true; self.x_at = now;
             get(Kind::FpdX, format!("{api}/api/footprint-daily/xcvd?{}", self.q()));
         }
+        if self.pp_t.is_nan() { self.pp_t = now; }
+        if let Some((key, q, ..)) = self.pp_want.clone().filter(|w| !self.pp_loading && (w.0 != self.pp_key || now - self.pp_t >= if self.pp.is_some() { 60_000.0 } else { 300_000.0 })) {
+            self.pp_loading = true;
+            get(Kind::FpdPp, format!("{api}/api/position-profile?{q}"));
+            self.pp_key = key; // 받는 동안 같은 범위를 또 묻지 않게(원본은 ppLoading 이 막는다 -- 답이 오면 PPK = 그 키)
+        }
         if self.want_at.is_nan() { self.want_at = now + 140.0; }
         if self.heat_at.is_nan() { self.heat_at = now + 160.0; }
         let mut wait = false;
@@ -719,6 +810,13 @@ impl St {
                 if let Some(j) = j { for k in p { let key = Self::key(row, &k); self.heat.insert(key.clone(), cell_of(&j["heat"][&k])); self.stale.remove(&format!("h{key}")); } }
                 self.next_heat(api, out);
             }
+            Kind::FpdPp => {
+                self.pp_loading = false;
+                let Some((key, _, nv, f, t)) = self.pp_want.clone() else { return };
+                if key != self.pp_key { return; } // 받는 사이 범위가 바뀌었다 -- 다음 pump 가 새 범위를 묻는다
+                self.pp = j.filter(|j| j["win"]["range"].is_object()).map(|mut j| { j["asset"] = self.asset.clone().into(); j["from_s"] = f.into(); j["to_s"] = t.into(); j["nVis"] = nv.into(); j });
+                self.pp_t = f64::NAN;
+            }
             Kind::FpdX => { self.x_busy = false; self.x = Some(j.unwrap_or_else(|| self.x.clone().unwrap_or(Value::Object(Default::default())))); }
             _ => {}
         }
@@ -761,7 +859,7 @@ pub fn on() -> bool { ST.with(|s| s.borrow().on) }
 pub fn period() -> &'static str { ST.with(|s| s.borrow().period) }
 pub fn set_on(on: bool, period: &'static str, asset: &str) { ST.with(|s| s.borrow_mut().set_on(on, period, asset)); }
 pub fn on_get(kind: &str, body: Option<&str>, api: &str, out: &mut Vec<Req>) {
-    let k = match kind { "FpdDays" => Kind::FpdDays, "FpdCells" => Kind::FpdCells, "FpdHeat" => Kind::FpdHeat, _ => Kind::FpdX };
+    let k = match kind { "FpdDays" => Kind::FpdDays, "FpdCells" => Kind::FpdCells, "FpdHeat" => Kind::FpdHeat, "FpdPp" => Kind::FpdPp, _ => Kind::FpdX };
     ST.with(|s| s.borrow_mut().on_get(k, body, api, out));
 }
 fn col(c: &str) -> Col {
@@ -904,6 +1002,7 @@ pub(crate) mod t {
         let mut st = St { on: true, period: if s["period"] == "4h" { "4h" } else { "1d" }, asset: s["asset"].as_str().unwrap().into(), d: Some(serde_json::from_value(s["D"].clone()).unwrap()),
                           i0: s["i0"].as_f64().unwrap(), span: s["span"].as_f64().unwrap(), y_off: s["yOff"].as_f64().unwrap(), heat_on: s["heatOn"] == true, lanes_big: s["lanesBig"] == true,
                           x: Some(s["X"].clone()).filter(|v| !v.is_null()), hover: Some(&s["hover"]).filter(|v| !v.is_null()).map(|v| (v["i"].as_i64().unwrap(), v["y"].as_f64().unwrap())), ..Default::default() };
+        st.pp = Some(s["PP"].clone()).filter(|v| !v.is_null());
         for (k, v) in s["cells"].as_object().unwrap() { st.cells.insert(k.clone(), cell_of(v)); }
         for (k, v) in s["heat"].as_object().unwrap() { st.heat.insert(k.clone(), cell_of(v)); }
         st
@@ -954,7 +1053,14 @@ pub(crate) mod t {
         st.set_view(Some(30.0));
         st.draw(1400.0, 760.0, -540, &fw);
         st.pump(100.0, false, "", &mut o);
-        assert_eq!(gets(&mut o), ["/api/footprint-daily/xcvd?asset=eth"]);
+        assert_eq!(gets(&mut o), ["/api/footprint-daily/xcvd?asset=eth", "/api/position-profile?asset=eth&from_s=1767225600&to_s=1767484800"], "보이는 봉 = 01-01 00시 ~ 01-04 00시");
+        st.pump(120.0, false, "", &mut o);
+        assert!(o.is_empty(), "포지션 프로파일 받는 중");
+        st.on_get(Kind::FpdPp, Some(r#"{"price":3,"bw":1,"oi":10,"win":{"range":{"long":{"lo":2,"vals":[4],"avg":2.5,"tot":4},"short":{"lo":3,"vals":[0,6],"tot":6},"tot":10}}}"#), "", &mut o);
+        assert_eq!(st.pp.as_ref().unwrap()["nVis"], 3);
+        st.draw(1400.0, 760.0, -540, &fw);
+        let r = st.pp_r.clone().unwrap();
+        assert_eq!((r.l_dn, r.liq_l.len(), r.liq_s.len(), (r.liq_dn * 1e6).round(), (r.liq_up * 1e6).round()), (4.0, 1, 1, 4e6, 6e6), "롱 진입 2.5 < 3 · 청산가 6가지 다 2.x 칸 · 숏 4.5 → 4.x 칸");
         st.pump(240.0, false, "", &mut o);
         let row = st.view.unwrap().row;
         assert_eq!(gets(&mut o), [format!("/api/footprint-daily/cells?asset=eth&from=2026-01-01&to=2026-01-03&row={row}")]);
@@ -969,7 +1075,11 @@ pub(crate) mod t {
         assert_eq!((d.d.len(), d.c[2], d.c[3]), (4, 3.6, 4.5));
         assert!(st.stale.contains(&format!("c{row}|2026-01-03")) && st.want.is_none());
         st.pump(60_100.0, false, "", &mut o);
-        assert_eq!(gets(&mut o)[0], "/api/footprint-daily?asset=eth&since=2026-01-03");
+        let g6 = gets(&mut o);
+        assert_eq!(g6[0], "/api/footprint-daily?asset=eth&since=2026-01-03");
+        assert!(g6.iter().all(|u| !u.contains("position-profile")), "60초 안엔 다시 안 묻는다(받은 뒤 첫 pump 240ms 부터)");
+        st.pump(61_000.0, false, "", &mut o);
+        assert!(gets(&mut o).iter().any(|u| u.contains("position-profile")), "60초 지나면 다시");
         assert_eq!(heat_chunks(&["2026-10-01T00".into(), "2026-10-10T20".into(), "2026-10-11T04".into()], true).len(), 2, "4h 히트맵 = 60칸(10일)씩");
         st.set_on(true, "4h", "eth");
         assert!(st.d.is_none() && st.cells.is_empty(), "봉 길이가 바뀌면 비운다");

@@ -46,6 +46,18 @@ run date4h     's/: bw >= 64 ? String(d.getHours())/: bw >= 90 ? String(d.getHou
 run px_gap     's/if (Math.abs(yOf(p) - lastY) > 14)/if (Math.abs(yOf(p) - lastY) > 20)/'
 run hover_dash 's/g.strokeStyle = C.muted; g.globalAlpha = 0.55; g.lineWidth = 1; g.setLineDash(\[2, 3\]);/g.strokeStyle = C.muted; g.globalAlpha = 0.5; g.lineWidth = 1; g.setLineDash([2, 3]);/'
 run usd_k      's/: a >= 1e3 ? s + "$" + (a \/ 1e3).toFixed(0) + "k"/: a >= 1e3 ? s + "$" + (a \/ 1e3).toFixed(1) + "k"/'
+# 오른쪽 벽 «청산 대기»(drawLiqWall · ppCalc · loadPP 범위) -- 11-29: JS 7/9 · Rust 2/2
+run wall_ww    's/ww = Math.min(G.narrow ? 120 : 240, G.plotW \* 0.22)/ww = Math.min(G.narrow ? 120 : 230, G.plotW * 0.22)/'
+run wall_a     's/g.fillStyle = z\[1\]; g.globalAlpha = 0.42;/g.fillStyle = z[1]; g.globalAlpha = 0.4;/'
+run wall_lev   's/var PP_LEVS = \[10, 20, 25, 50, 75, 100\]/var PP_LEVS = [10, 20, 25, 50, 100]/'
+run wall_mmr   's/PP_MMR = 0.005;/PP_MMR = 0.004;/'
+run wall_dn    's/if (isL \&\& lp < P) { add(out.liqL, lp, w)/if (isL \&\& lp < P * 0.99) { add(out.liqL, lp, w)/'
+run wall_tag   's/if (y < top + 8 || y > bot - 8) return;/if (y < top + 30 || y > bot - 30) return;/'
+# 못 잡음: 청산 대기 칸 수량이 실수라 최대 동점이 없다
+run wall_top   's/if (!b || q > b\[1\]) b = \[k, q\];/if (!b || q >= b[1]) b = [k, q];/'
+run wall_1px   's/if (yB - yT < 1) return;/if (yB - yT < 3) return;/'
+# 못 잡음: 보이는 봉 범위는 받는 주소(to_s)와 리본(nVis)만 바꾼다 -- 벽 그림은 응답이 같으면 같다(주소는 fetch_flow 가 본다)
+run wall_vis   's/vb = Math.min(S.n - 1, Math.floor(S.i0 + S.span - 0.5));/vb = Math.min(S.n - 1, Math.floor(S.i0 + S.span));/'
 fi
 rmut() {   # Rust 쪽 변이: fpd.rs 를 바꿔 지금 정답지로
   local n=$1 ex=$2 f=rtui/src/fpd.rs
@@ -61,3 +73,5 @@ rmut r_stable  's/ks.sort_by(|x, y| h.2\[\*y\].total_cmp(\&h.2\[\*x\]));/ks.sort
 rmut r_week    's/((ms \/ 86_400_000.0).floor() as i64 + 4).rem_euclid(7)) == Some(1)/((ms \/ 86_400_000.0).floor() as i64 + 3).rem_euclid(7)) == Some(1)/'
 rmut r_tz      's/iso_of((ms \/ 1000.0) as i64 - tz \* 60)/iso_of((ms \/ 1000.0) as i64 + tz * 60)/'
 rmut r_pad     's/let pad = { let p = (hi - lo) \* 0.05;/let pad = { let p = (hi - lo) * 0.04;/'
+rmut r_wall_ord 's/match m.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 += q, None => m.push((k, q)) }/match m.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 += q, None => m.insert(0, (k, q)) }/'
+rmut r_wall_key 's/let k = (price \/ row + 1e-9).floor() as i64;/let k = (price \/ row).round() as i64;/'
