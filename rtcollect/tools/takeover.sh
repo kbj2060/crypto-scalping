@@ -273,7 +273,7 @@ check() {
   [[ "$CHK" == once_* ]] && { once_check; return $?; }
   [ "$KIND" = raster_archive ] && { archive_check; return $?; }
   [ "$KIND" = ob5m ] || [ "$KIND" = bookdepth ] && { replay_check; return $?; }
-  local n=0 m=0 rc=0 e mode py rs out h f d0 d1
+  local n=0 m=0 rc=0 e mode py rs out h f d0 d1 one
   ST="$(starts)"; RC="$(reconn)"; RT="$(rtimes)"; local CF="${CHECK_FROM:-${CHECK_SINCE:-}}"
   [ -z "${CHECK_SINCE:-}" ] || echo "  창 시작 $(date -u -d @"$CHECK_SINCE" '+%F %T') UTC(CHECK_SINCE=$CHECK_SINCE) -- 그 앞 행은 두 쪽 다 뺀다(sq·bt·duck)"
   echo "  그림자 감독 기동 시각 $(echo "$ST" | tr , '\n' | grep -c .)개 · «끊김» 줄 $RC(로그) -- 그 앞뒤·그만큼의 Rust 빈 구간은 뺀다"
@@ -286,7 +286,9 @@ check() {
       sq)     if [ "$KIND" = hl_ctx ]; then out=""   # 코인마다(11-28): 원본·그림자 다 코인(목록)마다 프로세스 -- 합친 초 목록에서는 한 코인의 재접속 빈틈(~4초)이
                 #   다른 코인 줄에 가려 그 빈틈의 다른 쪽 줄이 «설명 못 함»(서버 596줄 = 거의 전부 «다른 쪽이 4초 빈» 1줄) → 그 코인 로그의 기동·«끊김»으로 코인마다 견준다
                 for c in $(log_syms); do LOGSYM="$c"
-                  out+="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" "$py" "$rs" --starts "$(starts)" --reconnects "$(reconn)" --reconnect-times "$(rtimes)" ${CHECK_SINCE:+--from "$CHECK_SINCE"} --syms "$c" --summary | sed "s/^/[$c] /; s/^\[$c\] 요약/요약/")"$'\n' || rc=1
+                  one="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" "$py" "$rs" --starts "$(starts)" --reconnects "$(reconn)" --reconnect-times "$(rtimes)" ${CHECK_SINCE:+--from "$CHECK_SINCE"} --syms "$c" --summary | sed "s/^/[$c] /; s/^\[$c\] 요약/요약/")"
+                  echo "$one" | grep -q '^요약: 견준' || rc=1   # 종료 1(설명 못 함·견준 0)은 요약 줄로 판정 -- 요약이 없으면(죽음) 불통과
+                  out+="$one"$'\n'
                 done; LOGSYM=""
               else out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" "$py" "$rs" --starts "$ST" --reconnects "$RC" --reconnect-times "$RT" ${CHECK_SINCE:+--from "$CHECK_SINCE"} ${SYMS:+--syms "$SYMS"} ${PYREST:+--py-rest-log "$PYREST"} --summary)"; fi ;;
       events) out="$(nice -n 10 "$PYC" "$TOOLS/shadow_tape.py" --events "$py" "$rs" --summary)" ;;
@@ -303,11 +305,15 @@ check() {
               for f in "$rs"/*.duckdb; do [ -e "$py/$(basename "$f")" ] || continue
                 out+="$(nice -n 10 "$PYC" "$TOOLS/shadow_duck.py" "$py/$(basename "$f")" "$f" --starts "$ST" --summary)"$'\n' || rc=1; done; true ;;
     esac
-    [ "$?" = 0 ] || rc=1
+    # 도구 종료 1 = «설명 못 함 > 0 또는 견준 0»(요약 줄로 아래에서 판정 -- CHECK_ALLOW 가 볼 수 있게) · 요약 줄이 없으면(죽음) 불통과
+    [ "$?" = 0 ] || echo "$out" | grep -q '^요약: 견준' || rc=1
     echo "$out" | grep -v '^요약' | sed 's/^/  /' | head -40
     while read -r a b; do n=$((n + a)); m=$((m + b)); done < <(echo "$out" | sed -nE 's/^요약: 견준 ([0-9,]+) · 설명 못 함 ([0-9,]+).*/\1 \2/p' | tr -d ,)
   done
-  [ "$m" = 0 ] && [ "$n" -gt 0 ] || rc=1
+  # CHECK_ALLOW=<n>: 사용자가 원인을 듣고 허용한 남은 차이 수(11-29 OKX 청산 = 파이썬 유실 36 · xyz 1초 맥락 1) -- 그 이하면 통과로 치고 그 사실을 찍는다.
+  #   원인 모르는 차이를 덮는 데 쓰지 말 것: 허용 근거는 REMAINING.md 에 적는다.
+  [ -n "${CHECK_ALLOW:-}" ] && [ "$m" -gt 0 ] && [ "$m" -le "$CHECK_ALLOW" ] && echo "  ⚠️사용자 허용(CHECK_ALLOW=$CHECK_ALLOW): 설명 못 함 $m 은 불통과 근거로 치지 않는다(다른 불통과 이유는 그대로)"
+  [ "$m" -le "${CHECK_ALLOW:-0}" ] && [ "$n" -gt 0 ] || rc=1
   echo "check $KIND ${ARG:-}: 견준 $n · 설명 못 함 $m · $([ "$rc" = 0 ] && echo 통과 || echo '🔴불통과')"
   return "$rc"
 }
