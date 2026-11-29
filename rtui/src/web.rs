@@ -79,6 +79,7 @@ pub fn on_get(kind: &str, body: Option<String>) {
         "Situation" => { crate::dirb::on_get(body.as_deref()); c.feed.dirty = true; }
         "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
         "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body.as_deref()); c.feed.dirty = true; }
+        "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body.as_deref(), &api, &mut c.feed.out); c.feed.dirty = true; }
         "AccAcct" | "AccPath" => { crate::acc::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
         "Ice" => { crate::ice::on_get(body.as_deref(), date_now()); c.feed.dirty = true; }
         _ => {}
@@ -103,6 +104,9 @@ pub fn set_bars(n: f64) { with(|c| { c.view.bars = n; c.feed.dirty = true; }); }
 /// 5m·30m·1h 버튼 = 1·6·12
 #[wasm_bindgen]
 pub fn tf(k: i32) { with(|c| c.tf(k as i64, date_now())); }
+/// 카드 머리 보기·봉 단추 줄을 켠다(혼자 뜨는 풋프린트 페이지 · tabs.rs -- 차트 상자를 줄 높이만큼 내린다)
+#[wasm_bindgen]
+pub fn tabs_on() { with(crate::tabs::enable); }
 /// 측정: [ui() 끝 시각..] NaN [ui() 시간 ms..] 를 비우며 돌려준다
 #[wasm_bindgen]
 pub fn take_lat() -> Vec<f64> { LAT.with(|l| { let mut l = l.borrow_mut(); let mut v = std::mem::take(&mut l.0); v.push(f64::NAN); v.extend(std::mem::take(&mut l.1)); v }) }

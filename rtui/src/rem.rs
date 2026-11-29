@@ -66,7 +66,7 @@ impl Rem {
 }
 
 /// app.js densityColor(t) -- 다크 DENSITY_STOPS_DARK
-fn density(t: f64) -> Col {
+pub(crate) fn density(t: f64) -> Col {
     const S: [(f64, [f64; 3]); 4] = [(0.0, [34.0, 56.0, 84.0]), (0.35, [44.0, 82.0, 120.0]), (0.7, [62.0, 118.0, 166.0]), (1.0, [96.0, 156.0, 208.0])];
     let t = t.clamp(0.0, 1.0);
     for w in S.windows(2) {

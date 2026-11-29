@@ -26,6 +26,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, Mc, Acct, Srl, L
     /** 왼쪽 위 «지표 방향» 판(dirb.rs): /api/situation */ Situation,
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
     /** Account 카드(acc.rs): /api/binance-account · /api/cycle-path */ AccAcct, AccPath,
+    /** 일봉·4시간봉 풋프린트(fpd.rs): /api/footprint-{daily|4h} · /cells · /heat · /api/footprint-daily/xcvd */ FpdDays, FpdCells, FpdHeat, FpdX,
     /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
     /** 알림 센터 아이스버그 칩(ice.rs): /api/iceberg */ Ice,
     /** Macro Trend(mt.rs): /api/macro-trend · macro-today · treasury-futures?h=24 · xyz100 · macro-calendar */ MtTrend, MtToday, MtTreas, MtXyz, MtCal, /** Option 카드(opt.rs) */ Gex, Smile }

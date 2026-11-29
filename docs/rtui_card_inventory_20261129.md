@@ -10,7 +10,7 @@
 | 보유 종목 손익 전광판 | renderPnlTicker | /api/binance-account · /rt 가격 | ✅ `?card=acct` | 600×28 |
 | 발표 배지 · 급변 칩 · 세션 | renderMacroEventAlert · macroSpikeChips · buildSessionHtml | /api/session-alerts · /api/macro-spikes · 세션 = /api/state(원본 SSE) | ✅ `?card=head` (11-29) | 300×24 |
 | 테마 · 알림 단추 · 알림 센터 | renderNotifyCenter | /api/notify-center · /api/push/* | ⛔ 입력 | 단추 |
-| 카드 머리 보기·봉 단추 | renderChartWindowTabs | (상태) | 🟡 rtui 는 5m·30m·1h 만 | 400×34 |
+| 카드 머리 보기·봉 단추 | renderChartWindowTabs · setView(liq_profile.js) | (상태) · 누르면 /api/footprint(5m·30m·1h) · /api/footprint-daily·-4h(1d·4h) | 🟡 혼자 뜨는 풋프린트 페이지 맨 위 줄(11-29 열째 · rtui/src/tabs.rs): 보기 넷 · 봉 [5m][1d][전체▾] + 목록 1m·30m·1h·4h 모양 전부 · 누르기 5m·30m·1h·1d·4h · 남음 = 1m · 체결 버블·청산·틱 누르기(모양만) | 400×34 |
 | 머리 포지션 요약 | renderFpPos | /api/binance-account · 허브 가격 | ✅ `?card=head` (11-29 · 표시만) | 260×50 |
 | 머리 Macro 요약 | mtHeadHtml(#fpRates) | /api/macro-trend · /api/macro-calendar(다음 발표) | ✅ `?card=mth` | 420×38 |
 | 차트 위 미니맵 | renderChartPan | /api/market-history | ➖ 1920 화면엔 없음(넓은 화면 = .inrow → 7591 숨김 · 휴대폰도 숨김) -- 옮길 것 없음 | 480×34 |
@@ -33,7 +33,7 @@
 | ⑤ 횡보·추세 | fcRowHtml rbCell | /api/regime-band · /api/pred-record | ✅ `?card=dirs` (11-29 둘째) | 460×30 |
 | ⑤ 위험 레이더(15분 폭 · 앞 1시간) | rrCells | /api/risk-radar · 허브 가격 | ✅ `?card=dirs` (11-29 둘째) | 460×88 |
 | ⑤ 4h 상대 강도 표 | predXsecHtml | /api/pred-record | ✅ `?card=dirs` (11-29 둘째) | 460×122 |
-| 보기: 틱 차트 · 체결 버블 · 일봉 풋프린트 | tick_charts · bubble_map.js · fp_daily.js | /api/footprint-week 등 | ⬜ | 차트 자리 |
+| 보기: 틱 차트 · 체결 버블 · 일봉 풋프린트 | tick_charts · bubble_map.js · fp_daily.js | /api/footprint-daily(·/cells·/heat·/xcvd) · /api/footprint-4h(·/cells·/heat) | 🟡 일봉·4시간봉 풋프린트 ✅(11-29 열째 · rtui/src/fpd.rs · 봉 단추 1d·4h) · 틱 차트·체결 버블 ⬜ | 차트 자리 |
 | «청산» 탭 청산맵 | liq_tab.js CH.ladder | /api/liquidation-map(/tiers) · /api/liq-tab | ✅ `?card=liq` | 900×560 |
 | «청산» 탭 남은 매물 일봉별 | liq_tab.js CH.remain | /api/liq-tab | ✅ `?card=rem` | 900×300 |
 | «청산» 탭 오늘 누적 · 최대 고통 · 코인별 최대 고통 | CH.today · CH.pain · CH.quad · painKpi · coinTable | /api/liq-tab(all) · /api/liquidation-5m-history | ✅ `?card=liqx`(주기 = liqx1W 등 · 머리 단추·툴팁 빼고) | 3칸 × 340 |
@@ -45,7 +45,7 @@
 | Account 카드(잔고·곡선·순환·통계·달력) | renderSnapshotAccountCore · renderCycleCard | /api/binance-account · /api/cycle-path | ✅ `?card=acc` (머리 아래 본문 · 카드 머리 순자산 줄·요약 알약·강제 조회 단추는 밖) | 1872×934 |
 | Account 메모 · 오답노트 | (acctNote·acctWrong) | /api/acct-notes · /api/acct-wrong | ⛔ 입력 | 탭 안 |
 
-남은 칸: ⬜ 2 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 4(봉 단추 · Option -- 내 선 빼고 · 지표 방향 판 -- 기본 끔 FVG 줄 빼고 · 차트 겹침 -- 기본 끔 선·꼬리표 칸 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 25줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
+남은 칸: ⬜ 1 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 5(봉 단추 -- 1m·다른 보기 누르기 빼고 · 보기 -- 틱·체결 버블 빼고 · Option -- 내 선 빼고 · 지표 방향 판 -- 기본 끔 FVG 줄 빼고 · 차트 겹침 -- 기본 끔 선·꼬리표 칸 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 25줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
 11-29 둘째 정답지: compare/fc_js.mjs(원본 fcRowHtml 을 가짜 전역에서 · 지어낸 입력 8장) → compare/fc_layout.py(원본 styles.css · 헤드리스 크로미움 1920 · 폭 404 에서 글·상자·선 자리와 색을 잼) → `fc::t::js_parity`(645개 전부 하나씩 짝 · 높이 같음). 안 옮김: 칸 툴팁 · «?» 설명 팝업(단추 모양만).
 11-29 둘째 고침: 오른쪽이 글만(«쌓는 중»)인 줄 높이 30 → 27(`srl::height` -- 원본 실측 27).
 첫째(15분·1시간 예측)에 고침: 같은 칸 그리기(srl.rs scene)의 가로 자리 -- 넓은 화면 `#mcBody.mc-cmp .fc-c { gap: 2px }`·`.fc-t > .d4g` 가로 여백 0 을 놓쳐 «레벨 5분» 게이지·막대가 4~10px 어긋나 있었다(헤드리스 크로미움 실측으로 확인 · 시험 `srl::t::layout`).
@@ -74,3 +74,10 @@ Macro Trend(11-29): ⬜ 20 → 18 · ✅ 12줄. `?card=mt` = mt.rs(renderMacroTr
 못 잰 것(입력이 안 닿음 · ovl_mut.sh 주석): OB ATR14 창 길이(지어낸 TR 이 고르게 퍼져 1·14·300봉 평균이 같은 판정) · 가장 가까운 존 고르기(한쪽에 살아 있는 존이 둘 이상인 창 = 지어낸 벌 144개 × 30 창에서 0).
 안 옮김: FVG(기본 끔 · 빗금 칠) · 시장 세션 VWAP(vsess 끔) · VWAP·SMA50·스윙 이름 꼬리표(fpNotes 칸) · 툴팁 · 체결 수량으로 키우는 형성 봉 거래량(lvol -- rtui 는 0) · veto 꼬리표 테 굵기 4(rtui halo = 3). ⛔ 주문 선·대기선·손절선.
 공용 파일 손댄 줄: lib.rs 새 줄 1(add_srl) · feed.rs 한 줄 고침(형성 봉 Candle 만들기에 `..Default::default()` -- Candle 필드가 늘어 피할 수 없음) · liq.rs·liqx.rs 같은 꼴 한 줄씩 · data.rs Candle 필드 · view.rs tf_candles 한 줄.
+11-29 열째 카드 머리 보기·봉 단추(rtui/src/tabs.rs · 혼자 뜨는 풋프린트 페이지 맨 위 줄 -- 옛 HTML 5m·30m·1h 단추는 숨김): renderChartWindowTabs · setView(liq_profile.js) 모양 그대로 -- 보기 [풋프린트][체결 버블][청산][틱] · 봉 [5m][1d][전체▾] · «전체» 목록 [1m][30m][1h][4h](고른 칸이 목록 안이면 «전체» 자리가 그 이름 · 굵게) · 선택 조각(::before · 칸 = 가장 넓은 칸 등폭) · 넓힌 창 = 조각 숨김 · 목록 = 오른쪽 끝 붙임 아래 6. 누르기 = 원본 처리기: 5m·30m·1h = setChartWindow(12, tfk) + 이동 되돌리기 + 일봉 끄기(feed 가 /api/footprint 를 바로) · 1d·4h = 일봉·4시간봉 풋프린트 켜고 끄기 · «전체» 열고 닫기(안에서 고르거나 바깥 누르기·Esc = 닫힘).
+정답지: compare/tabs_layout.py(진짜 index.html + 원본 styles.css · 헤드리스 1920 html.fit1 · 원본 renderChartWindowTabs·fpDdSync·setView 를 잘라 상태 11장 = 5m·30m·1h+목록·1d·4h+목록·1m·넓힘·목록만·체결 버블·틱·청산) → `tabs::t::js_parity` 글·칠·테 하나씩 짝(글 x ±0.6 · ±0.07) · 화살표 svg 자리·색 · 선택 조각 자리·숨김 · 덩이 폭·자리 · 목록 자리. 양성 대조 compare/tabs_mut.sh = 원본 JS 3/4(못 잡은 1 = «전체» 칸 --i 를 CSS :has(nth-child(3))::before 가 늘 덮어 원본에서도 효과 없음) · CSS 10/10 · Rust 4/4.
+11-29 열째 일봉·4시간봉 풋프린트(rtui/src/fpd.rs · 봉 단추 1d·4h): fp_daily.js draw() 를 캔버스 명령 하나씩 그대로(가짜 붓이 원본 캔버스 상태 -- 색·불투명·굵기·글꼴·정렬·점선·save/restore·clip -- 를 똑같이 들고 다님) → 기존 그리기(draw::paint · fp::Prim · Col). 가격 격자 · 청산 히트맵(밀도 98분위 · 위·아래 2칸 테두리·금액) · 가격 칸(OHLC 막대·매도|매수·POC 테·숫자) · 캔들/고저 선 · 형성 중 점선 · 레인(CVD·OI·펀딩 거래소별 선·합·오른쪽 이름표 · 델타 막대) · 호버 십자선(레인 이름표 값) · 체결·델타 프로파일(가치 영역 70%) · 가격 눈금·현재가 · 날짜 축(1d 일·주·월·년 · 4h 보는 시계). 조작 = 휠 확대(커서 자리)·가로 이동 · 끌기(세로 = 가격) · 더블클릭 = 기본 범위. 자료 = 원본과 같은 주소·주기(/api/footprint-daily|4h?asset= 켤 때·60초 since 이어 붙이기 · /cells 140ms 뒤 · /heat 160ms 뒤 화면 칸 + 테두리 칸 · 4h 는 60칸씩 · /api/footprint-daily/xcvd 1d 10분 · ETH·BTC·XRP·주식 넷만).
+정답지: compare/fpd_js.mjs(원본 fp_daily.js 통째를 가짜 전역·가짜 캔버스에서 · densityColor = 원본 app.js · 지어낸 일봉·4시간봉 17장 = 30일 칸·180일 캔들(OI 빈 곳)·420일 고저 선(400봉 넘음)·4h 12·15·42칸·좁은 판·선 차트 크게·호버 가격/레인·세로 이동·칸 빠짐·XRP·낮은 판·OI 작게·정수 칸(동점)) → `fpd::t::js_parity` 명령 차례·수·글·색·정렬·바닥선 같음 · 수 1e-6(명령 약 3만 개) + 조작(원본 zoomAt·panBy·setView 8개씩 i0·span 1e-9). 양성 대조 compare/fpd_mut.sh = 원본 JS 29/30 · Rust 5/6(계산마다 하나 이상 -- 배치·행 크기·격자·히트맵·칸·캔들·형성 중·프로파일·레인·날짜·가격 눈금·호버·조작). 눈 확인: 혼자 뜨는 페이지(dist) + 가짜 응답 헤드리스 = 단추 줄·«전체» 목록·1d 화면이 원본 모양.
+못 잰 것: 칸 숫자 문턱 «행 9px»(rowFor 가 행을 ≥ 11px 로 고르니 마지막 단계 500 에서만 닿음 -- 지어낸 입력에 없음) · 레인 높이 비율 0.055(가격 칸 55% 하한이 늘 먼저 묶어 원본에서도 안 닿음) · 가치 영역 넓히기 위·아래 동점(지어낸 입력에 없음).
+안 옮김: 1m 단추 누르기(1분봉 풋프린트 /api/footprint?tf=1m) · 체결 버블·청산·틱 보기 누르기 · 오른쪽 벽 «청산 대기» 반쪽 프로파일(/api/position-profile) · 롱·숏 우세 리본 · 범례 줄 · 도구 단추(축소·확대·30일·6개월·전체·히트맵·선 차트 크게) · 툴팁 · 터치·키보드 · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» · 좁은 화면. 상태는 공용 줄을 안 고치려 tabs.rs·fpd.rs 스레드 지역.
+공용 파일 손댄 줄(전부 새 줄): lib.rs 3(mod 둘 · tabs 부름) · feed.rs 1(Kind FpdDays·FpdCells·FpdHeat·FpdX) · web.rs 2(on_get 갈래 · tabs_on) · index.html 1(옛 단추 숨김 + tabs_on) · rem.rs density 를 pub(crate).

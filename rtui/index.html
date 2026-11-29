@@ -68,6 +68,7 @@ if (q.get("mode") === "bench") {
     tf.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { m.tf(+b.dataset.k); paint(+b.dataset.k); } });
     paint(1);
   }
+  if (!shot && !card) { tf.hidden = true; m.tabs_on(); }   // 카드 머리 보기·봉 단추는 Rust 가 그린다(tabs.rs · 1d·4h = fpd.rs) -- 옛 HTML 5m·30m·1h 는 숨김
   window.rtui = m;
   window.rtui_scene = () => m.scene();
   const poll = () => { const s = m.scene(); if (s) requestAnimationFrame(() => requestAnimationFrame(() => { window.RESULT = { tInit, ...JSON.parse(m.scene()) }; })); else setTimeout(poll, 50); };

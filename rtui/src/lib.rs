@@ -10,6 +10,7 @@ pub mod fc;
 pub mod draw;
 pub mod feed;
 pub mod fp;
+pub mod fpd;
 pub mod head;
 pub mod ice;
 pub mod hover;
@@ -27,6 +28,7 @@ pub mod news;
 pub mod acc;
 pub mod s1;
 pub mod srl;
+pub mod tabs;
 pub mod view;
 
 use eframe::egui::{self, Color32, Context, Event, MouseWheelUnit, PointerButton, Pos2, Rect, vec2};
@@ -292,6 +294,7 @@ impl Chart {
         if news::on() { news::ui(self, ui, now); return None; }
         if acc::on() { acc::ui(self, ui, now); return None; } // Account 카드(?card=acc · acc.rs)
         if ice::on() { ice::ui(self, ui, now); return None; } // 알림 센터 «전진 검증 중» 아이스버그 칩(?card=ice · ice.rs)
+        if tabs::on() && tabs::ui(self, ui, now) { return None; } // 카드 머리 보기·봉 단추 + 일봉·4시간봉 풋프린트(tabs.rs · fpd.rs)
         let t = ui.input(|i| i.time) * 1000.0;
         if self.fill { // 혼자 뜨는 페이지: 창 = 화면 -- 가격 플롯 왼쪽 열(w)이 화면 폭을 채우는 viewBox 폭(8429-8430 을 거꾸로)
             let r = ui.ctx().content_rect();
