@@ -237,6 +237,9 @@ impl Page {
         }
         crate::set_cur(slot::ALL);
         for (k, n) in ["fpCard", "mtCard", "newsCard", "optCard", "acctCard"].iter().enumerate() { if k != 3 { drawn.push((n, [X, t[k], W, CARD_H])); } }
+        // 레일 단추(창에 고정 -- 페이지 px = 화면 + 흐름) · 잠금·전체화면(카드 머리)
+        for (n, k) in ["rail0", "rail1", "rail2", "rail3", "rail4"].into_iter().enumerate() { drawn.push((k, [6.5, 18.0 + 63.0 * n as f64 + y, 58.0, 57.0])); }
+        drawn.push(("lock", [LOCK[0], LOCK[1], 40.0, 40.0])); drawn.push(("wide", [WIDE[0], WIDE[1], 40.0, 40.0]));
         self.drawn = drawn;
         self.follow_asset();
         sc
