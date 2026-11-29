@@ -191,8 +191,8 @@ impl Live {
 }
 
 /// Micro 의 okx_oi5m = 바뀐 봉부터 끝까지(받는 쪽은 봉마다 덮어쓴다 · proto.rs) · okx_from = 마지막 값
-/// /api/tilt 가 들고 있는 기울기 개수(Micro 는 바뀐 초만 오므로 «초»가 아니라 «건» -- 화면은 60초 전까지만 본다)
-const TILT_KEEP: usize = 180;
+/// /api/tilt 가 들고 있는 기울기 개수(Micro 는 바뀐 초만 오므로 «초»가 아니라 «건» -- 화면 호가 띠 5분 선을 칠한다)
+const TILT_KEEP: usize = 330;
 
 fn put_micro(s: &mut Sym, mc: rtcore::proto::Micro) {
     if let (Some(o10), Some(o25)) = (mc.obi10, mc.obi25) {

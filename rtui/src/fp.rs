@@ -433,11 +433,9 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         pill.push(Prim::Rect { x: g.x_rr - bw0, y: label_y - 9.0, w: bw0, h: 18.0, c: Col::Ink, a: 1.0, rx: 9.0, clip: Clip::No });
         pill.push(Prim::Text { x: g.x_rr - 9.0, y: label_y + 4.5, s, size: 14.0, wt: 800, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
 
-        // 2026-11-29 마이크로 꺾쇠(book.rs qi_now · bookTicker QI ≥ 문턱 · 1~15초 앞 방향): 알약 바로 왼쪽 · 위 = 매수 호가가 두껍다 · 진하기 = 세기
+        // 2026-11-29 마이크로 = 알약 테두리색(사용자 시안 B · book.rs qi_now · bookTicker |QI| ≥ 문턱 · 1~15초 앞 방향): 초록 = 매수 호가가 두껍다 · 진하기 = 세기
         if let Some(qi) = crate::book::qi_now() {
-            let (cx, d) = (g.x_rr - bw0 - 8.0, if qi > 0.0 { 1.0 } else { -1.0 });
-            let pts = vec![[cx - 4.0, label_y + 2.5 * d], [cx, label_y - 2.5 * d], [cx + 4.0, label_y + 2.5 * d]];
-            pill.push(Prim::Line { pts, c: if qi > 0.0 { Col::Good } else { Col::Bad }, a: 0.45 + 0.55 * qi.abs().min(1.0), lw: 2.0, dash: None, clip: Clip::No });
+            pill.insert(0, Prim::Rect { x: g.x_rr - bw0 - 2.5, y: label_y - 11.5, w: bw0 + 5.0, h: 23.0, c: if qi > 0.0 { Col::Good } else { Col::Bad }, a: 0.4 + 0.6 * qi.abs().min(1.0), rx: 11.5, clip: Clip::No });
         }
     }
 
