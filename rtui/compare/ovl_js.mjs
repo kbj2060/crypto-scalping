@@ -90,6 +90,7 @@ const cases = [
   // 오더블록 판정 알약: 버팀(채운 알약) · 깨짐(빈 알약) + veto 워밍업(측면 0)
   { src: c5r, tfK: 1, n: 288, endAt: 621, srl: srl(), trend: { ok: false }, swing: null, price: 0 },
   { tfK: 1, n: 144, endAt: 55, vetoZero: true, trend: { ok: false }, swing: null, price: 0 },
+  { src: c5r, tfK: 1, n: 40, endAt: 621, yhi: 3080, ypad: [-100, 0], cw: 300, srl: srl(), trend: { ok: false }, swing: null, price: 0 },   // 버팀 알약이 판 자리 밑 → 비킨다
 ];
 const mkEl = (tag) => ({ tag, attrs: {}, kids: [], textContent: "", style: {}, classList: { add() {} },
   setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
@@ -134,7 +135,7 @@ for (const k of cases) {
   const bars = new Function("px", `with (px) { ${lib}\n formingVwap(F); return tfCandles(F); }`)(pre).slice(-k.n);
   const nowS0 = full[full.length - 1].time + 40 + (k.skew || 0), T5 = z.time, P5 = z.close;
   const srlIn = k.srl ? { ...k.srl, now: nowS0, ev: k.srl.ev.map((e) => ({ ...e, a: T5 + e.a, d: T5 + e.a + e.d, L: P5 + e.L })) } : null;
-  const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
+  const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = k.yhi ?? Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
   const slot = cw / k.n, ySpan = Math.max(hi - lo, 1e-5), nowMs = full[full.length - 1].time * 1000 + 40e3, asset = k.asset || "eth";
   const svg = mkEl("svg"); svg.id = "candleSvgSnapshot";
   const fpBoard = { rows: [], cond: [], top: 6 };
