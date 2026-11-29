@@ -4,7 +4,7 @@
   rtui 는 그 크기의 원본 html.fit1 배치를 옮긴 것이라 자리가 같다. 원본 fitOn 밖(1700×900 미만)은 rtui 가 1700×900 배치를 줄이므로(page.rs MIN_W·MIN_H) 원본도 그 논리 크기로 연다.
   더해 휠(차트 줌)·끌기(차트 옮김)·호버(십자선·툴팁)·Ctrl+휠(브라우저 확대 -- 막지 않아야)·Ctrl+=(egui 자체 확대 -- 없어야)·자리(누르기 상자·카드가 창 안) 점검.
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/sweep.py <worktree> <cap.json> <out 폴더> [크기 이름,..] [--cards]'   (먼저 bash rtui/compare/build.sh · 바깥 접속 없음)
-  --gest = 자리·몸짓만 · --cards = 카드 넷(Macro·News·Option·Account)도 레일로 가서 그 안 눌러지는 것 전부(느림) · 결과 = <out>/sweep_<크기>.json + 표 한 줄씩."""
+  --gest = 자리·몸짓만 · --hover = 원본 그림 툴팁 자리에 올리기 · --cards = 카드 넷(Macro·News·Option·Account)도 레일로 가서 그 안 눌러지는 것 전부(느림) · 결과 = <out>/sweep_<크기>.json + 표 한 줄씩."""
 import json, pathlib, sys, time
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -15,6 +15,7 @@ WT, CAP, OUT = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).re
 ONLY = [a for a in sys.argv[4].split(",")] if len(sys.argv) > 4 and not sys.argv[4].startswith("--") else None
 CARDS = "--cards" in sys.argv
 GEST = "--gest" in sys.argv   # 몸짓·자리만(누르기 건너뜀 -- 고치기 전 묶음 대조용)
+HOVER = "--hover" in sys.argv   # 원본 그림 툴팁(.fp-tip·[data-tip]) 자리에 올려 반응 대조
 OUT.mkdir(parents=True, exist_ok=True)
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -74,7 +75,7 @@ KNOWN = ('"view":"tick"', "fpWideBtn")
 
 
 def shot(pg):
-    return Image.open(io.BytesIO(pg.screenshot(scale="css"))).convert("L")
+    return Image.open(io.BytesIO(pg.screenshot(scale="css", timeout=180000))).convert("L")
 
 
 def noise(pg, n=4, gap=350):
@@ -181,7 +182,8 @@ def run(br, name, vw, vh, d):
     def sweep(section, top):
         ts = [t for t in js.pg.evaluate(JS_TARGETS, top) if not any(x in t["key"] for x in TOP_EXCLUDE)]
         for t in ts:
-            rj = js.click(t["x"], t["y"]); rr = rt.click(t["x"], t["y"])
+            try: rj = js.click(t["x"], t["y"]); rr = rt.click(t["x"], t["y"])
+            except Exception as e: res["clicks"].append({"sec": section, "key": t["key"], "t": t["t"], "x": round(t["x"]), "y": round(t["y"]), "js": [0, 0, False], "rt": [0, 0, False], "err": str(e)[:120]}); continue
             res["clicks"].append({"sec": section, "key": t["key"], "t": t["t"], "x": round(t["x"]), "y": round(t["y"]), "js": list(rj), "rt": list(rr)})
             js.esc(); rt.esc()
             undo(js, t); undo(rt, t)
@@ -224,6 +226,19 @@ def run(br, name, vw, vh, d):
     res["gestures"].append({"g": "Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)", "js": None, "rt": list(zr)})
     rt.pg.keyboard.press("Control+Minus"); rt.pg.wait_for_timeout(300)
 
+    if HOVER:   # 원본 그림 툴팁(.fp-tip · [data-tip] -- 브라우저 title 툴팁은 헤드리스 화면에 안 그려져 못 잰다): 빈 자리에서 그 위로 옮겨 반응
+        js.esc(); rt.esc()
+        seen = set()
+        for t in js.pg.evaluate("""() => [...document.querySelectorAll('.fp-tip, [data-tip]')].map((e) => { const r = e.getBoundingClientRect();
+                return { t: (e.getAttribute('aria-label') || e.dataset.tip || e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 24), x: r.left + Math.min(r.width / 2, 30), y: r.top + r.height / 2, w: r.width, h: r.height }; })
+              .filter((q) => q.w > 4 && q.h > 4 && q.y > 70 && q.y < innerHeight - 4)"""):
+            k = (round(t["x"] / 8), round(t["y"] / 8))
+            if k in seen: continue
+            seen.add(k)
+            f = lambda pg, z, t=t: pg.mouse.move(t["x"] * z, t["y"] * z)
+            rj, rr = js.act(f, 700), rt.act(f, 700)
+            res["hovers"] = res.get("hovers", []) + [{"t": t["t"], "x": round(t["x"]), "y": round(t["y"]), "js": list(rj), "rt": list(rr)}]
+            js.pg.mouse.move(2, 400); rt.pg.mouse.move(2, 400 * z); js.pg.wait_for_timeout(200); rt.pg.wait_for_timeout(rt.settle)
     if CARDS:   # 카드 넷: 레일로 가서(두 화면 같은 흐름) 그 안 전부
         for n, sec in ((1, "Macro"), (2, "News"), (3, "Option"), (4, "Account")):
             rail = js.pg.evaluate(f"(() => {{ const r = document.querySelectorAll('#cardRail button')[{n}].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
@@ -250,7 +265,9 @@ with sync_playwright() as p:
     for name, w, h, d in SIZES:
         if ONLY and name not in ONLY: continue
         t0 = time.time()
-        r = run(br, name, w, h, d)
+        try: r = run(br, name, w, h, d)
+        except Exception as e:   # 한 크기가 넘어져도(4K 원본 스크린샷 시간 넘김 등) 나머지 크기는 돈다
+            print(f"{name}: 실패 {str(e)[:200]}", flush=True); rows.append((name, 0, 0, 1, 0, [], False, False)); continue
         (OUT / f"sweep_{name}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
         miss0 = [c for c in r["clicks"] if react(c["js"]) and not react(c["rt"])]
         miss = [c for c in miss0 if not any(k in c["key"] for k in KNOWN)]
@@ -262,6 +279,13 @@ with sync_playwright() as p:
         print(f"{name}: 누름 {len(r['clicks'])} · 원본 반응 {rows[-1][2]} · rtui 반응 없음 {len(miss)}(+ 미이식 {len(miss0) - len(miss)}) · 자리 문제 {len(r['layout'])} · 몸짓 반응 없음 {gmiss} · Ctrl+휠 막음 {wheel_blocked} · Ctrl+= 확대 {zoom_bad} · {time.time() - t0:.0f}초", flush=True)
         for c in miss0: print(f"   {'·' if c not in miss else '✗'} [{c['sec']}] {c['t']!r} ({c['x']},{c['y']}) js {c['js']} rt {c['rt']} {c['key'][:70]}")
         for s in r["layout"]: print("   ✗ 자리", s)
+        ce = [c for c in r["clicks"] if c.get("err")]
+        if ce: print(f"   ! 누르기 시간 넘김 {len(ce)}: {[c['t'] for c in ce]}")
+        hv = r.get("hovers", [])
+        if hv:
+            hm = [h for h in hv if react(h["js"]) and not react(h["rt"])]
+            print(f"   호버 {len(hv)} · 원본 툴팁 뜸 {sum(react(h['js']) for h in hv)} · rtui 안 뜸 {len(hm)}")
+            for h in hm: print(f"   ✗ 호버 {h['t']!r} ({h['x']},{h['y']}) js {h['js'][0]} rt {h['rt'][0]}")
         if r["errs"]["rt"]: print("   ✗ rtui 오류", r["errs"]["rt"])
     br.close()
 print("127.0.0.1 밖 요청 -- rtui", len(EXT["rt"]), EXT["rt"][:3], "· 원본(참고 -- 바이낸스 직결)", len(EXT["js"]))
