@@ -529,14 +529,9 @@ fn ev_line(d: &Data, ctl: &[Ols], evs: &[(i64, f64)], half_test: bool) -> String
     s
 }
 
-fn ana() {
-    let d = Data::load();
+/// 가격만 대조(지평마다, 앞 반 적합): 직전 1·5·15·60·300초 수익 → 앞 수익
+fn fit_ctl(d: &Data) -> Vec<Ols> {
     let n = d.n() as i64;
-    let mut out = String::new();
-    let valid = (0..n).filter(|&i| d.mid(i).is_finite()).count();
-    out += &format!("# ETHUSDT 오더플로우 레포트 검증 결과 (rtresearch ana)\n\n격자 {n}초 · 유효(북 동기화) {valid}초 ({:.2}%) · 판정 = 뒤 반(11-15~28) · 앞 반(11-01~14) 은 재현 확인\n\n", 100.0 * valid as f64 / n as f64);
-
-    // 가격만 대조(지평마다, 앞 반 적합)
     let mut ctl = vec![Ols::new(); HS.len()];
     for i in (300..n).step_by(3) {
         if d.test(i) { break }
@@ -548,6 +543,17 @@ fn ana() {
         }
     }
     ctl.iter_mut().for_each(|o| o.solve());
+    ctl
+}
+
+fn ana() {
+    let d = Data::load();
+    let n = d.n() as i64;
+    let mut out = String::new();
+    let valid = (0..n).filter(|&i| d.mid(i).is_finite()).count();
+    out += &format!("# ETHUSDT 오더플로우 레포트 검증 결과 (rtresearch ana)\n\n격자 {n}초 · 유효(북 동기화) {valid}초 ({:.2}%) · 판정 = 뒤 반(11-15~28) · 앞 반(11-01~14) 은 재현 확인\n\n", 100.0 * valid as f64 / n as f64);
+
+    let ctl = fit_ctl(&d);
     let base_up = |test: bool, h: i64| {
         let (mut up, mut nz) = (0, 0);
         for i in (0..n).step_by(7) {
@@ -773,6 +779,238 @@ fn ana() {
     println!("{out}");
 }
 
+// ───────────────────────── 대시보드 원천 대조(2026-11-29) ─────────────────────────
+// ① 호가 띠 기울기 줄: rtserve 가 읽는 래스터(.f32 · 1초 · $0.5칸 · +매수/−매도)로 가중 OBI 를 내도 검증판(호가 diff 북)과 같은 정보인가
+// ② 마이크로 화살표: rtcore 가 받는 @bookTicker 로 내도 검증판(호가 diff 최우선)과 같은가
+
+const RAS: &str = "data/live/orderflow/raster/ETHUSDT";
+const BTK: &str = "data/live/orderflow/bookticker/ETHUSDT";
+
+/// 래스터 한 줄 → [지금 화면 «불균형»(±0.5% 무가중 · 칸 아랫변 가격 = rtserve heatmap_obi), 가중 OBI-10, 가중 OBI-25]
+fn ras_obi(q: &[f32], bin_lo: i64, bin: f64, mid: f64) -> [f64; 3] {
+    let mut a = [[0.0f64; 2]; 3];
+    for (j, &v) in q.iter().enumerate() {
+        if v == 0.0 { continue }
+        let side = (v < 0.0) as usize; // 0 매수 · 1 매도
+        let (lo, c) = ((bin_lo + j as i64) as f64 * bin, (bin_lo + j as i64) as f64 * bin + bin / 2.0);
+        if ((lo - mid) / mid * 100.0).abs() <= 0.5 { a[0][side] += v.abs() as f64 }
+        let d = (c - mid).abs() / mid * 1e4;
+        let w = c * v.abs() as f64 * (-d / 5.0).exp();
+        if d <= 10.0 { a[1][side] += w }
+        if d <= 25.0 { a[2][side] += w }
+    }
+    a.map(|[b, s]| if b + s > 0.0 { (b - s) / (b + s) } else { f64::NAN })
+}
+
+/// 래스터 → d 격자 위 [화면 불균형, 가중10, 가중25, 가중25(int8 — 브라우저가 받는 qty_i8: 지난 300초 |수량| 97분위로 ±127, 30초마다 문턱 갱신)]
+fn load_ras(d: &Data) -> [Vec<f64>; 4] {
+    let mut out: [Vec<f64>; 4] = std::array::from_fn(|_| vec![f64::NAN; d.n()]);
+    let mut files: Vec<_> = std::fs::read_dir(RAS).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    files.sort();
+    let mut ring: VecDeque<Vec<f32>> = VecDeque::new();
+    let (mut scale, mut last_s) = (f32::NAN, i64::MIN / 2);
+    for f in files {
+        let b = std::fs::read(&f).unwrap();
+        let nb = u16::from_le_bytes([b[6], b[7]]) as usize;
+        let bin = f32::from_le_bytes(b[8..12].try_into().unwrap()) as f64;
+        for r in b[32..].chunks_exact(16 + 4 * nb) {
+            let ts = i64::from_le_bytes(r[0..8].try_into().unwrap());
+            let lo = i32::from_le_bytes(r[8..12].try_into().unwrap()) as i64;
+            let mid = f32::from_le_bytes(r[12..16].try_into().unwrap()) as f64;
+            let q: Vec<f32> = r[16..].chunks_exact(4).map(|x| f32::from_le_bytes(x.try_into().unwrap())).collect();
+            let i = ts.div_euclid(1000) - d.t0;
+            ring.push_back(q.clone());
+            if ring.len() > 300 { ring.pop_front(); }
+            if !mid.is_finite() || i < 0 || i as usize >= d.n() { continue }
+            let s = ts.div_euclid(1000);
+            if s - last_s >= 30 {
+                let mut nz: Vec<f32> = ring.iter().flatten().filter(|x| **x != 0.0).map(|x| x.abs()).collect();
+                if !nz.is_empty() {
+                    let k = ((nz.len() - 1) as f64 * 0.97) as usize;
+                    scale = *nz.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap()).1;
+                }
+                last_s = s;
+            }
+            let o = ras_obi(&q, lo, bin, mid);
+            for k in 0..3 { out[k][i as usize] = o[k] }
+            if scale > 0.0 {
+                let q8: Vec<f32> = q.iter().map(|v| ((v / scale).clamp(-1.0, 1.0) * 127.0).round_ties_even()).collect();
+                out[3][i as usize] = ras_obi(&q8, lo, bin, mid)[2];
+            }
+        }
+    }
+    out
+}
+
+/// bookTicker(.bt.gz: 헤더 32B + 행 32B `<qdfdf` ts·매수가·매수량·매도가·매도량) → d 격자 위 그 초 마지막 마이크로−중간가(bp)
+fn load_btk(d: &Data) -> Vec<f64> {
+    let mut out = vec![f64::NAN; d.n()];
+    let mut files: Vec<_> = std::fs::read_dir(BTK).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    files.sort();
+    for f in files {
+        let mut b = vec![];
+        flate2::read::MultiGzDecoder::new(std::fs::File::open(&f).unwrap()).read_to_end(&mut b).unwrap();
+        for r in b[32..].chunks_exact(32) {
+            let ts = i64::from_le_bytes(r[0..8].try_into().unwrap());
+            let bid = f64::from_le_bytes(r[8..16].try_into().unwrap());
+            let bq = f32::from_le_bytes(r[16..20].try_into().unwrap()) as f64;
+            let ask = f64::from_le_bytes(r[20..28].try_into().unwrap());
+            let aq = f32::from_le_bytes(r[28..32].try_into().unwrap()) as f64;
+            let i = ts.div_euclid(1000) - d.t0;
+            if i < 0 || i as usize >= d.n() || !(bid > 0.0 && ask > bid && bq + aq > 0.0) { continue }
+            let (mid, micro) = ((bid + ask) / 2.0, (ask * bq + bid * aq) / (bq + aq));
+            out[i as usize] = (micro / mid - 1.0) * 1e4;
+        }
+    }
+    out
+}
+
+/// 한 지표의 지평별 «가격 통제 편상관 · 날짜 양수/전체» (sel 안 초만 · 지표의 가격 회귀도 sel 안에서)
+fn pic_row(d: &Data, ctl: &[Ols], f: &dyn Fn(i64) -> f64, sel: &dyn Fn(i64) -> bool) -> String {
+    let n = d.n() as i64;
+    let mut fx = Ols::new();
+    for i in (300..n).step_by(3) {
+        let (x, p) = (f(i), d.past(i));
+        if sel(i) && x.is_finite() && fin(&p) { fx.add(&p, x) }
+    }
+    fx.solve();
+    let mut s = String::new();
+    for (hk, &h) in HS.iter().enumerate() {
+        let mut all = vec![];
+        let mut daily: HashMap<usize, Vec<(f64, f64)>> = HashMap::new();
+        for i in (300..n - h).step_by((h as usize).clamp(1, 5)) {
+            if !sel(i) { continue }
+            let (x, p, fw) = (f(i), d.past(i), d.ret(i, i + h));
+            if !x.is_finite() || !fin(&p) || !fw.is_finite() { continue }
+            let pair = (x - fx.pred(&p), fw - ctl[hk].pred(&p));
+            all.push(pair);
+            daily.entry(d.day(i)).or_default().push(pair);
+        }
+        let pos = daily.values().filter(|v| v.len() > 50 && corr(v) > 0.0).count();
+        let nd = daily.values().filter(|v| v.len() > 50).count();
+        s += &format!(" **{:+.3}** {pos}/{nd} |", corr(&all));
+    }
+    s
+}
+
+fn parity() {
+    let d = Data::load();
+    let ctl = fit_ctl(&d);
+    let [ru, r10, r25, r25q] = load_ras(&d);
+    let bt = load_btk(&d);
+    let n = d.n() as i64;
+    let head = |t: &str| { let mut s = format!("\n## {t}\n\n| 지표 |"); for h in HS { s += &format!(" {h}s |") } s + "\n|---|" + &"---|".repeat(HS.len()) + "\n" };
+    let both = |a: &dyn Fn(i64) -> f64, b: &dyn Fn(i64) -> f64, sel: &dyn Fn(i64) -> bool| {
+        let v: Vec<(f64, f64)> = (0..n).filter(|&i| sel(i)).map(|i| (a(i), b(i))).filter(|p| p.0.is_finite() && p.1.is_finite()).collect();
+        (corr(&v), v.len())
+    };
+    let mut out = String::from("# 대시보드 원천 대조 — 래스터 OBI · bookTicker 마이크로 (rtresearch parity)\n\n칸 = 가격 통제 편상관(**굵게**) · 날짜 양수/전체. 가격 통제 = 앞 반(11-01~14) 적합.\n");
+    let s1 = |i: i64| d.test(i) && ru[i as usize].is_finite();
+    out += &head("① 래스터 OBI vs 검증판(호가 diff 북) — 11-15~28, 래스터 있는 초만");
+    let rows1: Vec<(&str, Box<dyn Fn(i64) -> f64 + '_>)> = vec![
+        ("검증판 가중 OBI-10 (호가 diff)", Box::new(|i| d.v(9, i))),
+        ("검증판 가중 OBI-25 (호가 diff)", Box::new(|i| d.v(10, i))),
+        ("래스터 가중 OBI-10 (f32)", Box::new(|i| r10[i as usize])),
+        ("래스터 가중 OBI-25 (f32)", Box::new(|i| r25[i as usize])),
+        ("래스터 가중 OBI-25 (int8 = 브라우저 qty_i8)", Box::new(|i| r25q[i as usize])),
+        ("지금 화면 «불균형» ±0.5% 무가중 (래스터)", Box::new(|i| ru[i as usize])),
+    ];
+    for (nm, f) in &rows1 { out += &format!("| {nm} |{}\n", pic_row(&d, &ctl, f.as_ref(), &s1)) }
+    let (c10, m) = both(&|i| d.v(9, i), &|i| r10[i as usize], &s1);
+    let (c25, _) = both(&|i| d.v(10, i), &|i| r25[i as usize], &s1);
+    let (cq, _) = both(&|i| r25[i as usize], &|i| r25q[i as usize], &s1);
+    let (cu, _) = both(&|i| d.v(10, i), &|i| ru[i as usize], &s1);
+    out += &format!("\n같은 초 상관({m}초): 검증판↔래스터 OBI-10 {c10:.3} · OBI-25 {c25:.3} · 래스터 f32↔int8 OBI-25 {cq:.3} · 검증판 OBI-25↔화면 불균형 {cu:.3}\n");
+    let s2 = |i: i64| d.t(i) < 1_793_923_200 && bt[i as usize].is_finite(); // 11-01~05 (11-06 00:00 UTC 전)
+    out += &head("② bookTicker 마이크로 vs 검증판 — 11-01~05, bookTicker 있는 초만");
+    let rows2: Vec<(&str, Box<dyn Fn(i64) -> f64 + '_>)> = vec![
+        ("검증판 마이크로−중간가 (호가 diff 최우선)", Box::new(|i| (d.v(7, i) / d.mid(i) - 1.0) * 1e4)),
+        ("bookTicker 마이크로−중간가", Box::new(|i| bt[i as usize])),
+    ];
+    for (nm, f) in &rows2 { out += &format!("| {nm} |{}\n", pic_row(&d, &ctl, f.as_ref(), &s2)) }
+    let (cb, m2) = both(&|i| (d.v(7, i) / d.mid(i) - 1.0) * 1e4, &|i| bt[i as usize], &s2);
+    out += &format!("\n같은 초 상관({m2}초): 검증판↔bookTicker 마이크로 {cb:.3}\n");
+    std::fs::write(format!("{OUT}/parity.md"), &out).unwrap();
+    println!("{out}");
+}
+
+/// 시안용 실데이터 5분 창(11-28 13~22시 UTC 중 5분 움직임이 가장 큰 창) → tmp/ofv/mock/data.json
+/// 래스터(화면 호가 띠의 원천) + 같은 초의 검증판 OBI-10·25 · 마이크로−중간가 · 중간가 · 뒤 60초 중간가(무엇이 이어졌는지 보려고)
+fn mock() {
+    let d = Data::load();
+    let day = 1_795_824_000 - d.t0; // 11-28 00:00 UTC
+    let ok = |i: i64| d.mid(i).is_finite() && d.v(10, i).is_finite();
+    let mut best = (0.0, 0i64);
+    for e in ((day + 13 * 3600)..(day + 22 * 3600)).step_by(60) {
+        if (e - 300..e + 60).all(ok) {
+            let mv = d.ret(e - 300, e).abs();
+            if mv > best.0 { best = (mv, e) }
+        }
+    }
+    let e = best.1;
+    let (a, z) = (e - 599, e + 60); // «지금»을 앞 5분 안 어디로 옮겨도 띠에 5분 이력이 차도록
+    let (lo_p, hi_p) = (a..=z).map(|i| d.mid(i)).fold((f64::MAX, f64::MIN), |(l, h), m| (l.min(m), h.max(m)));
+    let mut ras: Vec<serde_json::Value> = vec![serde_json::Value::Null; (z - a + 1) as usize];
+    let mut bin = 0.5;
+    for f in std::fs::read_dir(RAS).unwrap().filter_map(|x| x.ok()).map(|x| x.path()) {
+        let b = std::fs::read(&f).unwrap();
+        let t_h = i64::from_le_bytes(b[16..24].try_into().unwrap()) / 1000 - d.t0;
+        if t_h + 3600 < a || t_h > z { continue }
+        let nb = u16::from_le_bytes([b[6], b[7]]) as usize;
+        bin = f32::from_le_bytes(b[8..12].try_into().unwrap()) as f64;
+        for r in b[32..].chunks_exact(16 + 4 * nb) {
+            let i = i64::from_le_bytes(r[0..8].try_into().unwrap()).div_euclid(1000) - d.t0;
+            if i < a || i > z { continue }
+            let lo = i32::from_le_bytes(r[8..12].try_into().unwrap()) as i64;
+            let (j0, j1) = (((lo_p - 15.0) / bin) as i64 - lo, ((hi_p + 15.0) / bin) as i64 - lo);
+            let q: Vec<f64> = (j0.max(0)..=j1.min(nb as i64 - 1))
+                .map(|j| f32::from_le_bytes(r[16 + 4 * j as usize..20 + 4 * j as usize].try_into().unwrap()) as f64).collect();
+            ras[(i - a) as usize] = serde_json::json!({"lo": lo + j0.max(0), "q": q});
+        }
+    }
+    let col = |k: usize| (a..=z).map(|i| d.v(k, i)).collect::<Vec<_>>();
+    let micro: Vec<f64> = (a..=z).map(|i| (d.v(7, i) / d.mid(i) - 1.0) * 1e4).collect();
+    let half: Vec<f64> = (a..=z).map(|i| (d.v(3, i) - d.v(2, i)) / 2.0 / d.mid(i) * 1e4).collect();
+    let j = serde_json::json!({"t0": d.t(a), "now_idx": 599, "half_bp": half, "bin": bin, "mid": col(6), "obi10": col(9), "obi25": col(10), "micro_bp": micro, "ras": ras,
+                               "move_bp": d.ret(e - 300, e), "fwd60_bp": d.ret(e, e + 60)});
+    std::fs::create_dir_all(format!("{OUT}/mock")).unwrap();
+    std::fs::write(format!("{OUT}/mock/data.json"), j.to_string()).unwrap();
+    println!("창 끝 {} · 5분 움직임 {:+.1}bp · 뒤 60초 {:+.1}bp · 가격 {lo_p:.2}~{hi_p:.2}", d.t(e), d.ret(e - 300, e), d.ret(e, e + 60));
+}
+
+/// rtcore::tilt::Book(라이브 코드)에 저장된 호가 시각 파일을 그대로 먹여 초 끝 OBI-10·25 를 검증판 패널과 대조 -- 같은 규칙이면 차이 ≈ 0
+fn tiltcheck(hours: &[String]) {
+    let d = Data::load();
+    let (mut n, mut worst, mut v10, mut v25) = (0usize, 0.0f64, vec![], vec![]);
+    for h in hours {
+        let f = std::fs::File::open(format!("{DD}/{h}.jsonl.gz")).unwrap();
+        let mut book: Option<rtcore::tilt::Book> = None;
+        let mut cur: Option<i64> = None;
+        let mut last: Option<(f64, f64)> = None;
+        let mut check = |s: i64, o: Option<(f64, f64)>| {
+            let Some((o10, o25)) = o else { return };
+            let (p10, p25) = (d.v(9, s - d.t0), d.v(10, s - d.t0));
+            if !p25.is_finite() { return }
+            worst = worst.max((o25 - p25).abs()).max((o10 - p10).abs());
+            v10.push((o10, p10)); v25.push((o25, p25)); n += 1;
+        };
+        for line in BufReader::new(flate2::read::MultiGzDecoder::new(f)).split(b'\n') {
+            let Ok(line) = line else { break };
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+            if line.starts_with(b"{\"_snapshot\"") { book = rtcore::tilt::Book::from_snapshot(&v["_snapshot"]); continue }
+            if v["e"].as_str() != Some("depthUpdate") { continue }
+            let sec = v["T"].as_i64().unwrap_or(0).div_euclid(1000);
+            if cur.is_some_and(|c| sec > c) { check(cur.unwrap(), last); }
+            cur = Some(sec);
+            if let Some(b) = book.as_mut() {
+                if b.apply(&v) == rtcore::tilt::Step::Resync { book = None; last = None; continue }
+                last = b.obi();
+            }
+        }
+    }
+    println!("초 {n} · 최대 차 {worst:.2e} · 상관 OBI-10 {:.6} · OBI-25 {:.6}", corr(&v10), corr(&v25));
+}
+
 // ───────────────────────────── RPI 표본 ─────────────────────────────
 
 fn cap(secs: u64) {
@@ -896,6 +1134,9 @@ fn main() {
             });
         }
         Some("ana") => ana(),
+        Some("parity") => parity(),
+        Some("mock") => mock(),
+        Some("tiltcheck") => tiltcheck(&a[2..]),
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
         Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
         Some("selftest") => selftest(),

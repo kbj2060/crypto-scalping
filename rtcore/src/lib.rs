@@ -11,6 +11,7 @@ pub mod situation;
 pub mod state;
 pub mod supply;
 pub mod tick;
+pub mod tilt;
 
 use std::sync::atomic::{AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex};
@@ -75,6 +76,10 @@ pub struct Cfg {
     pub okx_ctx_db: String,
     pub bn_ctx_db: String,
     pub bybit_liq_db: String,
+    /// 2026-11-29 호가 기울기(tilt.rs): 북을 세울 종목(빈 = 끔) · REST 스냅숏 주소({SYM} 자리) · 공용 바이낸스 밴 파일.
+    pub tilt_symbols: Vec<String>,
+    pub depth_rest: String,
+    pub ban_file: String,
 }
 
 impl Cfg {
@@ -107,6 +112,9 @@ impl Cfg {
             okx_ctx_db: env("RTCORE_OKX_CTX_DB", "data/hot/okx_ctx.sqlite"),
             bn_ctx_db: env("RTCORE_BN_CTX_DB", "data/hot/binance_ctx.sqlite"),
             bybit_liq_db: env("RTCORE_BYBIT_LIQ_DB", "data/hot/bybit_liq.sqlite"),
+            tilt_symbols: env("RTCORE_TILT_SYMBOLS", "ethusdt").split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
+            depth_rest: env("RTCORE_DEPTH_URL", "https://fapi.binance.com/fapi/v1/depth?symbol={SYM}&limit=1000"),
+            ban_file: env("RTCOLLECT_BAN_FILE", "data/live/binance_ban_until"),
         }
     }
 }
@@ -211,6 +219,11 @@ pub fn start(cfg: &Cfg, listener: TcpListener) -> (Arc<state::State>, tokio::tas
         feeds.push((src.url.clone(), tokio::spawn(feed::run_src(src, state.clone(), cfg.silence))));
     }
     tokio::spawn(hub::serve(listener, state.clone(), cfg.hub.clone()));
+    // 2026-11-29 호가 기울기(tilt.rs) -- 끝없이 다시 붙으므로 first_exit 목록에 안 넣는다
+    for s in cfg.tilt_symbols.iter().filter(|s| cfg.symbols.contains(s)) {
+        let (ws, rest) = (format!("{}{s}@depth@100ms", cfg.ws_base), cfg.depth_rest.replace("{SYM}", &s.to_uppercase()));
+        tokio::spawn(tilt::run(state.clone(), s.clone(), ws, rest, cfg.ban_file.clone().into()));
+    }
     // 2026-11-28 바이낸스 OI 1초(bnoi.rs · hot 읽기 전용) -- 빈 경로 = 끔
     if !cfg.bn_ctx_db.is_empty() {
         tokio::spawn(bnoi::run(state.clone(), cfg.bn_ctx_db.clone().into(), cfg.symbols.clone()));

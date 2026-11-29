@@ -36,6 +36,8 @@ pub struct Sym {
     /// 2026-11-24 -- 코어 틱 봉(Snapshot.tick 통째로 · TickBars 밀기 = TickBars::merge) · 풋프린트 1분봉(Fp1mView)
     pub ticks: Option<rtcore::proto::TickBars>,
     pub fp1m: rtcore::proto::Fp1mView,
+    /// 2026-11-29 호가 기울기 링(/api/tilt) -- (센 초, OBI-10, OBI-25, QI) · 최근 TILT_KEEP 개
+    pub tilt: std::collections::VecDeque<(i64, f64, f64, Option<f64>)>,
 }
 
 /// 상황 카드 재료(코인마다 · 코어가 민 것) + 마지막 계산 결과. CTX.md «붙이는 쪽 사용법» 그대로.
@@ -189,7 +191,14 @@ impl Live {
 }
 
 /// Micro 의 okx_oi5m = 바뀐 봉부터 끝까지(받는 쪽은 봉마다 덮어쓴다 · proto.rs) · okx_from = 마지막 값
+/// /api/tilt 가 들고 있는 기울기 개수(Micro 는 바뀐 초만 오므로 «초»가 아니라 «건» -- 화면은 60초 전까지만 본다)
+const TILT_KEEP: usize = 180;
+
 fn put_micro(s: &mut Sym, mc: rtcore::proto::Micro) {
+    if let (Some(o10), Some(o25)) = (mc.obi10, mc.obi25) {
+        s.tilt.push_back((mc.ts, o10, o25, mc.qi));
+        while s.tilt.len() > TILT_KEEP { s.tilt.pop_front(); }
+    }
     for (b, d, c) in mc.okx_oi5m {
         s.okx_oi5m.insert(b, (d, c));
     }
@@ -482,6 +491,24 @@ pub fn api_tick_bars(cfg: &Config, live: &Live, req: &Req) -> Resp {
         ticks.insert(n.to_string(), json!({"k": l.map_or(0, |l| l.k), "bars": bars, "cur": l.and_then(|l| l.cur.as_ref()).map_or(V::Null, row)}));
     }
     Resp::json(&json!({"symbol": sym.to_uppercase(), "sizes": rtcore::tick::SIZES, "ticks": ticks, "big": big}))
+}
+
+// ───────────────────────── /api/tilt (2026-11-29 · rtcore tilt.rs · 원본 없음) ─────────────────────────
+
+/// GET /api/tilt?asset=eth -- 호가 기울기(거리 가중 OBI · 호가 diff 북)와 QI(bookTicker · 마이크로−중간가 ÷ 반 스프레드).
+/// {"ts": 센 초, "obi10", "obi25", "qi", "hist": [[초, OBI-25], ..]} · 아직 없으면 {"ts": null, "hist": []}. 화면 호가 띠 «지금» 저울(rtui book.rs).
+pub fn api_tilt(cfg: &Config, live: &Live, req: &Req) -> Resp {
+    let sym = match flow_symbol(cfg, req.q("asset")) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let t: Vec<(i64, f64, f64, Option<f64>)> = live.syms.lock().unwrap().get(&sym).map(|s| s.tilt.iter().copied().collect()).unwrap_or_default();
+    let r3 = |x: f64| f(py::round_nd(x, 3));
+    let hist: Vec<V> = t.iter().map(|x| json!([x.0, r3(x.2)])).collect();
+    Resp::json(&match t.last() {
+        Some(&(ts, o10, o25, qi)) => json!({"ts": ts, "obi10": r3(o10), "obi25": r3(o25), "qi": qi.map_or(V::Null, r3), "hist": hist}),
+        None => json!({"ts": V::Null, "hist": hist}),
+    })
 }
 
 /// dashboard/coin_flow.py FLOW_SPECS 칸 폭(코어가 아직 아무것도 안 보냈을 때만 쓴다)

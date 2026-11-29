@@ -45,7 +45,7 @@ async fn core(ex: &str) -> String {
         silence: Duration::from_secs(60),
         hub: rtcore::hub::HubCfg { path: "/rt".into(), origins: vec![], max_conns: 16, max_subs: 8, ping: Duration::from_secs(60) },
         snap_dir: String::new(), tape_db: String::new(), // 복원 끔(아래 테이프 경로도 비움 -- 디스크를 안 읽는다)
-        okx_tape_db: String::new(), okx_ctx_db: String::new(), bn_ctx_db: String::new(), bybit_liq_db: String::new(),
+        okx_tape_db: String::new(), okx_ctx_db: String::new(), bn_ctx_db: String::new(), bybit_liq_db: String::new(), tilt_symbols: vec![], depth_rest: String::new(), ban_file: String::new(),
     };
     for u in [&cfg.ws_base, &cfg.market_ws_base] { assert!(u.starts_with("ws://127.0.0.1:"), "가짜 거래소만: {u}"); }
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();

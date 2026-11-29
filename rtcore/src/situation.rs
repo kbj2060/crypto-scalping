@@ -307,6 +307,8 @@ pub fn micro(
         okx_full: false,
         streams: None,
         flow: None,
+        obi10: None,
+        obi25: None,
     }
 }
 
