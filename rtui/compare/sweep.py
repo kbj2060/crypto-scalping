@@ -13,7 +13,8 @@ import io
 
 WT, CAP, OUT = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), pathlib.Path(sys.argv[3]).resolve()
 ONLY = [a for a in sys.argv[4].split(",")] if len(sys.argv) > 4 and not sys.argv[4].startswith("--") else None
-CARDS = "--cards" in sys.argv
+CARD = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--cards=")), None)   # --cards=News 처럼 카드 하나만
+CARDS = "--cards" in sys.argv or CARD is not None
 GEST = "--gest" in sys.argv   # 몸짓·자리만(누르기 건너뜀 -- 고치기 전 묶음 대조용)
 HOVER = "--hover" in sys.argv   # 원본 그림 툴팁(.fp-tip·[data-tip]) 자리에 올려 반응 대조
 OUT.mkdir(parents=True, exist_ok=True)
@@ -72,7 +73,7 @@ TOP_EXCLUDE = ('"lines":',)   # 선 주문 LONG·SHORT 단추 -- rtui 는 ?order
 
 
 # 알려진 미이식(단추 모양만 -- 반응 없음을 따로 센다): 틱 보기(tick_charts.js 5분할 틱 차트) · 차트 전체화면(fp-wide 배치·떠 있는 도구 막대·오른쪽 서랍)
-KNOWN = ('"view":"tick"', "fpWideBtn")
+KNOWN = ('"view":"tick"', "fpWideBtn", "snapAcctRefresh")   # + 계좌 카드 머리(강제 조회 단추 · 순자산 줄 · 요약 알약 -- acc.rs 머리 주석)
 
 
 def shot(pg):
@@ -113,7 +114,8 @@ class Side:
         #   eframe 캔버스가 CSS 해상도인 채 점 = CSS/배율이 되어 화면이 배율만큼 커져 잘린다(흉내만의 일 -- 진짜 배율 2 에선 캔버스 3840·배치 1785 정상 · 11-29 확인)
         self.c = br.new_context(**({"no_viewport": True} if who == "rt" else {"viewport": {"width": w, "height": h}, "device_scale_factor": d}), service_workers="block", timezone_id="Asia/Seoul", locale="ko-KR")
         self.c.route("**/*", route(who)); self.c.add_init_script(fakesrv.clock(t_ms))
-        self.pg = self.c.new_page(); self.errs = []
+        self.pg = self.c.new_page(); self.errs = []; self.pops = 0
+        self.c.on("page", lambda q: setattr(self, "pops", self.pops + 1))   # 새 탭(기사 링크 등) = 반응(바깥 주소는 막혀 빈 탭)
         self.pg.on("pageerror", lambda e: self.errs.append(str(e)[:200]))
         self.pg.on("console", lambda m: self.errs.append(m.text[:200]) if m.type == "error" and "panicked" in m.text else None)
         self.pg.on("websocket", lambda ws: EXT[who].append(ws.url) if urlparse(ws.url).hostname != "127.0.0.1" else None)
@@ -146,14 +148,14 @@ class Side:
 
     def act(self, f, settle=450):
         """f(pg, z) 한 뒤 반응: (픽셀 수, 새 요청 수, 흐름 바뀜)"""
-        n0, y0 = len(LOG), self.scroll_y()
+        n0, y0, p0 = len(LOG), self.scroll_y(), self.pops
         if self.who == "js":
             a = shot(self.pg); f(self.pg, self.z); self.pg.wait_for_timeout(settle); b = shot(self.pg)
             px = changed(a, b, self.mask)
         else:
             self.pg.evaluate("__cap('a')"); f(self.pg, self.z); self.pg.wait_for_timeout(max(settle, self.settle)); self.pg.evaluate("__cap('b')")
             px = self.pg.evaluate("__diff('a', 'b')")
-        return px, len(LOG) - n0, abs(self.scroll_y() - y0) > 2
+        return px, len(LOG) - n0, abs(self.scroll_y() - y0) > 2 or self.pops > p0   # 셋째 = 흐름 바뀜 또는 새 탭
 
     def click(self, x, y):
         """먼저 그 자리에 올려 둔 뒤(호버 모양은 반응에서 뺀다) 누른다"""
@@ -164,7 +166,8 @@ class Side:
         self.pg.mouse.move(2, 400 * self.z); self.pg.keyboard.press("Escape"); self.pg.wait_for_timeout(250)
 
 
-def react(r): return r[0] > 800 or r[2]   # 바뀐 넓이(CSS px · 가만히 둔 흔들림 뺌) 800 이상 또는 흐름 · 요청 수(r[1])는 적어만 둔다 -- 두 화면 모두 0.5~60초 폴링이 섞인다 · 800 미만 = 원본도 호버 꼬리·커서 깜빡임 정도(실측 160~670)
+def rt_react(r): return r[0] > 200 or r[2]   # rtui 는 흔들림을 빼고 나면 반응 없음 = 0~14(실측) -- 단추 색만 바뀌는 작은 반응(860·1472)도 반응
+def react(r, k=1.0): return r[0] > 800 * max(1.0, k) or r[2]   # 바뀐 넓이(CSS px · 가만히 둔 흔들림 뺌) 800×(창 넓이 ÷ 1920×1080 · 1 이상) 이상 또는 흐름 -- 800 미만 = 호버 꼬리·커서 깜빡임(실측 160~670 · 4K 는 1000 대) · 요청 수(r[1])는 적어만 둔다(두 화면 모두 폴링이 섞인다)
 
 
 def run(p, br, name, vw, vh, d):
@@ -256,7 +259,7 @@ def run(p, br, name, vw, vh, d):
             res["hovers"] = res.get("hovers", []) + [{"t": t["t"], "x": round(t["x"]), "y": round(t["y"]), "js": list(rj), "rt": list(rr)}]
             js.pg.mouse.move(2, 400); rt.pg.mouse.move(2, 400 * z); js.pg.wait_for_timeout(200); rt.pg.wait_for_timeout(rt.settle)
     if CARDS:   # 카드 넷: 레일로 가서(두 화면 같은 흐름) 그 안 전부
-        for n, sec in ((1, "Macro"), (2, "News"), (3, "Option"), (4, "Account")):
+        for n, sec in [q for q in ((1, "Macro"), (2, "News"), (3, "Option"), (4, "Account")) if not CARD or q[1] == CARD]:
             rail = js.pg.evaluate(f"(() => {{ const r = document.querySelectorAll('#cardRail button')[{n}].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
             for s in (js, rt): s.pg.mouse.click(rail[0] * s.z, rail[1] * s.z)
             for s in (js, rt): s.settle_scroll()   # 부드러운 이동이 멈출 때까지(소프트웨어 GL 은 한 장이 느려 2.5초로는 가는 중이었다)
@@ -275,6 +278,34 @@ def run(p, br, name, vw, vh, d):
     return res
 
 
+def summarize(r, w, h, secs=None):
+    """한 크기 → 표 한 줄(+ 어긋난 것). 이미 켜진 단추(.active·.on)를 다시 누른 것 = 원본만 다시 그리는 일이라 따로 센다"""
+    k = w * h / (1920 * 1080)
+    miss0 = [c for c in r["clicks"] if react(c["js"], k) and not rt_react(c["rt"])]
+    known = [c for c in miss0 if any(q in c["key"] for q in KNOWN)]
+    again = [c for c in miss0 if c not in known and any(q in c["key"].split("|")[0] for q in (".active", ".on"))]
+    miss = [c for c in miss0 if c not in known and c not in again]
+    g = {x["g"]: x for x in r["gestures"]}
+    gmiss = [q for q, x in g.items() if isinstance(x["js"], list) and react(x["js"], k) and not rt_react(x["rt"])]
+    wheel_blocked = g["Ctrl+휠 막음(브라우저 확대)"]["rt"] is True
+    zoom_bad = g["Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)"]["rt"][0] > 0.3 * w * h   # 통째 확대 = 화면 대부분 · 앞 몸짓(끌기) 꼬리 그림은 작다
+    hv = r.get("hovers", []); hm = [q for q in hv if react(q["js"], k) and not rt_react(q["rt"])]
+    row = (r["size"], len(r["clicks"]), sum(react(c["js"], k) for c in r["clicks"]), len(miss), len(r["layout"]), gmiss, wheel_blocked, zoom_bad)
+    print(f"{r['size']}: 누름 {row[1]} · 원본 반응 {row[2]} · rtui 반응 없음 {len(miss)}(+ 미이식 {len(known)} · 켜진 단추 다시 {len(again)}) · 자리 문제 {row[4]} · 몸짓 반응 없음 {gmiss} · Ctrl+휠 막음 {wheel_blocked} · Ctrl+= 확대 {zoom_bad}"
+          + (f" · 호버 {len(hv)} 중 rtui 안 뜸 {len(hm)}" if hv else "") + (f" · {secs:.0f}초" if secs else ""), flush=True)
+    for c in miss0: print(f"   {'✗' if c in miss else '·'} [{c['sec']}] {c['t']!r} ({c['x']},{c['y']}) js {c['js']} rt {c['rt']} {c['key'][:70]}")
+    for s in r["layout"]: print("   ✗ 자리", s)
+    ce = [c for c in r["clicks"] if c.get("err")]
+    if ce: print(f"   ! 누르기 시간 넘김 {len(ce)}: {[c['t'] for c in ce]}")
+    for q in hm: print(f"   ✗ 호버 {q['t']!r} ({q['x']},{q['y']}) js {q['js'][0]} rt {q['rt'][0]}")
+    if r["errs"]["rt"]: print("   ✗ rtui 오류", r["errs"]["rt"])
+    return row
+
+
+if "--table" in sys.argv:   # 받아 둔 결과(<out>/sweep_*.json)만 다시 표로
+    rows = [summarize(json.loads((OUT / f"sweep_{n}.json").read_text()), w, h) for n, w, h, d in SIZES if (OUT / f"sweep_{n}.json").exists() and (not ONLY or n in ONLY)]
+    sys.exit(1 if sum(r[3] + r[4] + len(r[5]) + r[6] + r[7] for r in rows) else 0)
+
 with sync_playwright() as p:
     br = p.chromium.launch(args=ARGS)
     rows = []
@@ -284,25 +315,9 @@ with sync_playwright() as p:
         try: r = run(p, br, name, w, h, d)
         except Exception as e:   # 한 크기가 넘어져도(4K 원본 스크린샷 시간 넘김 등) 나머지 크기는 돈다
             print(f"{name}: 실패 {str(e)[:200]}", flush=True); rows.append((name, 0, 0, 1, 0, [], False, False)); continue
+        r["dist"] = (WT / "rtui/dist/VERSION").read_text().strip()   # 이 크기를 연 묶음(빌드가 돌던 중 바뀌었을 수 있다 -- 연 뒤 읽음)
         (OUT / f"sweep_{name}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
-        miss0 = [c for c in r["clicks"] if react(c["js"]) and not react(c["rt"])]
-        miss = [c for c in miss0 if not any(k in c["key"] for k in KNOWN)]
-        g = {x["g"]: x for x in r["gestures"]}
-        gmiss = [k for k, x in g.items() if isinstance(x["js"], list) and react(x["js"]) and not react(x["rt"])]
-        wheel_blocked = g["Ctrl+휠 막음(브라우저 확대)"]["rt"] is True
-        zoom_bad = g["Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)"]["rt"][0] > 0.3 * w * h   # 통째 확대 = 화면 대부분 · 앞 몸짓(끌기) 꼬리 그림은 작다
-        rows.append((name, len(r["clicks"]), sum(react(c["js"]) for c in r["clicks"]), len(miss), len(r["layout"]), gmiss, wheel_blocked, zoom_bad))
-        print(f"{name}: 누름 {len(r['clicks'])} · 원본 반응 {rows[-1][2]} · rtui 반응 없음 {len(miss)}(+ 미이식 {len(miss0) - len(miss)}) · 자리 문제 {len(r['layout'])} · 몸짓 반응 없음 {gmiss} · Ctrl+휠 막음 {wheel_blocked} · Ctrl+= 확대 {zoom_bad} · {time.time() - t0:.0f}초", flush=True)
-        for c in miss0: print(f"   {'·' if c not in miss else '✗'} [{c['sec']}] {c['t']!r} ({c['x']},{c['y']}) js {c['js']} rt {c['rt']} {c['key'][:70]}")
-        for s in r["layout"]: print("   ✗ 자리", s)
-        ce = [c for c in r["clicks"] if c.get("err")]
-        if ce: print(f"   ! 누르기 시간 넘김 {len(ce)}: {[c['t'] for c in ce]}")
-        hv = r.get("hovers", [])
-        if hv:
-            hm = [h for h in hv if react(h["js"]) and not react(h["rt"])]
-            print(f"   호버 {len(hv)} · 원본 툴팁 뜸 {sum(react(h['js']) for h in hv)} · rtui 안 뜸 {len(hm)}")
-            for h in hm: print(f"   ✗ 호버 {h['t']!r} ({h['x']},{h['y']}) js {h['js'][0]} rt {h['rt'][0]}")
-        if r["errs"]["rt"]: print("   ✗ rtui 오류", r["errs"]["rt"])
+        rows.append(summarize(r, w, h, time.time() - t0))
     br.close()
 print("127.0.0.1 밖 요청 -- rtui", len(EXT["rt"]), EXT["rt"][:3], "· 원본(참고 -- 바이낸스 직결)", len(EXT["js"]))
 bad = sum(r[3] + r[4] + len(r[5]) + r[6] + r[7] for r in rows) + len(EXT["rt"])

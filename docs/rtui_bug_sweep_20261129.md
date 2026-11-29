@@ -17,6 +17,24 @@
 - rtui 화면 읽기는 스크린샷 대신 캔버스를 페이지 안에서 폭 960 으로 줄여 비교(`?pdb=1` -- 소프트웨어 GL 스크린샷이 장당 2~8초).
 - 실행: `unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/sweep.py <worktree> <cap.json> <out> [크기,..] [--cards|--gest]'` (먼저 `bash rtui/compare/build.sh`).
 
-## 찾은 버그
+## 찾은 버그 6 · 고침 5 (+ 예방 1 · 하네스 버그 2)
 
-(아래 표·결과는 마지막에 채운다)
+| # | 크기·자리 | 증상 | 원인 | 고침 · 회귀 시험(고치기 전 실패 확인) |
+|---|---|---|---|---|
+| 1 | 1920×1080 밖 모든 크기 | **화면 비율**: 2560·3440·3840·2133(90%) = 카드가 1920×1080 크기 그대로 왼쪽 위에(오른쪽·아래 빈 칸 -- 원본은 창 폭·높이로 늘림) · 1745(110%)·1680·1536(125%)·1440·1366 = 카드·차트 오른쪽 칸·Macro 요약과 **코인 탭·전체·테마·알림 단추가 창 밖**(못 누름) | `page.rs` 자리가 원본 1920×1080 실측 상수(W 1785 · CARD_H 1008 · CHART · S1 …) | `page::L::new(창)` = 원본 html.fit1 규칙(카드 = 창 − 135 × 창 − 72 · 차트 = 카드 − 34 × − 81 · 오른쪽 칸 = fp.rs sub_w · 1초 수급 높이 = 차트 − 542 · 맨 위 줄 오른쪽 끝 = 창 − 39 · Macro 요약 = 창 − 90 · 지표 단추 = 오른쪽 칸 − 29 · Option 사다리 = fitLadderFormula) · 머리 가운데(코인 이름·전광판·포지션) = `head::set_top_w` · 원본 fitOn 밖(1700×900 미만) = 그 배치를 egui 확대 비율로 줄임. 시험 `page::t::layout_sizes`(원본 7 크기 실측 `fixture/page_js_sizes.json` ±1px -- 전: 1920 밖 6 크기 전부 어긋남) + sweep 자리 점검(전: 1366 11건 · 110% 9건 · 2560 카드 크기) |
+| 2 | 모든 크기 | Ctrl+휠·트랙패드 핀치로 **브라우저 확대가 안 됨**(원본은 됨) | eframe 기본 `should_prevent_default = 늘 참` | `web.rs` start_page: Zoom·Ctrl 휠은 막지 않음. sweep «Ctrl+휠 막음»(전 True 4/4 크기 → 후 False) |
+| 3 | 맨 위 전광판(보유 종목 칸) | 칸을 눌러도 반응 없음(원본 = 그 코인 탭, app.js 3936) | 누르기 처리 없음 | `acct::at`(그리기와 같은 자리) + page.rs 칸 누르기 → 탭 줄에 있는 코인이면 `inp::switch` · 시험 `acct::t::hit` + sweep(전 1920 «SOL 탭으로» rt 0px) |
+| 4 | 카드 머리 Macro 요약(#fpRates) | 눌러도 반응 없음(원본 = Macro Trend 카드로 흐름, 3541) | 누르기 처리 없음 | page.rs Mth: 누르면 `goal` = Macro 카드 위 − 앱바(잠금은 그대로 -- 원본 scrollIntoView 와 같음) · sweep(전 rt 0px·흐름 안 바뀜) |
+| 5 | 차트 왼쪽 위 «지표 방향» 판 접기 단추 | 눌러도 안 접힘(원본 dirFold, 7750) | 단추 모양만(늘 펼침) | `dirb::fold*`(지난 장 단추 자리) · page.rs 누르기 → 접기(누르기는 차트로 안 감) · `ovl.rs` 두 줄(판 자리 예약 48 · board fold) · sweep(전 rt 0px) |
+| 7 | Macro(지금 국면 · 13주 뒤 편향 · 세는 규칙 · 감시) · Option(예상 폭 · 실현 감마 · 행사가 사다리 · 심리 · 옵션 만기 · 블록 거래 · 순매수 흐름 …) · News(⑤ 다음 24시간) · 풋프린트 오른쪽 칸(⑤ 예측) 의 **«?» 단추 13+** | 눌러도 반응 없음(원본 = 공유 설명 팝업 helpOpen 6670) | «?» 모양만 그림 | `help.rs`(단추를 그리는 모듈이 그 장에 `help::reg` · 한 화면이 장 처음에 누름 판정 · 끝에 팝업) · 자리 = 단추 아래(모자라면 위) · 폭 380 · ✕·Esc·바깥 누름 = 닫기(그 누름은 아래 카드로 안 감) · 글 = app.js MT_TIPS·OPT_TIPS·MC_TIPS 그대로(`help_tips.rs` ← `compare/help_tips.mjs`) · 시험 `help::t::every_title_has_text` + sweep `--cards`(전 1920 rt 0px 13건) |
+| 8 | Option 카드 행사가 사다리 범위 칩(가까운 만기 · 7일 안 · 전 만기) | 눌러도 그대로(원본 = 그 범위 사다리 5327) | 칩 모양만(«7일 안» 고정) | `opt::scope_click`·`scope_rows`(front 만기 막 지남 = «만기 교체 중» 문구) · lib.rs ui_opt 한 줄 · 시험 `opt::t::scope_chips`(칩 자리 누름 → 켜짐·사다리 줄 바뀜 · 밖·같은 칩 = 그대로) + sweep(전 rt 0~4px) |
+| 6 | (예방) Ctrl+= / Ctrl+− | egui 자체 키보드 확대가 브라우저 확대와 겹칠 수 있음(헤드리스에선 재현 못 함 -- 전·후 모두 화면 안 바뀜) | egui `zoom_with_keyboard` 기본 켬 | 끔(확대 비율은 page.rs 한 곳만 정한다) |
+
+하네스 버그(고침): ① rtui `page_scroll` 이 부드러운 이동 목표(레일)를 안 지워 되돌리기 뒤에도 끌려가 몸짓 점검이 엉뚱한 카드에서 돌았다 → 목표도 지움. ② 플레이라이트 배율 흉내(`device_scale_factor`)는 `devicePixelContentBoxSize` 를 CSS 크기로 둬 eframe 캔버스가 CSS 해상도·점 = CSS÷배율 → rtui 가 배율만큼 커져 잘려 보였다(배율 1.25·2 에서 «화면 1/4 만 보임») — **진짜 배율 창(`--force-device-scale-factor` · `--window-size`)에선 캔버스 3840·배치 1785 로 정상**이라 rtui 버그 아님. sweep 은 rtui 를 진짜 배율 창으로 연다.
+
+## 남은 것 (이유)
+- **틱 보기**(보기 탭 «틱»): 단추만 있고 누르면 그대로 — 원본 tick_charts.js(5분할 100~5000틱 차트 · 주문 칸 · 고래 버블 · 369줄) 미이식. sweep 에서 «미이식»으로 따로 셈.
+- **차트 전체화면**(머리 ⛶): 모양만 — 원본 fp-wide 배치(카드가 창 전체 · 떠 있는 도구 막대 · 보기/봉 펼침 · 코인 단추 · 오른쪽 칸 서랍 · fp.rs FPW 갈래) 미이식. 같은 이유로 따로 셈.
+- **1700×900 미만 창**(1366·1440·1680·125%): 원본은 세로로 쌓는 다른 배치(fit1 아님) — rtui 는 1700×900 배치를 줄여(글자도 작아짐 · 1366×768 = 0.80배) 다 보이고 다 눌리게만 했다. 그 배치를 옮길지, 그 크기를 JS 화면으로 보낼지(rtserve 갈라 보내기 + JS 쪽 교정 줄이 데스크톱을 다시 rtui 로 보내므로 둘 다 손봐야)는 사용자 결정.
+- 접기 상태 기억(localStorage dirBoardFold)은 안 함 — 새로 열면 펼침.
+- 툴팁: 브라우저 title 툴팁은 헤드리스 화면에 안 그려져 잴 수 없다(rtui 는 title 툴팁 자체가 미이식 -- head.rs·dirb.rs 머리 주석).
