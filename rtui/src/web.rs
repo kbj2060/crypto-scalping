@@ -250,6 +250,9 @@ pub fn page_boxes() -> String {
     let z = CTX.with(|c| c.borrow().as_ref().map_or(1.0, |c| c.zoom_factor())); // 점 → CSS px(작은 창 맞춤 확대 -- page.rs)
     serde_json::json!({"y": y, "z": z, "lock": lock, "boxes": b.into_iter().map(|(n, r)| (n.to_string(), serde_json::json!(r))).collect::<serde_json::Map<_, _>>(), "inp": inp, "tabs": tabs}).to_string()
 }
+/// 시험: Option 사다리 범위(opt.rs 칩) · 지난 장 칩 자리
+#[wasm_bindgen]
+pub fn opt_scope() -> String { crate::opt::scope_dbg() }
 /// 시험: 흐름을 바로(페이지 px)
 #[wasm_bindgen]
 pub fn page_scroll(y: f64) { with_page(|p| { p.y = y.max(0.0); p.goal = None; }); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }

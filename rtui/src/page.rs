@@ -215,6 +215,7 @@ impl Page {
             crate::head::set_top_w(l.w);
         }
         self.y = self.y.min(self.y_max(sr.height() as f64).max(LOCK_Y));
+        crate::help::input(ui); // «?» 설명 팝업(열림·닫힘 누르기는 아래 카드로 안 간다)
         self.scroll(ui, sr.height() as f64);
         if let Some(g) = self.goal { // 부드러운 이동(scrollIntoView smooth 비슷하게 -- 한 장에 남은 거리의 1/4)
             let d = g - self.y;
@@ -304,12 +305,12 @@ impl Page {
                 }
                 K::S1 => { ch.origin = off(l.s1[0], l.s1[1]); if vis(l.s1[1], l.s1[3]) { ch.ui_s1(ui); } drawn.push(("s1", l.s1)); }
                 K::Mc => { ch.origin = off(l.mc[0], l.mc[1]); if vis(l.mc[1], crate::mc::H) { ch.ui_mc(ui); } drawn.push(("mc", [l.mc[0], l.mc[1], l.mc[2], crate::mc::H])); }
-                K::Fc => { ch.origin = off(l.fc[0], l.fc[1]); if vis(l.fc[1], 400.0) { let h = ch.ui_dirs(ui, now); drawn.push(("fc", [l.fc[0], l.fc[1], l.fc[2], h])); } }
-                K::Mt => { ch.origin = off(l.chart[0], t[1] + BODY_DY); if vis(t[1], l.card_h) { ch.ui_mt(ui, now); } drawn.push(("mtBody", [l.chart[0], t[1] + BODY_DY, ch.cfg.w_all, ch.cfg.h_all])); }
-                K::News => { ch.origin = off(l.chart[0], t[2] + BODY_DY); if vis(t[2], l.card_h) { crate::news::ui(ch, ui, now); } drawn.push(("newsBody", [l.chart[0], t[2] + BODY_DY, ch.cfg.w_all, ch.cfg.h_all])); }
+                K::Fc => { ch.origin = off(l.fc[0], l.fc[1]); if vis(l.fc[1], 400.0) { crate::help::origin(ch.origin); let h = ch.ui_dirs(ui, now); drawn.push(("fc", [l.fc[0], l.fc[1], l.fc[2], h])); } }
+                K::Mt => { ch.origin = off(l.chart[0], t[1] + BODY_DY); if vis(t[1], l.card_h) { crate::help::origin(ch.origin); ch.ui_mt(ui, now); } drawn.push(("mtBody", [l.chart[0], t[1] + BODY_DY, ch.cfg.w_all, ch.cfg.h_all])); }
+                K::News => { ch.origin = off(l.chart[0], t[2] + BODY_DY); if vis(t[2], l.card_h) { crate::help::origin(ch.origin); crate::news::ui(ch, ui, now); } drawn.push(("newsBody", [l.chart[0], t[2] + BODY_DY, ch.cfg.w_all, ch.cfg.h_all])); }
                 K::Opt => { // 안 보여도 1초마다 그려 높이를 잰다(화면 밖 모양은 테셀레이션에서 버려진다) -- 높이가 Account 자리
                     ch.origin = off(X, opt_top);
-                    if vis(opt_top, self.opt_h) || now - self.opt_at >= 1000.0 { self.opt_at = now; self.opt_h = ch.ui_opt(ui).max(l.card_h); ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
+                    if vis(opt_top, self.opt_h) || now - self.opt_at >= 1000.0 { self.opt_at = now; crate::help::origin(ch.origin); self.opt_h = ch.ui_opt(ui).max(l.card_h); ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
                     drawn.push(("optCard", [X, opt_top, l.w, self.opt_h]));
                 }
                 K::Acc => { ch.origin = off(X, acc_top + BODY_DY); if vis(acc_top, l.card_h) { crate::acc::ui(ch, ui, now); } drawn.push(("accBody", [X, acc_top + BODY_DY, l.w, l.card_h - BODY_DY])); }
@@ -321,6 +322,7 @@ impl Page {
         for (n, k) in ["rail0", "rail1", "rail2", "rail3", "rail4"].into_iter().enumerate() { drawn.push((k, [6.5, 18.0 + 63.0 * n as f64 + y, 58.0, 57.0])); }
         drawn.push(("lock", [lock_x, LOCK[1], 40.0, 40.0])); drawn.push(("wide", [lock_x + WIDE[0] - LOCK[0], WIDE[1], 40.0, 40.0]));
         self.drawn = drawn;
+        crate::help::paint(ui.ctx());
         if let Some(a) = want.filter(|a| crate::inp::with(|s| s.active != *a && s.pins.iter().any(|p| p == a))) {
             if crate::inp::with(|s| s.pick(&a)) { crate::inp::switch(&mut self.cards[0].ch, &a); }
         }

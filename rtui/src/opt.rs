@@ -181,6 +181,7 @@ impl Html<'_> {
     fn q(&mut self, x: f64, top: f64, title: &str) -> f64 {
         let tw = self.t(x, top + 9.297, title, 12.0, 700, OPT, 1.0);
         let (cx, cy) = (x + tw + 6.0 + 7.5, top + 9.5);
+        crate::help::reg(x, top, tw + 21.0, 19.0, title); // «?» = 설명 팝업(help.rs)
         self.v.push(Prim::Line { pts: (0..=24).map(|k| { let t = k as f64 * std::f64::consts::TAU / 24.0; [cx + 7.0 * t.cos(), cy + 7.0 * t.sin()] }).collect(), c: OPT, a: 0.55 * 0.75, lw: 1.0, dash: None, clip: Clip::No });
         self.v.push(tx(cx, cy + 3.6, "?".into(), 10.0, 700, OPT, 0.75, Anchor::Middle));
         x + tw + 21.0
@@ -230,11 +231,30 @@ fn kv_draw(b: &mut Html, x: f64, top: f64, w: f64, h: f64, label: Option<&str>, 
     }
 }
 
-/// 5167 optLadderChips(범위 «7일 안» 고정 -- 지금 화면 기본값) → 칩 줄 그림
+// 5104 optLadderScope(front · week · all -- 기본 week) · 지난 장 칩 자리(카드 원점 기준) -- 누르기는 lib.rs ui_opt(5327). ponytail: 기억(localStorage optLadder) 안 함
+thread_local! { static SCOPE: std::cell::RefCell<(&'static str, Vec<([f64; 4], &'static str)>)> = const { std::cell::RefCell::new(("week", Vec::new())) }; }
+pub fn scope() -> &'static str { SCOPE.with(|s| s.borrow().0) }
+pub fn scope_dbg() -> String { SCOPE.with(|s| { let s = s.borrow(); format!("{} {:?}", s.0, s.1) }) }
+/// 카드 원점 기준 (x, y) 를 누르면 그 범위로 -- 바뀌었으면 참
+pub fn scope_click(x: f64, y: f64) -> bool {
+    SCOPE.with(|s| { let mut s = s.borrow_mut(); match s.1.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) { Some(k) if k != s.0 => { s.0 = k; true } _ => false } })
+}
+/// 5172 사다리 줄(범위) · 가까운 만기가 막 지났으면 None(만기 교체 중)
+fn scope_rows<'a>(o: &'a Value, now: f64) -> Option<&'a [Value]> {
+    let k = scope();
+    if k == "front" && f(&o["strikes"]["front_exp_ms"]) > 0.0 && f(&o["strikes"]["front_exp_ms"]) <= now { return None; }
+    Some(o["strikes"][k].as_array().map(Vec::as_slice).unwrap_or(&[]))
+}
+
+/// 5167 optLadderChips → 칩 줄 그림(고른 범위 = 켬)
 fn chips(b: &mut Html, x: f64, y: f64, legend: Option<String>) {
     let mut bx = x;
-    for (t, on) in [("가까운 만기", false), ("7일 안", true), ("전 만기", false)] {
+    let cur = scope();
+    SCOPE.with(|s| s.borrow_mut().1.clear());
+    for (t, k) in [("가까운 만기", "front"), ("7일 안", "week"), ("전 만기", "all")] {
+        let on = k == cur;
         let bw = (b.m)(t, 11.5, 700, false) + 22.0;
+        SCOPE.with(|s| s.borrow_mut().1.push(([bx, y, bw, 26.0], k)));
         if on { b.v.push(rc(bx, y, bw, 26.0, OPT, 0.12, 13.0)); }
         b.v.push(if on { round_box(bx, y, bw, 26.0, 13.0, OPT, 0.6) } else { round_box(bx, y, bw, 26.0, 13.0, Col::SoftLine, 1.0) });
         b.t(bx + 11.0, y + 12.25, t, 11.5, 700, if on { OPT } else { Col::Muted }, 1.0);
@@ -333,7 +353,7 @@ fn touch_front(v: &mut Vec<Prim>, m: &Touch, lv: &[(f64, u8, &str)], ya: &dyn Fn
 
 /// 5171 optLadderSvg(+ 5136 optTouchBack · 5150 optTouchFront)
 fn ladder_svg(o: &Value, w: f64, hh: f64, px: f64, tm: Option<&Touch>, now: f64, mine: (Option<&Value>, &str)) -> Vec<Prim> {
-    let rows = o["strikes"]["week"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let rows = scope_rows(o, now).unwrap_or(&[]);
     let (lo, hi, y0, y1) = (px * 0.94, px * 1.06, 34.0, hh - 8.0);
     let ya = |p: f64| y1 - ((p - lo) / (hi - lo)) * (y1 - y0);
     let vis: Vec<[f64; 3]> = rows.iter().map(|r| [f(&r[0]), f(&r[1]), f(&r[2])]).filter(|r| r[0] >= lo && r[0] <= hi).collect();
@@ -771,7 +791,8 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let fl = bt["flow_by_coin"][cur.as_str()].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let (lh, lane_v) = lane_svg(o, wl, now, i.ck);
     let flow = (!fl.is_empty()).then(|| flow_svg(fl, wf, i.ck, &cur));
-    let st_rows = o["strikes"]["week"].as_array().is_some_and(|a| !a.is_empty());
+    let st_rows = scope_rows(o, now).is_some_and(|a| !a.is_empty());
+    let rolled = scope_rows(o, now).is_none();
     let touch = Touch::new(i.smile.get(&cur), px, now);
     // 사다리 칸(가격대) -- 코인·주식 같다
     let ladder = |b: &mut Html, svgs: &mut Vec<(f64, f64, Vec<Prim>)>, xb: f64, t3: f64, wlad: f64| {
@@ -781,7 +802,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
         let cy = t3 + SEC_TOP + LABEL + H4;
         chips(b, xb, cy, touch.as_ref().map(|t| format!(" {} 만기 전 닿을 확률 50·25·10% · 옵션가 역산 · 참고", kst(t.exp, true))));
         if st_rows { svgs.push((xb, cy + 32.0, ladder_svg(o, 640f64.min(jr(wlad)), i.lad, px, touch.as_ref(), now, (i.acct, &cur)))); }
-        else { b.t(xb, cy + 32.0 + 7.695, "행사가 데이터 없음(수집기 다음 주기에 채워진다)", 11.0, 400, Col::Muted, 0.85); }
+        else { b.t(xb, cy + 32.0 + 7.695, if rolled { "만기 교체 중 — 다음 수집(10분 안)부터 새 가까운 만기" } else { "행사가 데이터 없음(수집기 다음 주기에 채워진다)" }, 11.0, 400, Col::Muted, 0.85); }
     };
     let lad_min = SEC_TOP + LABEL + H4 + 26.0 + 6.0 + if st_rows { i.lad } else { NOTE } + SEC_BOT;
     let mood_min = kv_min(&md, false, true);
@@ -986,6 +1007,34 @@ mod t {
             n += ["texts", "boxes", "lines"].iter().map(|q| d[q].as_array().unwrap().len()).sum::<usize>() + d["svgs"].as_array().unwrap().iter().map(|g| g["els"].as_array().unwrap().len()).sum::<usize>();
         }
         assert!(n > 900, "{n}");
+    }
+
+    /// 사다리 범위 칩(5327): 그린 칩 자리를 누르면 그 범위 · 다시 지으면 그 칩이 켜지고(--option 글) 사다리 줄이 그 범위 · 칩 밖·같은 칩 = 안 바뀜
+    #[test]
+    fn scope_chips() {
+        let (inp, js) = (fx_("opt_in.json"), fx_("opt_js.json"));
+        // 받아 둔 입력은 옛 수집기(week 만) -- 지금 서버처럼 front(가까운 만기 = week 앞 10줄 · 만기 = 지금 + 1일)·all 을 붙인다
+        let mut s = inp[0].clone();
+        let st = &mut s["gex"]["currencies"]["ETH"]["options"]["strikes"];
+        let wk = st["week"].as_array().unwrap().clone();
+        (st["front"], st["all"]) = (Value::from(wk[..10].to_vec()), Value::from(wk.clone()));
+        st["front_exp_ms"] = Value::from(f(&inp[0]["now"]) + 86_400_000.0);
+        let s = &s;
+        let smile: HashMap<String, Value> = s["smile"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let c: Vec<(i64, f64)> = s["candles"].as_array().unwrap().iter().map(|q| (q["time"].as_i64().unwrap(), f(&q["close"]))).collect();
+        let m = |t: &str, z: f64, _: u16, _: bool| t.chars().count() as f64 * z * 0.6;
+        let on = |o: &Out, t: &str| o.html.iter().any(|p| matches!(p, Prim::Text { s, c, .. } if s == t && *c == OPT));
+        let build = || card(&input(s, &smile, &c, &js), f(&js["w"]), &m);
+        let o = build();
+        assert!(on(&o, "7일 안") && !on(&o, "가까운 만기"));
+        let r = SCOPE.with(|q| q.borrow().1.iter().find(|h| h.1 == "front").unwrap().0);
+        assert!(!scope_click(r[0] - 1.0, r[1] + 5.0), "칩 밖");
+        assert!(scope_click(r[0] + 3.0, r[1] + 13.0) && scope() == "front");
+        assert!(!scope_click(r[0] + 3.0, r[1] + 13.0), "같은 칩 = 그대로");
+        let o2 = build();
+        assert!(on(&o2, "가까운 만기") && !on(&o2, "7일 안"));
+        assert_ne!(o.svgs.iter().map(|q| q.2.len()).collect::<Vec<_>>(), o2.svgs.iter().map(|q| q.2.len()).collect::<Vec<_>>(), "사다리 줄이 범위를 따른다");
+        SCOPE.with(|q| q.borrow_mut().0 = "week");
     }
 
     /// 60초 · 숨으면 안 묻고 소켓 닫음 · 허브는 «모든 종목» 가격만 · 5분봉 이력 · 받으면 그 코인 스마일(ETH·BTC·XRP 만) · 실패 = error 만 싣는다

@@ -55,6 +55,7 @@ fn dir4h_now<'a>(i: &In<'a>) -> Option<&'a Value> { ok(i.dir4h).filter(|g| g["as
 fn head(i: &In, w: f64, m: Measure) -> Vec<Prim> {
     let cy = 6.0 + 9.5;
     let bx = w - 15.0;
+    crate::help::reg(bx, 6.0, 15.0, 19.0, "⑤ 예측 · 지금에서 멀리"); // «?» = 설명 팝업(help.rs)
     let mut v = vec![Prim::Line { pts: (0..=24).map(|k| { let q = k as f64 * std::f64::consts::TAU / 24.0; [bx + 7.5 + 7.0 * q.cos(), cy + 7.0 * q.sin()] }).collect(), c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No },
                      Prim::Text { x: bx + 7.5, y: by(cy, 10.0), s: "?".into(), size: 10.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No }];
     if i.asset != "eth" { return v; }

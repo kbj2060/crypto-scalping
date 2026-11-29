@@ -452,6 +452,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
         let tw = cx.w(hs, 12.0, 700, 0.24);
         cx.t(mx, bt + 2.0 + (15.0 - 14.4) / 2.0 + ((14.4 - cont(12.0, false)) / 2.0).floor(), hs, 12.0, 700, 0.24, Col::Text, kw);
         let qx = mx + tw + 6.0;
+        crate::help::reg(mx, bt, tw + 21.0, 19.0, hs); // «?» = 설명 팝업(help.rs)
         cx.v.push(It::O { x: qx, y: bt + 2.0, w: 15.0, h: 15.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 7.5, k: kw });
         let qw = cx.w("?", 10.0, 700, 0.0);
         cx.t(qx + 1.0 + (13.0 - qw) / 2.0, bt + 2.0 + 1.0 + (13.0 - cont(10.0, false)) / 2.0, "?", 10.0, 700, 0.0, Col::Muted, kw);

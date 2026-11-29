@@ -15,6 +15,7 @@ pub mod fp;
 pub mod fpd;
 pub mod fp1m;
 pub mod head;
+pub mod help;
 pub mod ice;
 pub mod inp;
 pub mod hover;
@@ -183,6 +184,7 @@ impl Chart {
     /// Option 카드 한 장(feed.opt.on) -- 폭 = cfg.w_all(fill 이면 창) · 사다리 높이 = cfg.h_all(0 이면 1080 창 fitLadderFormula 514) · /api/gex 가 온 시각·가격으로 그린다(원본도 그때만 다시 그린다)
     pub fn ui_opt(&mut self, ui: &mut egui::Ui) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
+        if let Some(c) = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }) { opt::scope_click((c.x - self.origin.x) as f64, (c.y - self.origin.y) as f64); } // 사다리 범위 칩(5327)
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;

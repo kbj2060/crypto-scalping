@@ -255,6 +255,7 @@ fn tile_of(cx: &mut Cx, x: f64, y: f64, r: Option<&Value>, a: &str) {
 /// «?» 단추(.mt-q): 글 + 5 + 지름 14 원(테 --line) · 위 = 단추 위(안쪽 여백 2) · lh = 물려받은 줄 높이 · 반환 = 폭
 fn qbtn(cx: &mut Cx, x: f64, y: f64, s: &str, t: St, lh: f64, qlh: f64) -> f64 {
     let tw = cx.w(s, t);
+    crate::help::reg(x, y, tw + 19.0, 18.0, s); // «?» = 설명 팝업(help.rs)
     cx.t(x, gt(y + 2.0 + (14.0 - lh) / 2.0, lh, t.z, false), s, t, 1.0);
     let cxx = x + tw + 5.0;
     cx.o(cxx, y + 2.0, 14.0, 14.0, 1.0, Col::Line, 1.0, 7.0);

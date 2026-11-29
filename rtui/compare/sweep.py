@@ -133,6 +133,14 @@ class Side:
         for s in range(n + 1): self.pg.evaluate(f"__cap('n{s}')"); self.pg.wait_for_timeout(max(350, self.settle // 2))
         self.pg.evaluate("__noise('n')")
 
+    def settle_scroll(self, most=30000):
+        """흐름이 0.6초 동안 안 바뀔 때까지(최대 most ms)"""
+        t, y = time.time(), None
+        while (time.time() - t) * 1000 < most:
+            self.pg.wait_for_timeout(600); y2 = self.scroll_y()
+            if y is not None and abs(y2 - y) < 0.5: return
+            y = y2
+
     def scroll_y(self):
         return self.pg.evaluate("scrollY") if self.who == "js" else json.loads(self.pg.evaluate("rtui.page_boxes()"))["y"]
 
@@ -251,7 +259,7 @@ def run(p, br, name, vw, vh, d):
         for n, sec in ((1, "Macro"), (2, "News"), (3, "Option"), (4, "Account")):
             rail = js.pg.evaluate(f"(() => {{ const r = document.querySelectorAll('#cardRail button')[{n}].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
             for s in (js, rt): s.pg.mouse.click(rail[0] * s.z, rail[1] * s.z)
-            js.pg.wait_for_timeout(2500); rt.pg.wait_for_timeout(2500)
+            for s in (js, rt): s.settle_scroll()   # 부드러운 이동이 멈출 때까지(소프트웨어 GL 은 한 장이 느려 2.5초로는 가는 중이었다)
             res.setdefault("rail_y", {})[sec] = [js.scroll_y(), rt.scroll_y()]
             js.noise(3); rt.noise(3)
             ts = [t for t in js.pg.evaluate(JS_TARGETS, 64)]
