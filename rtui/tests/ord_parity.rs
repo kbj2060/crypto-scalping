@@ -81,7 +81,8 @@ impl Env {
             "tgo" => if lt && !st.go_view().0 { st.go_touch(); st.go_click(1, now) }, // 터치 누름 → 뗌 → click
             "kclose" => if st.pop.is_some() { st.close_click(nz(&b), 0, now) },
             "tclose" => if st.pop.is_some() { st.pop_down(true, Some(nz(&b)), now); st.close_click(nz(&b), 1, now) },
-            "badge" => { if !st.badge(1430.0, nz(&b), nz(&c)) { st.pop = None; } } // 차트 svg 누름(1430 = 가격 배지 칸) · c = 누름~뗌 사이 움직인 px
+            "badge" => { let x = if d.is_null() { 1430.0 } else { nz(&d) } + nz(&c); if !st.badge(x, nz(&b), nz(&c)) { st.pop = None; } } // 차트 svg 누름(d = x · 없으면 1430 = 가격 배지 칸) · c = 누름~뗌 사이 움직인 px
+            "geo" => st.geo = Some(Geo { ymax: nz(&b["ymax"]), ymin: nz(&b["ymin"]), mt: nz(&b["mt"]), pb: nz(&b["pb"]), ml: nz(&b["ml"]), cw: nz(&b["cw"]), e: nz(&b["e"]), f: nz(&b["f"]) }),
             "radar" => st.radar = b.clone(),
             "all" => st.all = b.clone(),
             "x" => if lt { st.x(false) },

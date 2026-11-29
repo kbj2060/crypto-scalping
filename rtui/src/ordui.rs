@@ -1,5 +1,7 @@
 //! 주문 층 그리기·손(ord.rs 상태 위 · 한 화면 풋프린트 카드 · ?orders=1 일 때만): 원본 styles.css .fp-line-btn · .lt*(선 도구·들어간 선·초안·peg) · .entry-pop.pm-strip · .ord-stat 의 자리·색을 따라 그린다.
 //! 손 = 원본 처리기와 같은 사건: 꼬리표·진입 단추·청산·초안 ✕ = 누르는 순간(pointerdown) · 나머지 단추 = 누르고 같은 자리에서 뗌(click) · 끌기 = 움직임 · 뗌 · 슬라이더 = 값이 바뀔 때마다(input) · Esc.
+//!   누른 손(마우스·터치) = 접착 ord_pt(창 pointerdown 잡기 단계) · 터치는 pointerdown·touchstart 두 누름이 와서 한 번만 받는다 · 바깥 누름 = 진입 배지면 막대 열고 닫기(hitSvg) 아니면 닫기.
+//!   키보드 = Tab·Shift+Tab 초점(그린 차례 ≈ 원본 DOM 차례 · 강조색 테) · Enter·Space = click detail 0 · 슬라이더 화살표·Home·End = 한 눈금 · 확인 상자는 «제자리로»에 초점.
 //! 차트 끌기와 안 겹치게: 지난 장 단추 자리 위 누르기는 차트가 못 받는다(input 이 사건을 지운다 -- inp.rs 와 같은 꼴).
 //! ponytail: 글꼴·여백은 원본 CSS 값을 옮겼지만 1px 대조는 안 했다(주문 동작 대조가 먼저) -- 자리를 맞출 때 compare/page_layout.py 에 #fpLineBtn·#lineTool .lt-tk·#ordStat 을 더한다.
 use crate::draw::{fid, mono, rgba};

@@ -117,8 +117,9 @@ window.__do = async (s) => {
   else if (a === "tgo") { const n = lt && lt.querySelector(".lt-go"); if (__vis(n) && !n.disabled) { const t = { pointerType: "touch" }; __P(n, "pointerdown", 0, t); __P(n, "pointerup", 0, t); __C(n); } }
   else if (a === "kclose") { const n = __q(`#entryPop button[data-pct="${b}"]`); if (n) __C(n, 0); }
   else if (a === "tclose") { const n = __q(`#entryPop button[data-pct="${b}"]`); if (n) { __P(n, "pointerdown", 0, { pointerType: "touch" }); __C(n); } }
-  else if (a === "badge") { const s = el("candleSvgSnapshot"), o = { bubbles: true, cancelable: true, clientX: 1430, clientY: b };   // 차트 svg 오른쪽 가격 배지 칸 · c = 누름~뗌 사이 움직인 px
-    s.dispatchEvent(new PointerEvent("pointerdown", { ...o, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: 1 })); s.dispatchEvent(new MouseEvent("click", { ...o, clientX: 1430 + (c || 0), detail: 1 })); }
+  else if (a === "badge") { const s = el("candleSvgSnapshot"), x = d == null ? 1430 : d, o = { bubbles: true, cancelable: true, clientX: x, clientY: b };   // 차트 svg 오른쪽 가격 배지 칸(d = x · 없으면 1430) · c = 누름~뗌 사이 움직인 px
+    s.dispatchEvent(new PointerEvent("pointerdown", { ...o, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: 1 })); s.dispatchEvent(new MouseEvent("click", { ...o, clientX: x + (c || 0), detail: 1 })); }
+  else if (a === "geo") { chartGeo = { ymax: b.ymax, ymin: b.ymin, mt: b.mt, pb: b.pb, ml: b.ml, cw: b.cw }; el("candleSvgSnapshot").getScreenCTM = () => ({ a: 1, b: 0, c: 0, d: 1, e: b.e, f: b.f }); }   // 끝에서 끝: 틱 보기 주문 칸 자리(ordFrame)
   else if (a === "radar") latestRiskRadar = b;
   else if (a === "all") window.__LQ.all = b;
   else if (a === "move") { if (__drag) __P(__drag, "pointermove", b); }
