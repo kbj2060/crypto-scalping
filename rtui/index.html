@@ -88,6 +88,7 @@ if (q.get("mode") === "bench") {
   tick(); setInterval(tick, 500);
   document.addEventListener("visibilitychange", tick);
   if (q.has("bars")) m.set_bars(N("bars", 36));
+  if (q.has("book")) m.set_book(q.get("book"));   // 2026-11-29 풋프린트 오른쪽 기둥 호가 칸 시안 a·b·c(book.rs · 기본 a)
   const tf = document.getElementById("tf");
   if (!shot && !card) {
     tf.hidden = false;

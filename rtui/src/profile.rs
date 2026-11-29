@@ -1,5 +1,6 @@
-//! 오른쪽 프로파일 기둥 중 풋프린트 응답만으로 그리는 둘: 체결 · 델타 칸 + TPO 칸(가치 영역 70%) + 기둥 머리 글자. app.js 9299-9351 (svg 층).
-//! 같은 줄 = 같은 가격 행(fp.rs 행 격자). 청산 기둥(9186)은 청산맵 응답이 필요해 범위 밖.
+//! 오른쪽 프로파일 기둥 중 풋프린트 응답만으로 그리는 것: 체결 · 델타 칸(가치 영역 70% 띠) + 기둥 머리 글자. app.js 9299-9351 (svg 층).
+//! 같은 줄 = 같은 가격 행(fp.rs 행 격자). 2026-11-29 사용자: TPO 막대를 없애고 그 자리에 청산 기둥(liqcol.rs) · 옛 청산 자리 = 호가(book.rs).
+//!   TPO 값(가치 영역·최다 행)은 계산은 그대로 둔다 -- 델타 칸의 가치 영역 띠와 호버 풀이가 쓴다.
 use crate::data::{Candle, lv};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
 use std::collections::{BTreeMap, HashMap};
@@ -58,7 +59,7 @@ pub fn cols(g: &Geo) -> (f64, f64, f64) {
 /// 9322-9348
 pub fn draw(g: &Geo, dt: &Dt) -> Vec<Prim> {
     let n = Clip::No;
-    let (d_x0, d_mid, t_x0) = cols(g);
+    let (d_x0, d_mid, t_x0) = cols(g); // t_x0 = c_tpo = 청산 기둥 왼쪽 끝(머리 글자 자리)
     let dw = (d_mid - d_x0) * 2.0;
     let (p_top, p_bot) = (g.mt, g.plot_bottom);
     let rect = |x, y, w, h, c, a| Prim::Rect { x, y, w, h, c, a, rx: 0.0, clip: n };
@@ -66,7 +67,7 @@ pub fn draw(g: &Geo, dt: &Dt) -> Vec<Prim> {
     let mut v = vec![];
     let va_t = p_top.max(g.y_at(g.row_lo(dt.va_hi + 1)));
     let va_b = p_bot.min(g.y_at(g.row_lo(dt.va_lo)));
-    if va_b > va_t { v.push(rect(d_x0, va_t, t_x0 + g.dt_w - d_x0, va_b - va_t, Col::Accent, 0.07)); }
+    if va_b > va_t { v.push(rect(d_x0, va_t, g.c_del + g.dt_w - d_x0, va_b - va_t, Col::Accent, 0.07)); } // 띠 = 체결·델타 칸까지(옛 TPO 칸은 청산 기둥)
     for &k in &dt.keys {
         let a = dt.rows[&k];
         let y_top = p_top.max(g.y_at(g.row_lo(k + 1)));
@@ -75,7 +76,6 @@ pub fn draw(g: &Geo, dt: &Dt) -> Vec<Prim> {
         let hh = (y_bot - y_top - 1.0).max(1.0);
         let ow = if dt.tot > 0.0 { (dw / 2.0 - 1.0) * a[2] / dt.tot } else { 0.0 };
         let dw_ = if dt.d_max > 0.0 { (dw / 2.0 - 1.0) * a[0].abs() / dt.d_max } else { 0.0 };
-        let tw = g.dt_w * a[1] / dt.t_max;
         // 9335 왼쪽 = 체결(총량, 주황) · 최다 체결 행은 진하게 + 테두리
         let is_tot = Some(k) == dt.tot_k;
         if ow > 0.5 {
@@ -84,15 +84,10 @@ pub fn draw(g: &Geo, dt: &Dt) -> Vec<Prim> {
         }
         // 9336 오른쪽 = 델타(|매수−매도|, 초록 + / 빨강 −)
         if dw_ > 0.5 { v.push(rect(d_mid + 1.0, y_top + 0.5, dw_, hh, if a[0] >= 0.0 { Col::Good } else { Col::Bad }, 0.85)); }
-        // 9337-9340 TPO(가치 영역 안 진하게) · 최다 행 테두리 · 한 번만 지난 가격 = 점
-        let in_va = k >= dt.va_lo && k <= dt.va_hi;
-        v.push(rect(t_x0, y_top + 0.5, tw, hh, Col::Accent, if in_va { 0.55 } else { 0.28 }));
-        if k == dt.t_k { v.push(edge(t_x0, y_top + 0.5, tw, hh)); }
-        if a[1] == 1.0 { v.push(Prim::Circle { x: t_x0 + tw + 4.0, y: (y_top + y_bot) / 2.0, r: 1.8, c: Col::Accent, a: 1.0, clip: n }); }
     }
     // 9342-9343 델타 0 선 · 9344-9348 기둥 머리(9px 700 · 차트 바탕색 테두리 3px)
     v.push(Prim::Line { pts: vec![[d_mid, p_top], [d_mid, p_bot]], c: Col::SoftLine, a: 1.0, lw: 1.0, dash: None, clip: n });
-    for (x, s) in [(g.trade_x0 + 4.0, "청산"), (d_x0, "체결 · 델타"), (t_x0, "TPO")] {
+    for (x, s) in [(g.trade_x0 + 4.0, "호가"), (d_x0, "체결 · 델타"), (t_x0, "청산")] { // 자리: 호가 = 옛 청산 칸 · 청산 = 옛 TPO 칸(c_tpo)
         v.push(Prim::Text { x, y: p_top - 4.0, s: s.into(), size: 9.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: n });
     }
     v
