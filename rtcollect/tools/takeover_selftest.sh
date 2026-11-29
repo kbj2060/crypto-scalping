@@ -269,4 +269,10 @@ OUT="$(CHECK_SINCE=$((T0 + 200)) bash rtcollect/tools/takeover.sh check hl_ctx 2
 ok "CHECK_SINCE(200초): 창 안 불일치(300~305초)는 그대로 잡힘 → 불통과" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "설명 못 함 4 "'
 OUT="$(CHECK_SINCE=$((T0 + 9999)) bash rtcollect/tools/takeover.sh check hl_ctx 2>&1)"; RC=$?
 ok "CHECK_SINCE 가 자료 뒤면 견준 0 → 불통과" '[ "$RC" != 0 ]'
+OUT="$(CHECK_ALLOW=4 bash rtcollect/tools/takeover.sh check hl_ctx 2>&1)"; RC=$?
+ok "CHECK_ALLOW=4: 설명 못 함 4 = 사용자 허용 → 통과 · «사용자 허용» 줄" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "사용자 허용(CHECK_ALLOW=4)"'
+OUT="$(CHECK_ALLOW=3 bash rtcollect/tools/takeover.sh check hl_ctx 2>&1)"; RC=$?
+ok "양성 대조: CHECK_ALLOW=3 < 4 → 불통과" '[ "$RC" != 0 ]'
+OUT="$(CHECK_ALLOW=99 CHECK_SINCE=$((T0 + 9999)) bash rtcollect/tools/takeover.sh check hl_ctx 2>&1)"; RC=$?
+ok "양성 대조: 허용이 커도 견준 0 이면 불통과" '[ "$RC" != 0 ]'
 [ "$FAIL" = 0 ] && echo "takeover selftest OK" || { echo "takeover selftest 실패"; exit 1; }

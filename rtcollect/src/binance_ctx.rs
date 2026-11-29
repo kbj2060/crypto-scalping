@@ -2,7 +2,7 @@
 //! · 마크 1초: WS `/market/ws/<sym>@markPrice@1s`(🔴`/ws/` 는 연결돼도 이벤트 0) → mark_price_1s(PK ts_ms·symbol, INSERT OR IGNORE)
 //! · 강제청산: WS `/market/ws/!forceOrder@arr` 전 종목에서 COIN_CONFIG 종목(+ 느린 OI 종목)만 → liquidations. 수량 = z(누적 체결량, 없으면 q),
 //!   가격 = ap(없으면 p) · 롱 청산 = 시장에 SELL.
-//! · OI: REST `/fapi/v1/openInterest` 폴링(0.5초 · 느린 종목 5초) → oi_1s(stamp `time` 의 집합으로 중복을 거른다 -- 도착 순서가 뒤바뀐다
+//! · OI: REST `/fapi/v1/openInterest` 폴링(1초 · 느린 종목 5초) → oi_1s(stamp `time` 의 집합으로 중복을 거른다 -- 도착 순서가 뒤바뀐다
 //!   2026-09-19 실측 3.5%). 🔴기본 꺼짐(main.rs `RTCOLLECT_REST=1`): 그림자 동안 켜면 같은 IP 에서 OI 호출이 두 배다(분당 약 540 -- SHADOW.md).
 //! 보류 행은 표마다 하나(원본 `Pending`), 10초마다 한 트랜잭션. 못 쓰면 앞에 되돌려 붙이고 20만 행을 넘으면 말하고 버린다.
 //! 🔧의도한 차이(SHADOW.md §11): ① 깨진 JSON 한 프레임은 건너뛴다(원본은 그 연결을 끊는다) ② OI 는 값을 읽은 뒤에 seen 에 넣는다(원본은 먼저 넣어
@@ -20,7 +20,8 @@ use std::time::Duration;
 pub const WS_BASE: &str = "wss://fstream.binance.com/market/ws/";
 pub const OI_URL: &str = "https://fapi.binance.com/fapi/v1/openInterest";
 /// 2026-11-01 0.25 -> 0.5: 네 코인 OI 폴링이 분당 960 가중치로 IP 한도(2,400)의 4할을 먹었다(:34).
-pub const OI_POLL_S: f64 = 0.5;
+/// 2026-11-29 0.5 -> 1.0: 사용자 결정 «OI 조회를 1초로 늦춰줘» -- 바이낸스 IP 가중치 바닥이 문턱 1200 의 76%(분당 540 → 240 · 원본 파이썬 0.5초와 다름).
+pub const OI_POLL_S: f64 = 1.0;
 /// 2026-11-01 ZEC·SNDK -- 0.25초면 분당 240 가중치씩 더해 IP 한도를 먹는다. 거래소 OI 는 5~10초마다 갱신(:35).
 pub const OI_SLOW_POLL_S: f64 = 5.0;
 pub const OI_SYMBOLS: &str = "ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT";
