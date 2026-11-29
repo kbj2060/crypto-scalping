@@ -6,6 +6,7 @@
 //!   RTSERVE_HUB   rtcore 허브 주소(예 ws://127.0.0.1:8788/rt · 없으면 메모리 상태 엔드포인트는 빈 모양)
 //!   VAPID_PUBLIC_KEY · VAPID_PRIVATE_KEY  알림 설정(/api/push/config · 원본과 같은 이름)
 //!   RTSERVE_MODELS  모델 JSON 자리(기본 data/live/rtmodel · rtmodel/tools/export_*.py) · RTSERVE_REST 바이낸스 선물 REST 뿌리(🔴기본 꺼짐 -- 켜려면 원본 FAPI 주소를 준다)
+//!   RTSERVE_UI_SPLIT=0  기기별 갈라 보내기 끔(롤백: `/` → /dashboard/live/ 고정 · JS 화면 head 교정 줄도 꺼진 채) · 기본 켬(`/` → 데스크톱 /rtweb/ · 휴대폰 /dashboard/live/)
 //!   RTSERVE_READONLY=1  병행 가동: 메모·오답·푸시 구독 POST = 503 readonly_shadow · 접수 기록 안 적음 · FRED_API_KEY(원본과 같은 이름)
 
 use std::net::SocketAddr;
@@ -52,6 +53,7 @@ async fn main() {
     cfg.models = std::env::var("RTSERVE_MODELS").ok().map(std::path::PathBuf::from);
     cfg.rest = std::env::var("RTSERVE_REST").unwrap_or_default(); // 없으면 꺼짐(병행 가동 기본)
     cfg.readonly = std::env::var("RTSERVE_READONLY").as_deref() == Ok("1");
+    cfg.ui_split = std::env::var("RTSERVE_UI_SPLIT").as_deref() != Ok("0");
     cfg.fred_key = std::env::var("FRED_API_KEY").ok().filter(|k| !k.is_empty());
     let cfg = Arc::new(cfg);
     tokio::spawn(rtserve::hub::situation_run(cfg.clone())); // 상황 카드 1초 틱(ETH)

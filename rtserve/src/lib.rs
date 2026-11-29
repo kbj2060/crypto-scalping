@@ -93,6 +93,8 @@ pub struct Config {
     pub models_state: Arc<model::State>,
     /// 병행 가동(파이썬 8787 과 같은 data/live): 파일을 쓰는 POST 4개는 503 readonly_shadow · 접수 기록(order_requests.jsonl)도 안 적는다 -- 같은 파일을 둘이 쓰지 않게
     pub readonly: bool,
+    /// thesan.xyz 기기별 갈라 보내기(docs/rtui_device_split_design_20261129.md) -- 켜면 `/` = pick_ui 302 · `?ui=` 쿠키 · JS 화면 head 교정 줄 켬. 끄면 예전처럼 `/` → /dashboard/live/ 고정
+    pub ui_split: bool,
     /// 일봉·4시간 풋프린트(fpd.rs) 코인마다 하나 -- 처음 요청 때 만든다(원본 fp_daily 표)
     pub fpd: Arc<std::sync::OnceLock<std::collections::HashMap<String, fpd::Fpd>>>,
     /// 포지션 프로파일 장부(posprof.rs · 원본 pos_books·pos_seed_fail)
@@ -120,6 +122,7 @@ impl Config {
             ext: None,
             models_state: Arc::new(model::State::default()),
             readonly: false,
+            ui_split: false, // 실행 파일은 env RTSERVE_UI_SPLIT(기본 켬 · 0 = 끔) -- 시험 정답지(원본 파이썬)는 끈 채
             fpd: Arc::default(),
             posprof: Arc::default(),
         }
@@ -291,6 +294,11 @@ fn routes(p: &str) -> Vec<(&'static str, Handler)> {
 fn route(cfg: &Config, req: &Req) -> Resp {
     let p = req.path.as_str();
     let m = if req.method == "HEAD" { "GET" } else { req.method.as_str() };
+    if cfg.ui_split && m == "GET" {
+        if let Some(r) = ui_split(req) {
+            return r;
+        }
+    }
     let rs = routes(p);
     let static_rest = if rs.is_empty() { p.strip_prefix("/dashboard/live/") } else { None };
     if let Some(rest) = static_rest {
@@ -311,6 +319,51 @@ fn route(cfg: &Config, req: &Req) -> Resp {
     allow.sort();
     allow.dedup();
     http_exc(405, None, &[("Allow", &allow.join(","))])
+}
+
+// ───────────── 기기별 갈라 보내기(docs/rtui_device_split_design_20261129.md) ─────────────
+
+pub const UI_RUST: &str = "/rtweb/";
+pub const UI_JS: &str = "/dashboard/live/";
+/// JS 화면 head 교정 줄의 스위치(dashboard/live/index.html) -- 파일은 꺼진 채, rtserve 가 ui_split 일 때만 켜서 낸다(파이썬 8787·비교 하네스·끔 = 그대로 JS)
+const SPLIT_OFF: &str = r#"<script id="ui-split" data-on="0">"#;
+const SPLIT_ON: &str = r#"<script id="ui-split" data-on="1">"#;
+
+/// `/` 의 첫 추측: 쿼리 ui(rust|js · auto = 쿠키 무시) → 쿠키 ui → Sec-CH-UA-Mobile ?1 → UA 토큰(Mobi·Android·iPhone·iPad) = JS · 나머지 rtui
+pub fn pick_ui(ua: &str, ch_mobile: Option<&str>, cookie: Option<&str>, query: Option<&str>) -> &'static str {
+    let pref = match query {
+        Some("auto") => None,
+        Some(q @ ("rust" | "js")) => Some(q),
+        _ => cookie,
+    };
+    match pref {
+        Some("rust") => UI_RUST,
+        Some("js") => UI_JS,
+        _ if ch_mobile.map(str::trim) == Some("?1") => UI_JS,
+        _ if ["Mobi", "Android", "iPhone", "iPad"].iter().any(|t| ua.contains(t)) => UI_JS,
+        _ => UI_RUST,
+    }
+}
+
+/// `/` → pick_ui 302 · 화면 주소에 `?ui=rust|js|auto` → 쿠키 1년(auto = 지움) + 쿼리 뗀 주소로 302 · 그 밖(쿠키 rust 로 /dashboard/live/ 를 직접 연 것 포함) = None(손대지 않음)
+fn ui_split(req: &Req) -> Option<Resp> {
+    const PAGES: [&str; 6] = ["/", "/rtweb/", "/rtweb/index.html", "/dashboard/live", "/dashboard/live/", "/dashboard/live/index.html"];
+    let p = req.path.as_str();
+    let q = req.q("ui").filter(|v| matches!(*v, "rust" | "js" | "auto"));
+    if !PAGES.contains(&p) || (p != "/" && q.is_none()) {
+        return None;
+    }
+    let cookie = req.header("cookie").and_then(|c| c.split(';').find_map(|kv| kv.trim().strip_prefix("ui=")));
+    let to = if p == "/" {
+        pick_ui(req.header("user-agent").unwrap_or(""), req.header("sec-ch-ua-mobile"), cookie, q).to_string()
+    } else {
+        let rest: Vec<&str> = req.raw_query.split('&').filter(|kv| !kv.is_empty() && kv.split('=').next() != Some("ui")).collect();
+        if rest.is_empty() { p.to_string() } else { format!("{p}?{}", rest.join("&")) }
+    };
+    let set = q.map(|v| if v == "auto" { "ui=; Max-Age=0; Path=/; SameSite=Lax".to_string() } else { format!("ui={v}; Max-Age=31536000; Path=/; SameSite=Lax") });
+    let mut h = vec![("Location", to.as_str()), ("Cache-Control", "no-store"), ("Vary", "Cookie, Sec-CH-UA-Mobile, User-Agent")];
+    h.extend(set.as_deref().map(|s| ("Set-Cookie", s)));
+    Some(http_exc(302, None, &h))
 }
 
 /// 요청 하나 → 연결에 낼 응답(압축·길이까지 정한 것)
@@ -540,6 +593,7 @@ fn dashboard_index(cfg: &Config, _: &Req) -> Resp {
     let dir = cfg.dashboard_dir();
     let Ok(html) = fs::read_to_string(dir.join("index.html")) else { return server_error() };
     let html = hide_off_assets(&replace_busters(&html, &asset_buster(&dir)), &cfg.assets);
+    let html = if cfg.ui_split { html.replacen(SPLIT_OFF, SPLIT_ON, 1) } else { html };
     Resp {
         status: 200,
         headers: vec![("Content-Type".into(), "text/html; charset=utf-8".into()), ("Cache-Control".into(), "no-cache".into())],
