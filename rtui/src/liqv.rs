@@ -47,7 +47,7 @@ pub fn layout(w: f64, h: f64) -> Vec<P> {
 
 pub enum Right { Seg(Vec<(String, bool, Option<Hit>)>), Small(String) }
 /// 머리 한 줄: 그림(머리 상자 기준) · 점선 꼬리표 테(그림엔 없다) · 누르기 자리
-pub struct Head { pub items: Vec<It>, pub dashed: Option<[f64; 4]>, pub hits: Vec<([f64; 4], Hit)> }
+pub struct Head { pub items: Vec<It>, pub dashed: Option<[f64; 4]>, /** 자리 · 단추 · 눌림 */ pub hits: Vec<([f64; 4], Hit, bool)> }
 /// header(flex · 가운데 · 사이 7): h4 · .lq-tag(der·est·real) · 오른쪽 붙임 .lq-seg / small
 pub fn head(w: f64, hh: f64, title: &str, tag: (&str, &str), right: Right, m: Measure) -> Head {
     let t = |x: f64, y: f64, s: &str, size: f64, wt: u16, mono: bool, c: Col, k: bool| It::T { x, y, s: s.into(), size, wt, mono, ls: 0.0, c, a: 1.0, k };
@@ -67,7 +67,7 @@ pub fn head(w: f64, hh: f64, title: &str, tag: (&str, &str), right: Right, m: Me
             for (b, bw) in bs.iter().zip(bw) {
                 if b.1 { v.push(It::B { x, y: y + 2.0, w: bw, h: 22.0, c: Col::White, a: 0.16, rad: 999.0, k: false }); }
                 v.push(t(x + 9.0, y + 5.5, &b.0, 11.0, 600, true, if b.1 { Col::Text } else { Col::Muted }, false));
-                if let Some(h) = b.2 { hits.push(([x, y + 2.0, bw, 22.0], h)); }
+                if let Some(h) = b.2 { hits.push(([x, y + 2.0, bw, 22.0], h, b.1)); }
                 x += bw + 1.0;
             }
         }
@@ -126,6 +126,7 @@ pub fn frame(ch: &crate::Chart, ui: &egui::Ui, at: Pos2, cols: [f64; 4], ps: &[(
     let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
     let mut hit = None;
     let all = [-1e5, -1e5, 2e5, 2e5];
+    HITS.with(|v| v.borrow_mut().clear());
     for (i, p) in ps {
         let r = p.r;
         let near = |a: f64, b: f64| (a - b).abs() < 2.0;
@@ -135,6 +136,7 @@ pub fn frame(ch: &crate::Chart, ui: &egui::Ui, at: Pos2, cols: [f64; 4], ps: &[(
         let hb = p.head();
         let h = head_of(ch, *i, hb[2], &m);
         let o = at + vec2(hb[0] as f32, hb[1] as f32);
+        HITS.with(|v| v.borrow_mut().extend(h.hits.iter().map(|(r, b, on)| ([r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]], match b { Hit::Win(w) => format!("Win:{w}"), Hit::Lad(d) => format!("Lad:{d}"), Hit::Pp(k) => format!("Pp:{k}") }, *on))));
         crate::draw::paint(pa, &crate::mt::prims(&h.items, &m), o, all, all, 1.0);
         if let Some(d) = h.dashed {
             let (x, y, w, hh) = (d[0] + 0.5, d[1] + 0.5, d[2] - 1.0, d[3] - 1.0);
@@ -142,15 +144,19 @@ pub fn frame(ch: &crate::Chart, ui: &egui::Ui, at: Pos2, cols: [f64; 4], ps: &[(
         }
         if let Some(q) = click {
             let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64);
-            if let Some(b) = h.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) { hit = Some(b.1); }
+            if let Some(b) = h.hits.iter().find(|(r, _, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) { hit = Some(b.1); }
         }
         if let Some(q) = ui.input(|i| i.pointer.hover_pos()) {
             let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64);
-            if h.hits.iter().any(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+            if h.hits.iter().any(|(r, _, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         }
     }
     hit
 }
+
+thread_local! { static HITS: std::cell::RefCell<Vec<([f64; 4], String, bool)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+/// 시험(compare/liqv_e2e.py): 지난 장의 기간 단추 자리(화면 px) · 이름(Win:30 · Lad:7 · Pp:1W) · 눌림
+pub fn test_hits() -> Vec<([f64; 4], String, bool)> { HITS.with(|v| v.borrow().clone()) }
 
 /// 보기 한 장: at = .lq-cols 왼쪽 위 · w×h = 그 크기
 pub fn ui(ch: &mut crate::Chart, ui: &mut egui::Ui, now: f64, at: Pos2, w: f64, h: f64) {
@@ -216,6 +222,7 @@ mod t {
                 };
                 near(lqd, r4(&d["d"]), ".lq-d");
                 let h = head_of(&ch, i, b[2], &m);
+                assert_eq!(h.dashed.is_some(), d["tag"] == "dashed", "경우 {k} {s} 꼬리표 테 꼴 {}", d["tag"]);
                 let mut items = h.items.clone();
                 if let Some(q) = h.dashed { items.push(It::O { x: q[0], y: q[1], w: q[2], h: q[3], lw: 1.0, c: Col::Neutral, a: 0.26, rad: 4.0, k: false }); }
                 let (act, _) = actual(&items, &m);

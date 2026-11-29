@@ -125,7 +125,7 @@ pub fn inp_tick(hidden: bool) { with(|c| { let api = c.feed.urls.api.clone(); cr
 /// 접착의 서비스워커·PushManager 답(inp.rs St::on_push)
 #[wasm_bindgen]
 pub fn inp_push(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); with(|c| { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_push(&v, &api)); c.feed.dirty = true; }); }
-/// 시험(compare/inp_e2e.py): 누르기 자리 JSON {inp, acc: [[x,y,w,h,이름]..], note, wr: [[x,y,w,h]]} -- 화면 px
+/// 시험(compare/inp_e2e.py · liqv_e2e.py): 누르기 자리 JSON {inp, acc, tabs: [[x,y,w,h,이름]..], liqv: [[x,y,w,h,이름,눌림]..], note, wr: [[x,y,w,h]]} -- 화면 px
 #[wasm_bindgen]
 pub fn test_hits() -> String {
     let o = CH.with(|c| c.borrow().as_ref().map(|c| c.borrow().origin)).unwrap_or(pos2(0.0, 0.0));
@@ -133,7 +133,9 @@ pub fn test_hits() -> String {
     let (inp, rects, push) = crate::inp::with(|s| (s.hits.iter().map(|(r, h)| row(*r, crate::inp::hit_name(h))).collect::<Vec<_>>(), s.rects,
         serde_json::json!({"step": s.push.step, "perm": s.push.perm, "supported": s.push.supported, "reg": s.push.reg, "sub": s.push.sub, "busy": s.push.busy, "main": format!("{:?}", s.main()), "result": s.push.result.0})));
     let acc: Vec<_> = crate::acc::tab_hits().into_iter().map(|(r, n)| row([r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]], n)).collect();
-    serde_json::json!({"push": push, "inp": inp, "acc": acc, "note": rects.0.map_or(vec![], |r| vec![r]), "wr": rects.1.map_or(vec![], |r| vec![r])}).to_string()
+    let tabs: Vec<_> = crate::tabs::test_hits().into_iter().map(|(r, n)| row(r, n)).collect();
+    let liqv: Vec<_> = crate::liqv::test_hits().into_iter().map(|(r, n, on)| serde_json::json!([r[0], r[1], r[2], r[3], n, on])).collect();
+    serde_json::json!({"push": push, "inp": inp, "acc": acc, "tabs": tabs, "liqv": liqv, "note": rects.0.map_or(vec![], |r| vec![r]), "wr": rects.1.map_or(vec![], |r| vec![r])}).to_string()
 }
 /// 시험: 모달 단추·✕ 처리기(inp.rs act)
 #[wasm_bindgen]
