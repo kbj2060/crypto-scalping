@@ -699,7 +699,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let (x1, y0) = (17.0, 72.0);
     // 머리(.ops-health-head 55 · 아래 선) · 제목 «Option» 17px · 옆 한 줄 = 수집 시각(5103 optHead · 5096 optAsOf)
     b.v.push(rc(17.0, 71.0, cw, 1.0, Col::SoftLine, 1.0, 0.0));
-    let tw = b.t(35.0, 43.5, "Option", 17.0, 400, Col::Text, 1.0);
+    let tw = b.t(35.0, 43.5, "Option", 17.0, crate::draw::DISPLAY, Col::Text, 1.0);
     let hx = 35.0 + tw + 26.0;
     let gex = i.gex;
     let cur = cur(i.asset, gex);

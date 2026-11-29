@@ -8,7 +8,7 @@
 //! 11-29 둘째: 왼쪽 카드 레일(누르면 그 카드로 · 고정 풀림) · 머리 잠금(기본 켬 = 페이지 휠 막음)·전체화면 단추(모양만) · 맨 위 줄 고정(sticky 앱바 0~62 · 바탕 = 페이지 바탕) ·
 //!   페이지 바탕 = 원본 --page-bg(창에 고정 세로 그라디언트 + 왼쪽 위 원형 빛) · 카드 면 = --panel + 위→아래 흰 8% 그라디언트 · 테 · 그림자 0 20 54 .28 · 위 안쪽 빛 1px.
 //! 빈 자리(아직 Rust 에 없음): 선 주문(LONG·SHORT 줄)·대기선·손절선·주문 상태 줄 · 틱 보기 · 전체화면 동작 -- 맨 위 오른쪽 «주문 = 원래 화면» 링크(/dashboard/live/?ui=js).
-//! ponytail: 카드 제목 글꼴 = Pretendard(원본 Space Grotesk 500) · 글래스 테마는 바탕·카드 면이 단색(다크만 그라디언트) -- 고칠 때는 styles.css 의 라이트 --page-bg 를 옮긴다.
+//! ponytail: 글래스 테마는 바탕·카드 면이 단색(다크만 그라디언트) -- 고칠 때는 styles.css 의 라이트 --page-bg 를 옮긴다.
 use crate::{feed, slot, Chart};
 use eframe::egui::{self, Color32, Event, Id, LayerId, Mesh, MouseWheelUnit, Order, Painter, Pos2, Rect, Shape, Stroke, UiBuilder, pos2, vec2};
 
@@ -232,15 +232,16 @@ impl Page {
             let r = Rect::from_min_size(off(X, top), vec2(l.w as f32, h as f32));
             if lt { p.rect(r, 18.0, Color32::from_rgba_unmultiplied(255, 255, 255, 107), Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside); } else { panel_dark(&p, r); }
         };
-        let text = |x: f64, yy: f64, s: &str, z: f32, c: crate::fp::Col| { p.text(off(x, yy), egui::Align2::LEFT_TOP, s, crate::draw::fid(z, 400), crate::draw::rgba(c, 1.0)); };
+        let text = |x: f64, yy: f64, s: &str, z: f32, c: crate::fp::Col, wt: u16| { p.text(off(x, yy), egui::Align2::LEFT_TOP, s, crate::draw::fid(z, wt), crate::draw::rgba(c, 1.0)); };
         for (k, top) in t.iter().enumerate() { panel(*top, if k == 3 { self.opt_h } else { l.card_h }); }
         use crate::fp::Col::{Muted, Text};
-        text(TITLE_X, t[0] + 36.5, "Footprint", 17.0, Text);
-        text(TITLE_X, t[1] + 35.5, "Macro Trend", 17.0, Text);
-        text(258.1, t[1] + 35.5, "ETF 이후 기준 · 13주 · 표본내 연구, 신호 아님", 12.0, Muted);
-        text(TITLE_X, t[2] + 35.5, "News", 17.0, Text);
-        text(200.7, t[2] + 35.5, "jevk5:4b 판정 · 참고, 신호 아님", 12.0, Muted);
-        text(TITLE_X, t[4] + 35.45, "Account", 17.0, Text); // Option 제목은 opt.rs 가 그린다
+        text(TITLE_X, t[0] + 36.5, "Footprint", 17.0, Text, crate::draw::DISPLAY);
+        text(TITLE_X, t[1] + 35.5, "Macro Trend", 17.0, Text, crate::draw::DISPLAY);
+        let sub_x = |s: &str| TITLE_X + crate::draw::measure(&p, s, 17.0, crate::draw::DISPLAY) - 0.085 * s.chars().count() as f64 + 12.0; // .opt-card-head gap 12 · 제목 자간 −.005em(17px = −0.085/글자)
+        text(sub_x("Macro Trend"), t[1] + 35.5, "ETF 이후 기준 · 13주 · 표본내 연구, 신호 아님", 12.0, Muted, 400);
+        text(TITLE_X, t[2] + 35.5, "News", 17.0, Text, crate::draw::DISPLAY);
+        text(sub_x("News"), t[2] + 35.5, "jevk5:4b 판정 · 참고, 신호 아님", 12.0, Muted, 400);
+        text(TITLE_X, t[4] + 35.45, "Account", 17.0, Text, crate::draw::DISPLAY); // Option 제목은 opt.rs 가 그린다
         // 고정 앱바 층(카드 위 · 코인 탭·팝업(앞 층) 아래): 바탕 = 같은 페이지 바탕 → 그 위 세션·코인 이름·경보·전광판·주문 링크 · 왼쪽 레일
         let top = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_page_top")));
         let bar = Rect::from_min_size(pos2(X as f32, 0.0), vec2(l.w as f32, APP_H as f32));
@@ -248,8 +249,7 @@ impl Page {
         if !crate::ord::on() { self.order_link(ui, &top, pos2(l.row[0] as f32, 0.0)); } // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 화면 0~15) · ?orders=1 이면 주문 칸이 차트 위에
         self.rail(ui, &top, sr, y, &t);
         // 머리 줄 = 원본 flex: 제목(.card-title 500 17px · 자간 −.005em · 오른쪽 14) → 사이 18 → 보기·봉 단추 줄 → 사이 18 → 잠금 · 전체화면(+58) -- 글 폭이 정한다(상수였을 때 리눅스 힌팅 폭에 맞춰 3px 어긋남)
-        //   ponytail: 원본 제목 글꼴 Space Grotesk 는 rtui 에 없다(fonts/README) -- 그 글꼴로 뜬 원본과는 제목 폭만큼 다르다
-        let tabs_x = TITLE_X + crate::draw::measure(&p, "Footprint", 17.0, 500) - 9.0 * 0.085 + 14.0 + 18.0;
+        let tabs_x = TITLE_X + crate::draw::measure(&p, "Footprint", 17.0, crate::draw::DISPLAY) - 9.0 * 0.085 + 14.0 + 18.0;
         crate::tabs::place((tabs_x - l.chart[0]) as f32, (TABS[1] - l.chart[1]) as f32);
         let lock_x = match crate::tabs::row_w() { w if w > 0.0 => tabs_x + w + 18.0, _ => LOCK[0] };
         self.lock_btns(ui, &p, off(lock_x, LOCK[1]), off(lock_x + WIDE[0] - LOCK[0], WIDE[1]));

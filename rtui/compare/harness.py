@@ -10,6 +10,7 @@ LAUNCH = ["--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:9",
 # 2026-11-21 여섯째 조각: 지금 화면이 실제로 받는 글꼴 그대로 -- Pretendard Variable(jsdelivr 가변 · 같은 v1.3.9 공식 PretendardVariable.ttf) · JetBrains Mono(구글 글꼴 400·700 자리 = 공식 v2.304 Regular·Bold)
 # (전에는 Pretendard-Bold 한 벌을 45~920 전부에 줬다 -- 400·800 도 Bold 로 그려졌다. 옛 방식 = RTUI_FONT_OLD=1)
 FONT_CSS = "@font-face{font-family:'Pretendard Variable';src:url(http://fx.invalid/font/PretendardVariable.ttf) format('truetype');font-weight:45 920;}"
+GROT_CSS = "@font-face{font-family:'Space Grotesk';src:url(http://fx.invalid/font/SpaceGrotesk-Medium.ttf) format('truetype');font-weight:500;}"  # 카드 제목(.card-title 500)
 MONO_CSS = "".join(f"@font-face{{font-family:'JetBrains Mono';src:url(http://fx.invalid/font/JetBrainsMono-{n}.ttf) format('truetype');font-weight:{w};}}" for n, w in (("Regular", 400), ("Bold", 700)))
 import os as _os
 if _os.environ.get("RTUI_FONT_OLD"):
@@ -55,7 +56,7 @@ def make_route(wt, api, font=None):
         if u.hostname == "cdn.jsdelivr.net" and "pretendard" in u.path:
             return r.fulfill(body=FONT_CSS, content_type="text/css", headers={"Access-Control-Allow-Origin": "*"})
         if u.hostname == "fonts.googleapis.com":
-            return r.fulfill(body=MONO_CSS if "JetBrains" in u.query else "", content_type="text/css", headers={"Access-Control-Allow-Origin": "*"})
+            return r.fulfill(body=(MONO_CSS if "JetBrains" in u.query else "") + (GROT_CSS if "Space" in u.query else ""), content_type="text/css", headers={"Access-Control-Allow-Origin": "*"})
         if u.hostname != "fx.invalid":
             return r.abort()
         if u.path == "/font/p.ttf":

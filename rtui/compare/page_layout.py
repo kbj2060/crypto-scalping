@@ -12,7 +12,7 @@ OUT = pathlib.Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fakesrv
-from harness import FONT_CSS, MONO_CSS
+from harness import FONT_CSS, MONO_CSS, GROT_CSS
 
 acct = json.loads((HERE / "fixture/acc_in.json").read_text())[0]["acct"]
 # 지어낸 계좌를 받은 시각 가격에 맞춘다(진입가 3150·141 그대로면 전광판 손익이 허브 가격 1642·70 과 어긋난 큰 수가 된다) -- 같은 비율로 옮김
@@ -41,7 +41,7 @@ def route(base):
         u = rq.request.url
         if u.startswith(base) or u.startswith("data:") or u.startswith("blob:"): return rq.continue_()
         if "cdn.jsdelivr.net" in u and "pretendard" in u.lower(): return rq.fulfill(body=FONT(FONT_CSS), content_type="text/css", headers={"Access-Control-Allow-Origin": "*"})
-        if "fonts.googleapis.com" in u: return rq.fulfill(body=FONT(MONO_CSS) if "JetBrains" in u else "", content_type="text/css", headers={"Access-Control-Allow-Origin": "*"})
+        if "fonts.googleapis.com" in u: return rq.fulfill(body=FONT((MONO_CSS if "JetBrains" in u else "") + (GROT_CSS if "Space" in u else "")), content_type="text/css", headers={"Access-Control-Allow-Origin": "*"})
         return rq.abort()
     return r
 
