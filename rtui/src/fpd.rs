@@ -856,7 +856,7 @@ mod t {
         for (k, v) in s["heat"].as_object().unwrap() { st.heat.insert(k.clone(), cell_of(v)); }
         st
     }
-    /// 정답지 = 원본 fp_daily.js draw() 를 가짜 캔버스에서 돌린 명령(compare/fpd_js.mjs) -- 명령 차례·수·글·색·정렬·바닥선 같음 · 수 1e-6
+    /// 정답지 = 원본 fp_daily.js draw() 를 가짜 캔버스에서 돌린 명령(compare/fpd_js.mjs) -- 명령 차례·수·글·색·정렬·바닥선 같음 · 수 1e-6 · 조작(zoomAt·panBy·setView) i0·span 1e-9
     #[test]
     fn js_parity() {
         let inp = fx("fpd_in.json");
@@ -872,6 +872,16 @@ mod t {
             for (j, (a, b)) in ops.iter().zip(e).enumerate() { assert!(near(a, b), "입력 {k} 명령 {j}\nrtui {a}\n원본 {b}"); }
             assert_eq!(ops.len(), e.len(), "입력 {k} 명령 수");
             n += e.len();
+            // 조작(원본 zoomAt·panBy·setView 를 차례대로) -- [i0, span] 1e-9
+            for a in s["nav"].as_array().unwrap() {
+                let (w, h, act) = (s["W"].as_f64().unwrap(), s["H"].as_f64().unwrap(), &a[0]);
+                match act[0].as_str().unwrap() {
+                    "z" => st.zoom_at(act[1].as_f64().unwrap(), act[2].as_f64().unwrap(), w, h),
+                    "p" => st.pan_by(act[1].as_f64().unwrap(), w, h),
+                    _ => st.set_view(act[1].as_f64()),
+                }
+                assert!((st.i0 - a[1].as_f64().unwrap()).abs() < 1e-9 && (st.span - a[2].as_f64().unwrap()).abs() < 1e-9, "입력 {k} 조작 {act}: {} {} vs {a}", st.i0, st.span);
+            }
         }
         assert!(n > 20_000, "{n}");
         eprintln!("fpd js_parity: 명령 {n}");

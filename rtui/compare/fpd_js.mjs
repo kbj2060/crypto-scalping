@@ -8,7 +8,7 @@ const src0 = fs.readFileSync(process.env.FPD_JS || here + "../../dashboard/live/
 const app = fs.readFileSync(process.env.APP_JS || here + "../../dashboard/live/app.js", "utf8");
 const hook = "  window.fpDailyActive = function () { return S.on; };";
 if (!src0.includes(hook)) throw "hook";
-const src = src0.replace(hook, hook + " window.__S = S; window.__draw = draw;");   // 닫힌 함수 밖으로 상태·그리기만(나머지는 원본 그대로)
+const src = src0.replace(hook, hook + " window.__S = S; window.__draw = draw; window.__setView = setView; window.__zoomAt = zoomAt; window.__panBy = panBy;");   // 닫힌 함수 밖으로 상태·그리기만(나머지는 원본 그대로)
 const cut = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
 const dens = cut("const DENSITY_STOPS_DARK", "\n// 가격 꼬리표") + "\n" + cut("function clamp01(v) {", "\nfunction clampNum");
 
@@ -20,7 +20,7 @@ const day = (i) => new Date(Date.UTC(2024, 0, 1) + i * 86400e3).toISOString().sl
 const h4 = (i) => new Date(Date.UTC(2026, 9, 10) + i * 4 * 3600e3).toISOString().slice(0, 13);
 function cols(n, keyOf, p0, vol, o) {
   const D = { d: [], o: [], h: [], l: [], c: [], bv: [], sv: [], bq: [], sq: [], oi: [], ll: [], ls: [], part: [], src: [] };
-  let p = p0, oi = 4e6;
+  let p = p0, oi = 4e6 * (o.oiScale || 1);
   for (let i = 0; i < n; i++) {
     const op = p, cl = r2(p * (1 + (rnd() - 0.5) * vol)), hi = r2(Math.max(op, cl) * (1 + rnd() * vol * 0.5)), lo = r2(Math.min(op, cl) * (1 - rnd() * vol * 0.5));
     const bq = r2(1e5 + rnd() * 2e5), sq = r2(1e5 + rnd() * 2e5), vw = (hi + lo) / 2;
@@ -46,9 +46,10 @@ function xcvd(D, fund) {
   return X;
 }
 // 칸: 그 날 고저 사이 행마다 매수·매도(가끔 0) · 히트맵: 고저 ±15% 밖까지 밀도·몫
-function cellOf(D, i, row) {
+function cellOf(D, i, row, c) {
   const k0 = Math.floor(D.l[i] / row), k1 = Math.floor(D.h[i] / row), buy = [], sell = [];
-  for (let k = k0; k <= k1; k++) { const z = rnd() < 0.1; buy.push(z ? 0 : r2(rnd() * 5e4)); sell.push(z ? 0 : r2(rnd() * 5e4)); }
+  for (let k = k0; k <= k1; k++) { const z = rnd() < 0.1; buy.push(z ? 0 : c.intCells ? Math.floor(rnd() * 4) : r2(rnd() * 5e4)); sell.push(z ? 0 : c.intCells ? Math.floor(rnd() * 4) : r2(rnd() * 5e4)); }
+  if (c.intCells && i % 4 === 0) { buy[0] = 9920; sell[0] = 9960; }   // cqty 경계(9950) 양쪽 · 나머지는 0~3 정수(같은 합 = 최다·가치 영역 동점)
   return [k0 * row, buy, sell];
 }
 function heatOf(D, i, row) {
@@ -61,7 +62,7 @@ const base = { period: "1d", asset: "eth", n: 60, p0: 3000, vol: 0.06, W: 1400, 
 const CASES = [
   { span: 30 },
   { n: 260, span: 180, X: "nofund", oiGap: [100, 140], noLiq: true },
-  { n: 450, span: "all", X: "none" },
+  { n: 420, span: "all", X: "none" },
   { period: "4h", n: 50, span: 12, X: "none" },
   { W: 500, H: 560, span: 7 },
   { span: 30, lanesBig: true },
@@ -71,6 +72,11 @@ const CASES = [
   { asset: "xrp", p0: 0.62, span: 20, vol: 0.08 },
   { span: 30, hover: { i: 55, y: 690 } },
   { n: 40, span: 50, H: 330, W: 900, X: "nofund" },
+  { span: 20, oiScale: 0.01 },
+  { span: 15, intCells: true },
+  { period: "4h", n: 50, span: 15, X: "none" },
+  { span: 30, H: 900, p0: 2500 },
+  { span: 25, W: 1600, p0: 3400, vol: 0.04 },
 ].map((c) => ({ ...base, ...c }));
 
 // ── 가짜 캔버스 ──
@@ -130,20 +136,25 @@ function run(c) {
   if (c.X !== "none") S.XT = 1.795e12;
   S.PP = null; S.PPK = "x"; S.PPT = 1.795e12;   // 포지션 프로파일(오른쪽 벽) = 없음 -- 안 옮긴 칸
   // 기본 범위 = setView(span) 그대로(원본 식) -- 넣는 값은 rtui 가 같은 식으로 다시 낸다
-  S.span = c.span === "all" ? S.n + 2 : c.span; S.i0 = S.n - S.span + Math.min(1.5, S.span * 0.1);
-  S.span = Math.max(S.period === "4h" ? 3 : 7, Math.min(S.span, S.n + 4)); S.i0 = Math.max(-S.span * 0.6, Math.min(S.i0, S.n - S.span * 0.4));
+  env.__setView(c.span);   // 원본 setView(최신 날 · 오른쪽 빈 자리 · clampView)
   S.yOff = c.yOff;
   env.__draw();   // 첫 판 = 행 크기·보이는 범위를 안다(받기는 가짜 타이머라 안 나간다)
   const v = S.view, box = { eth: 25, xrp: 0.0125 }[c.asset];
   const cells = {}, heat = {};
   for (let i = v.a; i <= v.b; i++) {
-    if (!(c.miss && i % c.miss === 0)) { const x = i === v.a + 1 ? null : cellOf(D, i, v.row); S.cells.set(v.row + "|" + D.d[i], x); cells[v.row + "|" + D.d[i]] = x; }
+    if (!(c.miss && i % c.miss === 0)) { const x = i === v.a + 1 ? null : cellOf(D, i, v.row, c); S.cells.set(v.row + "|" + D.d[i], x); cells[v.row + "|" + D.d[i]] = x; }
     for (const r of new Set([v.row, box])) { const h = i === v.a + 2 ? null : heatOf(D, i, r); S.heat.set(r + "|" + D.d[i], h); heat[r + "|" + D.d[i]] = h; }
   }
   if (c.hover) S.hover = c.hover;
   ops.length = 0;
   env.__draw();
-  return { inp: { ...c, D, X: S.X, i0: S.i0, span: S.span, cells, heat }, ops: merge(ops), view: { a: v.a, b: v.b, row: v.row, lo: S.view.lo, hi: S.view.hi } };
+  const i0 = S.i0, span = S.span, nav = [];
+  // 조작(원본 zoomAt·panBy·setView): 휠 확대·축소(커서 자리) · 가로 이동 · 범위 단추 -- 차례대로 [i0, span]
+  for (const a of [["z", c.W * 0.3, 0.7], ["z", c.W * 0.9, 1.45], ["p", 240], ["p", -9000], ["z", 20, 50], ["v", 7], ["v", "all"], ["z", c.W * 0.5, 0.01]]) {
+    if (a[0] === "z") env.__zoomAt(a[1], a[2]); else if (a[0] === "p") env.__panBy(a[1]); else env.__setView(a[1]);
+    nav.push([a, S.i0, S.span]);
+  }
+  return { inp: { ...c, D, X: S.X, i0, span, cells, heat, nav }, ops: merge(ops), view: { a: v.a, b: v.b, row: v.row, lo: S.view.lo, hi: S.view.hi } };
 }
 
 const res = CASES.map(run);

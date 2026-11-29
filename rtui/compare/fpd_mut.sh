@@ -14,7 +14,8 @@ run() {   # $1 이름 · $2 sed 식
   if test_ "$T/js.json" "$n"; then echo "✗ $n: 못 잡음"; else echo "✓ $n: 잡음 -- $(grep -m1 -A1 'panicked' "$T/$n.log" | tail -1 | cut -c1-110)"; fi
 }
 if [ -z "${ONLY_R:-}" ]; then
-run lay_lane   's/? 0.07 : 0.055)));/? 0.07 : 0.06)));/'
+# 레인 높이 0.055(0.07) 는 닿지 않는다 -- 가격 칸 55% 하한(min)이 늘 먼저 묶는다(레인 9~11칸) · 그 하한을 바꾼다
+run lay_lane   's/Math.floor((H - fixed - 0.55 \* (H - axisH)) \/ units)/Math.floor((H - fixed - 0.5 * (H - axisH)) \/ units)/'
 run lay_pw     's/var PW = narrow ? 56 : 160;/var PW = narrow ? 56 : 150;/'
 run lay_big    's/l\[0\] === "xoi" ? 5 : l\[0\] === "xcvd" ? 4 : 2\]/l[0] === "xoi" ? 4 : l[0] === "xcvd" ? 4 : 2]/'
 run row_px     's/var DEFAULT_SPAN = 30, ROW_PX = 11;/var DEFAULT_SPAN = 30, ROW_PX = 12;/'
@@ -57,4 +58,4 @@ rmut r_va      's/if u >= dd { up += 1;/if u > dd { up += 1;/'
 rmut r_stable  's/ks.sort_by(|x, y| h.2\[\*y\].total_cmp(\&h.2\[\*x\]));/ks.sort_by(|x, y| h.2[*x].total_cmp(\&h.2[*y]));/'
 rmut r_week    's/((ms \/ 86_400_000.0).floor() as i64 + 4).rem_euclid(7)) == Some(1)/((ms \/ 86_400_000.0).floor() as i64 + 3).rem_euclid(7)) == Some(1)/'
 rmut r_tz      's/iso_of((ms \/ 1000.0) as i64 - tz \* 60)/iso_of((ms \/ 1000.0) as i64 + tz * 60)/'
-rmut r_halo    's/fn halo(\&mut self, s: \&str, x: f64, y: f64, col: \&str) { self.s.lw = 3.0;/fn halo(\&mut self, s: \&str, x: f64, y: f64, col: \&str) { self.s.lw = 2.0;/'
+rmut r_pad     's/let pad = { let p = (hi - lo) \* 0.05;/let pad = { let p = (hi - lo) * 0.04;/'
