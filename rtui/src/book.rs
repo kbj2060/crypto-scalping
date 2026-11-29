@@ -181,7 +181,11 @@ fn draw_c(g: &Geo, r: &Ras, _cur: f64, _m: &dyn Fn(&str, f64, u16) -> f64) -> Ve
             v.push(Prim::Rect { x: x0 + px as f64, y: y_t, w: 1.0, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
         }
     }
-    let pts: Vec<[f64; 2]> = (0..w).filter_map(|px| { let c = ((px + 1) * r.cols / w).max(1) - 1; let m = r.mid[c]; (m.is_finite() && m > 0.0).then(|| [x0 + px as f64 + 0.5, top.max(bot.min(g.y_at(m)))]) }).collect();
+    // 중간가 = 그 1px 열에 든 초들의 평균(1초 값 그대로면 열마다 튀어 띠를 가린다)
+    let pts: Vec<[f64; 2]> = (0..w).filter_map(|px| {
+        let ms: Vec<f64> = (0..r.cols).filter(|c| (c * w / r.cols).min(w - 1) == px).map(|c| r.mid[c]).filter(|m| m.is_finite() && *m > 0.0).collect();
+        (!ms.is_empty()).then(|| [x0 + px as f64 + 0.5, top.max(bot.min(g.y_at(ms.iter().sum::<f64>() / ms.len() as f64)))])
+    }).collect();
     if pts.len() > 1 { v.push(Prim::Line { pts, c: Col::Ink, a: 0.9, lw: 1.2, dash: None, clip: Clip::No }); }
     let mins = (r.cols as f64 * r.dt / 60.0).round();
     v.push(txt(x0, bot - 5.0, format!("{}분 전", mins), Col::Muted, 500, Anchor::Start));
