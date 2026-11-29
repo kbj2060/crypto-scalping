@@ -10,7 +10,7 @@
 |---|---|---|
 | `@depth@100ms` + REST 스냅숏 + `pu` 검사 | ✅ 원문 그대로 저장(ETH 09-14~), 매 시 스냅숏, `_gap` 표시 | 🔴재접속 구멍은 `_gap` 없이 남는다(수집기 설계) → 읽는 쪽 `pu` 검사로 잡힘. 11월 28일 중 무효 1.34%. 🔴Rust 수집기(`rtcollect depth`)는 스냅숏 REST 가 **기본 꺼짐** — 넘길 때 `RTCOLLECT_REST=1` 없으면 첫 줄이 null 이라 북을 못 세운다 |
 | `@aggTrade`(q·nq) | ⚠️ `@trade`(개별 체결)를 받아 테이커 주문으로 되묶고 **1초×$0.1칸 집계만** 저장 | 원본 체결·ms 순서·`nq` 없음 → 칸 폭·묶음 규칙을 바꿔 다시 계산 불가 |
-| RPI 분리(`q − nq`) | 표본 확인만 | 60초 표본: aggTrade Σq = Σnq = @trade Σq(402.701 ETH, nq≠q 0건) → 이 순간 RPI 체결 0. 10분 표본은 §6 |
+| RPI 분리(`q − nq`) | 표본 확인만 | 60초 표본: aggTrade Σq = Σnq = @trade Σq(402.701 ETH, nq≠q 0건) · 10분 표본도 6,729.664 ETH 로 셋 다 같음 → RPI 체결 0(§6) |
 | `@bookTicker` | ⚠️ 파일 저장(`orderflow/bookticker/ETHUSDT`)이 09-14~**11-06 에서 멈춤** · 실시간 수신은 rtcore(대시보드)가 함, 저장 여부 미확인 | 이번 계산은 depth 로 최우선가를 다시 만듦(100ms 해상도) |
 | `@markPrice@1s` | ✅ `rtcollect binance_ctx`(/market 경로) | — |
 | 시각 3종(T·E·수신) | ⚠️ 호가 원문엔 T·E 있음, **프레임별 수신 시각 없음** · 체결 lake 는 초(T)만 | 지연 측정 불가 |
