@@ -256,6 +256,7 @@ impl Page {
         let vis = |top: f64, h: f64| top + h > y && top < y + sr.height() as f64;
         let mut drawn: Vec<(&'static str, [f64; 4])> = vec![];
         let mut sc = None;
+        let mut want: Option<String> = None; // 전광판 칸이 고른 코인
         let (opt_top, acc_top) = (t[3], t[4]);
         for i in 0..self.cards.len() {
             let k = self.cards[i].k;
@@ -266,6 +267,13 @@ impl Page {
                     ch.origin = off(l.chart[0], l.chart[1]);
                     if vis(t[0], l.card_h) {
                         crate::ordui::input(ui, now); // ?orders=1 주문 층(ordui.rs) -- 그 단추 위 누르기는 차트가 안 받는다
+                        // «지표 방향» 판 접기 단추(지난 장 자리 · 7750 flip -- 누르기는 차트로 안 간다)
+                        if let Some(b) = crate::dirb::fold_btn() {
+                            let r = Rect::from_min_size(ch.origin + vec2(b[0] as f32, b[1] as f32), vec2(b[2] as f32, b[3] as f32));
+                            if press(ui, r).is_some() { crate::dirb::fold_flip(); ch.feed.dirty = true; }
+                            if ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q)) { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. }))); }
+                        }
+                        crate::dirb::fold_clear();
                         sc = ch.ui(ui, now);
                         crate::ordui::paint(ui, ch.origin, ch.geo, l.chart[2] as f32, Rect::from_min_max(pos2(0.0, APP_H as f32), sr.max), now);
                     }
@@ -279,8 +287,21 @@ impl Page {
                     (ch.origin, ch.cfg.w_all) = (pos2(tx as f32, (TICKER[1] - LOCK_Y) as f32), tw);
                     ui.scope_builder(UiBuilder::new().layer_id(top.layer_id()), |ui| ch.ui_acct(ui, now));
                     drawn.push(("ticker", [tx, TICKER[1], tw, crate::acct::H]));
+                    // 칸 누르기 = 그 코인 탭 누르기(3936 · 탭 줄에 있는 코인만 -- 고정 + 지금)
+                    let cs = crate::acct::chips(ch.feed.acct.as_ref(), &ch.feed.prices);
+                    let q = ui.input(|i| i.pointer.hover_pos()).filter(|q| q.y >= ch.origin.y && q.y < ch.origin.y + crate::acct::H as f32);
+                    if let Some(i) = q.and_then(|q| crate::acct::at(cs.len(), tx, tw, q.x as f64)) {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        if ui.input(|i| i.pointer.primary_clicked()) { want = Some(cs[i].a.clone()); }
+                    }
                 }
-                K::Mth => { ch.origin = off(0.0, l.mth[1]); if vis(l.mth[1], 40.0) { if let Some((w, h)) = ch.ui_mt(ui, now) { drawn.push(("mth", [l.mth[0] - w, l.mth[1], w, h])); } } }
+                K::Mth => { // 누르기 = Macro Trend 카드로(3541 data-mt-go · scrollIntoView -- 잠금은 그대로)
+                    ch.origin = off(0.0, l.mth[1]);
+                    if vis(l.mth[1], 40.0) { if let Some((w, h)) = ch.ui_mt(ui, now) {
+                        drawn.push(("mth", [l.mth[0] - w, l.mth[1], w, h]));
+                        if press(ui, Rect::from_min_size(off(l.mth[0] - w, l.mth[1]), vec2(w as f32, h as f32))).is_some() { self.goal = Some((t[1] - APP_H).clamp(0.0, (tops(&l, self.opt_h)[4] + l.card_h + FOOT - sr.height() as f64).max(0.0))); }
+                    } }
+                }
                 K::S1 => { ch.origin = off(l.s1[0], l.s1[1]); if vis(l.s1[1], l.s1[3]) { ch.ui_s1(ui); } drawn.push(("s1", l.s1)); }
                 K::Mc => { ch.origin = off(l.mc[0], l.mc[1]); if vis(l.mc[1], crate::mc::H) { ch.ui_mc(ui); } drawn.push(("mc", [l.mc[0], l.mc[1], l.mc[2], crate::mc::H])); }
                 K::Fc => { ch.origin = off(l.fc[0], l.fc[1]); if vis(l.fc[1], 400.0) { let h = ch.ui_dirs(ui, now); drawn.push(("fc", [l.fc[0], l.fc[1], l.fc[2], h])); } }
@@ -300,6 +321,9 @@ impl Page {
         for (n, k) in ["rail0", "rail1", "rail2", "rail3", "rail4"].into_iter().enumerate() { drawn.push((k, [6.5, 18.0 + 63.0 * n as f64 + y, 58.0, 57.0])); }
         drawn.push(("lock", [lock_x, LOCK[1], 40.0, 40.0])); drawn.push(("wide", [lock_x + WIDE[0] - LOCK[0], WIDE[1], 40.0, 40.0]));
         self.drawn = drawn;
+        if let Some(a) = want.filter(|a| crate::inp::with(|s| s.active != *a && s.pins.iter().any(|p| p == a))) {
+            if crate::inp::with(|s| s.pick(&a)) { crate::inp::switch(&mut self.cards[0].ch, &a); }
+        }
         self.follow_asset();
         let a = self.asset.clone();
         crate::ord::with(|s| s.switch(&a, now)); // 1861 setActiveSnapshotAsset → manualWaitPoll(같은 코인이면 아무것도 안 함)
@@ -387,6 +411,13 @@ impl Page {
         if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         if hov && ui.input(|i| i.pointer.primary_clicked()) { ui.ctx().open_url(egui::OpenUrl::same_tab("/dashboard/live/?ui=js")); }
     }
+}
+
+/// 이 상자를 눌렀나(눌린 자리) · 올려 두면 손가락 커서
+fn press(ui: &egui::Ui, r: Rect) -> Option<Pos2> {
+    let q = ui.input(|i| i.pointer.hover_pos()).filter(|q| r.contains(*q))?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    ui.input(|i| i.pointer.primary_clicked()).then_some(q)
 }
 
 /// 원본 다크 --page-bg(창에 고정 · background-attachment fixed): linear 180° #1d222b 0% · #161a22(--bg) 46% · #13171f 100% 위에
