@@ -277,6 +277,7 @@ impl Page {
             crate::head::set_top(l.x, l.w, l.mode == Mode::Narrow);
             crate::news::set_natural(!l.fit());
             crate::fc::set_wide(l.mode == Mode::Narrow);
+            crate::ordui::set_one(l.mode == Mode::Narrow);
         }
         self.y = self.y.min(self.y_max(sr.height() as f64).max(l.lock_y));
         crate::help::input(ui); // «?» 설명 팝업(열림·닫힘 누르기는 아래 카드로 안 간다)
