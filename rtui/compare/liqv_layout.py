@@ -67,6 +67,7 @@ with sync_playwright() as p:
                 x = pg.evaluate(DUMP, f + " > header")
                 for k in ("boxes", "lines", "rings"): x[k] = [q for q in x[k] if q["c"][3] > 0]
                 d["dump"] = x
+                d["tag"] = pg.evaluate("(s) => getComputedStyle(document.querySelector(s)).borderTopStyle", f + " > header .lq-tag")   # 꼬리표 테 꼴(점선 = 추정 -- 덤프는 테 꼴을 안 적는다)
                 o[s] = d
             out.append(o)
             pg.close()
