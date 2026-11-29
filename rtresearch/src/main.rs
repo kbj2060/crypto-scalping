@@ -978,6 +978,39 @@ fn mock() {
     println!("창 끝 {} · 5분 움직임 {:+.1}bp · 뒤 60초 {:+.1}bp · 가격 {lo_p:.2}~{hi_p:.2}", d.t(e), d.ret(e - 300, e), d.ret(e, e + 60));
 }
 
+/// rtcore::tilt::Book(라이브 코드)에 저장된 호가 시각 파일을 그대로 먹여 초 끝 OBI-10·25 를 검증판 패널과 대조 -- 같은 규칙이면 차이 ≈ 0
+fn tiltcheck(hours: &[String]) {
+    let d = Data::load();
+    let (mut n, mut worst, mut v10, mut v25) = (0usize, 0.0f64, vec![], vec![]);
+    for h in hours {
+        let f = std::fs::File::open(format!("{DD}/{h}.jsonl.gz")).unwrap();
+        let mut book: Option<rtcore::tilt::Book> = None;
+        let mut cur: Option<i64> = None;
+        let mut last: Option<(f64, f64)> = None;
+        let mut check = |s: i64, o: Option<(f64, f64)>| {
+            let Some((o10, o25)) = o else { return };
+            let (p10, p25) = (d.v(9, s - d.t0), d.v(10, s - d.t0));
+            if !p25.is_finite() { return }
+            worst = worst.max((o25 - p25).abs()).max((o10 - p10).abs());
+            v10.push((o10, p10)); v25.push((o25, p25)); n += 1;
+        };
+        for line in BufReader::new(flate2::read::MultiGzDecoder::new(f)).split(b'\n') {
+            let Ok(line) = line else { break };
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+            if line.starts_with(b"{\"_snapshot\"") { book = rtcore::tilt::Book::from_snapshot(&v["_snapshot"]); continue }
+            if v["e"].as_str() != Some("depthUpdate") { continue }
+            let sec = v["T"].as_i64().unwrap_or(0).div_euclid(1000);
+            if cur.is_some_and(|c| sec > c) { check(cur.unwrap(), last); }
+            cur = Some(sec);
+            if let Some(b) = book.as_mut() {
+                if b.apply(&v) == rtcore::tilt::Step::Resync { book = None; last = None; continue }
+                last = b.obi();
+            }
+        }
+    }
+    println!("초 {n} · 최대 차 {worst:.2e} · 상관 OBI-10 {:.6} · OBI-25 {:.6}", corr(&v10), corr(&v25));
+}
+
 // ───────────────────────────── RPI 표본 ─────────────────────────────
 
 fn cap(secs: u64) {
@@ -1103,6 +1136,7 @@ fn main() {
         Some("ana") => ana(),
         Some("parity") => parity(),
         Some("mock") => mock(),
+        Some("tiltcheck") => tiltcheck(&a[2..]),
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
         Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
         Some("selftest") => selftest(),

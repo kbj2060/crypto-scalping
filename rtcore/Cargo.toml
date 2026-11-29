@@ -17,3 +17,5 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # 재시작 복원(restore.rs)이 체결 테이프 hot SQLite 를 **읽기 전용**으로 연다. rtcollect 와 같은 판(bundled = 서버 시스템 SQLite 버전과 무관).
 rusqlite = { version = "0.37", features = ["bundled"] }
+# 2026-11-29 호가 기울기(tilt.rs)의 REST 스냅숏: rtcollect 의 REST 연결·공용 밴 파일 규칙(rest::agent·ban_left·ban_note)을 그대로 쓴다(rtduck·rtserve 와 같은 길).
+rtcollect = { path = "../rtcollect" }

@@ -5,6 +5,9 @@
 //! 원천 = rtserve 가 이미 내는 /api/flow/heatmap?cols=300&agg=1(bbm.rs 체결 버블 1초판과 같은 주소 -- 새 REST·새 수집 없음) · 1초마다(답이 오기 전엔 다시 안 묻는다).
 //!   ponytail: 초마다 300열 통째(gzip ~38KB · 서버 ~1ms, 2026-11-29 실측) -- 무거워지면 서버에 «since 뒤 열만» 덧붙여 받기를 낸다.
 //! 정답지 = compare/book_js.mjs(같은 규칙을 JS 로 따로 쓴 재구성 · 원본 화면엔 이 칸이 없다).
+//! 2026-11-29 «지금» 저울(사용자 시안 C · tmp/ofv/mock): 띠 오른쪽 끝(지금)에 현재가를 중심으로 위 = 매수 우세 · 아래 = 매도 우세로 뻗는 막대 +
+//!   30·60초 전 눈금 + 값 글. 값 = 거리 가중 OBI-25(rtcore tilt.rs · 호가 diff 북 · /api/tilt 1초). 현재가 알약 왼쪽 꺾쇠 = QI(bookTicker · fp.rs).
+//!   근거 docs/experiments/eth_orderflow_report_verify_20261129.md: OBI-25 는 1초~5분 · QI 는 1~15초 앞 방향을 가격 통제 뒤에도 맞힌다 -- 진입 규칙이 아니라 «지금 기울기».
 use crate::bbm::{Ras, ras};
 use crate::data::to_fixed;
 use crate::feed::{Kind, Req};
@@ -15,8 +18,15 @@ use std::cell::RefCell;
 const POLL_MS: f64 = 1000.0;
 const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // fp.rs 칸과 같은 단
 
-struct St { at: f64, busy: bool, ras: Option<(Ras, f64)> }
-thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None }) }; }
+/// 기울기(/api/tilt): 센 초 · OBI-25 · QI · [(초, OBI-25)]
+pub struct Tilt { pub ts: f64, pub obi25: f64, pub qi: Option<f64>, pub hist: Vec<(f64, f64)> }
+struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt> }
+thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None, tbusy: false, tilt: None }) }; }
+/// 저울 막대 끝 = |OBI| 0.6(검증 구간 상위 1% 근처) · 기울기가 «지금»보다 이만큼 넘게 묵으면 안 그린다(초)
+const FULL: f64 = 0.6;
+const STALE_S: f64 = 5.0;
+/// 꺾쇠를 그리는 |QI| 문턱(반 스프레드의 30%)
+pub const QI_MIN: f64 = 0.3;
 
 /// 묻기: 1초 · 숨으면 안 묻는다 · 답이 오기 전엔 다시 안 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
@@ -25,6 +35,7 @@ pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) 
         if hidden || s.busy || now - s.at < POLL_MS { return; }
         (s.busy, s.at) = (true, now);
         out.push(Req::Get { kind: Kind::Book, url: format!("{api}/api/flow/heatmap?symbol={asset}usdt&cols=300&agg=1") });
+        if !s.tbusy { s.tbusy = true; out.push(Req::Get { kind: Kind::Tilt, url: format!("{api}/api/tilt?asset={asset}") }); }
     });
 }
 /// 답: 실패·못 읽음 = 옛 래스터 그대로 · scale = 그 판의 int8 눈금(±127 에 해당하는 수량)
@@ -36,8 +47,56 @@ pub fn on_get(body: Option<&str>) {
         if let Some(r) = ras(&j) { s.ras = Some((r, j["scale"].as_f64().unwrap_or(f64::NAN))); }
     });
 }
+/// 기울기 답: 실패·못 읽음·아직 없음(ts null) = 지운다(낡은 값을 «지금»처럼 그리지 않는다)
+pub fn on_tilt(body: Option<&str>) {
+    ST.with(|t| {
+        let mut s = t.borrow_mut();
+        s.tbusy = false;
+        s.tilt = body.and_then(|b| serde_json::from_str::<Value>(b).ok()).and_then(|j| {
+            let hist = j["hist"].as_array().map(|a| a.iter().filter_map(|x| Some((x[0].as_f64()?, x[1].as_f64()?))).collect()).unwrap_or_default();
+            Some(Tilt { ts: j["ts"].as_f64()?, obi25: j["obi25"].as_f64()?, qi: j["qi"].as_f64(), hist })
+        });
+    });
+}
+/// 래스터의 «지금»(마지막 열 끝 초)에 맞는 기울기만 -- 둘 중 하나라도 없거나 STALE_S 넘게 어긋나면 None
+fn fresh<T>(f: impl FnOnce(&Tilt) -> T) -> Option<T> {
+    ST.with(|t| { let s = t.borrow(); let (r, _) = s.ras.as_ref()?; let tl = s.tilt.as_ref()?; ((r.t0 + r.cols as f64 * r.dt - tl.ts).abs() <= STALE_S).then(|| f(tl)) })
+}
+/// 현재가 알약 왼쪽 꺾쇠(fp.rs)가 읽는 QI -- 문턱 아래·낡음 = None
+pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >= QI_MIN) }
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) {
-    ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw(g, r, *sc); (v, Some(i)) }))
+    let (mut v, i) = ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw(g, r, *sc); (v, Some(i)) }));
+    if let Some(i) = &i { if let Some(gv) = fresh(|t| gauge(g, i.x1, t)) { v.extend(gv); } }
+    (v, i)
+}
+
+/// «지금» 저울: x1 = 띠 오른쪽 끝 · 중심 = 현재가 높이 · 길이 = |OBI-25|/FULL × L(최대 L = 띠 높이의 30% · 150px)
+pub fn gauge(g: &Geo, x1: f64, t: &Tilt) -> Vec<Prim> {
+    let (top, bot) = (g.mt, g.plot_bottom);
+    let y0 = g.y_at(g.current);
+    if !(y0 > top && y0 < bot) { return vec![]; }
+    let l = ((bot - top) * 0.3).min(150.0);
+    let len = |o: f64| (o.abs() / FULL).min(1.0) * l;
+    let y_of = |o: f64| if o > 0.0 { y0 - len(o) } else { y0 + len(o) };
+    let col = |o: f64| if o > 0.0 { Col::Good } else { Col::Bad };
+    let gx = x1 - 6.0;
+    let mut v = vec![Prim::Rect { x: gx - 2.0, y: (y0 - l).max(top), w: 9.0, h: (y0 + l).min(bot) - (y0 - l).max(top), c: Col::ChartBg, a: 0.7, rx: 0.0, clip: Clip::No }];
+    let o = t.obi25;
+    let h = len(o).max(1.0);
+    v.push(Prim::Rect { x: gx, y: if o > 0.0 { y0 - h } else { y0 }, w: 5.0, h, c: col(o), a: 0.95, rx: 0.0, clip: Clip::No });
+    // 30·60초 전 눈금(그 시각 이전 마지막 값)
+    for (lag, a) in [(30.0, 0.55), (60.0, 0.35)] {
+        if let Some(&(_, p)) = t.hist.iter().rev().find(|x| x.0 <= t.ts - lag) {
+            v.push(Prim::Rect { x: gx - 3.0, y: y_of(p) - 0.75, w: 11.0, h: 1.5, c: Col::White, a, rx: 0.0, clip: Clip::No });
+        }
+    }
+    // 값 글(어두운 알약 위) -- 막대가 뻗은 쪽에
+    let s = format!("{}{}", if o > 0.0 { "+" } else if o < 0.0 { "−" } else { "" }, to_fixed(o.abs(), 2));
+    let ly = if o > 0.0 { y0 - 16.0 } else { y0 + 4.0 };
+    let w = 8.0 + 6.2 * s.chars().count() as f64;
+    v.push(Prim::Rect { x: gx - 6.0 - w, y: ly, w, h: 14.0, c: Col::ChartBg, a: 0.88, rx: 5.0, clip: Clip::No });
+    v.push(Prim::Mono { x: gx - 10.0, y: ly + 10.5, s, size: 10.0, wt: 600, c: col(o), a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
+    v
 }
 
 /// 칸 자리: 왼쪽 끝 · 오른쪽 끝(체결·델타 칸 6px 앞 = 옛 청산 기둥 바닥선 anchor)

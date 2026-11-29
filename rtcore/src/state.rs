@@ -52,6 +52,8 @@ pub struct State {
     prices_seq: Mutex<u64>,
     /// 강제청산(전 종목 한 연결) 수신 상태(원본 fo_state -- 코인 공통 하나).
     fo: Mutex<StreamStat>,
+    /// 2026-11-29 호가 기울기(tilt.rs) -- 종목 → (OBI-10, OBI-25) 지금 값. 없음 = 북 동기화 전·끊김.
+    tilt: Mutex<HashMap<String, (f64, f64)>>,
 }
 
 impl State {
@@ -83,7 +85,7 @@ impl State {
                 (s.clone(), Mutex::new(sym))
             })
             .collect();
-        State { syms, ring_cap, tx: broadcast::channel(queue_cap).0, restore: None, wake: None, prices_seq: Mutex::new(0), fo: Mutex::new(StreamStat::default()) }
+        State { syms, ring_cap, tx: broadcast::channel(queue_cap).0, restore: None, wake: None, prices_seq: Mutex::new(0), fo: Mutex::new(StreamStat::default()), tilt: Mutex::new(HashMap::new()) }
     }
 
     /// 복원을 켠 상태: 심볼마다 스냅숏 파일을 읽어 되살린다(수신 전 · `now_us` = 지금 벽시계 -- 143봉보다 오래된 봉은 버린다).
@@ -485,6 +487,12 @@ impl State {
 
     /// 30분 상황 근거를 센다(lib.rs 가 1초마다 · 원본 SITUATION_EVERY_TICKS = 1). 흐름 엔진 종목만. 바뀌었으면 민다.
     /// BTC 같은 창은 btcusdt 를 받을 때만(그 종목의 체결 캔들을 먼저 떠 둔다 -- 락은 하나씩만 잡는다).
+    /// tilt.rs 가 프레임마다 적는다(None = 지운다).
+    pub fn set_tilt(&self, sym: &str, v: Option<(f64, f64)>) {
+        let mut t = self.tilt.lock().unwrap();
+        match v { Some(x) => { t.insert(sym.to_string(), x); } None => { t.remove(sym); } }
+    }
+
     pub fn situation_tick(&self, now_us: i64) {
         let now_s = now_us as f64 / 1e6;
         let btc: Option<BTreeMap<i64, [f64; 3]>> = self.syms.get("btcusdt").map(|c| c.lock().unwrap().ohlc.iter().map(|(&b, v)| (b, v.0)).collect());
@@ -516,6 +524,8 @@ impl State {
                 mc.okx_full = full && mc.okx_from.is_some();
                 mc.streams = Some(Streams { fo: self.fo.lock().unwrap().clone(), mp: g.mp.clone() });
                 mc.flow = Some(situation::flow_delta(&g.nets, g.nets_sent.as_ref()));
+                // 기울기는 소수 셋째 자리까지(바뀌었을 때만 미는 비교가 잡음으로 매초 켜지지 않게)
+                if let Some(&(o10, o25)) = self.tilt.lock().unwrap().get(s) { (mc.obi10, mc.obi25) = (Some((o10 * 1e3).round() / 1e3), Some((o25 * 1e3).round() / 1e3)); }
                 let fresh = !mc.okx_oi5m.is_empty() || !mc.okx_bars.is_empty() || mc.okx_full || g.micro.as_ref().is_none_or(|o| crate::proto::Micro { ts: mc.ts, ..o.clone() } != mc);
                 if fresh {
                     g.seq += 1;

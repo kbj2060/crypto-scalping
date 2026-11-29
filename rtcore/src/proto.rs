@@ -250,6 +250,11 @@ pub struct Micro {
     pub streams: Option<Streams>,    /// 2026-11-22 더함 -- 관계 읽기 재료의 풋프린트 몫(반올림 전 봉 순합 · situation.rs flow_nets_tick). 바뀐 봉만 · `full` 이면 통째로 갈아 끼운다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowSums>,
+    /// 2026-11-29 더함 -- 호가 기울기(tilt.rs · 거리 가중 OBI ±10·25bp · 호가 diff 북). 북 동기화 전·끊김 = 없음.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obi10: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obi25: Option<f64>,
 }
 
 /// 받는 쪽 규칙: `full` 이면 bn·okx 를 비우고 시작 · 행은 봉마다 덮어쓰기 · `*_drop` 은 지우기 · okx30·bn_last 는 늘 지금 값.
