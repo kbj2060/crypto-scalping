@@ -5,6 +5,7 @@
 pub mod acct;
 pub mod bbm;
 pub mod book;
+pub mod bookcol;
 pub mod data;
 pub mod dirs;
 pub mod dirb;
@@ -418,6 +419,9 @@ impl Chart {
             sc.liqi = info;
             let (bv, bi) = book::draw_now(&sc.g);
             sc.booki = bi;
+            if self.cfg.split == 0.0 { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
+                if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(&sc.g, &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
+            }
             sc.insert_before("profile", "book", bv);
             sc.insert_before("profile", "liqcol", lv);
             // 청산 밀도 층(bg 맨 아래 · 격자 앞) + 가격축 자(svg · 체결 기둥 왼쪽) -- 1일 지도 heatmap_history(app.js liquidationDensityHistory)

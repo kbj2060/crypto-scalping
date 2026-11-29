@@ -1,6 +1,6 @@
 //! 마우스 반응 첫 걸음: 십자선 · 커서 가격 배지 · 봉/칸/델타·TPO 툴팁. app.js 10680-10903(svg.onmousemove) + showTooltip 11692.
 //! 끌기·휠 확대·시간 단위 바꾸기는 다음 조각 -- 붙일 자리: Chart::ui 의 포인터 입력(lib.rs) · fp::Cfg.window.
-//! 청산 기둥(liqInfo 11058-11072 -- 자리만 옛 TPO 칸 · liqcol.rs) · 지난 5분 호가 띠(book.rs -- 원본에 없는 칸 · 툴팁 문법만 원본) · 범위 밖 갈래(다른 응답이 필요): 포지션 기둥(posInfo) · 체결 기둥(tradeInfo, 휴대폰) · 호가 띠(bookInfo) · 네 숫자(statsGeo) · 차트 표식 줄(trigLines).
+//! 청산 기둥(liqInfo 11058-11072 -- 자리만 옛 TPO 칸 · liqcol.rs) · 지난 5분 호가 띠(book.rs -- 원본에 없는 칸 · 툴팁 문법만 원본) · 1단 호가 기둥(bookInfo)·네 숫자(statsGeo) = bookcol.rs · 범위 밖 갈래(다른 응답이 필요): 포지션 기둥(posInfo) · 체결 기둥(tradeInfo, 휴대폰) · 차트 표식 줄(trigLines).
 use crate::data::{fmt_qty, to_fixed};
 use crate::fp::{Anchor, Clip, Col, Prim, Scene, tnum};
 use crate::lane::qname;
@@ -48,6 +48,17 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
     let tip_of = |rows: Vec<Vec<(String, Option<(Col, f64)>, u16)>>| (!rows.is_empty()).then(|| Tip {
         lines: rows.into_iter().map(|r| line(r.into_iter().map(|(s, c, wt)| (s, c.map_or(Tc::White, |(c, a)| Tc::C(c, a as f32)), wt)).collect())).collect(),
         wrap: Some(360.0), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+    let wrap_tip = |rows: Vec<crate::bookcol::Line>, wd: f32| Some(Tip { lines: rows.into_iter().map(line).collect(), wrap: Some(wd), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+    if let Some((bi, sm, asset)) = &sc.bcol { // 1단(bookcol.rs): 11021 막대 계기 넷 위 = 그 설명 · 11109 호가 기둥 위 = 커서 가격 칸(없으면 가장 가까운 칸) 풀이
+        let s = crate::bookcol::stats_geo(g);
+        if let Some(sm) = sm.as_ref().filter(|_| my >= s.y0 && my <= s.y1 && mx >= s.sx && mx < s.sx + 4.0 * s.slot) {
+            return Hover { prims, tip: wrap_tip(crate::bookcol::stat_tip(((mx - s.sx) / s.slot).floor() as usize, sm, asset, &sc.unit), 400.0) };
+        }
+        if mx >= bi.x0 - 4.0 && mx <= g.w - g.mr {
+            let best = bi.cells.iter().fold(None::<&crate::bookcol::Cell>, |b, c| if b.is_none_or(|b| (c.p - price_at).abs() < (b.p - price_at).abs()) { Some(c) } else { b });
+            return Hover { prims, tip: best.filter(|c| (c.p - price_at).abs() <= bi.bs).and_then(|c| wrap_tip(crate::bookcol::book_tip(c), 380.0)) };
+        }
+    }
     if let Some(bi) = sc.booki.as_ref().filter(|b| mx >= b.x0 && mx < b.x1 && my >= g.mt && my <= g.plot_bottom) {
         // 호가 띠 위: 그 칸(1px 열 × 행)의 시각·가격·잔량 -- 세로 십자선 없음 · 빈 칸이면 툴팁 없음
         return Hover { prims, tip: tip_of(crate::book::tip(bi, mx, price_at, tz_off_min, sc.dp, &sc.unit)) };
