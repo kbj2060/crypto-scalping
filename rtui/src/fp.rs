@@ -55,6 +55,10 @@ pub enum Prim {
     Area { pts: Vec<[f64; 2]>, base: f64, c: Col, a: f64 },
     /// Text 와 같되 --font-mono(JetBrains Mono · 600 이상 Bold -- 청산 탭 축 글자 .lq-ax)
     Mono { x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, a: f64, anchor: Anchor, halo: bool, clip: Clip },
+    /// 칠한 마름모(svg rect 2r×2r rotate(45) · 테 1px edge -- 청산 기둥 호가 sweep 표식)
+    Diamond { x: f64, y: f64, r: f64, c: Col, edge: Col },
+    /// 빈 원(svg circle fill none -- 청산 기둥 HL 고래)
+    Ring { x: f64, y: f64, r: f64, c: Col, lw: f64, clip: Clip },
 }
 
 pub struct Cfg {
@@ -104,6 +108,10 @@ pub struct Scene {
     /// 보이는 봉마다 청산 봉(liqTip -- 봉 툴팁 «청산» 줄)
     pub liq: Vec<Option<crate::data::LiqBar>>,
     pub dt: Option<crate::profile::Dt>,
+    /// 청산 기둥 호버(liqInfo · liqcol.rs)
+    pub liqi: Option<crate::liqcol::Info>,
+    /// 호가 띠 호버(book.rs)
+    pub booki: Option<crate::book::Info>,
     /// pxDp · coinUnit (호버 글자)
     pub dp: usize,
     pub unit: String,
@@ -114,6 +122,14 @@ impl Scene {
         let s = self.prims.len();
         self.prims.append(&mut v);
         self.groups.push((name, s, self.prims.len()));
+    }
+    /// before 묶음 바로 앞에 끼운다(뒤 묶음 자리는 그만큼 민다) -- 없으면 끝에
+    pub fn insert_before(&mut self, before: &str, name: &'static str, v: Vec<Prim>) {
+        let Some(gi) = self.groups.iter().position(|g| g.0 == before) else { return self.add(name, v) };
+        let (at, n) = (self.groups[gi].1, v.len());
+        self.prims.splice(at..at, v);
+        for g in &mut self.groups[gi..] { g.1 += n; g.2 += n; }
+        self.groups.insert(gi, (name, at, at + n));
     }
 }
 
@@ -417,7 +433,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = inp.liq.iter().filter_map(|b| Some((crate::data::iso_sec(&b.ts)?, b))).collect(); // 11248 byTs(같은 초면 뒤 것)
-    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, dp: cfg.dp, unit: cfg.unit.clone() };
+    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
     sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });

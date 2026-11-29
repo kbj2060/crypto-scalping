@@ -160,7 +160,7 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
     let cut = |r: [f64; 4]| p.with_clip_rect(Rect::from_min_size(pt(r[0], r[1]), vec2(r[2] as f32, r[3] as f32)).intersect(p.clip_rect()));
     let (plot, lane) = (cut(plot), cut(lane));
     for pr in prims {
-        let clip = match pr { Prim::Rect { clip, .. } | Prim::StrokeRect { clip, .. } | Prim::Line { clip, .. } | Prim::Text { clip, .. } | Prim::Circle { clip, .. } | Prim::Dashed { clip, .. } | Prim::Mono { clip, .. } => *clip, Prim::Area { .. } => Clip::No };
+        let clip = match pr { Prim::Rect { clip, .. } | Prim::StrokeRect { clip, .. } | Prim::Line { clip, .. } | Prim::Text { clip, .. } | Prim::Circle { clip, .. } | Prim::Dashed { clip, .. } | Prim::Mono { clip, .. } | Prim::Ring { clip, .. } => *clip, Prim::Area { .. } | Prim::Diamond { .. } => Clip::No };
         let pa = match clip { Clip::No => p, Clip::Plot => &plot, Clip::Lane => &lane };
         match pr {
             &Prim::Rect { x, y, w, h, c, a, rx, .. } => {
@@ -170,6 +170,12 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
                 pa.rect_stroke(Rect::from_min_size(pt(x, y), vec2(w as f32, h as f32)), 0.0, Stroke::new(lw as f32, rgba(c, a)), StrokeKind::Middle);
             }
             &Prim::Circle { x, y, r, c, a, .. } => { pa.circle_filled(pt(x, y), r as f32, rgba(c, a)); }
+            &Prim::Ring { x, y, r, c, lw, .. } => { pa.circle_stroke(pt(x, y), r as f32, egui::Stroke::new(lw as f32, rgba(c, 1.0))); }
+            &Prim::Diamond { x, y, r, c, edge } => { // 한 변 2r 정사각형을 45° -- 꼭짓점 = 가운데에서 r·√2
+                let d = (r * std::f64::consts::SQRT_2) as f32;
+                let o = pt(x, y);
+                pa.add(egui::Shape::convex_polygon(vec![o + egui::vec2(0.0, -d), o + egui::vec2(d, 0.0), o + egui::vec2(0.0, d), o + egui::vec2(-d, 0.0)], rgba(c, 1.0), egui::Stroke::new(1.0, rgba(edge, 1.0))));
+            }
             Prim::Line { pts, c, a, lw, dash, .. } => {
                 let v: Vec<Pos2> = pts.iter().map(|q| pt(q[0], q[1])).collect();
                 let s = Stroke::new(*lw as f32, rgba(*c, *a));

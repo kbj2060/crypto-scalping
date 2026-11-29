@@ -15,7 +15,7 @@ const FINE: usize = 1000;
 const LEV: [Col; 4] = [Col::Lev10, Col::Lev25, Col::Lev50, Col::Amber];
 
 /// 지나간 칸을 지운 지도(liveTp 결과)
-pub struct Tp { lo: i64, bw: f64, share: bool, tiers: Vec<Vec<f64>> }
+pub struct Tp { pub(crate) lo: i64, pub(crate) bw: f64, pub(crate) share: bool, pub(crate) tiers: Vec<Vec<f64>>, pub(crate) names: Vec<String> }
 
 /// liveTp + sweep: m = 지도 응답(1일 = /api/liquidation-map · 7일+ = /tiers) · sw = 이 지도에서 가격이 지나간 [저, 고](새 지도가 오면 부르는 쪽이 None 으로) ·
 /// live = 허브 가격(0 = 없음 → 지도 기준가) · cs = 5분봉(지도 뒤에 시작한 봉의 고저를 더한다)
@@ -35,7 +35,8 @@ pub fn live_tp(m: &Value, sw: &mut Option<[f64; 2]>, live: f64, cs: &[Candle]) -
     let (k0, k1) = ((lo / bw).ceil(), (hi / bw).floor());
     let tiers = tp["tiers"].as_array().into_iter().flatten().map(|t| t["values"].as_array().into_iter().flatten().enumerate()
         .map(|(i, v)| { let k = (lo0 + i as i64) as f64; if k >= k0 && k <= k1 { 0.0 } else { f(v) } }).collect()).collect();
-    Some(Tp { lo: lo0, bw, share: tp["unit"] == "share", tiers })
+    let names = tp["tiers"].as_array().into_iter().flatten().map(|t| t["name"].as_str().unwrap_or("").to_string()).collect();
+    Some(Tp { lo: lo0, bw, share: tp["unit"] == "share", tiers, names })
 }
 
 /// JS 객체 키 차례(정수 키: 0 이상은 오름차순 먼저 · 음수는 넣은 차례 뒤)
@@ -49,7 +50,7 @@ fn js_order<T>(v: Vec<(i64, T)>) -> Vec<(i64, T)> {
 pub(crate) fn round(x: f64) -> f64 { (x + 0.5).floor() }
 
 /// mapOf: 0.25% 칸(rows · JS 키 차례) · 0.1% 누적(dn·up, ±100%)
-pub struct Map { rows: Vec<(i64, [f64; 4])>, dn: Vec<f64>, up: Vec<f64>, share: bool }
+pub struct Map { rows: Vec<(i64, [f64; 4])>, pub(crate) dn: Vec<f64>, pub(crate) up: Vec<f64>, share: bool }
 pub fn map_of(tp: &Tp, p: f64) -> Option<Map> {
     if !(p > 0.0) { return None; }
     let (mut rows, mut at): (Vec<(i64, [f64; 4])>, HashMap<i64, usize>) = (vec![], HashMap::new());
@@ -68,7 +69,7 @@ pub fn map_of(tp: &Tp, p: f64) -> Option<Map> {
     for i in 1..=FINE { dn[i] += dn[i - 1]; up[i] += up[i - 1]; }
     Some(Map { rows: js_order(rows), dn, up, share: tp.share })
 }
-fn cum_at(m: &Map, d: f64) -> f64 { let i = FINE.min(round(d.abs() / 0.1) as usize); if d < 0.0 { m.dn[i] } else { m.up[i] } }
+pub(crate) fn cum_at(m: &Map, d: f64) -> f64 { let i = FINE.min(round(d.abs() / 0.1) as usize); if d < 0.0 { m.dn[i] } else { m.up[i] } }
 
 pub(crate) fn usd(x: f64) -> String {
     if x.is_nan() { return "—".into(); }
@@ -285,7 +286,7 @@ mod t {
     fn layout() {
         assert_eq!(js_order(vec![(-1, ()), (3, ()), (-5, ()), (0, ()), (1, ())]).iter().map(|q| q.0).collect::<Vec<_>>(), vec![0, 1, 3, -1, -5]);
         assert_eq!((usd(1.5e9), usd(2.5e10), usd(-1234.0), usd(999.5), px(3012.4), px(20.0), pc(0.3333, 1)), ("$1.5B".into(), "$25B".into(), "−$1K".into(), "$1000".into(), "3,012".into(), "20.00".into(), "33.3%".into()));
-        let tp = Tp { lo: 2900, bw: 1.0, share: false, tiers: vec![(0..200).map(|i| if i % 3 == 0 { 1e5 } else { 0.0 }).collect(); 4] };
+        let tp = Tp { lo: 2900, bw: 1.0, share: false, tiers: vec![(0..200).map(|i| if i % 3 == 0 { 1e5 } else { 0.0 }).collect(); 4], names: vec![] };
         let m = map_of(&tp, 3000.0).unwrap();
         let v = scene(Some(&m), None, 7, 3000.0, 400.0, 300.0).unwrap();
         assert!(v.iter().any(|p| matches!(p, Prim::Mono { s, wt: 600, .. } if s.starts_with("누적 롱 $"))));

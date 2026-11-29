@@ -70,6 +70,10 @@ pub fn on_get(kind: &str, body: Option<String>) {
         "Radar" => c.feed.on_fc(feed::Kind::Radar, body.as_deref()),
         "LiqTab" => c.feed.on_liq_tab(body.as_deref()),
         "LiqMap" => c.feed.on_liq_map(body.as_deref()),
+        "FplMap1" => c.feed.on_fpl_map(0, body.as_deref()),
+        "FplMap7" => c.feed.on_fpl_map(1, body.as_deref()),
+        "FplMap30" => c.feed.on_fpl_map(2, body.as_deref()),
+        "Book" => { crate::book::on_get(body.as_deref()); c.feed.dirty = true; }
         "LiqAll" => if let Some(x) = c.feed.liqx.as_mut() { x.on_all(body.as_deref()) },
         "LiqBars" => if let Some(x) = c.feed.liqx.as_mut() { x.on_bars(body.as_deref()) },
         "MtTrend" | "MtToday" | "MtTreas" | "MtXyz" | "MtCal" => if let Some(m) = c.feed.mt.as_mut() {

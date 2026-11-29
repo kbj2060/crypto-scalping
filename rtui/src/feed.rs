@@ -32,7 +32,8 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, Mc, Acct, Srl, L
     /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
     /** 체결 버블(bbm.rs): /api/bubble-tape · /api/flow/heatmap 1초판·2초판 */ BbmTape, BbmHeatF, BbmHeatC,
     /** 알림 센터 아이스버그 칩(ice.rs): /api/iceberg */ Ice,
-    /** Macro Trend(mt.rs): /api/macro-trend · macro-today · treasury-futures?h=24 · xyz100 · macro-calendar */ MtTrend, MtToday, MtTreas, MtXyz, MtCal, /** Option 카드(opt.rs) */ Gex, Smile }
+    /** Macro Trend(mt.rs): /api/macro-trend · macro-today · treasury-futures?h=24 · xyz100 · macro-calendar */ MtTrend, MtToday, MtTreas, MtXyz, MtCal, /** Option 카드(opt.rs) */ Gex, Smile,
+    /** 풋프린트 오른쪽 기둥(liqcol.rs · book.rs): 청산 지도 1·7·30일 · 호가 히트맵 */ FplMap1, FplMap7, FplMap30, Book }
 
 /// 145 FOOTPRINT_POLL_MS · 148 FOOTPRINT_STALE_BARS · 38 CANDLE_HISTORY_POLL_MS · 1680 CHART_MAX_CANDLES · 4400 FAST_PRICE_MIN_INTERVAL_MS · 2224 FOOTPRINT_RENDER_MIN_INTERVAL_MS · 6638 FP_WEEK_REFRESH_MS
 const FP_POLL_MS: f64 = 400.0;
@@ -141,6 +142,10 @@ pub struct Feed {
     pub mt: Option<Box<crate::mt::Store>>,
     /// Option 카드(opt.rs): 이 카드만 · /api/gex · 스마일 · 그린 시각·가격
     pub opt: crate::opt::Io,
+    /// 풋프린트 청산 기둥(liqcol.rs): 지도 1·7·30일 응답 · 지도마다 지나간 [저, 고] · 마지막으로 물은 시각 -- 시장 맥락은 mc · liq-tab 은 liq_tab 을 같이 쓴다
+    pub fpl_maps: [Option<serde_json::Value>; 3],
+    pub fpl_sw: [Option<[f64; 2]>; 3],
+    fpl_at: [f64; 3],
 }
 
 /// 4477 roundHalfEven(파이썬 round 와 같은 격자)
@@ -175,7 +180,8 @@ impl Feed {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
                hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
-               liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default() }
+               liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
+               fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
     fn get(&mut self, kind: Kind, path: String) { let url = format!("{}{}", self.urls.api, path); self.out.push(Req::Get { kind, url }); }
 
@@ -242,7 +248,31 @@ impl Feed {
         self.maybe_week(now, want_week);
         self.maybe_history(now);
         self.maybe_liq(now);
+        self.maybe_fpl(now);
+        crate::book::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out);
         crate::ovl::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); // 차트 겹침(SMA50·스윙·지표 방향 판)
+    }
+    /// 풋프린트 청산 기둥 입력: 1일 지도 30초(3269 refreshLiquidationMap) · 7·30일 60초(liq_profile.js fetchExt -- 곡선이 셋을 다 부른다) ·
+    /// liq-tab 10분(liq_tab.js tick fetchData -- 탭이 꺼져도 beta 때문에) · 시장 맥락 1초(6259 refreshMarketCtx)
+    pub fn maybe_fpl(&mut self, now: f64) {
+        for (ix, (kind, d)) in [(Kind::FplMap1, 1), (Kind::FplMap7, 7), (Kind::FplMap30, 30)].into_iter().enumerate() {
+            if now - self.fpl_at[ix] < if d == 1 { LIQ_MAP1_MS } else { LIQ_TIERS_MS } { continue; }
+            self.fpl_at[ix] = now;
+            let path = if d == 1 { format!("/api/liquidation-map?asset={}", self.asset) } else { format!("/api/liquidation-map/tiers?asset={}&days={d}", self.asset) };
+            self.get(kind, path);
+        }
+        if now - self.liq_tab_at >= LIQ_TAB_MS { self.liq_tab_at = now; let path = format!("/api/liq-tab?asset={}", self.asset); self.get(Kind::LiqTab, path); }
+        if now - self.mc_at >= MARKET_CTX_POLL_MS { self.mc_at = now; let path = format!("/api/market-context?asset={}", self.asset); self.get(Kind::Mc, path); }
+    }
+    /// 1일: 실패 = 지도 없음 · 7·30일: tier_profile 없는 응답·실패 = 옛 지도 · 새 지도 = 지나간 범위 처음부터(on_liq_map 과 같은 규칙)
+    pub fn on_fpl_map(&mut self, ix: usize, body: Option<&str>) {
+        let v = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok());
+        if ix == 0 { self.fpl_maps[0] = v; } else {
+            let Some(v) = v.filter(|v| v["tier_profile"].is_object()) else { return };
+            self.fpl_maps[ix] = Some(v);
+        }
+        self.fpl_sw[ix] = None;
+        self.dirty = true;
     }
     /// 3240 refreshLiquidation5mSignal(60초 · 신호 응답이 성공해야 이력을 묻는다) + 3206 refreshLiquidation5mTail(2초 · 전량이 먼저 있어야)
     pub fn maybe_liq(&mut self, now: f64) {

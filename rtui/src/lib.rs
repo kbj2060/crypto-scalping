@@ -4,6 +4,7 @@
 //! · hover = 십자선·가격 배지·툴팁 · draw = egui 그리기.
 pub mod acct;
 pub mod bbm;
+pub mod book;
 pub mod data;
 pub mod dirs;
 pub mod dirb;
@@ -19,6 +20,7 @@ pub mod inp;
 pub mod hover;
 pub mod lane;
 pub mod liq;
+pub mod liqcol;
 pub mod liqx;
 pub mod liqv;
 pub mod marks;
@@ -365,7 +367,24 @@ impl Chart {
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
-        let sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
+        let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
+        { // 오른쪽 기둥: 맨 왼쪽 = 지난 5분 호가 띠(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞
+            let f = &mut self.feed;
+            let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
+            let mc = f.mc.as_ref().filter(|m| m["asset"].as_str() == Some(f.asset.as_str()));
+            let p = liqcol::price(live, mc, f.liq_tab.as_ref());
+            let tps: Vec<Option<liq::Tp>> = (0..3).map(|ix| f.fpl_maps[ix].as_ref().and_then(|m| liq::live_tp(m, &mut f.fpl_sw[ix], live, &f.candles))).collect();
+            let maps: Vec<Option<liq::Map>> = tps.iter().map(|t| t.as_ref().and_then(|t| liq::map_of(t, p))).collect();
+            let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
+            let win = 1; // fpLiqWin 기본(단추 안 옮김)
+            let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
+            let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
+            sc.liqi = info;
+            let (bv, bi) = book::draw_now(&sc.g);
+            sc.booki = bi;
+            sc.insert_before("profile", "book", bv);
+            sc.insert_before("profile", "liqcol", lv);
+        }
         let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, &self.feed.asset, now, &measure); // 차트 겹침 + «지표 방향» 판(ovl.rs)
         let sc = ovl::add_notes(sc, or_close(self.feed.shown), &measure); // 선 이름 꼬리표 칸(fpNotes · 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
@@ -438,6 +457,8 @@ pub fn prims_json(prims: &[fp::Prim], groups: &[(&str, usize, usize)]) -> Vec<se
         Circle { x, y, r, c, a, .. } => serde_json::json!({"g": g, "k": "circle", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "a": a}),
         Dashed { pts, c, a, lw, on, off, .. } => serde_json::json!({"g": g, "k": "line", "pts": pts, "c": format!("{c:?}"), "a": a, "lw": lw, "dash": [on, off]}),
         Area { pts, base, c, a } => serde_json::json!({"g": g, "k": "area", "pts": pts, "base": base, "c": format!("{c:?}"), "a": a}),
+        Diamond { x, y, r, c, edge } => serde_json::json!({"g": g, "k": "diamond", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "edge": format!("{edge:?}")}),
+        Ring { x, y, r, c, lw, .. } => serde_json::json!({"g": g, "k": "ring", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "lw": lw}),
         Mono { x, y, s, size, wt, c, a, anchor, halo, .. } => serde_json::json!({"g": g, "k": "text", "mono": true, "x": x, "y": y, "s": s, "size": size, "wt": wt, "c": format!("{c:?}"), "a": a, "anchor": format!("{anchor:?}"), "halo": halo}),
     }}).collect()
 }

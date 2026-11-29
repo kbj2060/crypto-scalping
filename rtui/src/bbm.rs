@@ -323,12 +323,12 @@ impl St {
         }
     }
 }
-fn b64(s: &str) -> Vec<u8> {
+pub(crate) fn b64(s: &str) -> Vec<u8> {
     let v = |c: u8| match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, _ => 63 };
     let bs: Vec<u8> = s.bytes().filter(|c| *c != b'=' && !c.is_ascii_whitespace()).map(v).collect();
     bs.chunks(4).flat_map(|c| { let n = c.iter().enumerate().fold(0u32, |a, (i, &x)| a | (x as u32) << (18 - 6 * i)); [(n >> 16) as u8, (n >> 8) as u8, n as u8].into_iter().take(c.len() - 1) }).collect()
 }
-fn ras(j: &Value) -> Option<Ras> {
+pub(crate) fn ras(j: &Value) -> Option<Ras> {
     let q: Vec<i8> = b64(j["qty_i8"].as_str()?).into_iter().map(|b| b as i8).collect();
     let mid: Vec<f64> = b64(j["mid_b64"].as_str()?).chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64).collect();
     let (cols, nb) = (j["cols"].as_u64()? as usize, j["n_bins"].as_u64()? as usize);
