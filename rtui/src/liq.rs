@@ -228,7 +228,7 @@ mod t {
         }
     }
     fn candles(v: &Value) -> Vec<Candle> {
-        v.as_array().into_iter().flatten().map(|c| Candle { time: c["time"].as_i64().unwrap(), open: 0.0, high: c["high"].as_f64().unwrap(), low: c["low"].as_f64().unwrap(), close: 0.0, partial: None, volume: 0.0, sma: None }).collect()
+        v.as_array().into_iter().flatten().map(|c| Candle { time: c["time"].as_i64().unwrap(), open: 0.0, high: c["high"].as_f64().unwrap(), low: c["low"].as_f64().unwrap(), close: 0.0, partial: None, volume: 0.0, sma: None, ..Default::default() }).collect()
     }
     /// 정답지 한 입력을 Rust 로: 가격 표본 차례대로 지나간 범위를 쌓고 마지막 그림
     fn run(c: &Value) -> Option<Vec<Prim>> {

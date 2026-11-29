@@ -10,13 +10,17 @@ const line = (head) => { const i = src.indexOf("\n" + head); if (i < 0) throw he
 const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw a; return src.slice(i, j); };
 const lib = [cut("// DIRCALC-BEGIN", "// DIRCALC-END"), fn("measIdx"), fn("measDur"), fn("dirTri"), fn("dirPill"), fn("dirReadNow"), line("const dirReadH = "), line("const fpBoardBox = "),
   line("const FPB_W = "), line("const OB_ASSETS = "), line("const DIRMK_ASSETS = "), line("const dirOn = "), line("const dirWant = "), line("let dirMemo = "), line("const mcLine = "),
-  cut("\nconst LINE_DEF = ", "\nconst LS_DASH"), line("const LS_DASH = "), line("const LS_COL = "), fn("lineSt"), fn("renderDirMarks")].join("\n");
-const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ③ VWAP ±σ") + cut("      // ③ 일봉 SMA50", "      // ④ HL 고래");
+  cut("\nconst LINE_DEF = ", "\nconst LS_DASH"), line("const LS_DASH = "), line("const LS_COL = "), fn("lineSt"), fn("renderDirMarks"),
+  fn("formingVwap"), line("const tfT = "), line("const tfCMemo = "), fn("tfCandles"), fn("mcVwapOf"), line("const obWant = "), line("const OB_N = "), line("const obMemo = "), line("const OB_STAT = "),
+  fn("obFvgCalc"), fn("renderObFvg"), line("const SR_LEAN_POLL_MS = "), line("let latestSrLean = "), line("const srLeanNowS = "), fn("srLeanRead"), fn("renderSrLean")].join("\n");
+const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ③ 볼린저") + cut("      // ③ 일봉 SMA50", "      // ④ HL 고래");   // VWAP ±σ 포함
+const vetoSnip = cut("  // ── 추세 veto", "\n  // ── 청산맵 신호 마커");
 
 // ── 지어낸 5분봉 1주일+(2026-10-28 ~ 11-04 UTC -- 뉴욕 서머타임 끝(11-01)을 걸친다) · 구멍 2곳(묶음 버림 갈래) ──
 let seed = 12345;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
 const T0 = 1793145600;
+let VK = 1;
 const gen = (sd, amp, hole) => {   // 지어낸 5분봉 2300개(구멍 = hole(i) 참) -- 두 벌: 잔잔한 것 · 크게 흔들리고 구멍 많은 것
   seed = sd; const out = []; let p = 3000;
   for (let i = 0; i < 2300; i++) {
@@ -24,16 +28,36 @@ const gen = (sd, amp, hole) => {   // 지어낸 5분봉 2300개(구멍 = hole(i)
     p = Math.round((p + drift + (rnd() - 0.5) * amp) * 100) / 100;
     const h = Math.round((Math.max(o, p) + rnd() * 4) * 100) / 100, l = Math.round((Math.min(o, p) - rnd() * 4) * 100) / 100;
     if (hole(i)) continue;
-    out.push({ time: T0 + i * 300, open: o, high: h, low: l, close: p });
+    out.push({ time: T0 + i * 300, open: o, high: h, low: l, close: p, volume: Math.round(rnd() * 90 + 1) });
   }
+  let m = 0, s2 = 0, C = 0, atr = null, cur = 0;
+  out.forEach((c, i) => {
+    const tp = (c.high + c.low + c.close) / 3, v = c.volume;
+    if (i && Math.floor(c.time / 86400) !== Math.floor(out[i - 1].time / 86400)) m = s2 = C = 0;
+    const n = C + v, m1 = (m * C + tp * v) / n; s2 = Math.sqrt(Math.max(0, (C * (s2 * s2 + m * m) + tp * tp * v) / n - m1 * m1)); m = m1; C = n;
+    Object.assign(c, { vwap: m, vsd: s2, vcum: C });
+    const tr = i ? Math.max(c.high - c.low, Math.abs(c.high - out[i - 1].close), Math.abs(c.low - out[i - 1].close)) : c.high - c.low;
+    atr = atr == null ? tr : atr + (tr - atr) / 144;
+    if (i >= 143) {
+      let s = 0; for (let j = i - 143; j <= i; j++) s += out[j].close / 144;
+      const dev = (c.close - s) / s, eps = VK * atr / c.close; cur = dev > eps ? 1 : dev < -eps ? -1 : cur;
+      Object.assign(c, { sma: s, atr, veto: cur, drop: out[i - 143].close, vn: 144, vk: VK });
+    }
+  });
   return out;
 };
 const c5 = gen(12345, 9, (i) => i === 700 || i === 1501), c5b = gen(777, 16, (i) => i % 61 === 7 && i < 2290);
+VK = 2; const c5k = gen(4242, 7, (i) => i === 1000), c5r = gen(88, 12, (i) => i === 900);   // 밴드 배수 2(참조선 ±1) · c5r = 오더블록 «버팀» 판정이 창 끝 2시간 안에 나는 벌
 const agg = (bars, M) => { const B = []; for (const c of bars) { const T = c.time - (c.time % M), b = B[B.length - 1]; if (!b || b.time !== T) B.push({ ...c, time: T }); else { b.high = Math.max(b.high, c.high); b.low = Math.min(b.low, c.low); b.close = c.close; } } return B; };
 const DAY = 86400e3, tEnd = c5[c5.length - 1].time * 1000;
 const sma = (k, cc) => Array.from({ length: 9 }, (_, i) => ({ t: Math.floor(tEnd / DAY) * DAY - (8 - i) * DAY, v: 2990 + i * 6 + k, ...(cc ? { c: cc + i } : {}) }));
 const swing = (o) => ({ ok: true, "1h": { hi: { price: 3061.5, known_t: tEnd - 30 * 3600e3 }, lo: { price: 2931.25, known_t: tEnd - 20 * 3600e3 }, last_break: { t: tEnd - 70 * 60e3, dir: 1, level: 3012.4 } },
   "30m": { hi: { price: 3008.75, known_t: tEnd - 2 * 3600e3 }, lo: { price: 2988.1, known_t: tEnd - 26 * 3600e3 }, last_break: { t: tEnd - 9 * 3600e3, dir: -1, level: 2997.3 } }, ...o });
+const srl = (o = {}) => ({ ok: true, stale: false, pct: { top: 56, bot: 55 }, now: 0, ev: [
+  { a: -20, L: 0.0, d: 5, y: null, grp: "top", side: 1, look: 60 }, { a: -10, L: 0.4, d: 5, y: null, grp: "bot", side: 1, look: 240 }, { a: -25, L: -3, d: 5, y: null, grp: "bot", side: -1, look: 1440 },
+  { a: -3600, L: -2, d: 5, y: 1, grp: "top", side: -1, look: 60 }, { a: -5400, L: 1.5, d: 5, y: 0, grp: "top", side: 1, look: 240 }, { a: -7000, L: -1, d: 5, y: 1, grp: "bot", side: 1, look: 60 },
+  { a: -2000, L: 0.5, d: 5, y: null, grp: "bot", side: -1, look: 60 }, { a: -2000, L: 0.6, d: 5, y: 0, grp: "bot", side: -1, look: 60 },
+  { a: -9e5, L: 0, d: 5, y: 1, grp: "top", side: 1, look: 60 }, { a: -100, L: 9e3, d: 5, y: null, grp: "top", side: 1, look: 60 }], ...o });
 const sit = { computed_at: c5[c5.length - 1].time - 5, read: { lines: [{ topic: "큰 손", grade: "근거", dir: 1, text: "a — b: c" }, { topic: "청산", grade: "설명", dir: 0, text: "x" }] } };
 // 갈래: 5분(SMA50 날 바뀜 · 스윙 위·아래·안 · 돌파 알약) · 1시간 1주일 창(뉴욕 상자 여럿 · 표식 여럿) · 30분 지나간 창(panned · 마감 대기 없음) · 추세 ok 아님·스윙 없음(표식만) ·
 //   좁은 플롯(작은 알약 · 짧은 이름) · 지금 읽기 있음(판 자리 커짐 → 알약 비킴) · 마감 대기(지금가가 스윙 위) + 전날 종가 없음(c 없음) · SOXL(CCI 만)
@@ -55,31 +79,61 @@ const cases = [
   { tfK: 1, n: 12, endAt: 1827, trend: { ok: false }, swing: null, price: 0, ypad: [-140, 0] },
   { tfK: 1, n: 20, endAt: 1828, trend: { ok: false }, swing: null, price: 0, ypad: [-60, 2] },
   { src: c5b, tfK: 12, n: 100, endAt: 600, trend: { ok: true, sma50: sma(9) }, swing: null, price: 0, cw: 500 },
+  // VWAP·veto·OB·레벨 5분: 형성 봉 VWAP 없음(formingVwap 이 직전 봉에서 잇는다) · 날 바뀐 형성 봉 · 밴드 배수 2 · veto 없음 · 레벨 5분 멈춤 · 서버 시계 차
+  { tfK: 1, n: 72, endAt: 0, sit, formVwap: true, srl: srl(), skew: 3, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 3001.2 },
+  { tfK: 1, n: 48, endAt: "day", formVwap: true, srl: srl(), trend: { ok: false }, swing: null, price: 0 },
+  { tfK: 6, n: 30, endAt: "day", formVwap: true, zeroVol: true, trend: { ok: false }, swing: null, price: 0 },   // 날 바뀐 형성 봉 거래량 0 = VWAP 못 이음(그 봉만 비움)
+  { src: c5k, tfK: 6, n: 80, endAt: 0, formVwap: true, srl: srl(), skew: -2, trend: { ok: false }, swing: swing(), price: 3001.2 },
+  { src: c5k, tfK: 1, n: 100, endAt: 0, srl: srl({ stale: true }), trend: { ok: false }, swing: null, price: 0, ypad: [-30, 30] },
+  { src: c5b, tfK: 12, n: 120, endAt: 0, noVeto: true, srl: srl(), trend: { ok: false }, swing: null, price: 0 },
+  { src: c5k, tfK: 1, n: 200, endAt: 0, sit, srl: srl(), trend: { ok: true, sma50: sma(0) }, swing: swing(), price: 3001.2, cw: 500 },
+  // 오더블록 판정 알약: 버팀(채운 알약) · 깨짐(빈 알약) + veto 워밍업(측면 0)
+  { src: c5r, tfK: 1, n: 288, endAt: 621, srl: srl(), trend: { ok: false }, swing: null, price: 0 },
+  { tfK: 1, n: 144, endAt: 55, vetoZero: true, trend: { ok: false }, swing: null, price: 0 },
 ];
 const mkEl = (tag) => ({ tag, attrs: {}, kids: [], textContent: "", style: {}, classList: { add() {} },
   setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
   appendChild(c) { this.kids.push(c); return c; }, insertBefore(c, r) { const i = this.kids.indexOf(r); this.kids.splice(i < 0 ? this.kids.length : i, 0, c); return c; },
-  addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, remove() {}, focus() {} });
+  get childNodes() { return this.kids; },
+  addEventListener() {}, querySelector() { return null; }, querySelectorAll(sel) {
+    const ids = [...sel.matchAll(/#(\w+) rect\[rx\]/g)].map((m) => m[1]), out = [];
+    const walk = (e, on) => { for (const k of e.kids) { const o = on || ids.includes(k.attrs.id); if (o && k.tag === "rect" && k.attrs.rx != null) out.push(k); walk(k, o); } };
+    walk(this, false); return out;
+  }, remove() {}, focus() {} });
 const fw = (s, font) => { const [wt, z] = font.split(" "); return s.length * parseFloat(z) * 0.55 + Number(wt) / 1000; };
 // 요소 → [종류, 수, 글] (색 = var 이름 · 없는 투명도·굵기 = 1)
 const nums = (s) => (s.match(/-?[\d.]+(e-?\d+)?/g) || []).map(Number);
 const v = (s) => (s == null ? "" : s.replace(/^var\(--(.*)\)$/, "$1"));
 const dash = (s) => (s && s !== "none" ? nums(s) : []);
+const mix = (s) => { const m = /^color-mix\(in srgb, var\(--(.*?)\) (\d+)%, transparent\)$/.exec(s || ""); return m ? [m[1], m[2] / 100] : [v(s), 1]; };
 const flat = (e, out = []) => {
   const a = e.attrs, op = (k) => (a[k] == null ? 1 : Number(a[k]));
   if (["defs", "clipPath", "pattern", "title"].includes(e.tag)) return out;
-  if (e.tag === "polyline") out.push(["poly", [...nums(a.points), op("stroke-opacity"), op("stroke-width"), ...dash(a["stroke-dasharray"])], v(a.stroke)]);
+  if (e.tag === "polyline") out.push(["poly", [...nums(a.points), op("stroke-opacity") * mix(a.stroke)[1], op("stroke-width"), ...dash(a["stroke-dasharray"])], mix(a.stroke)[0]]);
+  else if (e.tag === "polygon") out.push(["band", [...nums(a.points), mix(a.fill)[1]], mix(a.fill)[0]]);
   else if (e.tag === "line") out.push(["poly", [+a.x1, +a.y1, +a.x2, +a.y2, op("stroke-opacity"), op("stroke-width"), ...dash(a["stroke-dasharray"])], v(a.stroke)]);
-  else if (e.tag === "rect") out.push(["rect", [+a.x, +a.y, +a.width, +a.height, +(a.rx || 0), op("fill-opacity"), a.stroke ? op("stroke-opacity") : 0, ...dash(a["stroke-dasharray"])], `${v(a.fill)}|${v(a.stroke)}`]);
+  else if (e.tag === "rect") out.push(["rect", [+a.x, +a.y, +a.width, +a.height, +(a.rx || 0), op("fill-opacity") * op("opacity"), a.stroke ? op("stroke-opacity") : 0, ...dash(a["stroke-dasharray"])], `${v(a.fill)}|${v(a.stroke)}`]);
   else if (e.tag === "path" && a.d.includes("h")) { const q = nums(a.d); out.push(["chip", [q[0] - 5, q[1], q[2] + 5, q[3]], `${v(a.fill)}|${v(a.stroke)}`]); }
+  else if (e.tag === "path" && a.fill === "none") out.push(["spath", [...nums(a.d), op("stroke-width"), op("opacity"), ...dash(a["stroke-dasharray"])], v(a.stroke)]);
   else if (e.tag === "path") out.push(["path", [...nums(a.d), op("stroke-width")], `${v(a.fill)}|${v(a.stroke)}`]);
-  else if (e.tag === "text") out.push(["text", [+a.x, +a.y, +a["font-size"], +a["font-weight"]], `${e.textContent}|${a["text-anchor"] || "start"}|${a["dominant-baseline"] || ""}|${v(a.fill)}`]);
+  else if (e.tag === "text") out.push(["text", [+a.x, +a.y, +a["font-size"], +(a["font-weight"] || 400)], `${e.textContent}|${a["text-anchor"] || "start"}|${a["dominant-baseline"] || ""}|${v(a.fill)}${a.stroke ? "|halo" : ""}`]);
   for (const k of e.kids) flat(k, out);
   return out;
 };
 const inputs = [], outs = [];
 for (const k of cases) {
-  const src = k.src || c5, full = src.slice(0, src.length - k.endAt), tfb = k.tfK === 1 ? full : agg(full, k.tfK * 300), bars = tfb.slice(-k.n);
+  const src = k.src || c5, endAt = k.endAt === "day" ? src.length - 1 - src.findLastIndex((c, i) => c.time % 86400 === 0 && i < src.length - 30) : k.endAt;
+  const full = src.slice(0, src.length - endAt).map((c) => ({ ...c })), z = full[full.length - 1];
+  for (const q of ["sma", "atr", "veto", "drop", "vn", "vk"]) delete z[q];   // 형성 봉 = 서버가 veto 를 안 붙인다
+  if (k.formVwap) for (const q of ["vwap", "vsd", "vcum"]) delete z[q];      // 화면이 직접 민 형성 봉(formingVwap 이 잇는다)
+  if (k.zeroVol) z.volume = 0;
+  if (k.vetoZero) for (const c of full) if (c.veto != null) { c.veto = 0; delete c.drop; }   // 워밍업 측면 · 형성 봉 한 칸 전진 없음
+  if (k.noVeto) for (const c of full) for (const q of ["sma", "atr", "veto", "drop", "vn", "vk"]) delete c[q];
+  const c5in = JSON.parse(JSON.stringify(full));
+  const pre = new Proxy({ chartTfK: k.tfK, F: full }, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
+  const bars = new Function("px", `with (px) { ${lib}\n formingVwap(F); return tfCandles(F); }`)(pre).slice(-k.n);
+  const nowS0 = full[full.length - 1].time + 40 + (k.skew || 0), T5 = z.time, P5 = z.close;
+  const srlIn = k.srl ? { ...k.srl, now: nowS0, ev: k.srl.ev.map((e) => ({ ...e, a: T5 + e.a, d: T5 + e.a + e.d, L: P5 + e.L })) } : null;
   const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
   const slot = cw / k.n, ySpan = Math.max(hi - lo, 1e-5), nowMs = full[full.length - 1].time * 1000 + 40e3, asset = k.asset || "eth";
   const svg = mkEl("svg"); svg.id = "candleSvgSnapshot";
@@ -88,15 +142,16 @@ for (const k of cases) {
     activeSnapshotAsset: asset, fpBoard, dirFold: false, latestSituation: k.sit || null, measureTextW: fw, document: { createElementNS: (ns, t) => mkEl(t) }, fpTipOn() {}, showTooltip() {}, hideTooltip() {},
     Date: { now: () => nowMs }, latestTrend: k.trend, latestSwing: k.swing ? { ...k.swing, asset } : null, latestLivePriceByAsset: { [asset]: k.price }, ASSET_CONFIG: { [asset]: { dp: 1 } },
     chartPanEnd: k.pan ? 5 : null, candles: bars, xAt: (i) => ml + (i + x0b) * slot, yAt: (q) => mt + ((hi - q) * ch) / ySpan, bw: slot * 0.86, mt, plotBottom: mt + ch, ml, cw,
-    LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true };
+    LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true, ch, __srl: srlIn, __skew: k.skew || 0, __k0: 0, __k1: 0 };
   const px = new Proxy(env, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
-  const ev = new Function("px", `with (px) { ${lib}\n{\n${snip}\n svg.__lines = lines; }\nrenderDirMarks(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
-  const dm = svg.kids.find((e) => e.attrs.id === "dirmk");
-  outs.push({ ev,
+  const ev = new Function("px", `with (px) { ${lib}\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
+    + `renderObFvg(); renderDirMarks(); renderSrLean(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
+  const byId = (id) => { const e = svg.kids.find((q) => q.attrs.id === id); return e ? flat(e) : []; };
+  outs.push({ ev, bars,
     rows: fpBoard.rows.map(({ d, name, sub }) => ({ d, name, sub })), cond: fpBoard.cond, lines: flat(svg.__lines),
-    pills: svg.kids.filter((e) => e !== dm).flatMap((e) => flat(e)), dirmk: dm ? flat(dm) : [] });
-  inputs.push({ c5: full, bars, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs });
+    pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)), obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
+  inputs.push({ c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs });
 }
 if (!process.env.OUT) fs.writeFileSync(here + "fixture/ovl_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/ovl_js.json", JSON.stringify(outs) + "\n");
-console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length}`).join("\n"));
+console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} OB ${o.obfvg.length} 레벨 ${o.srlean.length}`).join("\n"));

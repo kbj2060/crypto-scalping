@@ -442,7 +442,7 @@ impl Feed {
         let p = self.price;
         if last.time < candle_ts {
             if candle_ts - last.time > BAR { self.hist_last_fetch = 0.0; }
-            self.candles.push(Candle { time: candle_ts, open: p, high: p, low: p, close: p, partial: None, volume: 0.0, sma: None });
+            self.candles.push(Candle { time: candle_ts, open: p, high: p, low: p, close: p, partial: None, volume: 0.0, sma: None, ..Default::default() });
             if self.candles.len() > CHART_MAX_CANDLES { self.candles.remove(0); }
         } else {
             last.high = last.high.max(p); last.low = last.low.min(p); last.close = p;
