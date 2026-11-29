@@ -42,11 +42,13 @@ window.setTimeout = (f, ms, ...a) => { const id = ++T.seq; T.q.push({ id, at: T.
 window.clearTimeout = (id) => { T.q = T.q.filter((x) => x.id !== id); };
 Date.now = () => T.now; performance.now = () => T.now;
 Element.prototype.setPointerCapture = function () {}; Element.prototype.releasePointerCapture = function () {};
-const __log = []; let __resp = {}, __acct0 = null;
+const __log = []; let __resp = {}, __acct0 = null, __inflight = 0;
 window.fetch = async (url, opt) => {
   __log.push([(opt && opt.method) || "GET", url]);
   const path = url.split("?")[0], L = __resp[path];
-  const r = L ? (L.length > 1 ? L.shift() : L[0]) : path === "/api/binance-account" ? { s: 200, b: __acct0 } : { s: 404, b: { ok: false, error: "not_found" } };
+  let r;
+  if (window.__srv) { __inflight++; try { r = await window.__srv((opt && opt.method) || "GET", url); } finally { __inflight--; } }   // 끝에서 끝(ord_e2e.py): 가짜 서버와 같은 파이썬 응답 함수
+  else r = L ? (L.length > 1 ? L.shift() : L[0]) : path === "/api/binance-account" ? { s: 200, b: __acct0 } : { s: 404, b: { ok: false, error: "not_found" } };
   if (r.net) throw new TypeError("Failed to fetch");
   const s = r.s || 200, b = typeof r.b === "string" ? r.b : JSON.stringify(r.b);
   return { ok: s >= 200 && s < 300, status: s, json: async () => JSON.parse(b), text: async () => b };
@@ -64,7 +66,7 @@ const __P = (n, type, y, extra) => n.dispatchEvent(new PointerEvent(type, { bubb
 const __C = (n, detail = 1) => n.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
 const __dis = (n) => !n || !!n.closest("button:disabled, input:disabled") || !__vis(n);
 let __drag = null;
-const __settle = async () => { for (let k = 0; k < 40; k++) await new Promise((r) => __rst(r, 0)); };
+const __settle = async () => { for (let k = 0; k < 40 || (__inflight > 0 && k < 4000); k++) await new Promise((r) => __rst(r, 0)); };
 const __render = () => { renderLineTool(); renderArmedLines(); };
 async function __adv(ms) {
   const end = T.now + ms;
@@ -149,11 +151,12 @@ def scene(page, sc):
     return rec
 
 
-def run(scn, browser):
-    """scn = {"geo", "now", "scenes"} → {"scenes": [{name, rec}]} -- 끝에서 끝(ord_e2e.py)도 rtui 가 그린 자리·가격으로 이 함수를 부른다"""
+def run(scn, browser, srv=None):
+    """scn = {"geo", "now", "scenes"} → {"scenes": [{name, rec}]} -- 끝에서 끝(ord_e2e.py)도 rtui 가 그린 자리·가격으로 이 함수를 부른다 · srv(방법, 주소) → {s, b} 면 응답 표 대신"""
     global SCN
     SCN = scn
     pg = browser.new_page()
+    if srv: pg.expose_function("__srv", srv)
     pg.route("**/*", lambda r: r.fulfill(status=200, content_type="text/html", body="<!doctype html><title>ord</title>") if r.request.url.startswith("http://ord.invalid/") else r.abort())
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
