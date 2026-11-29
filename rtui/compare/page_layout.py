@@ -4,7 +4,7 @@
   2) rtui 한 화면(rtui/index.html · ?card 없이 · 먼저 bash rtui/compare/build.sh)을 같은 시계로 띄워 그린 상자(rtui.page_boxes)를 원본과 ±1px 로 맞댄다(내용에 따라 바뀌는 ⑤ 높이 · Macro 요약 폭 · 단추 자리까지)
   3) [out] 이 있으면 두 화면 PNG(rust.png · js.png · diff.png = 차이 > 24 빨강)와 첫 그림 시간(탐색 시작 → 풋프린트 차트 첫 그림 · rtui 는 묶음 받기 끝·아무 그림 첫 장도)
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/page_layout.py <worktree> <cap.json> [<out 폴더>]'   (바깥 접속 없음)"""
-import json, pathlib, sys
+import json, os, pathlib, sys
 from playwright.sync_api import sync_playwright
 
 WT, CAP = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
@@ -56,7 +56,9 @@ def near(a, b): return all(abs(x - y) <= 1.0 for x, y in zip(a, b))
 
 
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"])
+    # 11-29: 원본 글자 폭 = 힌팅 없음(글리프 폭 소수 그대로 -- 서브픽셀 배치를 켠 윈도·맥·안드로이드 크롬과 같은 꼴 · rtui egui 도 힌팅 끔). 리눅스 헤드리스 기본은 글리프마다 정수 px 로
+    #   반올림해 «체결 버블» 11px 600 이 40.6 → 43 이 된다(탭·단추 폭 2~10px 차이의 원인이었다) -- 옛 잣대 = PAGE_HINT=full
+    br = p.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"] + ([] if os.environ.get("PAGE_HINT") == "full" else ["--font-render-hinting=none"]))
     try:
         # ── 1) 원본 ──
         c = ctx_of(br); c.add_init_script(JS_FIRST)

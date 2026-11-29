@@ -198,7 +198,12 @@ impl Page {
         if lt { top.rect_filled(bar, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(&top.with_clip_rect(bar), sr); }
         if !crate::ord::on() { self.order_link(ui, &top, pos2(ROW[0] as f32, 0.0)); } // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 화면 0~15) · ?orders=1 이면 주문 칸이 차트 위에
         self.rail(ui, &top, sr, y, &t);
-        self.lock_btns(ui, &p, off(LOCK[0], LOCK[1]), off(WIDE[0], WIDE[1]));
+        // 머리 줄 = 원본 flex: 제목(.card-title 500 17px · 자간 −.005em · 오른쪽 14) → 사이 18 → 보기·봉 단추 줄 → 사이 18 → 잠금 · 전체화면(+58) -- 글 폭이 정한다(상수였을 때 리눅스 힌팅 폭에 맞춰 3px 어긋남)
+        //   ponytail: 원본 제목 글꼴 Space Grotesk 는 rtui 에 없다(fonts/README) -- 그 글꼴로 뜬 원본과는 제목 폭만큼 다르다
+        let tabs_x = TITLE_X + crate::draw::measure(&p, "Footprint", 17.0, 500) - 9.0 * 0.085 + 14.0 + 18.0;
+        crate::tabs::place((tabs_x - CHART[0]) as f32, (TABS[1] - CHART[1]) as f32);
+        let lock_x = match crate::tabs::row_w() { w if w > 0.0 => tabs_x + w + 18.0, _ => LOCK[0] };
+        self.lock_btns(ui, &p, off(lock_x, LOCK[1]), off(lock_x + WIDE[0] - LOCK[0], WIDE[1]));
         crate::inp::with(|s| s.at = Some([ROW[0] - CHART[0], ROW[1] - LOCK_Y - CHART[1] + y, IND[0] - CHART[0], IND[1] - CHART[1]])); // 코인 탭 줄 = 앱바(화면 16 고정) · 지표 단추 = 카드
 
         let vis = |top: f64, h: f64| top + h > y && top < y + sr.height() as f64;
@@ -246,7 +251,7 @@ impl Page {
         for (k, n) in ["fpCard", "mtCard", "newsCard", "optCard", "acctCard"].iter().enumerate() { if k != 3 { drawn.push((n, [X, t[k], W, CARD_H])); } }
         // 레일 단추(창에 고정 -- 페이지 px = 화면 + 흐름) · 잠금·전체화면(카드 머리)
         for (n, k) in ["rail0", "rail1", "rail2", "rail3", "rail4"].into_iter().enumerate() { drawn.push((k, [6.5, 18.0 + 63.0 * n as f64 + y, 58.0, 57.0])); }
-        drawn.push(("lock", [LOCK[0], LOCK[1], 40.0, 40.0])); drawn.push(("wide", [WIDE[0], WIDE[1], 40.0, 40.0]));
+        drawn.push(("lock", [lock_x, LOCK[1], 40.0, 40.0])); drawn.push(("wide", [lock_x + WIDE[0] - LOCK[0], WIDE[1], 40.0, 40.0]));
         self.drawn = drawn;
         self.follow_asset();
         let a = self.asset.clone();

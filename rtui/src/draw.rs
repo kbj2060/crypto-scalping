@@ -81,7 +81,10 @@ pub fn canvas_like(ctx: &egui::Context) {
 }
 
 pub fn measure(p: &Painter, s: &str, size: f64, wt: u16) -> f64 {
-    p.layout_no_wrap(s.to_owned(), fid(size as f32, wt), Color32::WHITE).size().x as f64
+    let w = |k: u16| p.layout_no_wrap(s.to_owned(), fid(size as f32, k), Color32::WHITE).size().x as f64;
+    // 사이 굵기(500·600·650) = 원본 Pretendard Variable 처럼 이웃 두 벌 사이를 곧게 -- 600 을 Bold 폭으로 재면 «SNDK» 가 0.5px 넓다(11-29 · 크롬 힌팅 없음 «체결 버블» 600 = 40.64 = 400·700 의 2/3)
+    //   ponytail: 그리기는 여전히 가까운 벌(fid) -- 500·600 글자가 재는 폭보다 0.1~0.3px 넓게 그려진다
+    match wt { 401..=699 => { let (a, b) = (w(400), w(700)); a + (b - a) * (wt - 400) as f64 / 300.0 } 701..=799 => { let (a, b) = (w(700), w(800)); a + (b - a) * (wt - 700) as f64 / 100.0 } _ => w(wt) }
 }
 
 /// 캔버스 roundRect(반지름 = min(rx, 폭/2, 높이/2)) -- egui 모서리 반지름은 정수(u8)라 1.5 같은 값은 볼록 다각형으로 직접(모서리당 6조각)

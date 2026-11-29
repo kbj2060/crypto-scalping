@@ -516,7 +516,7 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     x -= 8.0;
     // 코인 칩 = 세그먼트(트랙 안쪽 3 · 칸 = 가장 넓은 칸 등폭 · 켜진 칸 조각)
     let chips = s.chips();
-    let cw = chips.iter().map(|a| m(&a.to_uppercase(), 11.0, 800, false) + 26.0).fold(0f64, f64::max);
+    let cw = chips.iter().map(|a| m(&a.to_uppercase(), 11.0, if *a == s.active { 800 } else { 600 }, false) + 26.0).fold(0f64, f64::max); // 칸 = 제 굵기로 잰 가장 넓은 칸(grid 1fr)
     let trw = 6.0 + chips.len() as f64 * cw;
     x -= trw;
     bx(&mut v, x, y, trw, BH, Col::White, 0.035, 999.0);
@@ -532,7 +532,7 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     let row_x = x;
     // 지표 단추(.fp-ind-btn · 바닥 실선 · 켠 개수 알약) -- 한 화면(s.ind_at)은 차트 위 제자리
     let n = s.count().to_string();
-    let lw = m("지표", 12.0, 700, false);
+    let lw = m("지표", 12.0, 700, false) + 2.0 * 2.4; // .fp-ind-btn 자간 .2em(2.4px -- 글자마다 뒤에)
     let nb = (m(&n, 11.0, 700, true) + 10.0).max(18.0);
     let iw = 20.0 + 15.0 + 8.0 + lw + 8.0 + nb + 20.0;
     let (ix1, y) = s.ind_at.unwrap_or((x, y));
@@ -543,7 +543,7 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     bx(&mut v, x, y + 32.0, iw, 1.0, if s.ind { Col::Text } else { Col::Line }, 1.0, 0.0);
     v.push(It::S { x: x + 20.0, y: y + 8.5, w: 15.0, h: 15.0, vb: [16.0, 16.0], meet: true, a: 1.0, k: false,
                    els: vec![crate::mt::El::Path { segs: vec![vec![[1.5, 12.5], [5.5, 8.0], [8.5, 10.5], [14.5, 4.0]], vec![[1.5, 14.5], [14.5, 14.5]]], c: ic, a: 1.0, sw: 1.6, dash: None, ns: false }] });
-    txt(&mut v, x + 43.0, y + 10.0, "지표", 12.0, 700, ic, 1.0);
+    v.push(It::T { x: x + 43.0, y: y + 10.0, s: "지표".into(), size: 12.0, wt: 700, mono: false, ls: 2.4, c: ic, a: 1.0, k: false });
     bx(&mut v, x + 43.0 + lw + 8.0, y + 7.0, nb, 18.0, Col::Text, 0.12, 999.0);
     v.push(It::T { x: x + 43.0 + lw + 8.0 + (nb - m(&n, 11.0, 700, true)) / 2.0, y: y + 9.5, s: n, size: 11.0, wt: 700, mono: true, ls: 0.0, c: ic, a: 1.0, k: false });
     // 지표 팝업(.fp-ind-pop · 오른쪽 = 단추 오른쪽 · 아래 8 · 안쪽 12 · 묶음마다 한 줄 · 칩 높이 26 · 사이 4 · 줄 사이 8)
