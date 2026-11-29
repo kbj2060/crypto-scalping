@@ -25,8 +25,9 @@ cat > "$R/tmp/rtbin/rtcollect" <<'X'
 #!/bin/bash
 # 한 회차 종류(국채선물): 그림자 DB 를 파이썬 것과 같게 만들고 끝(진짜 Rust 한 회차 흉내) · 받은 인자를 적는다
 # RTCOLLECT_FAKE_NOW 를 아는 실행 파일인 척(replay_book.py 가 이 글자가 없는 옛 실행 파일을 거른다)
-if [ "$RTCOLLECT_KIND" = macro_daily ]; then echo "once_macro $*" >> $R/order.log; cp "$R/data/hot/macro_daily.sqlite" "$R/data/hot/rtcollect/macro_daily.sqlite"
-  [ -z "${FAKE_MACRO_BAD:-}" ] || python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE obs SET value=value*1.001 WHERE series='WALCL'\"); c.commit()" "$R/data/hot/rtcollect/macro_daily.sqlite"; exit 0; fi
+# 매크로 일·주: MACRO_DAILY_DB(파이썬 DB 사본이어야 함 -- 비었으면 실패) 에 창 안 새 관측 하나를 붙임 · FAKE_MACRO_BAD = 병합 규칙 변이(옛 값 덮어쓰기)
+if [ "$RTCOLLECT_KIND" = macro_daily ]; then echo "once_macro db=${MACRO_DAILY_DB:-} $*" >> $R/order.log
+  python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); assert c.execute('SELECT count(*) FROM obs').fetchone()[0] > 0; c.execute(\"INSERT INTO obs VALUES('WALCL','2026-11-29',7.1e6,5000,0)\"); sys.argv[2] and c.execute(\"UPDATE obs SET value=value*1.001 WHERE series='WALCL'\"); c.commit()" "${MACRO_DAILY_DB:?}" "${FAKE_MACRO_BAD:-}" || exit 1; exit 0; fi
 if [ "$RTCOLLECT_KIND" = treasury_futures ]; then echo "once $*" >> $R/order.log; cp "$R/data/hot/treasury_futures.sqlite" "$R/data/hot/rtcollect/treasury_futures.sqlite"; exit 0; fi
 trap 'echo "rs_term takeover=${RTCOLLECT_TAKEOVER:-0}" >> $R/order.log; exit 0' TERM
 echo "rs_start takeover=${RTCOLLECT_TAKEOVER:-0} db=${TAPE_DB_PATH:-shadow} rest=${RTCOLLECT_REST:-0} sym=$TAPE_SYMBOL" >> $R/order.log
@@ -286,10 +287,13 @@ c.execute("CREATE VIEW obs_latest AS SELECT series, date, value, first_seen, bac
 c.executemany("INSERT INTO obs VALUES (?,?,?,?,?)", [("WALCL", f"2026-11-{d:02d}", 6.6e6 + d, 100 + d, 1) for d in range(1, 29)] + [("WALCL", "2026-11-05", 7e6, 999, 0)])
 c.commit()
 PY
+MD5="$(md5sum < data/hot/macro_daily.sqlite)"
 OUT="$(bash rtcollect/tools/takeover.sh check macro_daily 2>&1)"; RC=$?
-ok "check 통과 · 견준 28(개정 뒤 값) · 바깥 요청을 찍음" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "같은 (계열, 날짜) 28 · 값 다름 0" && echo "$OUT" | grep -q "바깥 요청(이 check 한 번): FRED 21계열"'
+ok "check 통과 · 견준 28(개정 뒤 값) · Rust 에만 1(새 관측) · 바깥 요청을 찍음" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "같은 (계열, 날짜) 28 · 값 다름 0 · Rust 에만(새 관측) 1" && echo "$OUT" | grep -q "바깥 요청(이 check 한 번): FRED 21계열"'
+MDB="$(sed -nE 's/^once_macro db=([^ ]*).*/\1/p' order.log | tail -1)"
+ok "Rust 한 회차 = 파이썬 DB 사본(임시 폴더 · 끝나면 지움)에서 · 원본 DB 그대로 · 그림자 경로 안 만듦" '[ -n "$MDB" ] && [ "$MDB" != data/hot/macro_daily.sqlite ] && [ ! -e "$MDB" ] && [ "$(md5sum < data/hot/macro_daily.sqlite)" = "$MD5" ] && [ ! -e data/hot/rtcollect/macro_daily.sqlite ]'
 OUT="$(FAKE_MACRO_BAD=1 bash rtcollect/tools/takeover.sh check macro_daily 2>&1)"; RC=$?
-ok "양성 대조: Rust 값이 0.1% 다르면 불통과(값 다름 28)" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "값 다름 28"'
+ok "양성 대조: 사본 시작에서 병합 규칙 변이(옛 값 덮어쓰기) → 불통과(값 다름 28)" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "값 다름 28"'
 cp crontab.txt crontab.keep
 M=$(( ( $((10#$(date +%M))) + 30 ) % 60 ))
 echo "$M * * * * cd $R && python scripts/live_macro_daily_collector_20261028.py >> logs/macro_daily.log 2>&1" >> crontab.txt
