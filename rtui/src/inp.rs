@@ -337,7 +337,7 @@ impl St {
     pub fn wrong_del(&mut self, id: f64, api: &str) {
         if self.wbusy { return; }
         self.wbusy = true;
-        let b = json!({"del": id});
+        let b = json!({"del": if id.fract() == 0.0 && id.abs() < 9e15 { json!(id as i64) } else { json!(id) }}); // JSON.stringify(Number) 와 같은 글
         self.wpost = Some(b.clone());
         self.post("InpWrongPost", &format!("{api}/api/acct-wrong"), Some(b));
     }
@@ -351,10 +351,10 @@ impl St {
                 match j { Some(v) => self.nc = Some(v), None => self.nc_at = now - 300_000.0 + 60_000.0 }
                 if std::mem::take(&mut self.seen_pending) { self.seen = now; self.store("ncSeenAt", js_num(&json!(now))); } // 12321 열고 받은 뒤 «본 시각»
             }
-            "InpNotes" => if let Some(v) = j {
-                self.notes = Some(v["notes"].as_object().cloned().unwrap_or_default());
+            "InpNotes" => { // 2501: 응답이 오면(ok 아니어도) 오답노트도 같이 -- ponytail: 접착이 끊김과 ok 아님을 둘 다 None 으로 줘서 끊김에도 오답노트를 묻는다(원본은 안 묻는다)
+                if let Some(v) = j { self.notes = Some(v["notes"].as_object().cloned().unwrap_or_default()); }
                 if self.wrong.is_none() { self.wrong_load(now, api); }
-            },
+            }
             "InpNoteSave" => {
                 let (k, text) = std::mem::take(&mut self.save_k);
                 match post_ok() {
@@ -791,5 +791,300 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
             });
         });
         with(|s| { s.win = win; s.wtag = tag; if add { s.wrong_add(day, api); } if let Some(id) = del { s.wrong_del(id, api); } });
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    fn js() -> Value {
+        let p = std::env::var("INP_JS").unwrap_or_else(|_| format!("{}/compare/fixture/inp_js.json", env!("CARGO_MANIFEST_DIR")));
+        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+    }
+    fn stores(st: &Value, key: &str) -> Value { json!({ key: st }) }
+    /// 저장값 비교(JSON 이면 값끼리 -- 원본은 키 차례를 넣은 순서로 쓴다)
+    fn same_store(a: &[Value], e: &Value, at: &str) {
+        let e = e.as_array().unwrap();
+        assert_eq!(a.len(), e.len(), "{at} 저장 수 rtui {a:?} 원본 {e:?}");
+        for (x, y) in a.iter().zip(e) {
+            let (k, v) = (x["Store"]["key"].as_str().unwrap(), x["Store"]["val"].as_str().unwrap());
+            assert_eq!(k, y[0].as_str().unwrap(), "{at}");
+            let ev = y[1].as_str().unwrap();
+            let pj = |s: &str| serde_json::from_str::<Value>(s).ok();
+            assert!(v == ev || (pj(v).is_some() && pj(v) == pj(ev)) || ev == "<now>", "{at} 저장값 {k}: rtui {v} 원본 {ev}");
+        }
+    }
+    fn take_store(s: &mut St) -> Vec<Value> { let (st, rest): (Vec<Value>, Vec<Value>) = std::mem::take(&mut s.out).into_iter().partition(|o| o.get("Store").is_some()); s.out = rest; st }
+    fn sw_var(c: Col) -> &'static str {
+        match c { Col::Rgb(0xe6, 0xd3, 0x6e) => "var(--ma-ema5)", Col::Rgb(0xf0, 0x8f, 0xc6) => "var(--ma-ema20)", Col::Rgb(0xd3, 0xc2, 0xff) => "var(--ma-vwma)", Col::Rgb(0xc3, 0xe8, 0x8d) => "var(--ma-smma21)",
+                  Col::Rgb(0x8e, 0xcb, 0xff) => "var(--ma-smma50)", Col::Muted => "var(--muted)", Col::Ink => "var(--ink)", Col::Amber => "var(--amber)", _ => "?" }
+    }
+
+    /// 지표 팝업: 저장값 5벌 × 누르기 15 -- 열림 · mcLine 전부 · 켠 개수 · 칩(차례·이름·켬·막힘·보조·견본 색·점선) · 저장값
+    #[test]
+    fn ind_parity() {
+        let d = js();
+        let mut n = 0;
+        for (ci, c) in d["ind"].as_array().unwrap().iter().enumerate() {
+            let mut s = St::new();
+            s.init(&stores(&c["store"], "mcLine"));
+            for (k, (st, r)) in c["steps"].as_array().unwrap().iter().zip(c["rec"].as_array().unwrap()).enumerate() {
+                let at = format!("지표 {ci} 걸음 {k} {st}");
+                let h = match st[0].as_str().unwrap() { "btn" => Some(Hit::Ind), "chip" => Some(Hit::Chip(CHIPS.iter().find(|q| q.1 == st[1]).unwrap().1)), _ => None };
+                if st[0] == "esc" { s.ind = false; } else { press(&mut s, h, 0.0, ""); }
+                assert_eq!(s.ind, r["open"].as_bool().unwrap(), "{at} 열림");
+                assert_eq!(s.ind, !r["popHidden"].as_bool().unwrap(), "{at}");
+                assert_eq!(s.line, r["line"], "{at} mcLine");
+                assert_eq!(s.count() as i64, r["indOn"].as_i64().unwrap(), "{at} 켠 개수");
+                let chips = r["chips"].as_array().unwrap();
+                assert_eq!(chips.len(), CHIPS.len(), "{at}");
+                for (q, e) in CHIPS.iter().zip(chips) {
+                    assert!(q.1 == e[0] && q.2 == e[1] && s.on(q.1) == e[2] && s.disabled(q.1) == e[3] && q.3 == e[4], "{at} 칩 {q:?} vs {e}");
+                    if s.line["st"][q.1].is_null() { // ponytail: 선 모양 설정(톱니)은 안 옮김 -- 설정이 없는 칩만 견본을 맞댄다
+                        assert_eq!(q.4.map(|w| sw_var(w.0)), e[5].as_str(), "{at} 견본 색 {}", q.1);
+                        assert_eq!(q.4.is_some_and(|w| w.1), e[6].as_bool().unwrap(), "{at} 견본 점선 {}", q.1);
+                    }
+                }
+                same_store(&take_store(&mut s), &r["stored"], &at);
+                n += 1;
+            }
+        }
+        assert!(n >= 70, "{n}");
+    }
+
+    /// 코인 탭: 고정 저장값 5벌 × 누르기 19 -- 지금 코인 · 고정(차례) · 목록 열림 · 칩 · 조각 자리(--i · --seg-n) · «전체 N» · 목록 묶음(켬·★) · 저장값
+    #[test]
+    fn coin_parity() {
+        let d = js();
+        let mut n = 0;
+        for (ci, c) in d["coin"].as_array().unwrap().iter().enumerate() {
+            let mut s = St::new();
+            s.init(&stores(&c["store"], "snapPins"));
+            for (k, (st, r)) in c["steps"].as_array().unwrap().iter().zip(c["rec"].as_array().unwrap()).enumerate() {
+                let at = format!("코인 {ci} 걸음 {k} {st}");
+                let a = st.get(1).and_then(|v| v.as_str()).map(|a| *ASSETS.iter().find(|q| **q == a).unwrap());
+                let in_pop = |s: &St, a: &str| s.pop && s.pop_groups().iter().any(|g| g.1.contains(&a));
+                match st[0].as_str().unwrap() {
+                    "more" => { press(&mut s, Some(Hit::More), 0.0, ""); }
+                    "out" => { press(&mut s, None, 0.0, ""); }
+                    "esc" => s.pop = false,
+                    "pin" => if in_pop(&s, a.unwrap()) { press(&mut s, Some(Hit::Pin(a.unwrap())), 0.0, ""); },
+                    "pick" => if in_pop(&s, a.unwrap()) { press(&mut s, Some(Hit::Pick(a.unwrap())), 0.0, ""); },
+                    "tab" => if s.chips().contains(&a.unwrap()) { press(&mut s, Some(Hit::Tab(a.unwrap())), 0.0, ""); },
+                    _ => unreachable!(),
+                }
+                assert_eq!(s.active, r["active"].as_str().unwrap(), "{at} 지금 코인");
+                assert_eq!(json!(s.pins), r["pins"], "{at} 고정");
+                assert_eq!(s.pop, !r["popHidden"].as_bool().unwrap(), "{at} 목록");
+                let ch = s.chips();
+                assert_eq!(json!(ch), r["chips"], "{at} 칩");
+                assert_eq!(ch.iter().position(|q| *q == s.active).unwrap_or(0).to_string(), r["i"].as_str().unwrap(), "{at} --i");
+                assert_eq!(ch.len().max(1).to_string(), r["n"].as_str().unwrap(), "{at} --seg-n");
+                assert_eq!(ASSETS.len().to_string(), r["moreN"].as_str().unwrap(), "{at}");
+                if s.pop {
+                    let g: Vec<Value> = s.pop_groups().iter().map(|(t, l)| json!([t, l.iter().map(|a| json!([a, *a == s.active, s.pinned(a)])).collect::<Vec<_>>()])).collect();
+                    assert_eq!(Value::Array(g), r["pop"], "{at} 목록 묶음");
+                } else { assert!(r["pop"].is_null(), "{at}"); }
+                same_store(&take_store(&mut s), &r["stored"], &at);
+                n += 1;
+            }
+        }
+        assert!(n >= 90, "{n}");
+    }
+
+    /// 테마: 저장값 3벌 × 두 번 누름 -- 라이트 · 이름 · 저장값
+    #[test]
+    fn theme_parity() {
+        for c in js()["theme"].as_array().unwrap() {
+            let mut s = St::new();
+            s.init(&stores(&c["store"], "dashTheme"));
+            for (k, r) in c["rec"].as_array().unwrap().iter().enumerate() {
+                if k > 0 { press(&mut s, Some(Hit::Theme), 0.0, ""); }
+                assert_eq!(s.light, r["light"].as_bool().unwrap(), "{c}");
+                assert_eq!(if s.light { "글래스" } else { "다크" }, r["label"].as_str().unwrap());
+                same_store(&take_store(&mut s), &r["stored"], &format!("테마 {k}"));
+            }
+        }
+    }
+
+    /// 가짜 서버 + 가짜 브라우저(정답지 fetch·navigator 와 같은 답) -- s.out 이 빌 때까지 · 보낸 요청 = (방법, 주소, 본문)
+    struct World { c: Value, devs: Vec<Value>, sub: Option<String>, perm: String, reg: bool, log: Vec<Value>, rows: Vec<Value>, save_fail: i64, wrong_fail: i64, nid: i64 }
+    impl World {
+        fn new(c: &Value) -> Self {
+            Self { c: c.clone(), devs: c["devs"].as_array().cloned().unwrap_or_default(), sub: c["sub"].as_str().map(String::from), perm: c["perm"].as_str().unwrap_or("").into(), reg: false, log: vec![],
+                   rows: c["rows"].as_array().cloned().unwrap_or_default(), save_fail: c["saveFail"].as_i64().unwrap_or(0), wrong_fail: c["wrongFail"].as_i64().unwrap_or(0), nid: 10 }
+        }
+        fn subj(&self) -> Value { self.sub.as_ref().map_or(Value::Null, |e| json!({"endpoint": e, "json": {"endpoint": e, "keys": {"p256dh": "P", "auth": "A"}}})) }
+        fn st(&self, op: &str) -> Value { json!({"op": op, "supported": self.c["sup"], "perm": self.perm, "reg": self.reg, "sub": self.subj(), "ua": self.c["ua"]}) }
+        /// (응답 글 · 쓰기면 상태 포장)
+        fn http(&mut self, m: &str, url: &str, body: Option<&str>) -> Option<String> {
+            let b: Value = body.map_or(Value::Null, |b| serde_json::from_str(b).unwrap());
+            self.log.push(json!([m, url, b]));
+            let ok = |t: String| Some(t);
+            let r = match (m, url) {
+                ("GET", "/api/push/config") => ok(self.c["cfg"].to_string()),
+                ("GET", "/api/push/devices") => ok(json!({"devices": self.devs}).to_string()),
+                ("POST", "/api/push/subscribe") => { let e = js_str(&b["subscription"]["endpoint"]); self.devs.push(json!({"id": format!("d{}", self.devs.len() + 2), "endpoint_tail": tail12(&e)})); ok(r#"{"ok":true}"#.into()) }
+                ("POST", "/api/push/unsubscribe") => { let t = tail12(&js_str(&b["subscription"]["endpoint"])); self.devs.retain(|d| js_str(&d["endpoint_tail"]) != t); ok(r#"{"ok":true}"#.into()) }
+                ("POST", "/api/push/test") => ok(json!({"sent": self.c["sent"].as_f64().unwrap_or(self.devs.len() as f64), "pruned": 0, "failed": 0}).to_string()),
+                ("GET", "/api/notify-center") => if self.c["ncFail"] == true { return None } else { ok(self.c["nc"].to_string()) },
+                ("GET", "/api/acct-notes") => if self.c["notesFail"] == true { return None } else { ok(json!({"notes": self.c["notes"]}).to_string()) },
+                ("POST", "/api/acct-notes") => { self.save_fail -= 1; if self.save_fail >= 0 { return Some(json!({"s": 500, "b": r#"{"ok":false}"#}).to_string()); } ok(json!({"ok": true, "at": 1795156790000.0 + 5000.0}).to_string()) }
+                ("GET", "/api/acct-wrong") => ok(json!({"rows": self.rows}).to_string()),
+                ("POST", "/api/acct-wrong") => {
+                    self.wrong_fail -= 1;
+                    if self.wrong_fail >= 0 { return Some(json!({"s": 500, "b": r#"{"ok":false}"#}).to_string()); }
+                    if let Some(id) = b["del"].as_f64() { self.rows.retain(|r| r["id"].as_f64() != Some(id)); ok(r#"{"ok":true}"#.into()) }
+                    else { let r = json!({"id": self.nid, "date": b["date"], "text": b["text"], "tag": b["tag"]}); self.nid += 1; self.rows.push(r.clone()); ok(r.to_string()) }
+                }
+                _ => panic!("모르는 주소 {m} {url}"),
+            };
+            if m == "POST" { r.map(|t| json!({"s": 200, "b": t}).to_string()) } else { r }
+        }
+        fn run(&mut self, s: &mut St, now: f64) {
+            let mut keep = vec![];
+            for _ in 0..200 {
+                let Some(o) = (!s.out.is_empty()).then(|| s.out.remove(0)) else { s.out = keep; return };
+                if let Some(g) = o.get("Get") { let (k, u) = (g["kind"].as_str().unwrap().to_string(), g["url"].as_str().unwrap().to_string()); let r = self.http("GET", &u, None); s.on_get(&k, r.as_deref(), now, ""); }
+                else if let Some(p) = o.get("Post") { let (k, u) = (p["kind"].as_str().unwrap().to_string(), p["url"].as_str().unwrap().to_string()); let r = self.http("POST", &u, p["body"].as_str()); s.on_get(&k, r.as_deref(), now, ""); }
+                else if let Some(p) = o.get("Push") {
+                    let v = match p["op"].as_str().unwrap() {
+                        "reg" => { if self.c["sup"] == true { self.reg = true; } self.st("reg") }
+                        "state" => self.st("state"),
+                        "perm" => { self.perm = js_str(&self.c["ask"]); json!({"op": "perm", "perm": self.perm}) }
+                        "sub" => { assert_eq!(p["key"], self.c["cfg"]["vapid_public_key"]); self.sub = Some(js_str(&self.c["ep2"])); json!({"op": "sub", "sub": self.subj()}) }
+                        "unsub" => { self.sub = None; json!({"op": "unsub", "sub": null}) }
+                        "local" => json!({"op": "local", "ok": true}),
+                        o => panic!("{o}"),
+                    };
+                    s.on_push(&v, "");
+                } else { keep.push(o); } // Store 는 남긴다
+            }
+            panic!("끝나지 않는다");
+        }
+    }
+
+    /// 알림 센터·푸시: 9갈래 -- 걸음마다 보낸 요청(방법·주소·본문) · 머리·글·단추 · 시험 단추 막힘 · 시험 결과 · 종 점 · 판정 줄(꼬리·언제·해·색) · «본 시각» 저장
+    #[test]
+    fn push_parity() {
+        let d = js();
+        let now = d["now"].as_f64().unwrap();
+        let mut n = 0;
+        for c in d["push"].as_array().unwrap() {
+            let mut c2 = c.clone();
+            c2["ua"] = json!(js_str(&c["ua"]));
+            let mut w = World::new(&c2);
+            let mut s = St::new();
+            s.init(&json!({"ncSeenAt": format!("{}", parse_iso("2026-11-19T00:00:00Z").unwrap())}));
+            s.ui = true;
+            s.push_op(json!({"op": "reg"})); // 12171 setupNotifyPage(알림 센터 5분 받기는 원본 tick 몫 -- 정답지도 안 부른다)
+            let steps: Vec<&str> = std::iter::once("").chain(c["steps"].as_array().unwrap().iter().map(|x| x.as_str().unwrap())).collect();
+            for (k, (st, r)) in steps.iter().zip(c["rec"].as_array().unwrap()).enumerate() {
+                let at = format!("푸시 {} 걸음 {k} {st}", c["name"]);
+                let m = s.main();
+                match *st { "open" => s.nc_open(now, ""), "toggle" if !m.3 => s.push_toggle(""), "test" if !m.6 => s.push_test(""), "local" if !m.5 => s.push_local(), _ => {} }
+                w.run(&mut s, now);
+                assert_eq!(Value::Array(std::mem::take(&mut w.log)), r["log"], "{at} 보낸 요청");
+                let (h, dd, l, dis, tn, nl, ns) = s.main();
+                assert!(h == r["title"] && dd == r["detail"] && l == r["label"] && dis == r["dis"] && nl == r["local"] && ns == r["server"], "{at} 상태\nrtui {:?}\n원본 {r}", s.main());
+                assert!(r["tone"].is_null() || tn == r["tone"], "{at} 색 {tn} vs {}", r["tone"]);
+                assert!(s.push.result.0 == r["result"] && s.push.result.1 == r["rtone"], "{at} 시험 결과 {:?} vs {} {}", s.push.result, r["result"], r["rtone"]);
+                assert_eq!(s.dot(now, -540.0) && s.nc.is_some(), r["dot"].as_bool().unwrap(), "{at} 종 점");
+                if s.nc.is_some() || r["verdicts"].as_array().is_some_and(|v| !v.is_empty()) {
+                    let vs: Vec<Value> = s.verdicts(now, -540.0).iter().map(|v| json!([v[0], v[1], v[2], v[3]])).collect();
+                    assert_eq!(Value::Array(vs), r["verdicts"], "{at} 판정 줄");
+                }
+                same_store(&take_store(&mut s), &r["stored"], &at);
+                n += 1;
+            }
+        }
+        assert!(n >= 25, "{n}");
+    }
+
+    /// 계좌 메모·오답노트: 3갈래 -- 걸음마다 보낸 요청 · textarea 날·글 · 알림 글·경고·막힘 · 오답 목록(최신 위)·숫자·알림 · 입력 칸
+    #[test]
+    fn note_parity() {
+        let d = js();
+        let now = d["now"].as_f64().unwrap();
+        let mut n = 0;
+        for c in d["note"].as_array().unwrap() {
+            let mut w = World::new(c);
+            let mut s = St::new();
+            let day = c["sel"].as_str().map(String::from).unwrap_or_else(|| crate::acc::key(now));
+            s.notes_want(now, "");
+            let steps: Vec<Value> = std::iter::once(json!([""])).chain(c["steps"].as_array().unwrap().iter().cloned()).collect();
+            for (k, (st, r)) in steps.iter().zip(c["rec"].as_array().unwrap()).enumerate() {
+                let at = format!("메모 {} 걸음 {k} {st}", c["name"]);
+                let a1 = || js_str(&st[1]);
+                match st[0].as_str().unwrap() {
+                    "sync" => s.note_sync(&a1()), "type" => s.note_input(a1()), "save" => s.note_save(""),
+                    "win" => s.win = a1(), "wtag" => s.wtag = a1(), "wadd" | "enter" => s.wrong_add(&day, ""), "wdel" => s.wrong_del(st[1].as_f64().unwrap(), ""), _ => {}
+                }
+                w.run(&mut s, now);
+                assert_eq!(Value::Array(std::mem::take(&mut w.log)), r["log"], "{at} 보낸 요청");
+                if !r["day"].is_null() {
+                    let (t, warn, ta_off, save_off) = s.note_status();
+                    assert!(s.ta.0 == r["day"] && s.ta.2 == r["text"] && t == r["st"] && warn == r["warn"] && ta_off == r["taOff"] && save_off == r["saveOff"], "{at} 메모\nrtui {:?} {:?}\n원본 {r}", s.ta, s.note_status());
+                }
+                let rows: Vec<Value> = s.wrong.iter().flatten().rev().map(|x| json!([js_str(&x["date"]).get(5..).unwrap_or(""), js_str(&x["text"]), js_str(&x["tag"]), x["id"]])).collect();
+                assert_eq!(Value::Array(rows), r["wrong"], "{at} 오답 목록");
+                assert_eq!(s.wrong.as_ref().map(|w| w.len().to_string()).unwrap_or_default(), js_str(&r["wn"]), "{at} 오답 수");
+                assert!(s.wst == r["wst"] && s.win == r["win"], "{at} 오답 알림 {:?} 입력 {:?} vs {r}", s.wst, s.win);
+                n += 1;
+            }
+        }
+        assert!(n >= 25, "{n}");
+    }
+
+    /// 코인 바꾸기 → 받기 주소가 새 코인 · 옛 소켓 닫기 · 바꾸기 전에 나간 같은 종류 응답은 버린다
+    #[test]
+    fn switch_requests() {
+        let mut ch = crate::Chart::new(crate::feed::Feed::new("eth", "ETHUSDT", crate::feed::Source::Poll, crate::feed::Urls::default(), true), crate::default_cfg(36.0, 1751.0, 844.0, -540), eframe::egui::pos2(8.0, 52.0), eframe::egui::Color32::BLACK);
+        ch.feed.tick(1e6, false, false);
+        let sent: Vec<String> = ch.feed.out.iter().filter_map(|r| match r { crate::feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }).collect();
+        assert!(!sent.is_empty());
+        let mut s = St::new();
+        s.sent(sent.clone().into_iter());
+        ch.feed.out.clear();
+        assert!(s.pick("sol"));
+        switch(&mut ch, "sol");
+        assert_eq!(ch.feed.asset, "sol");
+        assert_eq!(ch.cfg.dp, 2);
+        ch.feed.tick(1e6 + 1.0, false, false);
+        let urls: Vec<String> = ch.feed.out.iter().map(|r| format!("{r:?}")).collect();
+        assert!(matches!(ch.feed.out[0], crate::feed::Req::WsClose), "{urls:?}");
+        assert!(urls.iter().any(|u| u.contains("SOLUSDT") || u.contains("asset=sol") || u.contains("solusdt")) && !urls.iter().any(|u| u.contains("ETHUSDT") || u.contains("asset=eth") || u.contains("ethusdt")), "{urls:?}");
+        // 바꾸기 전에 나간 응답(같은 종류 수만큼) 버림 · 그 뒤 것은 받음
+        for k in &sent { assert!(s.stale(k), "{k}"); }
+        assert!(!s.stale(&sent[0]));
+        assert!(!s.pick("sol") && !s.pick("hype"));
+    }
+
+    /// 팝업·단추 자리: 칩 21개 · 코인 목록 8칸(★ 따로) · 팝업 상자 = 화면 안 · 줄 단추는 오른쪽 끝 붙임
+    #[test]
+    fn layout() {
+        let m = |s: &str, z: f64, _wt: u16, _mono: bool| s.chars().count() as f64 * z * 0.6;
+        let mut s = St::new();
+        (s.ind, s.pop) = (true, true);
+        let o = build(&s, 1912.0, 8.0, 1920.0, 0.0, -540.0, &m);
+        assert_eq!(o.hits.iter().filter(|h| matches!(h.1, Hit::Chip(_))).count(), CHIPS.len());
+        assert_eq!(o.hits.iter().filter(|h| matches!(h.1, Hit::Pick(_))).count(), 12); // 고정 4 + 코인 4 + 주식 4
+        let bell = o.hits.iter().find(|h| h.1 == Hit::Bell).unwrap().0;
+        assert!((bell[0] + bell[2] - 1912.0).abs() < 1e-9);
+        for b in &o.boxes { assert!(b[0] >= 0.0 && b[0] + b[2] <= 1920.0 + 1e-9, "{b:?}"); }
+        // 팝업 안 누르기는 닫지 않는다 · 바깥 = 닫기
+        press(&mut s, Some(Hit::Chip("fvg")), 0.0, "");
+        assert!(s.ind && s.on("fvg"));
+        press(&mut s, None, 0.0, "");
+        assert!(!s.ind && !s.pop);
+    }
+
+    #[test]
+    fn helpers() {
+        assert_eq!(parse_iso("2026-11-19T22:10:00Z"), Some(1795126200000.0)); // node Date.parse
+        assert_eq!(parse_iso("2026-11-19T22:10:00.5+09:00"), Some(1795093800500.0));
+        assert_eq!(days_until("2026-11-21", 1795156790000.0, -540.0), 1);
+        assert_eq!(tail12("abc"), "abc");
+        assert_eq!(js_num(&json!(2.0)), "2");
     }
 }
