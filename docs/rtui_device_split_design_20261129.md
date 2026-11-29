@@ -14,3 +14,10 @@
 
 ## 넣는 때
 1920 한 화면 합치기(rtui 단일 페이지)와 같은 묶음. `dashboard/live/index.html` 에 인라인 한 줄이 들어가므로 그때 휴대폰 화면이 그대로인지(교정 줄 외 변화 0) 확인.
+
+## 구현(2026-11-29 · 브랜치만 · 머지 전)
+- rtserve `lib.rs`: `pick_ui(ua, ch_mobile, cookie, query)` → `/rtweb/`·`/dashboard/live/` · `ui_split()` = `/` 302(+ `Cache-Control: no-store` · `Vary: Cookie, Sec-CH-UA-Mobile, User-Agent`) · 화면 주소 6개(`/`·`/rtweb/`·`/rtweb/index.html`·`/dashboard/live`·`/dashboard/live/`·`/dashboard/live/index.html`)의 `?ui=rust|js|auto` = 쿠키 1년(auto = Max-Age=0) + `ui` 만 뗀 주소로 302(다른 쿼리는 둠). 쿠키 rust 로 `/dashboard/live/` 를 직접 열면 손대지 않음. 모르는 ui 값 = 무시.
+- 롤백: env `RTSERVE_UI_SPLIT=0` → `/` → `/dashboard/live/` 고정(예전 바이트) · `?ui=` 도 무시 · JS 화면 교정 줄도 꺼진 채. 기본 켬. `Config::new` 는 끈 채(시험 정답지 = 원본 파이썬).
+- 🔴설계에서 더한 것 하나: JS 화면 교정 줄은 **파일에선 꺼진 채**(`<script id="ui-split" data-on="0">`)이고 rtserve 가 ui_split 일 때만 `data-on="1"` 로 바꿔 낸다. 이유: 파이썬 8787 이 thesan.xyz 를 서빙하는 동안 이 줄이 main 에 들어가면 데스크톱이 `/rtweb/`(파이썬엔 없음 · 404)로 넘어가고, 1920 으로 JS 화면을 띄우는 비교 하네스(rtui/compare/capture.py·*_layout.py)도 넘어간다. rtui 쪽 줄은 `location.pathname` 이 `/rtweb/` 로 시작할 때만(하네스는 `/index.html` 로 띄움).
+- 교정 줄은 viewport meta 바로 뒤(그 앞이면 휴대폰 배치 폭이 980 이라 720 판정이 틀림).
+- 시험: `rtserve/tests/ui_split.rs`(pick_ui 225칸 표 + 손으로 적은 8줄 · 127.0.0.1 통합 켬 12+2+POST · 끔) · `rtserve/tools/ui_split_e2e.py`(진짜 rtserve 실행 파일 + 헤드리스 크로미움 14칸 최종 pathname · `--strip` = 교정 줄 뺀 판이 틀려야). 결과(11-29): 14/14 맞음 · 뺀 판 5/14 틀림(폭 700·세로·아이패드 터치·두 직접 주소) · rtui→JS 교정 때 rtui 묶음 요청 0. 크로미움은 `ulimit -v` 아래에서 SIGTRAP 으로 안 뜬다(ulimit 없이 · unshare -rn 안).
