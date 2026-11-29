@@ -27,6 +27,7 @@ SIZES = [("1920x1080", 1920, 1080, 1), ("2560x1440", 2560, 1440, 1), ("1680x1050
          ("3440x1440", 3440, 1440, 1), ("3840x2160", 3840, 2160, 1), ("dpr1.25", 1920, 1080, 1.25), ("dpr1.5", 1920, 1080, 1.5), ("dpr2", 1920, 1080, 2),
          ("zoom90", 2133, 1200, 0.9), ("zoom110", 1745, 982, 1.1), ("zoom125", 1536, 864, 1.25)]
 MIN_W, MIN_H = 1700.0, 900.0   # page.rs
+ARGS = ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
 
 acct = json.loads((HERE / "fixture/acc_in.json").read_text())[0]["acct"]
 _px = next({r[0]: r[1] for r in json.loads(m)["rows"]} for m in json.loads(CAP.read_text())["hub"] if json.loads(m).get("type") == "prices")
@@ -108,7 +109,9 @@ class Side:
     """한 화면(원본 js 또는 rtui) -- 누르기·반응 재기"""
     def __init__(self, br, who, w, h, d, z):
         self.who, self.z = who, z
-        self.c = br.new_context(viewport={"width": w, "height": h}, device_scale_factor=d, service_workers="block", timezone_id="Asia/Seoul", locale="ko-KR")
+        # rtui = 진짜 창(배율 = 크로미움 --force-device-scale-factor · 창 = --window-size) -- 플레이라이트 배율 흉내(device_scale_factor)는 devicePixelContentBoxSize 를 CSS 크기로 둬
+        #   eframe 캔버스가 CSS 해상도인 채 점 = CSS/배율이 되어 화면이 배율만큼 커져 잘린다(흉내만의 일 -- 진짜 배율 2 에선 캔버스 3840·배치 1785 정상 · 11-29 확인)
+        self.c = br.new_context(**({"no_viewport": True} if who == "rt" else {"viewport": {"width": w, "height": h}, "device_scale_factor": d}), service_workers="block", timezone_id="Asia/Seoul", locale="ko-KR")
         self.c.route("**/*", route(who)); self.c.add_init_script(fakesrv.clock(t_ms))
         self.pg = self.c.new_page(); self.errs = []
         self.pg.on("pageerror", lambda e: self.errs.append(str(e)[:200]))
@@ -156,11 +159,16 @@ class Side:
 def react(r): return r[0] > 800 or r[2]   # 바뀐 넓이(CSS px · 가만히 둔 흔들림 뺌) 800 이상 또는 흐름 · 요청 수(r[1])는 적어만 둔다 -- 두 화면 모두 0.5~60초 폴링이 섞인다 · 800 미만 = 원본도 호버 꼬리·커서 깜빡임 정도(실측 160~670)
 
 
-def run(br, name, vw, vh, d):
+def run(p, br, name, vw, vh, d):
     z = min(1.0, vw / MIN_W, vh / MIN_H)
     lw, lh = round(vw / z), round(vh / z)
     res = {"size": name, "vw": vw, "vh": vh, "dpr": d, "z": round(z, 4), "logical": [lw, lh], "layout": [], "clicks": [], "gestures": []}
-    js, rt = Side(br, "js", lw, lh, d * z, 1.0), Side(br, "rt", vw, vh, d, z)
+    print(f"  {name}: 원본 여는 중", flush=True); js = Side(br, "js", lw, lh, d * z, 1.0)
+    rbr = p.chromium.launch(args=ARGS + [f"--force-device-scale-factor={d}", f"--window-size={vw},{vh}"])
+    print(f"  {name}: rtui 여는 중", flush=True); rt = Side(rbr, "rt", vw, vh, d, z)
+    iw = rt.pg.evaluate("[innerWidth, innerHeight, devicePixelRatio]")
+    if [round(iw[0]), round(iw[1])] != [vw, vh] or abs(iw[2] - d) > 0.01: res["layout"].append(f"rtui 창이 {iw} (기대 {vw}×{vh}·배율 {d})")
+    print(f"  {name}: 누르기 시작 (rtui 한 장 기다림 {rt.settle}ms)", flush=True)
     # ── 자리: rtui 누르기 상자·카드가 창 안 · 원본 상자와 같은 자리 ──
     pb, th = json.loads(rt.pg.evaluate("rtui.page_boxes()")), json.loads(rt.pg.evaluate("rtui.test_hits()"))
     res["rt_zoom"] = pb.get("z", 1.0)
@@ -255,17 +263,17 @@ def run(br, name, vw, vh, d):
                 if abs(js.scroll_y() - y0[0]) > 2: js.pg.evaluate(f"scrollTo(0, {y0[0]})")
                 if abs(rt.scroll_y() - y0[1]) > 2: rt.pg.evaluate(f"rtui.page_scroll({y0[1]})")
     res["errs"] = {"js": js.errs[:5], "rt": rt.errs[:5]}
-    js.c.close(); rt.c.close()
+    js.c.close(); rt.c.close(); rbr.close()
     return res
 
 
 with sync_playwright() as p:
-    br = p.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"])
+    br = p.chromium.launch(args=ARGS)
     rows = []
     for name, w, h, d in SIZES:
         if ONLY and name not in ONLY: continue
         t0 = time.time()
-        try: r = run(br, name, w, h, d)
+        try: r = run(p, br, name, w, h, d)
         except Exception as e:   # 한 크기가 넘어져도(4K 원본 스크린샷 시간 넘김 등) 나머지 크기는 돈다
             print(f"{name}: 실패 {str(e)[:200]}", flush=True); rows.append((name, 0, 0, 1, 0, [], False, False)); continue
         (OUT / f"sweep_{name}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
@@ -274,7 +282,7 @@ with sync_playwright() as p:
         g = {x["g"]: x for x in r["gestures"]}
         gmiss = [k for k, x in g.items() if isinstance(x["js"], list) and react(x["js"]) and not react(x["rt"])]
         wheel_blocked = g["Ctrl+휠 막음(브라우저 확대)"]["rt"] is True
-        zoom_bad = g["Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)"]["rt"][0] > 20000
+        zoom_bad = g["Ctrl+= 뒤 rtui 화면 바뀜(egui 자체 확대)"]["rt"][0] > 0.3 * w * h   # 통째 확대 = 화면 대부분 · 앞 몸짓(끌기) 꼬리 그림은 작다
         rows.append((name, len(r["clicks"]), sum(react(c["js"]) for c in r["clicks"]), len(miss), len(r["layout"]), gmiss, wheel_blocked, zoom_bad))
         print(f"{name}: 누름 {len(r['clicks'])} · 원본 반응 {rows[-1][2]} · rtui 반응 없음 {len(miss)}(+ 미이식 {len(miss0) - len(miss)}) · 자리 문제 {len(r['layout'])} · 몸짓 반응 없음 {gmiss} · Ctrl+휠 막음 {wheel_blocked} · Ctrl+= 확대 {zoom_bad} · {time.time() - t0:.0f}초", flush=True)
         for c in miss0: print(f"   {'·' if c not in miss else '✗'} [{c['sec']}] {c['t']!r} ({c['x']},{c['y']}) js {c['js']} rt {c['rt']} {c['key'][:70]}")
