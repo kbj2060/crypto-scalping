@@ -191,6 +191,9 @@ with sync_playwright() as pw:
             ["taker", "market"], ["wait", 600], ["taker", "market"], ["wait", 400],
             ["tx"], ["wait", 600],
             ["pm"], ["close", 25], ["wait", 1300]]
+    for _ in range(100):   # 첫 대기 조회(켠 뒤 1.5초 -- 원본 setTimeout(manualWaitPoll, 1500))가 나간 뒤에 손을 댄다(정답지 첫 걸음 wait 1800 과 같은 차례)
+        if any(u.startswith("/api/manual-entry/status?asset=") for _, u in srv.log): break
+        pg.wait_for_timeout(50)
     for stp in plan: do(stp)
     got = orders(srv.log)
     shot = pg.screenshot()
