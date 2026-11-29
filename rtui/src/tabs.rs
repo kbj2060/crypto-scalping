@@ -4,7 +4,7 @@
 //!   «전체» = 목록 열고 닫기(안에서 고르거나 바깥을 누르면 닫힘).
 //! 자리·크기 = 원본 styles.css 를 헤드리스 크로미움에서 잰 값(compare/tabs_layout.py → 시험 js_parity): 칸 = 가장 넓은 칸에 맞춘 등폭(grid 1fr) · 칸 안쪽 13 · 트랙 안쪽 3 · 높이 32 ·
 //!   두 묶음 사이 18 · 목록 = 오른쪽 끝 붙임 아래 6 · 안쪽 4 · 테 1 · 칸 27 · 간격 2.
-//! 안 옮김: 체결 버블·청산·틱 보기(단추 모양만 · 누르기 없음) · 1m(1분봉 풋프린트 -- 단추 모양만) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
+//! 보기 «체결 버블» = bbm.rs(차트 자리 · 봉 줄 숨김). 안 옮김: 청산·틱 보기(단추 모양만 · 누르기 없음) · 1m(1분봉 풋프린트 -- 단추 모양만) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
 use crate::fp::Col;
 use crate::mt::{It, Measure};
 use std::cell::RefCell;
@@ -75,7 +75,7 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
 
 // ── 페이지 ──
 #[derive(Default)]
-struct St { on: bool, pop: bool }
+struct St { on: bool, pop: bool, view: &'static str }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) }
 /// 혼자 뜨는 풋프린트 페이지(?card 없음 · 비교 캡처 아님)에서 켠다 -- 차트 상자를 줄 높이만큼 내린다
@@ -102,8 +102,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     let daily = crate::fpd::on();
     let on = if daily { Some(if crate::fpd::period() == "4h" { Win::H4 } else { Win::D1 }) }
              else if ch.view.bars > crate::view::FP_BARS { None } else { Some(match ch.view.tf_k { 6 => Win::M30, 12 => Win::H1, _ => Win::M5 }) };
-    let pop = ST.with(|s| s.borrow().pop);
-    let out = build("fp", on, pop, &measure);
+    let (pop, view) = ST.with(|s| { let s = s.borrow(); (s.pop, if s.view.is_empty() { "fp" } else { s.view }) });
+    let out = build(view, on, pop, &measure);
     let (press, click) = ui.input(|i| (if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }));
     let hit = |q: eframe::egui::Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); out.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
     if let Some(q) = press { if pop && !matches!(hit(q), Some(Hit::More) | Some(Hit::Win(_))) { ST.with(|s| s.borrow_mut().pop = false); } } // 바깥 누르기 = 닫기
@@ -118,7 +118,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
                     Win::M1 => {} // ponytail: 1분봉 풋프린트(/api/footprint?tf=1m)는 안 옮김 -- 단추 모양만
                 }
             }
-            Hit::View(_) => {} // 다른 보기는 안 옮김(풋프린트 그대로)
+            Hit::View(v @ ("fp" | "bubble")) => { ST.with(|s| { let mut s = s.borrow_mut(); s.view = v; s.pop = false; }); crate::bbm::set_on(v == "bubble"); ch.feed.dirty = true; } // liq_profile.js setView
+            Hit::View(_) => {} // 청산·틱 보기는 안 옮김(풋프린트 그대로)
         }
         ui.ctx().request_repaint();
     }
@@ -135,13 +136,13 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     };
     draw(&out.view, out.thumbs[0], 0.0);
     if let Some(w) = &out.win { draw(w, out.thumbs[1], out.view_w + GAP); }
-    if !daily { return false; }
+    if !daily && view != "bubble" { return false; }
     let r = ui.ctx().content_rect();
     let (w, h) = ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64);
     let pa = ui.painter();
     if ch.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, ch.bg); }
     let at = ch.origin;
-    crate::fpd::ui(ch, ui, now, at, w, h);
+    if view == "bubble" { crate::bbm::ui(ch, ui, now, at, w, h); } else { crate::fpd::ui(ch, ui, now, at, w, h); } // 체결 버블 보기 = 일봉은 숨김(styles.css 2794)
     true
 }
 

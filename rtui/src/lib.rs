@@ -3,6 +3,7 @@
 //! · fp = 차트 가공(기하·칸·캔들·델타·POC·축·알약) · lane = 아래 레인 · profile = 체결·델타·TPO 기둥 · marks = 스택·미완 경매
 //! · hover = 십자선·가격 배지·툴팁 · draw = egui 그리기.
 pub mod acct;
+pub mod bbm;
 pub mod data;
 pub mod dirs;
 pub mod dirb;

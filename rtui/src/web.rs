@@ -80,6 +80,7 @@ pub fn on_get(kind: &str, body: Option<String>) {
         "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
         "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body.as_deref()); c.feed.dirty = true; }
         "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body.as_deref(), &api, &mut c.feed.out); c.feed.dirty = true; }
+        "BbmTape" | "BbmHeatF" | "BbmHeatC" => { crate::bbm::on_get(kind, body.as_deref()); c.feed.dirty = true; }
         "AccAcct" | "AccPath" => { crate::acc::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
         "Ice" => { crate::ice::on_get(body.as_deref(), date_now()); c.feed.dirty = true; }
         _ => {}

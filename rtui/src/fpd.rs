@@ -24,35 +24,58 @@ pub enum Op {
     Sr { r: [f64; 4], c: String, a: f64, lw: f64, dash: Vec<f64>, k: Rc4 },
     Ln { segs: Vec<Vec<[f64; 2]>>, c: String, a: f64, lw: f64, dash: Vec<f64>, k: Rc4 },
     Tx { s: String, x: f64, y: f64, z: f64, wt: u16, align: &'static str, base: &'static str, c: String, a: f64, halo: bool, k: Rc4 },
+    /// 체결 버블(bbm.rs): arc → fill(lw None)·stroke · roundRect → fill · strokeText(바탕 테 -- 다음 Tx 와 짝)
+    Ci { x: f64, y: f64, r: f64, c: String, a: f64, lw: Option<f64>, k: Rc4 },
+    Rr { r: [f64; 4], rad: f64, c: String, a: f64, k: Rc4 },
+    St { s: String, x: f64, y: f64, z: f64, wt: u16, align: &'static str, base: &'static str, c: String, a: f64, lw: f64, k: Rc4 },
 }
 
 // ── 가짜 붓: 원본 캔버스 상태 ──
 #[derive(Clone)]
-struct Gs { fill: String, stroke: String, a: f64, lw: f64, z: f64, wt: u16, align: &'static str, base: &'static str, dash: Vec<f64>, clip: Rc4 }
-struct G<'a> { s: Gs, stack: Vec<Gs>, path: Vec<Vec<[f64; 2]>>, pclip: Rc4, ops: Vec<Op>, m: &'a dyn Fn(&str, f64, u16) -> f64 }
-impl G<'_> {
-    fn save(&mut self) { self.stack.push(self.s.clone()); }
-    fn restore(&mut self) { if let Some(s) = self.stack.pop() { self.s = s; } }
-    fn begin(&mut self) { self.path.clear(); self.pclip = None; }
-    fn mv(&mut self, x: f64, y: f64) { self.path.push(vec![[x, y]]); }
-    fn lt(&mut self, x: f64, y: f64) { if self.path.is_empty() { self.path.push(vec![]); } self.path.last_mut().unwrap().push([x, y]); }
-    fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) { self.pclip = Some([x, y, w, h]); }
-    fn clip(&mut self) {
+pub(crate) struct Gs { pub fill: String, pub stroke: String, pub a: f64, pub lw: f64, pub z: f64, pub wt: u16, pub align: &'static str, pub base: &'static str, pub dash: Vec<f64>, pub clip: Rc4 }
+#[derive(Clone, Copy)]
+enum Sh { Arc(f64, f64, f64), Rr([f64; 4], f64) }
+pub(crate) struct G<'a> { pub s: Gs, stack: Vec<Gs>, path: Vec<Vec<[f64; 2]>>, pclip: Rc4, sh: Option<Sh>, pub ops: Vec<Op>, m: &'a dyn Fn(&str, f64, u16) -> f64 }
+#[allow(dead_code)]
+impl<'a> G<'a> {
+    pub fn new(m: &'a dyn Fn(&str, f64, u16) -> f64) -> Self {
+        G { s: Gs { fill: "#000".into(), stroke: "#000".into(), a: 1.0, lw: 1.0, z: 10.0, wt: 400, align: "start", base: "alphabetic", dash: vec![], clip: None }, stack: vec![], path: vec![], pclip: None, sh: None, ops: vec![], m }
+    }
+    pub fn arc(&mut self, x: f64, y: f64, r: f64) { self.sh = Some(Sh::Arc(x, y, r)); }
+    pub fn round_rect(&mut self, x: f64, y: f64, w: f64, h: f64, rad: f64) { self.sh = Some(Sh::Rr([x, y, w, h], rad)); }
+    pub fn fill(&mut self) {
+        let (c, a, k) = (self.s.fill.clone(), self.s.a, self.s.clip);
+        match self.sh { Some(Sh::Arc(x, y, r)) => self.ops.push(Op::Ci { x, y, r, c, a, lw: None, k }), Some(Sh::Rr(r, rad)) => self.ops.push(Op::Rr { r, rad, c, a, k }), None => {} }
+    }
+    pub fn stroke_text(&mut self, s: &str, x: f64, y: f64) {
+        let g = &self.s;
+        self.ops.push(Op::St { s: s.into(), x, y, z: g.z, wt: g.wt, align: g.align, base: g.base, c: g.stroke.clone(), a: g.a, lw: g.lw, k: g.clip });
+    }
+    pub fn save(&mut self) { self.stack.push(self.s.clone()); }
+    pub fn restore(&mut self) { if let Some(s) = self.stack.pop() { self.s = s; } }
+    pub fn begin(&mut self) { self.path.clear(); self.pclip = None; self.sh = None; }
+    pub fn mv(&mut self, x: f64, y: f64) { self.path.push(vec![[x, y]]); }
+    pub fn lt(&mut self, x: f64, y: f64) { if self.path.is_empty() { self.path.push(vec![]); } self.path.last_mut().unwrap().push([x, y]); }
+    pub fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) { self.pclip = Some([x, y, w, h]); }
+    pub fn clip(&mut self) {
         let c = self.pclip.unwrap();
         self.s.clip = Some(match self.s.clip { None => c, Some(o) => { let (x0, y0) = (o[0].max(c[0]), o[1].max(c[1])); [x0, y0, (o[0] + o[2]).min(c[0] + c[2]) - x0, (o[1] + o[3]).min(c[1] + c[3]) - y0] } });
     }
-    fn stroke(&mut self) { self.ops.push(Op::Ln { segs: self.path.clone(), c: self.s.stroke.clone(), a: self.s.a, lw: self.s.lw, dash: self.s.dash.clone(), k: self.s.clip }); }
-    fn fill_rect(&mut self, x: f64, y: f64, w: f64, h: f64) { self.ops.push(Op::Fr { r: [x, y, w, h], c: self.s.fill.clone(), a: self.s.a, k: self.s.clip }); }
-    fn stroke_rect(&mut self, x: f64, y: f64, w: f64, h: f64) { self.ops.push(Op::Sr { r: [x, y, w, h], c: self.s.stroke.clone(), a: self.s.a, lw: self.s.lw, dash: self.s.dash.clone(), k: self.s.clip }); }
-    fn text(&mut self, s: &str, x: f64, y: f64, halo: bool) {
+    pub fn stroke(&mut self) {
+        if let Some(Sh::Arc(x, y, r)) = self.sh { self.ops.push(Op::Ci { x, y, r, c: self.s.stroke.clone(), a: self.s.a, lw: Some(self.s.lw), k: self.s.clip }); return; }
+        self.ops.push(Op::Ln { segs: self.path.clone(), c: self.s.stroke.clone(), a: self.s.a, lw: self.s.lw, dash: self.s.dash.clone(), k: self.s.clip });
+    }
+    pub fn fill_rect(&mut self, x: f64, y: f64, w: f64, h: f64) { self.ops.push(Op::Fr { r: [x, y, w, h], c: self.s.fill.clone(), a: self.s.a, k: self.s.clip }); }
+    pub fn stroke_rect(&mut self, x: f64, y: f64, w: f64, h: f64) { self.ops.push(Op::Sr { r: [x, y, w, h], c: self.s.stroke.clone(), a: self.s.a, lw: self.s.lw, dash: self.s.dash.clone(), k: self.s.clip }); }
+    pub fn text(&mut self, s: &str, x: f64, y: f64, halo: bool) {
         let g = &self.s;
         self.ops.push(Op::Tx { s: s.into(), x, y, z: g.z, wt: g.wt, align: g.align, base: g.base, c: g.fill.clone(), a: g.a, halo, k: g.clip });
     }
-    fn font(&mut self, wt: u16, z: f64) { (self.s.wt, self.s.z) = (wt, z); }
-    fn measure(&self, s: &str) -> f64 { (self.m)(s, self.s.z, self.s.wt) }
-    fn line(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) { self.begin(); self.mv(x0, y0); self.lt(x1, y1); self.stroke(); }
+    pub fn font(&mut self, wt: u16, z: f64) { (self.s.wt, self.s.z) = (wt, z); }
+    pub fn measure(&self, s: &str) -> f64 { (self.m)(s, self.s.z, self.s.wt) }
+    pub fn line(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) { self.begin(); self.mv(x0, y0); self.lt(x1, y1); self.stroke(); }
     /// 930 halo: 바탕 3px 테(--chart-bg) + 글 -- 붓 상태도 원본처럼 남긴다(굵기 3 · 테 색)
-    fn halo(&mut self, s: &str, x: f64, y: f64, col: &str) { self.s.lw = 3.0; self.s.stroke = "--chart-bg".into(); self.s.fill = col.into(); self.text(s, x, y, true); }
+    pub fn halo(&mut self, s: &str, x: f64, y: f64, col: &str) { self.s.lw = 3.0; self.s.stroke = "--chart-bg".into(); self.s.fill = col.into(); self.text(s, x, y, true); }
 }
 
 // ── 자료(서버 cols 그대로) ──
@@ -191,7 +214,7 @@ impl St {
         let Some(d) = self.d.clone() else { return vec![] };
         if !self.on || w <= 0.0 { return vec![]; }
         let gg = self.layout(w, h);
-        let mut g = G { s: Gs { fill: "#000".into(), stroke: "#000".into(), a: 1.0, lw: 1.0, z: 10.0, wt: 400, align: "start", base: "alphabetic", dash: vec![], clip: None }, stack: vec![], path: vec![], pclip: None, ops: vec![], m };
+        let mut g = G::new(m);
         let n = d.d.len();
         let bw = gg.plot_w / self.span;
         let (l, i0) = (gg.l, self.i0);
@@ -745,9 +768,17 @@ fn col(c: &str) -> Col {
     match c {
         "--good" => Col::Good, "--bad" => Col::Bad, "--warn" | "--amber" => Col::Amber, "--text" => Col::Text, "--accent" => Col::Accent, "--muted" => Col::Muted,
         "--line" => Col::Line, "--soft-line" => Col::SoftLine, "--chart-bg" => Col::ChartBg, "--spot" => Col::Spot, "--turnover" => Col::Turnover,
+        s if s.starts_with("rgba(") => colr(s).0,
         s if s.starts_with("rgb(") => { let v: Vec<u8> = s[4..s.len() - 1].split(',').map(|x| x.trim().parse().unwrap_or(0)).collect(); Col::Rgb(v[0], v[1], v[2]) }
         s if s.starts_with('#') && s.len() == 7 => { let p = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(0); Col::Rgb(p(1), p(3), p(5)) }
         _ => Col::Text,
+    }
+}
+/// 색 글 → (색, 곱할 불투명) -- rgba(r,g,b,a) 의 a 를 따로
+fn colr(c: &str) -> (Col, f64) {
+    match c.strip_prefix("rgba(") {
+        Some(t) => { let v: Vec<f64> = t.trim_end_matches(')').split(',').map(|x| x.trim().parse().unwrap_or(0.0)).collect(); (Col::Rgb(v[0] as u8, v[1] as u8, v[2] as u8), v[3]) }
+        None => (col(c), 1.0),
     }
 }
 /// 캔버스 textBaseline → 글자 바닥선(Pretendard 600 · 크로미움 measureText().alphabeticBaseline 실측: top +.7978em · middle +.2978em · bottom −.2022em)
@@ -757,8 +788,22 @@ pub fn prims(ops: &[Op]) -> Vec<(Rc4, Prim)> {
     let mut v = vec![];
     let cl = |k: &Rc4| if k.is_some() { Clip::Plot } else { Clip::No };
     let line = |pts: Vec<[f64; 2]>, c: Col, a: f64, lw: f64, dash: &[f64], clip: Clip| if dash.len() >= 2 { Prim::Dashed { pts, c, a, lw, on: dash[0], off: dash[1], clip } } else { Prim::Line { pts, c, a, lw, dash: None, clip } };
-    for o in ops {
+    for (i, o) in ops.iter().enumerate() {
         match o {
+            Op::Ci { x, y, r, c, a, lw, k } => {
+                let (cc, m) = colr(c);
+                match lw {
+                    None => v.push((*k, Prim::Circle { x: *x, y: *y, r: *r, c: cc, a: a * m, clip: cl(k) })),
+                    Some(lw) => v.push((*k, Prim::Line { pts: (0..=48).map(|j| { let t = j as f64 / 48.0 * std::f64::consts::TAU; [x + r * t.cos(), y + r * t.sin()] }).collect(), c: cc, a: a * m, lw: *lw, dash: None, clip: cl(k) })),
+                }
+            }
+            Op::Rr { r, rad, c, a, k } => { let (cc, m) = colr(c); v.push((*k, Prim::Rect { x: r[0], y: r[1], w: r[2], h: r[3], c: cc, a: a * m, rx: *rad, clip: cl(k) })); }
+            Op::St { .. } => {} // 바탕 테 = 다음 Tx 의 halo
+            Op::Tx { s, x, y, z, wt, align, base, c, a, halo, k } if !*halo && matches!(ops.get(i.wrapping_sub(1)), Some(Op::St { s: s2, x: x2, y: y2, .. }) if s2 == s && x2 == x && y2 == y) => {
+                let anchor = match *align { "center" => Anchor::Middle, "right" | "end" => Anchor::End, _ => Anchor::Start };
+                let (cc, m) = colr(c);
+                v.push((*k, Prim::Text { x: *x, y: base_y(*y, *z, base), s: s.clone(), size: *z, wt: *wt, c: cc, a: a * m, anchor, halo: true, clip: cl(k) }));
+            }
             Op::Fr { r, c, a, k } => if r[2] != 0.0 && r[3] != 0.0 { let (x, w) = if r[2] < 0.0 { (r[0] + r[2], -r[2]) } else { (r[0], r[2]) }; let (y, h) = if r[3] < 0.0 { (r[1] + r[3], -r[3]) } else { (r[1], r[3]) }; v.push((*k, Prim::Rect { x, y, w, h, c: col(c), a: *a, rx: 0.0, clip: cl(k) })) },
             Op::Sr { r, c, a, lw, dash, k } => {
                 if dash.is_empty() { v.push((*k, Prim::StrokeRect { x: r[0], y: r[1], w: r[2], h: r[3], c: col(c), a: *a, lw: *lw, clip: cl(k) })); }
@@ -774,6 +819,13 @@ pub fn prims(ops: &[Op]) -> Vec<(Rc4, Prim)> {
     v
 }
 
+/// 명령을 화면에(자르기 상자가 같은 것끼리 묶어서) -- o = 캔버스 왼쪽 위
+pub fn paint_ops(p: &eframe::egui::Painter, ops: &[Op], o: eframe::egui::Pos2) {
+    let paint = |run: &[Prim], k: Rc4| { let r = k.unwrap_or([-1e5, -1e5, 2e5, 2e5]); crate::draw::paint(p, run, o, r, r, 1.0); };
+    let (mut run, mut cur): (Vec<Prim>, Rc4) = (vec![], None);
+    for (k, pr) in prims(ops) { if k != cur && !run.is_empty() { paint(&run, cur); run.clear(); } cur = k; run.push(pr); }
+    paint(&run, cur);
+}
 /// 풋프린트 차트 자리에 그린다(tabs.rs 가 부른다) -- 상자 = (o, w, h) 화면 px
 pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe::egui::Pos2, w: f64, h: f64) {
     use eframe::egui::{Event, MouseWheelUnit, PointerButton};
@@ -817,31 +869,31 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         }
         let ops = st.draw(w, h, ch.cfg.tz_off_min, &measure);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if st.pump(now, hidden, &api, &mut ch.feed.out) { 60 } else { 5000 })); // 미룬 받기(140·160ms) · 60초 갱신
-        let paint = |run: &[Prim], k: Rc4| { let r = k.unwrap_or([-1e5, -1e5, 2e5, 2e5]); crate::draw::paint(p, run, o, r, r, 1.0); };
-        let (mut run, mut cur): (Vec<Prim>, Rc4) = (vec![], None);
-        for (k, pr) in prims(&ops) { if k != cur && !run.is_empty() { paint(&run, cur); run.clear(); } cur = k; run.push(pr); }
-        paint(&run, cur);
+        paint_ops(p, &ops, o);
         if st.d.is_none() { crate::draw::text(p, o + eframe::egui::vec2(12.0, 24.0), &format!("{} 불러오는 중…", if st.period == "4h" { "4시간봉" } else { "일봉" }), 12.0, 600, crate::draw::rgba(Col::Muted, 1.0), Anchor::Start, false); }
         if hover.is_some_and(inb) { ui.ctx().set_cursor_icon(if st.drag.is_some_and(|d| d.5) { eframe::egui::CursorIcon::Grabbing } else { eframe::egui::CursorIcon::Crosshair }); }
     });
 }
 
 #[cfg(test)]
-mod t {
+pub(crate) mod t {
     use super::*;
     fn fx(f: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     /// 정답지와 같은 지어낸 글 폭(UTF-16 글자 수)
     fn fw(s: &str, z: f64, wt: u16) -> f64 { s.encode_utf16().count() as f64 * z * 0.55 + wt as f64 / 1000.0 }
-    fn js(o: &Op) -> Value {
+    pub(crate) fn js(o: &Op) -> Value {
         use serde_json::json;
         match o {
             Op::Fr { r, c, a, k } => json!(["fr", r, c, a, k]),
             Op::Sr { r, c, a, lw, dash, k } => json!(["sr", r, c, a, lw, dash, k]),
             Op::Ln { segs, c, a, lw, dash, k } => json!(["ln", segs, c, a, lw, dash, k]),
             Op::Tx { s, x, y, z, wt, align, base, c, a, halo, k } => json!(["tx", s, x, y, z, wt, align, base, c, a, *halo as u8, k]),
+            Op::Ci { x, y, r, c, a, lw, k } => json!([if lw.is_some() { "cs" } else { "cf" }, x, y, r, c, a, lw, k]),
+            Op::Rr { r, rad, c, a, k } => json!(["rr", r, rad, c, a, k]),
+            Op::St { s, x, y, z, wt, align, base, c, a, lw, k } => json!(["st", s, x, y, z, wt, align, base, c, a, lw, k]),
         }
     }
-    fn near(a: &Value, b: &Value) -> bool {
+    pub(crate) fn near(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Number(x), Value::Number(y)) => (x.as_f64().unwrap() - y.as_f64().unwrap()).abs() < 1e-6,
             (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| near(p, q)),
