@@ -85,6 +85,22 @@ run nt_lead 's/L${xRR - 14} ${y}`, stroke: p.color, "stroke-opacity": 0.3,/L${xR
 run nt_fs 's/> xEnd - x0 ? 9 : 10;/> xEnd - x0 ? 8 : 10;/'
 run nt_row 's/const y = mt - 38 + ri \* 14;/const y = mt - 38 + ri * 15;/'
 run nt_half 's/half = Math.ceil(legItems.length \/ 2)/half = Math.floor(legItems.length \/ 2)/'
+# ── 11-29 열둘째: 가격 꼬리표(지지·저항 · 최대 고통 · 추세 전환) -- 자료 · 화면 밖 빼기 · 겹침 회피 · 그림 · 남이 피하는 글(.edge-l) ──
+run lv_sweep 's/\&\& liqSweepIdx(candles, since, Number(lv.price)) < 0;/;/'
+run lv_fillsort 's/.sort((a, b) => b.weight_pct - a.weight_pct || Math.abs(a.price - cur)/.sort((a, b) => a.weight_pct - b.weight_pct || Math.abs(a.price - cur)/'
+run lv_fill5 's/\&\& Math.abs(b.price - cur) \/ cur <= 0.05 \&\& live(b, below))/\&\& Math.abs(b.price - cur) \/ cur <= 0.02 \&\& live(b, below))/'
+run lv_width 's/Math.round(1 + (c.lv.weight_pct || 0) \* 3)/Math.round(1 + (c.lv.weight_pct || 0) * 2)/'
+run lv_reach 's/return r ? Math.round(r.p \* 100) : null;/return r ? Math.floor(r.p * 100) : null;/'
+run lv_merge 's/Math.abs(o.val \/ z.px - 1) <= 0.0035/Math.abs(o.val \/ z.px - 1) <= 0.001/'
+run lv_flip7 's/Number(v.L) !== 7/Number(v.L) !== 14/'
+run lv_splice 's/if (p.outOfView \&\& (p.band || \/^(지지|저항)\//if (p.outOfView \&\& (\/^(지지|저항)\//'
+run lv_band35 's/if (yb - ya > 0.5 \&\& yb - ya < (plotBottom - mt) \* 0.35)/if (yb - ya > 0.5 \&\& yb - ya < (plotBottom - mt) * 0.2)/'
+run lv_gap22 's/declutterTagY(priceLabels, mt + 9, plotBottom - 9, 22);/declutterTagY(priceLabels, mt + 9, plotBottom - 9, 20);/'
+run lv_board 's/bdBox\[0\] + bdBox\[2\] + 8 : ml + 8/bdBox[0] + bdBox[2] + 10 : ml + 8/'
+run lv_srh 's/const hh = 3 + 2 \* (p.width || 1);/const hh = 3 + 3 * (p.width || 1);/'
+run lv_tri 's/const MARKER_W = 8,/const MARKER_W = 9,/'
+run lv_curlead 's/if (gutTag \&\& (!inR || Math.abs(labelY - p.realY) > 2))/if (gutTag \&\& (!inR || Math.abs(labelY - p.realY) > 3))/'
+run lv_edge 's/\.edge-l, \[data-live="label"\]\[data-with-price="num"\]/.none-l/g'
 rmut() {   # Rust 쪽 변이: ovl.rs 를 바꿔 지금 정답지로
   local n=$1 ex=$2 f=rtui/src/ovl.rs
   [[ -n "${ONLY:-}" && ! $n =~ $ONLY ]] && return
@@ -94,7 +110,7 @@ rmut() {   # Rust 쪽 변이: ovl.rs 를 바꿔 지금 정답지로
   cp "$T/ovl.rs.bak" $f
 }
 rmut r_nt_sort 's/    l.sort_by(|a, b| a.0.total_cmp(&b.0));/    l.sort_by(|a, b| b.0.total_cmp(\&a.0));/'
-rmut r_nt_back 's/adj\[k\] = adj\[k\].min(prev - 19.0).min(pb - 9.0);/adj[k] = adj[k].min(pb - 9.0);/'
+rmut r_nt_back 's/adj\[k\] = adj\[k\].min(prev - gap).min(pb - 9.0);/adj[k] = adj[k].min(pb - 9.0);/'
 rmut r_nt_tick 's/E::Rect { x: g.x_rr - 13.5, y: y - 1.5,/E::Rect { x: g.x_rr - 13.0, y: y - 1.5,/'
 rmut r_nt_fs 's/> x_end - x0 { 9.0 } else { 10.0 };/> x_end - x0 { 9.5 } else { 10.0 };/'
 rmut r_nt_sma 's/format!("SMA50·{}", if up { "롱" } else { "숏" })/format!("SMA50·{}", if up { "숏" } else { "롱" })/'
