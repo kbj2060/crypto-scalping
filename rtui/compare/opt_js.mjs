@@ -1,6 +1,6 @@
 // Option 카드 정답지 1/2: 지금 화면의 실제 함수(app.js renderOptions 와 그 안에서 부르는 optLadderSvg · optLaneSvg · optFlowSvg · optBlkHtml · optRealizedGamma · optTouchModel …)를
 // 그대로 잘라 fixture/opt_src.json(함수 묶음 글) · 지어낸 입력 fixture/opt_in.json 을 쓴다. 돌리기·재기는 compare/opt_layout.py(헤드리스 크로미움 · 원본 styles.css · 진짜 DOM -- optColW·clientWidth 를 그대로 잰다).
-// 숫자는 전부 지어낸 값. 실행: node rtui/compare/opt_js.mjs   (바깥 접속 없음) · APP_JS=<app.js 사본> SRC_OUT=<묶음 json> 로 변이 시험
+// 숫자는 전부 지어낸 값(계좌 «내 선» 포함). 실행: node rtui/compare/opt_js.mjs   (바깥 접속 없음) · APP_JS=<app.js 사본> SRC_OUT=<묶음 json> 로 변이 시험
 import fs from "node:fs";
 const here = new URL(".", import.meta.url).pathname;
 const src = fs.readFileSync(process.env.APP_JS || here + "../../dashboard/live/app.js", "utf8");
@@ -40,10 +40,15 @@ const opt = (o) => ({ index: 3018.2, dvol: 47.2, iv30: 46.0, rv7: 38.4, recorded
   surface: { front: { hours: 20.9, tail: { 2: 0.41, 3: 0.22, 5: 0.0063 } }, 7: { hours: 164.9, tail: { 5: 0.31 } } }, expiries: exps([3000, 2950, 3100, 2900, 3000], [49.8, 47.1, 46.6, 48.9, 50.1]),
   strikes: { week: ladder(3018, 25, 34), front_exp_ms: EXP0 }, ...o });
 const smile = (S, coef, xlim) => ({ ok: true, exp_ms: EXP0, S, coef, xlim });
-const S = (o) => ({ asset: "eth", now: N, price: null, gex: null, smile: {}, candles: [], ...o });
+const S = (o) => ({ asset: "eth", now: N, price: null, gex: null, smile: {}, candles: [], acct: null, ...o });
+// 사다리 «내 선» 계좌(latestBinanceAccount) -- 🔴지어낸 값만(실제 응답을 받거나 저장하지 않는다)
+const pos = (symbol, liquidation_price) => ({ symbol, liquidation_price }), ord = (symbol, side, price) => ({ symbol, side, price });
+const ACCT_ETH = { ok: true, positions: [pos("ETHUSDT", 2905), pos("ETHUSDC", 0), pos("BTCUSDT", 2990)],
+  open_orders: [ord("ETHUSDC", "BUY", 2990), ord("ETHUSDT", "SELL", 3055.25), ord("ETHUSDT", "SELL", 3110), ord("ETHUSDT", "BUY", 2870), ord("ETHUSDT", "SELL", 3500), ord("ETHUSDT", "BUY", 0), ord("BTCUSDC", "SELL", 3000)] };
+const ACCT_XRP = { ok: true, positions: [pos("XRPUSDT", 0.5912)], open_orders: [ord("XRPUSDC", "BUY", 0.6003)] };
 const inputs = [
   // 0 ETH 다 있음(닿음 등고선 · 실현 감마 되돌림 · 블록 6 · 흐름 25 미결제·강제청산)
-  S({ price: 3020.55, candles: candles(160, 3000, -0.35), smile: { ETH: smile(3018.2, [1.2, -0.1, 0.48], 0.15) },
+  S({ price: 3020.55, candles: candles(160, 3000, -0.35), acct: ACCT_ETH, smile: { ETH: smile(3018.2, [1.2, -0.1, 0.48], 0.15) },
       gex: { available: true, currencies: { ETH: { options: opt({}), opt_hist: { vov24: 3.42 } }, BTC: {} },
              block_trades: { available: true, by_coin: { ETH: ETHB }, n_by_coin: { ETH: 14 }, sum_by_coin: { ETH: 48.2e6 }, max_by_coin: { ETH: { notional_usd: 12.4e6, ts_ms: N - 12 * 60e3 } }, flow_by_coin: { ETH: flow(25, true, true) } } } }),
   // 1 아직 없음
@@ -61,12 +66,12 @@ const inputs = [
              block_trades: { available: true, by_coin: { SOL: [blk(30, 0.42e6, [["SOL_USDC-20NOV26-185-C", "buy", 2000]], { structure: "single", delta_side: "long" }), blk(90, 0.18e6, [["SOL_USDC-27NOV26-170-P", "sell", 1500]], {})] },
                              n_by_coin: { SOL: 2 }, flow_by_coin: { SOL: flow(25, false, false) } } } }),
   // 5 XRP: 작은 가격(자릿수) · 닿음 등고선 · 소수점 행사가 다리 · 흐름 강제청산
-  S({ asset: "xrp", price: 0.61234, candles: candles(146, 0.61, 0.05), smile: { XRP: smile(0.6121, [1.5, -0.2, 0.62], 0.2) },
+  S({ asset: "xrp", price: 0.61234, candles: candles(146, 0.61, 0.05), acct: ACCT_XRP, smile: { XRP: smile(0.6121, [1.5, -0.2, 0.62], 0.2) },
       gex: { available: true, currencies: { XRP: { options: opt({ index: 0.6121, dvol: null, iv30: 63.4, rv7: 58.1, expiries: exps([0.6, 0.62, 0.59, 0.61, 0.6], [61.2, 60.1, 62.4, 63, 64.1]), strikes: { week: ladder(0.612, 0.005, 26), front_exp_ms: EXP0 } }) } },
              block_trades: { available: true, by_coin: { XRP: [blk(44, 0.31e6, [["XRP_USDC-20NOV26-0d62-P", "buy", 250000], ["XRP_USDC-20NOV26-0d65-C", "sell", 250000]], { structure: "risk_reversal", delta_side: "short", vol_side: "neutral" })] },
                              n_by_coin: { XRP: 1 }, sum_by_coin: { XRP: 0.31e6 }, flow_by_coin: { XRP: flow(25, true, true) } } } }),
   // 6 ETH: 22분 묵은 값(25분 문턱 안) · 등고선 없음 · 가격 높음 · 블록 하나 · 흐름 미결제 없음 · 실현 감마 보통
-  S({ price: 3090.1, candles: candles(150, 3080, 0.0),
+  S({ price: 3090.1, candles: candles(150, 3080, 0.0), acct: ACCT_ETH,
       gex: { available: true, currencies: { ETH: { options: opt({ recorded_at_utc: new Date(N - 22 * 60e3).toISOString(), strikes: { week: ladder(3090, 25, 30), front_exp_ms: EXP0 } }), opt_hist: {} } },
              block_trades: { available: true, by_coin: { ETH: [ETHB[2]] }, flow_by_coin: { ETH: flow(25, false, false) } } } }),
 ];
@@ -93,6 +98,8 @@ inputs.push(
     strikes: { week: ladder(512, 5, 40), front_exp_ms: EXP0 }, flow_today: { call: [5000, 2.2e6], put: [0, 0], top: [top5[1]] }, vol_norm: null, gamma: null,
     gex: { pos: [[520, 1.2e6]], neg: [] }, flow_series: [[Date.UTC(2026, 6, 15, 3, 30), 5e6, 5e6], [Date.UTC(2026, 6, 15, 4, 30), 1e5, 2e5], ...eqSeries(Date.UTC(2026, 6, 15, 13, 30), 30, 0.3)] }) } }, block_trades: { available: true } } }),
 );
+// 10 = 0 과 같고 계좌만 ok 아님(내 선 없음 -- optMyLevels 첫 줄)
+inputs.push({ ...inputs[0], acct: { ...ACCT_ETH, ok: false } });
 fs.writeFileSync(here + "fixture/opt_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.SRC_OUT || here + "fixture/opt_src.json", JSON.stringify(body) + "\n");
 console.log("입력", inputs.length, "함수 묶음", body.length, "글자");

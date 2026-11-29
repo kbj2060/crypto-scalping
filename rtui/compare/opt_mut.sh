@@ -30,6 +30,13 @@ run kpi_rows css 's/.opt-kpi .oq-k { padding: 12px 14px; gap: 7px; }/.opt-kpi .o
 run gx_gap css 's/.opt-kpi .oq-gx { font-size: 14px; gap: 4px 14px; }/.opt-kpi .oq-gx { font-size: 14px; gap: 4px 16px; }/'
 run bar_h css 's/.oq-bar { display: flex; height: 20px;/.oq-bar { display: flex; height: 22px;/'
 run eq_areas css 's/"move ladder ladder blk" "mood ladder ladder flow"; }/"move ladder ladder flow" "mood ladder ladder blk"; }/'
+# 사다리 «내 선»(optMyLevels · optTouchFront) -- 입력 0 ETH 내 선 다섯(넷만 칩) · 5 XRP 전부 아래 · 10 계좌 ok 아님
+run my_usdc js '/^function optMyLevels/,/^}/s/ || sym === `${cur}USDC`//'
+run my_ok js '/^function optMyLevels/,/^}/s/if (!a || !a.ok) return \[\];/if (!a) return [];/'
+run tf_four js '/^function optTouchFront/,/^}/s/.slice(0, 4)/.slice(0, 3)/'
+run tf_below js '/^function optTouchFront/,/^}/s/below ? hiY - ch - 6 : loY + 6/below ? hiY - ch - 8 : loY + 6/'
+run tf_dash js '/^function optTouchFront/,/^}/s/stroke-dasharray="5 3"/stroke-dasharray="4 3"/'
+run px1_loc js 's/v.toLocaleString("en-US", { maximumFractionDigits: 1 })/v.toLocaleString("en-US", { maximumFractionDigits: 0 })/'
 cp "$T/in.bak" rtui/compare/fixture/opt_in.json
 rmut() {   # Rust 쪽 변이: opt.rs 를 바꿔 지금 정답지로
   local n=$1 ex=$2 f=rtui/src/opt.rs
@@ -44,3 +51,7 @@ rmut r_etday 's/.rem_euclid(1440) - 1440; \/\/ −300/.rem_euclid(1440) - 1500; 
 rmut r_fr 's/let fr = (w - 30.0) \/ 4.6;/let fr = (w - 30.0) \/ 4.5;/'
 rmut r_flowmin 's/2.0 + lu(150.0 \* c4 \/ fw)/2.0 + 150.0/'
 rmut r_top 's/.flatten().take(5).map(|r| {/.flatten().take(4).map(|r| {/'
+rmut r_tf_four 's/    rows.truncate(4);/    rows.truncate(3);/'
+rmut r_tf_below 's/if below { hi_y - ch - 6.0 } else { lo_y + 6.0 }/if below { hi_y - ch - 6.0 } else { lo_y + 7.0 }/'
+rmut r_my_side 's/if o\["side"\] == "BUY" { (x, 1, "매수") }/if o["side"] == "SELL" { (x, 1, "매수") }/'
+rmut r_tf_liqw 's/if r.1 == 0 { 1.6 } else { 1.4 }/if r.1 == 0 { 1.5 } else { 1.4 }/'

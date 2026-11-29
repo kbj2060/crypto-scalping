@@ -165,6 +165,7 @@ impl Chart {
         let f = &self.feed;
         let c: Vec<(i64, f64)> = f.candles.iter().map(|c| (c.time, c.close)).collect();
         let i = opt::In { asset: &f.asset, now: f.opt.at, tz: self.cfg.tz_off_min as f64, price: f.opt.px, gex: f.opt.gex.as_ref(), smile: &f.opt.smile, candles: &c,
+                          acct: f.acct.as_ref(),
                           lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: 0.9 };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;
@@ -341,6 +342,7 @@ impl Chart {
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
         let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, &self.feed.asset, now, &measure); // 차트 겹침 + «지표 방향» 판(ovl.rs)
+        let sc = ovl::add_notes(sc, or_close(self.feed.shown), &measure); // 선 이름 꼬리표 칸(fpNotes · 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
         let g = &sc.g;
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx

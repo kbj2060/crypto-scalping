@@ -18,7 +18,7 @@
 | 지표 단추·팝업 | renderMarketCtx(#fpLineSwitch) | (상태) | ⛔ 입력 | 단추 |
 | 풋프린트 차트(칸·캔들·델타·POC·축·알약) | renderCandleSvg | /api/footprint · /api/market-history · /api/footprint-week · @trade | ✅ 기본 | 1420×880 |
 | 차트 레인 · 프로파일 · 스택 · 미완 경매 · 호버 · 청산 동그라미 | renderCandleSvg | 같은 것 · /api/liquidation-5m-* | ✅ | (위 안) |
-| 차트 겹침 선(VWAP·EMA·스윙·OB·FVG 등) · 지표 표식 | renderCandleSvg · renderDirMarks · renderObFvg | 5분봉(chartFull · 1주일 · 서버 행의 vwap·vsd·vcum · sma·atr·veto·drop·vn·vk) · /api/trend 60초 · /api/swing-lines 60초 -- 표식은 dirCalc 가 캔들로 계산(/api/dir-signals 안 씀) | 🟡 풋프린트 차트 위(rtui/src/ovl.rs · 11-29 일곱째·여덟째): 하루 VWAP ±1·2σ(formingVwap) · 추세 veto 띠·선·꼬리표(형성 봉 한 칸 전진) · 일봉 SMA50 · 1h·30m 큰 스윙 선·구조 돌파 알약 · 오더블록 15m(5분 보기면 5m 도)·버팀/깨짐 알약 · dirCalc 표식(뉴욕 개장 범위 30·60분 · CCI 1h · RSI2 눌림) + 그것으로 «지표 방향» 판 줄·조건 채움. 남음 = 기본 끔 선(FVG·시장 세션 VWAP·EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림) · 선 이름 꼬리표 칸 · 툴팁 | (위 안) |
+| 차트 겹침 선(VWAP·EMA·스윙·OB·FVG 등) · 지표 표식 | renderCandleSvg · renderDirMarks · renderObFvg | 5분봉(chartFull · 1주일 · 서버 행의 vwap·vsd·vcum · sma·atr·veto·drop·vn·vk) · /api/trend 60초 · /api/swing-lines 60초 -- 표식은 dirCalc 가 캔들로 계산(/api/dir-signals 안 씀) | ✅ 기본 화면 기준 · 풋프린트 차트 위(rtui/src/ovl.rs · 11-29 일곱째·여덟째·아홉째): 하루 VWAP ±1·2σ(formingVwap) · 추세 veto 띠·선·꼬리표(형성 봉 한 칸 전진) · 일봉 SMA50 · 1h·30m 큰 스윙 선·구조 돌파 알약 · 오더블록 15m(5분 보기면 5m 도)·버팀/깨짐 알약 · dirCalc 표식(뉴욕 개장 범위 30·60분 · CCI 1h · RSI2 눌림) + 그것으로 «지표 방향» 판 줄·조건 채움 · 선 이름 꼬리표 칸(fpNotes -- VWAP·SMA50·스윙 이름 → 현재가 꼬리표와 한 줄 겹침 회피 · 제자리 색 눈금+지시선 · 플롯 위 두 줄 범례 · 11-29 아홉째 · 정답지 ovl_js.mjs 입력 26장 · 양성 대조 ovl_mut.sh nt_*·r_nt_*). 안 옮김 = 기본 끔 선(FVG·시장 세션 VWAP·EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림 -- 켜면 ⬜) · 툴팁 · 범례 왼쪽 끝 = ml+8(«선» 단추 자리 모름 -- 9px 문턱만 다름) | (위 안) |
 | 차트 «레벨 5분» 표식 | renderSrLean | /api/sr-lean(2초 · ETH 만) | ✅ 풋프린트 차트 맨 위(11-29 여덟째 · ovl.rs `add_srl` · 응답은 Feed::on_srl) | (위 안) |
 | 왼쪽 위 «지표 방향» 판 | renderDirBoard · dirReadNow · dirReadH · dirTri | /api/situation(read · ETH 만 · 1초) + 판 줄은 차트 표식이 채움 | 🟡 `?card=dirb` (11-29 넷째 · 그리기 전부) + 풋프린트 차트 위 판 = 줄·조건 채움(11-29 일곱째·여덟째 · ovl.rs · OB 줄 포함 -- FVG 줄은 기본 끔) | 268×(줄 수) |
 | 주문 상태 줄 | renderManualWait(#ordStat) | /api/manual-entry/status | ⛔ 주문 경로 · 보류 | 줄 |
@@ -39,13 +39,13 @@
 | «청산» 탭 오늘 누적 · 최대 고통 · 코인별 최대 고통 | CH.today · CH.pain · CH.quad · painKpi · coinTable | /api/liq-tab(all) · /api/liquidation-5m-history | ✅ `?card=liqx`(주기 = liqx1W 등 · 머리 단추·툴팁 빼고) | 3칸 × 340 |
 | Macro Trend 카드 | renderMacroTrend · refreshMtToday | /api/macro-trend · /api/macro-today · /api/treasury-futures?h=24 · /api/xyz100 · /api/macro-calendar | ✅ `?card=mt` (본문 #mtBody · 카드 머리 제목 줄은 밖) | 1838×917 |
 | News 카드 · ⑤ 다음 24시간 | renderNews · renderMarketCtx(#mcWhen) | /api/news · /api/market-context · /api/gex · /api/macro-calendar | ✅ `?card=news` (본문 #newsBody · 카드 머리 제목·건수 줄은 밖) | 1838×917 |
-| Option 카드(코인 ETH·BTC·SOL·XRP · 주식 CBOE) | renderOptions | /api/gex · /api/opt-smile · /api/market-history(실현 감마) · 허브 가격 | 🟡 `?card=opt` (11-29 셋째 · 일곱째 주식 판 · 사다리 «내 선»만 빼고) | 전폭×창 |
-| Option 카드 사다리 «내 선»(청산가·지정가) | optTouchFront · optMyLevels | /api/binance-account | ⬜ | (위 안) |
+| Option 카드(코인 ETH·BTC·SOL·XRP · 주식 CBOE) | renderOptions | /api/gex · /api/opt-smile · /api/market-history(실현 감마) · 허브 가격 | ✅ `?card=opt` (11-29 셋째 · 일곱째 주식 판 · 아홉째 사다리 «내 선» = optMyLevels·optTouchFront 표시만 · /api/binance-account 10초 · 정답지 계좌는 지어낸 값만) | 전폭×창 |
+| Option 카드 사다리 «내 선»(청산가·지정가) | optTouchFront · optMyLevels | /api/binance-account | ✅ `?card=opt`(11-29 · 표시용 선 · 조작 없음) | (위 안) |
 | 알림 센터 «전진 검증 중» 아이스버그 | renderIceChip(#ncIce -- Option 카드 아님) | /api/iceberg | ✅ `?card=ice` (11-29 일곱째 · 알림 센터 다른 칸은 밖) | 602×칸 |
 | Account 카드(잔고·곡선·순환·통계·달력) | renderSnapshotAccountCore · renderCycleCard | /api/binance-account · /api/cycle-path | ✅ `?card=acc` (머리 아래 본문 · 카드 머리 순자산 줄·요약 알약·강제 조회 단추는 밖) | 1872×934 |
 | Account 메모 · 오답노트 | (acctNote·acctWrong) | /api/acct-notes · /api/acct-wrong | ⛔ 입력 | 탭 안 |
 
-남은 칸: ⬜ 1 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 5(봉 단추 -- 1m·다른 보기 누르기 빼고 · 보기 -- 틱·체결 버블 빼고 · Option -- 내 선 빼고 · 지표 방향 판 -- 기본 끔 FVG 줄 빼고 · 차트 겹침 -- 기본 끔 선·꼬리표 칸 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 25줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
+남은 칸: ⬜ 0 · ➖ 1(미니맵 -- 1920 에 안 보임) · 🟡 3(봉 단추 -- 1m·다른 보기 누르기 빼고 · 보기 -- 틱·체결 버블 빼고 · 지표 방향 판 -- 기본 끔 FVG 줄 빼고) · ⛔ 6(주문 경로·입력 · 보류) · ✅ 29줄. ⑤ 예측 줄 완성(11-29 둘째) = `?card=dirs` 가 fcRowHtml 전체(rtui/src/fc.rs).
 11-29 둘째 정답지: compare/fc_js.mjs(원본 fcRowHtml 을 가짜 전역에서 · 지어낸 입력 8장) → compare/fc_layout.py(원본 styles.css · 헤드리스 크로미움 1920 · 폭 404 에서 글·상자·선 자리와 색을 잼) → `fc::t::js_parity`(645개 전부 하나씩 짝 · 높이 같음). 안 옮김: 칸 툴팁 · «?» 설명 팝업(단추 모양만).
 11-29 둘째 고침: 오른쪽이 글만(«쌓는 중»)인 줄 높이 30 → 27(`srl::height` -- 원본 실측 27).
 첫째(15분·1시간 예측)에 고침: 같은 칸 그리기(srl.rs scene)의 가로 자리 -- 넓은 화면 `#mcBody.mc-cmp .fc-c { gap: 2px }`·`.fc-t > .d4g` 가로 여백 0 을 놓쳐 «레벨 5분» 게이지·막대가 4~10px 어긋나 있었다(헤드리스 크로미움 실측으로 확인 · 시험 `srl::t::layout`).

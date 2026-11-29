@@ -15,6 +15,11 @@ const lib = [cut("// DIRCALC-BEGIN", "// DIRCALC-END"), fn("measIdx"), fn("measD
   fn("obFvgCalc"), fn("renderObFvg"), line("const SR_LEAN_POLL_MS = "), line("let latestSrLean = "), line("const srLeanNowS = "), fn("srLeanRead"), fn("renderSrLean")].join("\n");
 const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ③ 볼린저") + cut("      // ③ 일봉 SMA50", "      // ④ HL 고래");   // VWAP ±σ 포함
 const vetoSnip = cut("  // ── 추세 veto", "\n  // ── 청산맵 신호 마커");
+// 선 이름 꼬리표 칸(fpNotes): 현재가 꼬리표 자리 미리 셈(+ 첫 겹침 회피) · 꼬리표 칸 합류·다시 겹침 회피 · 범례/색 눈금 정의 · 색 눈금 갈래(legOn) · 위 범례 두 줄
+const noteSnip = [fn("declutterTagY"), fn("fmtNum"), line("const pxDp = "), "{ " + cut("  priceLabels.forEach(p => {\n    const rawY = yAt(p.val);", "  // 2026-11-12 사용자 «오른쪽"),
+  line("  declutterTagY(priceLabels, mt + 9, plotBottom - 9, 22);"), cut("  if (gutOn && fpNotes.length) {", "  const tagX = ml + cw + 4"), cut("  const tagX = ml + cw + 4", "  priceLabels.forEach(p => {\n    const labelYRaw"),
+  "  priceLabels.forEach(p => {\n    const labelYRaw = p.adjustedY !== undefined ? p.adjustedY : p.realY;\n" + cut("    if (p.note && legOn && inR) {", "    if (p.note) {   // 겹침 선 이름") + "  });\n",
+  cut("  if (legItems.length && mt >= 44) {", "  // 2026-09-22 사용자 지시: 모바일은 배지 대신"), " }"].join("\n");
 
 // ── 지어낸 5분봉 1주일+(2026-10-28 ~ 11-04 UTC -- 뉴욕 서머타임 끝(11-01)을 걸친다) · 구멍 2곳(묶음 버림 갈래) ──
 let seed = 12345;
@@ -89,6 +94,9 @@ const cases = [
   // 오더블록 판정 알약: 버팀(채운 알약) · 깨짐(빈 알약) + veto 워밍업(측면 0)
   { src: c5r, tfK: 1, n: 288, endAt: 621, srl: srl(), trend: { ok: false }, swing: null, price: 0 },
   { tfK: 1, n: 144, endAt: 55, vetoZero: true, trend: { ok: false }, swing: null, price: 0 },
+  // 꼬리표 칸: 좁은 플롯(범례 9px) · 현재가가 이름들 사이(겹침 회피로 밀림)
+  { src: c5b, tfK: 12, n: 168, endAt: 0, sit, trend: { ok: true, sma50: sma(-60, 2900) }, swing: swing(), price: 2990, ypad: [-400, 40], cw: 150 },
+  { tfK: 1, n: 36, endAt: 0, trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 2933, yhi: 3070, ylo: 2929 },   // 현재가 바로 밑 이름이 바닥 근처 → 뒤로 되밀기(declutterTagY 둘째 돌기)
   { src: c5r, tfK: 1, n: 40, endAt: 621, yhi: 3080, ypad: [-100, 0], cw: 300, srl: srl(), trend: { ok: false }, swing: null, price: 0 },   // 버팀 알약이 판 자리 밑 → 비킨다
 ];
 const mkEl = (tag) => ({ tag, attrs: {}, kids: [], textContent: "", style: {}, classList: { add() {} },
@@ -120,6 +128,13 @@ const flat = (e, out = []) => {
   for (const k of e.kids) flat(k, out);
   return out;
 };
+const noteFlat = (gs) => gs.flatMap((g) => g.kids).flatMap((e) => {
+  const a = e.attrs;
+  if (e.tag === "path" && / h10$/.test(a.d)) { const [x, y] = nums(a.d); return [["rect", [x - 1.5, y - 1.5, 13, 3, 1.5, 1, 0], `${v(a.stroke)}|`]]; }
+  if (e.tag === "path") return [["poly", [...nums(a.d), +a["stroke-opacity"], 1, ...dash(a["stroke-dasharray"])], v(a.stroke)]];
+  if (e.tag === "text") return [["text", [+a.x, +a.y, +a["font-size"], +a["font-weight"]], `${e.textContent}|start||${v(a.fill)}`]];
+  throw e.tag;
+});
 const inputs = [], outs = [];
 for (const k of cases) {
   const src = k.src || c5, endAt = k.endAt === "day" ? src.length - 1 - src.findLastIndex((c, i) => c.time % 86400 === 0 && i < src.length - 30) : k.endAt;
@@ -134,24 +149,27 @@ for (const k of cases) {
   const bars = new Function("px", `with (px) { ${lib}\n formingVwap(F); return tfCandles(F); }`)(pre).slice(-k.n);
   const nowS0 = full[full.length - 1].time + 40 + (k.skew || 0), T5 = z.time, P5 = z.close;
   const srlIn = k.srl ? { ...k.srl, now: nowS0, ev: k.srl.ev.map((e) => ({ ...e, a: T5 + e.a, d: T5 + e.a + e.d, L: P5 + e.L })) } : null;
-  const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = k.yhi ?? Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
+  const ml = 1, cw = k.cw || 1100, mt = 58, ch = 700, x0b = 0.3, lo = k.ylo ?? Math.min(...bars.map((b) => b.low)) - 12 + (k.ypad || [0, 0])[0], hi = k.yhi ?? Math.max(...bars.map((b) => b.high)) + 9 + (k.ypad || [0, 0])[1];
   const slot = cw / k.n, ySpan = Math.max(hi - lo, 1e-5), nowMs = full[full.length - 1].time * 1000 + 40e3, asset = k.asset || "eth";
-  const svg = mkEl("svg"); svg.id = "candleSvgSnapshot";
+  const svg = mkEl("svg"); svg.id = "candleSvgSnapshot"; svg.getBoundingClientRect = () => ({ left: 0 });
+  const xrr = ml + cw + 190, cur = k.price > 0 ? [{ val: k.price, color: "var(--accent)", label: "현재", dashed: true, width: 1, marker: false, behindCells: true }] : [], cur0 = cur[0];   // cur 는 declutterTagY 가 제자리 정렬한다 -- 현재가 꼬리표는 cur0
   const fpBoard = { rows: [], cond: [], top: 6 };
-  const env = { el: () => svg, chartGeo: { ml, cw, n: k.n, mt, pb: mt + ch, ymin: lo, ymax: hi, off: x0b, bars }, chartFull: () => full, fpAltOn: () => false, chartTfK: k.tfK,
+  const env = { el: (id) => (id === "fpLineBtn" ? null : svg), priceLabels: cur, w: xrr + 10, mr: 8, LBL: "C", TRADE_W: 66, BOOK_W: 0, __k2: 0, __k3: 0, chartGeo: { ml, cw, n: k.n, mt, pb: mt + ch, ymin: lo, ymax: hi, off: x0b, bars }, chartFull: () => full, fpAltOn: () => false, chartTfK: k.tfK,
     activeSnapshotAsset: asset, fpBoard, dirFold: false, latestSituation: k.sit || null, measureTextW: fw, document: { createElementNS: (ns, t) => mkEl(t) }, fpTipOn() {}, showTooltip() {}, hideTooltip() {},
     Date: { now: () => nowMs }, latestTrend: k.trend, latestSwing: k.swing ? { ...k.swing, asset } : null, latestLivePriceByAsset: { [asset]: k.price }, ASSET_CONFIG: { [asset]: { dp: 1 } },
     chartPanEnd: k.pan ? 5 : null, candles: bars, xAt: (i) => ml + (i + x0b) * slot, yAt: (q) => mt + ((hi - q) * ch) / ySpan, bw: slot * 0.86, mt, plotBottom: mt + ch, ml, cw,
     LANE_IN: 132, mobileChart: false, gutOn: true, fpNotes: [], svg, NS: "x", FPW: false, plotClip: "url(#c)", isSnapshotChart: true, ch, __srl: srlIn, __skew: k.skew || 0, __k0: 0, __k1: 0 };
   const px = new Proxy(env, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
   const ev = new Function("px", `with (px) { ${lib}\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
+    + `__k2 = svg.kids.length;\n${noteSnip}\n __k3 = svg.kids.length;\n`
     + `renderObFvg(); renderDirMarks(); renderSrLean(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
   const byId = (id) => { const e = svg.kids.find((q) => q.attrs.id === id); return e ? flat(e) : []; };
   outs.push({ ev, bars,
     rows: fpBoard.rows.map(({ d, name, sub }) => ({ d, name, sub })), cond: fpBoard.cond, lines: flat(svg.__lines),
-    pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)), obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
-  inputs.push({ c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs });
+    pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)),
+    notes: noteFlat(svg.kids.slice(env.__k2, env.__k3)), curY: cur0 ? cur0.adjustedY : null, obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
+  inputs.push({ c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs });
 }
 if (!process.env.OUT) fs.writeFileSync(here + "fixture/ovl_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/ovl_js.json", JSON.stringify(outs) + "\n");
-console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} OB ${o.obfvg.length} 레벨 ${o.srlean.length}`).join("\n"));
+console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} 꼬리표 ${o.notes.length} OB ${o.obfvg.length} 레벨 ${o.srlean.length}`).join("\n"));
