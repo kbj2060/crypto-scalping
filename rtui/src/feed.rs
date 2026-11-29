@@ -27,6 +27,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, Mc, Acct, Srl, L
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
     /** Account 카드(acc.rs): /api/binance-account · /api/cycle-path */ AccAcct, AccPath,
     /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
+    /** 알림 센터 아이스버그 칩(ice.rs): /api/iceberg */ Ice,
     /** Macro Trend(mt.rs): /api/macro-trend · macro-today · treasury-futures?h=24 · xyz100 · macro-calendar */ MtTrend, MtToday, MtTreas, MtXyz, MtCal, /** Option 카드(opt.rs) */ Gex, Smile }
 
 /// 145 FOOTPRINT_POLL_MS · 148 FOOTPRINT_STALE_BARS · 38 CANDLE_HISTORY_POLL_MS · 1680 CHART_MAX_CANDLES · 4400 FAST_PRICE_MIN_INTERVAL_MS · 2224 FOOTPRINT_RENDER_MIN_INTERVAL_MS · 6638 FP_WEEK_REFRESH_MS
@@ -178,6 +179,7 @@ impl Feed {
         if let Some(m) = self.mt.as_mut() { m.tick(now, hidden, &self.urls.api, &mut self.out); return; }
         if crate::news::tick(now, hidden, &self.urls.api, &self.asset, &mut self.out) { return; }
         if crate::acc::tick(now, hidden, &self.urls.api, &mut self.out) { return; }
+        if crate::ice::tick(now, hidden, &self.urls.api, &self.asset, &mut self.out) { return; } // 아이스버그 칩(ice.rs · 30초 · ETH·XRP)
         if self.mc_only { // 6259 refreshMarketCtx(1초 · 숨으면 안 묻는다)
             if !hidden && now - self.mc_at >= MARKET_CTX_POLL_MS { self.mc_at = now; let path = format!("/api/market-context?asset={}", self.asset); self.get(Kind::Mc, path); }
             return;
