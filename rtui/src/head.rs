@@ -13,19 +13,17 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-pub const W: f64 = 1920.0;
 pub const H: f64 = 136.0;
-/// 페이지 자리(1920×1080 · 잰 값): 맨 위 줄 왼쪽·폭·가운데 높이 · 카드 머리 가운데
+/// 페이지 자리(1920×1080 · 잰 값): 맨 위 줄 왼쪽·폭·가운데 높이 · 카드 머리 가운데 = 맨 위 줄 가운데
 const TOP_L: f64 = 96.0;
 const TOP_W: f64 = 1800.0;
 const TOP_CY: f64 = 32.0;
-const HEAD_CX: f64 = 996.0;
 const HEAD_CY: f64 = 107.0;
-thread_local! { static GUT: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }; }
-/// 한 화면(page.rs): 카드 고정(html.fp-lock)의 scrollbar-gutter stable 15px 만큼 앱바·카드가 좁다(1800 → 1785) -- 가운데 덩이(코인 이름 · 머리 포지션)가 7.5 왼쪽
-pub fn set_gutter(g: f64) { GUT.with(|c| c.set(g)); }
-fn top_w() -> f64 { TOP_W - GUT.with(|c| c.get()) }
-fn head_cx() -> f64 { HEAD_CX - GUT.with(|c| c.get()) / 2.0 }
+thread_local! { static TW: std::cell::Cell<f64> = const { std::cell::Cell::new(TOP_W) }; }
+/// 한 화면(page.rs): 맨 위 줄·카드 폭 = 창 − 135(카드 고정 html.fp-lock 의 scrollbar-gutter 15 포함 · 1920 → 1785) -- 가운데 덩이(코인 이름 · 머리 포지션)가 그 가운데
+pub fn set_top_w(w: f64) { TW.with(|c| c.set(w)); }
+fn top_w() -> f64 { TW.with(|c| c.get()) }
+fn head_cx() -> f64 { TOP_L + top_w() / 2.0 }
 /// .snap-head 에서 경보 칸·코인 탭 말고 고정 폭: 간격 20×4 + «전체» 단추 67.03125 + 다크·알림 66×2 − «전체» 왼쪽 여백 12
 const SNAP_FIXED: f64 = 267.03125;
 const TABS_W: f64 = 230.0;
@@ -303,7 +301,7 @@ pub fn ui_at(ch: &mut crate::Chart, ui: &eframe::egui::Ui, now: f64, top: (&efra
             let mut v = crate::mt::prims(&mv(v, r[0], r[1]).collect::<Vec<_>>(), &measure);
             for q in &mut v { if let crate::fp::Prim::Text { s, .. } = q { if s.contains('\u{fe0f}') { *s = s.replace('\u{fe0f}', ""); } } } // ⚠️ 의 글꼴 고르개(egui 는 네모로 그린다)
             let (pp, o) = if k < 3 { top } else { card };
-            crate::draw::paint(pp, &v, o, [0.0, 0.0, W, H], [0.0, 0.0, W, H], 1.0);
+            let w = TOP_L + top_w() + 120.0; crate::draw::paint(pp, &v, o, [0.0, 0.0, w, H], [0.0, 0.0, w, H], 1.0);
         }
         st.alert
     });
