@@ -21,6 +21,11 @@ const TOP_W: f64 = 1800.0;
 const TOP_CY: f64 = 32.0;
 const HEAD_CX: f64 = 996.0;
 const HEAD_CY: f64 = 107.0;
+thread_local! { static GUT: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }; }
+/// 한 화면(page.rs): 카드 고정(html.fp-lock)의 scrollbar-gutter stable 15px 만큼 앱바·카드가 좁다(1800 → 1785) -- 가운데 덩이(코인 이름 · 머리 포지션)가 7.5 왼쪽
+pub fn set_gutter(g: f64) { GUT.with(|c| c.set(g)); }
+fn top_w() -> f64 { TOP_W - GUT.with(|c| c.get()) }
+fn head_cx() -> f64 { HEAD_CX - GUT.with(|c| c.get()) / 2.0 }
 /// .snap-head 에서 경보 칸·코인 탭 말고 고정 폭: 간격 20×4 + «전체» 단추 67.03125 + 다크·알림 66×2 − «전체» 왼쪽 여백 12
 const SNAP_FIXED: f64 = 267.03125;
 const TABS_W: f64 = 230.0;
@@ -120,7 +125,7 @@ pub fn spike_chips(spk: Option<&Value>, now: f64) -> Vec<(Col, String)> {
 pub struct Room { pub l0: f64, pub s: f64, pub tb: f64, pub tmin: f64 }
 /// 맨 위 그리드(1fr auto 1fr · 간격 20): 가운데 칸 = 코인 이름 폭 cw
 pub fn room(cw: f64) -> Room {
-    let col = (TOP_W - 40.0 - cw) / 2.0;
+    let col = (top_w() - 40.0 - cw) / 2.0;
     Room { l0: TOP_L + col + 20.0 + cw + 20.0, s: col - SNAP_FIXED, tb: TABS_W, tmin: TABS_MIN }
 }
 /// .session-alert-center(flex · 간격 8 · 줄바꿈 · 높이 32 넘침 숨김) -- 배지(경보 주황 · 맥박 = pulse 불투명) + 칩 → (그림, 칸 왼쪽, 폭, 높이)
@@ -236,11 +241,11 @@ pub type Block = (Vec<It>, [f64; 4]);
 pub fn blocks(i: &In, rm: Option<Room>, pulse: f64, m: Measure) -> [Option<Block>; 4] {
     let s = i.sess.map(|on| { let (v, w, h) = session(on, m); (v, [TOP_L, TOP_CY - h / 2.0, w, h]) });
     let (cv, cw, ch) = coin(i.asset, m);
-    let c = (cv, [TOP_L + (TOP_W - 40.0 - cw) / 2.0 + 20.0, TOP_CY - ch / 2.0, cw, ch]);
+    let c = (cv, [TOP_L + (top_w() - 40.0 - cw) / 2.0 + 20.0, TOP_CY - ch / 2.0, cw, ch]);
     let chips = spike_chips(i.spk, i.now / 1000.0 + i.skew);
     let (av, ax, aw, ah) = alerts(i.alert, &chips, rm.unwrap_or_else(|| room(cw)), pulse, m);
     let a = (aw > 0.0).then(|| (av, [ax, TOP_CY - ah / 2.0, aw, ah]));
-    let p = fp_pos(i.acct, i.prices, i.asset).map(|p| { let (v, w, h) = pos(&p, m); (v, [HEAD_CX - w / 2.0, HEAD_CY - h / 2.0, w, h]) });
+    let p = fp_pos(i.acct, i.prices, i.asset).map(|p| { let (v, w, h) = pos(&p, m); (v, [head_cx() - w / 2.0, HEAD_CY - h / 2.0, w, h]) });
     [s, Some(c), a, p]
 }
 pub fn card(i: &In, pulse: f64, m: Measure) -> Vec<It> {
@@ -283,20 +288,35 @@ pub fn on_get(kind: &str, body: Option<&str>, now: f64) {
     ST.with(|s| if let Some(st) = s.borrow_mut().as_mut() { st.on_get(k, body, now); });
 }
 /// 한 장(Chart::ui 에서) -- 상자 = 1920×136 페이지 자리 · 맥박이 있으면 자주, 아니면 1초마다(급변 «N분» 이 흐른다)
-pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
-    let p = ui.painter();
+pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) { let (p, o) = (ui.painter().clone(), ch.origin); ui_at(ch, ui, now, (&p, o), (&p, o)); }
+/// 한 화면(page.rs): 맨 위 줄 덩이(세션·코인·경보) = top(고정 앱바 층 · 흐름 무관) · 카드 머리 포지션 = card(페이지와 같이 흐름)
+pub fn ui_at(ch: &mut crate::Chart, ui: &eframe::egui::Ui, now: f64, top: (&eframe::egui::Painter, eframe::egui::Pos2), card: (&eframe::egui::Painter, eframe::egui::Pos2)) {
+    let p = top.0;
     if ch.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, ch.bg); }
     let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
     let busy = ST.with(|s| {
         let b = s.borrow();
         let Some(st) = b.as_ref() else { return false };
         let i = In { asset: &ch.feed.asset, now, sess: st.sess, alert: st.alert, spk: st.spk.as_ref(), skew: st.skew, acct: ch.feed.acct.as_ref(), prices: &ch.feed.prices };
-        let mut v = crate::mt::prims(&card(&i, pulse(now), &measure), &measure);
-        for q in &mut v { if let crate::fp::Prim::Text { s, .. } = q { if s.contains('\u{fe0f}') { *s = s.replace('\u{fe0f}', ""); } } } // ⚠️ 의 글꼴 고르개(egui 는 네모로 그린다)
-        crate::draw::paint(p, &v, ch.origin, [0.0, 0.0, W, H], [0.0, 0.0, W, H], 1.0);
+        for (k, bl) in blocks(&i, None, pulse(now), &measure).into_iter().enumerate() {
+            let Some((v, r)) = bl else { continue };
+            let mut v = crate::mt::prims(&mv(v, r[0], r[1]).collect::<Vec<_>>(), &measure);
+            for q in &mut v { if let crate::fp::Prim::Text { s, .. } = q { if s.contains('\u{fe0f}') { *s = s.replace('\u{fe0f}', ""); } } } // ⚠️ 의 글꼴 고르개(egui 는 네모로 그린다)
+            let (pp, o) = if k < 3 { top } else { card };
+            crate::draw::paint(pp, &v, o, [0.0, 0.0, W, H], [0.0, 0.0, W, H], 1.0);
+        }
         st.alert
     });
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(if busy { 50 } else { 1000 }));
+}
+/// 전광판 왼쪽(app.js renderPnlTicker 3910-3914: 세션 칸 오른쪽 + 28 ~ 코인 이름 왼쪽 − 28 틈 가운데 · 폭 = min(틈, 칸 셋 396)) -- 세션을 아직 못 받았으면 None
+pub fn ticker_x(asset: &str, m: Measure) -> Option<(f64, f64)> {
+    let sess = ST.with(|s| s.borrow().as_ref().and_then(|st| st.sess))?;
+    let (_, sw, _) = session(sess, m);
+    let (_, cw, _) = coin(asset, m);
+    let (l, r) = (sw + 28.0, (top_w() - 40.0 - cw) / 2.0 + 20.0 - 28.0); // 맨 위 줄 왼쪽(96) 기준
+    let w = (r - l).min(3.0 * 132.0);
+    Some((TOP_L + ((l + r - w) / 2.0).round(), w))
 }
 
 #[cfg(test)]

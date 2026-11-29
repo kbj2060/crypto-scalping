@@ -2,7 +2,7 @@
 127.0.0.1 가짜 서버(fakesrv.py -- 서버 rtserve 에서 GET 으로 받아 둔 응답 cap.json · 허브 녹화 · 계좌는 지어낸 값 fixture/acc_in.json[0])로
   1) 원본 화면(dashboard/live/ 그대로)을 헤드리스 크로미움 1920×1080 에 띄워 카드 상자를 잰다 → fixture/page_js.json(상자 숫자만 -- 응답은 저장소에 안 넣는다) · 시험 page::t::layout
   2) rtui 한 화면(rtui/index.html · ?card 없이 · 먼저 bash rtui/compare/build.sh)을 같은 시계로 띄워 그린 상자(rtui.page_boxes)를 원본과 ±1px 로 맞댄다(내용에 따라 바뀌는 ⑤ 높이 · Macro 요약 폭 · 단추 자리까지)
-  3) [out] 이 있으면 두 화면 PNG(rust.png · js.png)와 첫 그림 시간(탐색 시작 → 풋프린트 차트 첫 그림 · rtui 는 묶음 받기 끝·아무 그림 첫 장도)
+  3) [out] 이 있으면 두 화면 PNG(rust.png · js.png · diff.png = 차이 > 24 빨강)와 첫 그림 시간(탐색 시작 → 풋프린트 차트 첫 그림 · rtui 는 묶음 받기 끝·아무 그림 첫 장도)
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/page_layout.py <worktree> <cap.json> [<out 폴더>]'   (바깥 접속 없음)"""
 import json, pathlib, sys
 from playwright.sync_api import sync_playwright
@@ -66,6 +66,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(8000)
         # 원본 Option 첫 그림은 사다리 폭을 짐작해 svg 가 1.27배로 커져 있다(카드 1072) -- 다음 /api/gex(60초)에 다시 그리면 제 폭(카드 = minHeight 1008). 그 «자리 잡힌» 상태를 잰다
         pg.evaluate("renderOptions()"); pg.wait_for_timeout(1500)
+        pg.evaluate("scrollTo(0, 10)"); pg.wait_for_timeout(300)   # 원본 첫 흐름 = load 때 카드 고정 scrollIntoView -- 그때 --apph(아직 없음 64 · 뒤에 62)·문서 높이에 따라 0~10(실측 0·4·10) -- rtui LOCK_Y 10 과 같은 순간으로 맞춘다
         js = pg.evaluate("""(sel) => { const R = (r) => [r.left, r.top + scrollY, r.width, r.height].map((v) => Math.round(v * 10) / 10), out = {};
             for (const [k, q] of Object.entries(sel)) { const e = document.querySelector(q); if (e && e.getClientRects().length) out[k] = R(e.getBoundingClientRect()); }
             const a = document.getElementById('acctCard').getBoundingClientRect(), h = document.querySelector('#acctCard > .ops-health-head').getBoundingClientRect();
@@ -105,7 +106,7 @@ tabs = [h for h in rt["inp"] if h[4].startswith("Tab:")]
 b["coins"] = [tabs[0][0] - 3, tabs[0][1] - 3, tabs[-1][0] + tabs[-1][2] + 3 - (tabs[0][0] - 3), 32] if tabs else None
 # 카드 상자 = 네 값 ±1 · 자리 잡는 기준점(page.rs 가 놓는 모서리) = 그 모서리·위 ±1 · 나머지 = 모듈 안 크기(글자 폭·아이콘)라 참고로만
 EDGE = {"tabView": "left", "ind": "right", "mth": "right", "bell": "right"}
-INNER = {"tabWin", "theme", "more", "coins"}   # 앞 단추 폭을 따라 밀리는 것
+INNER = {"tabWin", "theme", "more", "coins", "ticker"}   # 앞 단추 폭을 따라 밀리는 것 · 전광판 = 세션 칸~코인 이름 틈 가운데(글 폭 따라)
 bad, note, ok, n = [], [], 0, 0
 for k in sorted(jb):
     r, e = b.get(k), jb[k]
@@ -120,6 +121,12 @@ for k in sorted(jb):
     else: good = near(r, e)
     if good: ok += 1
     else: bad.append(s4)
+if OUT:   # 차이 칠하기: 원본을 어둡게 깔고 채널 차이 > 24 인 픽셀 = 빨강
+    from PIL import Image, ImageChops
+    A, B = Image.open(OUT / "js.png").convert("RGB"), Image.open(OUT / "rust.png").convert("RGB")
+    d = ImageChops.difference(A, B).convert("L")
+    Image.composite(Image.new("RGB", A.size, (255, 40, 40)), A.convert("L").point(lambda v: v // 3).convert("RGB"), d.point(lambda v: 255 if v > 24 else 0)).save(OUT / "diff.png")
+    hist = d.histogram(); print(f"픽셀 차이 > 24: {100 * sum(hist[25:]) / sum(hist):.2f}%")
 print(f"자리 대조 ±1px: 카드 상자·기준점 맞음 {ok}/{n}")
 for s in bad: print("  ✗", s)
 for s in note: print("  · 모듈 안 크기", s)

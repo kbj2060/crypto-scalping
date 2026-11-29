@@ -44,6 +44,7 @@ def start(wt, cap, acct, log=None, hub=True):
             if u.path == "/rt" and self.headers.get("Upgrade", "").lower() == "websocket":
                 if not hub: return self.send(404, "{}")
                 return self.hub()
+            if u.path == "/api/events": return self.sse()
             if u.path.startswith("/api/"):
                 if log is not None: log.append(self.path)
                 if u.path == "/api/binance-account": return self.send(200, json.dumps(acct))
@@ -52,6 +53,18 @@ def start(wt, cap, acct, log=None, hub=True):
             if u.path.startswith("/dashboard/live/"): return self.file(live, u.path[len("/dashboard/live/"):] or "index.html")
             if u.path.startswith("/rtweb/"): return self.file(rt, u.path[len("/rtweb/"):] or "index.html")
             self.send(404, b"", "text/plain")
+
+        def sse(self):
+            """원본 화면 SSE /api/events 한 번(세션 = 받아 둔 /api/state · 켜진 코인 = rtui inp.rs ASSETS -- 서버가 HYPE 를 숨긴 것과 같게) -- 열어 둔다"""
+            st = json.loads((cap["get"].get("/api/state") or [0, "{}"])[1])
+            msg = json.dumps({"state": st, "assets": ["eth", "btc", "sol", "xrp", "sndk", "soxl", "skhynix", "mu"]})
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Cache-Control", "no-store"); self.end_headers()
+            try:
+                self.wfile.write(f"data: {msg}\n\n".encode()); self.wfile.flush()
+                while True: time.sleep(5); self.wfile.write(b": k\n\n"); self.wfile.flush()
+            except OSError:
+                pass
+            self.close_connection = True
 
         def hub(self):
             k = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()

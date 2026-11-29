@@ -5,11 +5,12 @@
 //! 자리 = 원본을 헤드리스 크로미움 1920×1080 에 실데이터로 띄워 잰 상자(compare/page_layout.py → fixture/page_js.json · 시험 t::layout · 살아 있는 화면 대조도 page_layout.py).
 //! 카드마다 Chart 하나(제 Feed · 제 깃발) -- 그리기·받기는 각 모듈 그대로. 같은 주소는 접착(index.html)이 한 번만 묻고 기다리는 카드 모두에 준다 ·
 //!   허브 /rt = 1초 수급 카드 소켓 하나(구독 = 지금 코인 · 원본 ensureRtStream 과 같다) -- «모든 종목» 가격 줄은 가격을 쓰는 카드(head·전광판·⑤·Option)에 나눠 준다.
-//! 빈 자리(아직 Rust 에 없음): 왼쪽 카드 레일 · 머리 잠금·전체화면 단추 · 선 주문(LONG·SHORT 줄)·대기선·손절선·주문 상태 줄 · 틱 보기 -- 맨 위 오른쪽 «주문 = 원래 화면» 링크(/dashboard/live/?ui=js).
-//! ponytail: 맨 위 줄 고정(sticky) 안 함(페이지와 같이 흐른다) · 카드 면 = 단색(원본 세로 그라디언트·그림자·바탕 원형 빛 없음) · 카드 제목 글꼴 = Pretendard(원본 Space Grotesk 500)
-//!   · 글래스 테마의 카드 면은 다크 값 -- 고칠 때는 styles.css 의 --panel 토큰을 옮긴다.
+//! 11-29 둘째: 왼쪽 카드 레일(누르면 그 카드로 · 고정 풀림) · 머리 잠금(기본 켬 = 페이지 휠 막음)·전체화면 단추(모양만) · 맨 위 줄 고정(sticky 앱바 0~62 · 바탕 = 페이지 바탕) ·
+//!   페이지 바탕 = 원본 --page-bg(창에 고정 세로 그라디언트 + 왼쪽 위 원형 빛) · 카드 면 = --panel + 위→아래 흰 8% 그라디언트 · 테 · 그림자 0 20 54 .28 · 위 안쪽 빛 1px.
+//! 빈 자리(아직 Rust 에 없음): 선 주문(LONG·SHORT 줄)·대기선·손절선·주문 상태 줄 · 틱 보기 · 전체화면 동작 -- 맨 위 오른쪽 «주문 = 원래 화면» 링크(/dashboard/live/?ui=js).
+//! ponytail: 카드 제목 글꼴 = Pretendard(원본 Space Grotesk 500) · 글래스 테마는 바탕·카드 면이 단색(다크만 그라디언트) -- 고칠 때는 styles.css 의 라이트 --page-bg 를 옮긴다.
 use crate::{feed, slot, Chart};
-use eframe::egui::{self, Color32, Event, MouseWheelUnit, Pos2, Rect, Stroke, pos2, vec2};
+use eframe::egui::{self, Color32, Event, Id, LayerId, Mesh, MouseWheelUnit, Order, Painter, Pos2, Rect, Shape, Stroke, UiBuilder, pos2, vec2};
 
 /// 카드 종류(차례 = 그리기 차례 · 0 = 풋프린트 -- web.rs 의 «지금 차트»)
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -47,6 +48,14 @@ pub const ROW: [f64; 2] = [1881.0, 26.0];
 pub const IND: [f64; 2] = [1367.0, 144.0];
 /// 카드 본문 = 카드 위 + 이것(머리 아래 -- #mtBody·#newsBody 는 안쪽 17 · Account 는 카드 폭 그대로)
 const BODY_DY: f64 = 72.0;
+/// 고정 앱바(header.top sticky · 화면 0~62 · 왼쪽 96 폭 1785) · 왼쪽 레일 폭(.card-rail 72 · 오른쪽 테 1) · 카드 이동 끝 = 카드 위가 앱바 아래(scroll-margin-top 62)
+const APP_H: f64 = 62.0;
+const RAIL_W: f64 = 72.0;
+/// 레일 단추(화면 px · 원본 실측): 왼쪽 6.5 · 첫 위 18 · 간격 63 · 58×57 · 아이콘 22(위 +10) · 글 11px 600(위 +37)
+const RAIL: [(&str, usize); 5] = [("풋프린트", 0), ("매크로", 1), ("뉴스", 2), ("옵션", 3), ("계좌", 4)];
+/// 머리 잠금·전체화면 단추(페이지 px · 40×40 동그라미)
+const LOCK: [f64; 2] = [739.3, 87.0];
+const WIDE: [f64; 2] = [797.3, 87.0];
 /// 카드 제목(.card-title) 왼쪽 · 위(카드 위에서) · 덧말(muted) 왼쪽
 const TITLE_X: f64 = 131.0;
 
@@ -57,12 +66,11 @@ pub fn tops(opt_h: f64) -> [f64; 5] {
     let opt = news + CARD_H + GAP;
     [FP_Y, mt, news, opt, opt + opt_h + GAP]
 }
-/// 이름 붙은 상자(페이지 px · 흐름 0) -- 시험이 원본 실측과 맞댄다. 내용에 따라 바뀌는 상자(⑤ 높이 · Macro 요약 폭 · 단추 폭)는 web page_boxes 가 그린 값으로 낸다.
+/// 이름 붙은 상자(페이지 px · 흐름 0) -- 시험이 원본 실측과 맞댄다. 내용에 따라 바뀌는 상자(⑤ 높이 · Macro 요약 폭 · 단추 폭 · 전광판 x = 세션·코인 이름 글 폭)는 web page_boxes 가 그린 값으로 낸다.
 pub fn boxes(opt_h: f64) -> Vec<(&'static str, [f64; 4])> {
     let t = tops(opt_h);
     vec![("fpCard", [X, t[0], W, CARD_H]), ("mtCard", [X, t[1], W, CARD_H]), ("newsCard", [X, t[2], W, CARD_H]), ("optCard", [X, t[3], W, opt_h]), ("acctCard", [X, t[4], W, CARD_H]),
          ("chart", CHART), ("s1", S1), ("mc", [MC[0], MC[1], MC[2], crate::mc::H]),
-         ("ticker", [TICKER[0], TICKER[1], TICKER[2], crate::acct::H]),
          ("mtBody", [CHART[0], t[1] + BODY_DY, CHART[2], CARD_H - BODY_DY - 17.0]), ("newsBody", [CHART[0], t[2] + BODY_DY, CHART[2], CARD_H - BODY_DY - 17.0]),
          ("accBody", [X, t[4] + BODY_DY, W, CARD_H - BODY_DY])]
 }
@@ -75,6 +83,8 @@ pub struct Page {
     /** Option 카드를 안 보일 때 마지막으로 잰 시각(높이가 아래 Account 자리를 정한다 -- 1초마다) */ opt_at: f64,
     /// 지난 장에 그린 상자(page_boxes -- 흐름 0 기준)
     pub drawn: Vec<(&'static str, [f64; 4])>,
+    /// 카드 고정(html.fp-lock -- 기본 켬: 페이지 휠·키보드 막음 · 차트 줌은 그대로) · 부드러운 이동 목표(레일 railGo · 잠금 scrollIntoView)
+    pub lock: bool, goal: Option<f64>,
 }
 
 fn urls(u: &feed::Urls) -> feed::Urls { feed::Urls { api: u.api.clone(), trade_ws: u.trade_ws.clone(), hub: u.hub.clone() } }
@@ -107,11 +117,11 @@ impl Page {
     /// 전역 모듈 켜기(head·news·acc·inp·tabs) + 카드 열하나
     pub fn new(asset: &str, u: &feed::Urls, tz: i64, now: f64) -> Option<Self> {
         let cards = KS.iter().map(|&k| card(k, asset, u, tz).map(|ch| Card { k, ch })).collect::<Option<Vec<_>>>()?;
-        crate::head::start(); crate::news::start(); crate::acc::start();
+        crate::head::start(); crate::head::set_gutter(15.0); crate::news::start(); crate::acc::start();
         crate::tabs::place((TABS[0] - CHART[0]) as f32, (TABS[1] - CHART[1]) as f32);
         crate::inp::enable(asset, now, &u.api);
         crate::inp::with(|s| s.at = Some([ROW[0] - CHART[0], ROW[1] - CHART[1], IND[0] - CHART[0], IND[1] - CHART[1]]));
-        Some(Self { cards, y: LOCK_Y, opt_h: CARD_H, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY })
+        Some(Self { cards, y: LOCK_Y, opt_h: CARD_H, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None })
     }
     pub fn main(&mut self) -> &mut Chart { &mut self.cards[0].ch }
     /// 허브 소켓 주인(1초 수급 카드 차례)
@@ -156,15 +166,19 @@ impl Page {
     pub fn ui(&mut self, ui: &mut egui::Ui, now: f64) -> Option<(crate::fp::Scene, Option<crate::hover::Hover>)> {
         let sr = ui.ctx().content_rect();
         self.scroll(ui, sr.height() as f64);
+        if let Some(g) = self.goal { // 부드러운 이동(scrollIntoView smooth 비슷하게 -- 한 장에 남은 거리의 1/4)
+            let d = g - self.y;
+            if d.abs() < 0.5 { self.y = g; self.goal = None; } else { self.y += d * 0.25; ui.ctx().request_repaint(); }
+        }
         let y = self.y;
         let off = |x: f64, yy: f64| pos2(x as f32, (yy - y) as f32);
         let t = tops(self.opt_h);
         let lt = crate::inp::light();
         let p = ui.painter().clone();
-        p.rect_filled(sr, 0.0, if lt { Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(0x1a, 0x1f, 0x27) });
+        if lt { p.rect_filled(sr, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(&p, sr); }
         let panel = |top: f64, h: f64| {
             let r = Rect::from_min_size(off(X, top), vec2(W as f32, h as f32));
-            p.rect(r, 18.0, if lt { Color32::from_rgba_unmultiplied(255, 255, 255, 107) } else { Color32::from_rgba_unmultiplied(35, 41, 50, 209) }, Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside);
+            if lt { p.rect(r, 18.0, Color32::from_rgba_unmultiplied(255, 255, 255, 107), Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside); } else { panel_dark(&p, r); }
         };
         let text = |x: f64, yy: f64, s: &str, z: f32, c: crate::fp::Col| { p.text(off(x, yy), egui::Align2::LEFT_TOP, s, crate::draw::fid(z, 400), crate::draw::rgba(c, 1.0)); };
         for (k, top) in t.iter().enumerate() { panel(*top, if k == 3 { self.opt_h } else { CARD_H }); }
@@ -175,7 +189,14 @@ impl Page {
         text(TITLE_X, t[2] + 35.5, "News", 17.0, Text);
         text(200.7, t[2] + 35.5, "jevk5:4b 판정 · 참고, 신호 아님", 12.0, Muted);
         text(TITLE_X, t[4] + 35.45, "Account", 17.0, Text); // Option 제목은 opt.rs 가 그린다
-        self.order_link(ui, &p, off(ROW[0], LOCK_Y)); // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 처음 흐름에서 화면 0~15)
+        // 고정 앱바 층(카드 위 · 코인 탭·팝업(앞 층) 아래): 바탕 = 같은 페이지 바탕 → 그 위 세션·코인 이름·경보·전광판·주문 링크 · 왼쪽 레일
+        let top = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_page_top")));
+        let bar = Rect::from_min_size(pos2(X as f32, 0.0), vec2(W as f32, APP_H as f32));
+        if lt { top.rect_filled(bar, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(&top.with_clip_rect(bar), sr); }
+        self.order_link(ui, &top, pos2(ROW[0] as f32, 0.0)); // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 화면 0~15)
+        self.rail(ui, &top, sr, y, &t);
+        self.lock_btns(ui, &p, off(LOCK[0], LOCK[1]), off(WIDE[0], WIDE[1]));
+        crate::inp::with(|s| s.at = Some([ROW[0] - CHART[0], ROW[1] - LOCK_Y - CHART[1] + y, IND[0] - CHART[0], IND[1] - CHART[1]])); // 코인 탭 줄 = 앱바(화면 16 고정) · 지표 단추 = 카드
 
         let vis = |top: f64, h: f64| top + h > y && top < y + sr.height() as f64;
         let mut drawn: Vec<(&'static str, [f64; 4])> = vec![];
@@ -192,8 +213,14 @@ impl Page {
                     drawn.push(("chart", CHART));
                     if let Some(g) = ch.geo { drawn.push(("plot", [CHART[0], CHART[1], g.side_x, CHART[3]])); }
                 }
-                K::Head => { ch.origin = off(0.0, 0.0); if vis(0.0, crate::head::H) { crate::head::ui(ch, ui, now); } }
-                K::Ticker => { ch.origin = off(TICKER[0], TICKER[1]); if vis(TICKER[1], crate::acct::H) { ch.ui_acct(ui, now); } drawn.push(("ticker", [TICKER[0], TICKER[1], TICKER[2], crate::acct::H])); }
+                K::Head => { ch.origin = off(0.0, 0.0); crate::head::ui_at(ch, ui, now, (&top, Pos2::ZERO), (&p, ch.origin)); }
+                K::Ticker => { // 앱바 층 · 자리 = 세션 칸 ~ 코인 이름 틈 가운데(renderPnlTicker) -- 세션 전이면 잰 자리
+                    let m = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), Color32::WHITE).size().x as f64 } else { crate::draw::measure(&p, s, z, wt) };
+                    let (tx, tw) = crate::head::ticker_x(&ch.feed.asset, &m).unwrap_or((TICKER[0], TICKER[2]));
+                    (ch.origin, ch.cfg.w_all) = (pos2(tx as f32, (TICKER[1] - LOCK_Y) as f32), tw);
+                    ui.scope_builder(UiBuilder::new().layer_id(top.layer_id()), |ui| ch.ui_acct(ui, now));
+                    drawn.push(("ticker", [tx, TICKER[1], tw, crate::acct::H]));
+                }
                 K::Mth => { ch.origin = off(0.0, MTH[1]); if vis(MTH[1], 40.0) { if let Some((w, h)) = ch.ui_mt(ui, now) { drawn.push(("mth", [MTH[0] - w, MTH[1], w, h])); } } }
                 K::S1 => { ch.origin = off(S1[0], S1[1]); if vis(S1[1], S1[3]) { ch.ui_s1(ui); } drawn.push(("s1", S1)); }
                 K::Mc => { ch.origin = off(MC[0], MC[1]); if vis(MC[1], crate::mc::H) { ch.ui_mc(ui); } drawn.push(("mc", [MC[0], MC[1], MC[2], crate::mc::H])); }
@@ -222,14 +249,67 @@ impl Page {
         let side = self.cards[0].ch.geo.map_or(CHART[2], |g| g.side_x);
         let news = crate::news::list_rect().map(|r| [CHART[0] + r[0], tops(self.opt_h)[2] + BODY_DY + r[1], r[2], r[3]]);
         let Some(q) = ui.input(|i| i.pointer.hover_pos()) else { return };
-        if at(q, [CHART[0], CHART[1], side, CHART[3]]) || news.is_some_and(|r| at(q, r)) { return; }
+        if at(q, [CHART[0], CHART[1], side, CHART[3]]) || news.is_some_and(|r| at(q, r)) || self.lock { return; } // 카드 고정 = 페이지 휠 막음(html.fp-lock overflow hidden)
         let d: f64 = ui.input(|i| i.events.iter().filter_map(|e| match e {
             Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.ctrl => Some(-delta.y as f64 * match unit { MouseWheelUnit::Line => 40.0, MouseWheelUnit::Page => view_h, _ => 1.0 }),
             _ => None }).sum());
         if d == 0.0 { return; }
+        self.goal = None;
         self.y = (self.y + d).clamp(0.0, self.y_max(view_h));
         ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::MouseWheel { .. })));
         ui.ctx().request_repaint();
+    }
+
+    /// 왼쪽 카드 레일(.card-rail · 창에 고정): 지금 카드(위가 창 높이 35% 위인 마지막 카드 -- cardRailSync) = 글 밝게 + 왼쪽 주황 막대 · 누르면 고정 풀고 그 카드 위를 앱바 아래로(railGo)
+    fn rail(&mut self, ui: &egui::Ui, p: &Painter, sr: Rect, y: f64, t: &[f64; 5]) {
+        use crate::fp::Col;
+        let lt = crate::inp::light();
+        let rr = Rect::from_min_size(pos2(0.0, 0.0), vec2(RAIL_W as f32, sr.height()));
+        if lt { p.rect_filled(rr, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(&p.with_clip_rect(rr), sr); }
+        p.rect_filled(Rect::from_min_size(pos2(RAIL_W as f32 - 1.0, 0.0), vec2(1.0, sr.height())), 0.0, crate::draw::rgba(Col::Line, 1.0));
+        let cur = RAIL.iter().rposition(|&(_, k)| t[k] - y < sr.height() as f64 * 0.35).unwrap_or(0);
+        let hp = ui.input(|i| i.pointer.hover_pos());
+        for (n, &(name, k)) in RAIL.iter().enumerate() {
+            let b = Rect::from_min_size(pos2(6.5, 18.0 + 63.0 * n as f32), vec2(58.0, 57.0));
+            let hov = hp.is_some_and(|q| b.contains(q));
+            if hov { p.rect_filled(b, 10.0, if lt { Color32::from_rgba_unmultiplied(255, 255, 255, 140) } else { Color32::from_rgba_unmultiplied(35, 41, 50, 209) }); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); } // :hover 바탕 = --panel
+            let c = crate::draw::rgba(if hov || n == cur { Col::Text } else { Col::Muted }, 1.0);
+            if n == cur { p.rect_filled(Rect::from_min_size(pos2(-0.5, b.top() + 10.0), vec2(3.0, 37.0)), 1.5, crate::draw::rgba(Col::Amber, 1.0)); }
+            rail_icon(p, n, pos2(24.5, b.top() + 10.0), c);
+            p.text(pos2(35.5, b.top() + 37.0), egui::Align2::CENTER_TOP, name, crate::draw::fid(11.0, 600), c);
+            if hov && ui.input(|i| i.pointer.primary_clicked()) { self.lock = false; self.goal = Some((t[k] - APP_H).clamp(0.0, self.y_max(sr.height() as f64))); }
+        }
+    }
+    /// 카드 머리 잠금·전체화면(.fp-lock-btn 40 동그라미): 잠금 켬 = accent 그라디언트 + 그림자 + 잉크 자물쇠(닫힘) · 끔 = 옅은 바탕 + muted(열림) -- 누르면 바꾸고 켤 때 풋프린트 카드로(fpLockSet)
+    /// ponytail: 전체화면(fpWideSet · FPW 배치)은 모양만 -- 누르면 아무것도 안 함(풋프린트 전폭 배치를 옮길 때 fp.rs 에 FPW 갈래와 함께)
+    fn lock_btns(&mut self, ui: &egui::Ui, p: &Painter, lock: Pos2, wide: Pos2) {
+        use crate::fp::Col;
+        let hp = ui.input(|i| i.pointer.hover_pos());
+        for (n, o) in [lock, wide].into_iter().enumerate() {
+            let r = Rect::from_min_size(o, vec2(40.0, 40.0));
+            let (on, hov) = (n == 0 && self.lock, hp.is_some_and(|q| r.contains(q)));
+            if on {
+                p.add(egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: crate::draw::rgba(Col::Accent, 0.18) }.as_shape(r, 20.0));
+                p.circle_filled(r.center(), 20.0, crate::draw::rgba(Col::Accent, 0.215)); // 135° accent 30% → 13% 의 가운데 값
+            } else { p.circle_filled(r.center(), 20.0, crate::draw::rgba(Col::White, if hov { 0.07 } else { 0.035 })); }
+            p.circle_stroke(r.center(), 19.5, Stroke::new(1.0, crate::draw::rgba(Col::Neutral, 0.11)));
+            if on { p.line_segment([pos2(r.left() + 9.0, r.top() + 1.5), pos2(r.right() - 9.0, r.top() + 1.5)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14))); }
+            let c = crate::draw::rgba(if on { Col::Ink } else if hov { Col::Text } else { Col::Muted }, 1.0);
+            let q = |x: f32, yy: f32| pos2(r.left() + 12.0 + x, r.top() + 12.0 + yy); // 아이콘 16×16(viewBox 16) 상자 왼쪽 위 = 단추 + 12
+            let sk = Stroke::new(1.6, c);
+            if n == 0 {
+                p.rect_filled(Rect::from_min_max(q(3.0, 7.2), q(13.0, 14.0)), 1.6, c);
+                let arc: Vec<Pos2> = (0..=16).map(|k| { let a = std::f32::consts::PI * (1.0 + k as f32 / 16.0 * if self.lock { 1.0 } else { 0.8 }); q(8.0 + 2.8 * a.cos(), 5.1 + 2.8 * a.sin()) }).collect();
+                let mut pts = vec![q(5.2, 7.2)]; pts.extend(arc); if self.lock { pts.push(q(10.8, 7.2)); }
+                p.add(Shape::line(pts, sk));
+            } else {
+                for v in [[(2.0, 6.0), (2.0, 2.0), (6.0, 2.0)], [(14.0, 6.0), (14.0, 2.0), (10.0, 2.0)], [(2.0, 10.0), (2.0, 14.0), (6.0, 14.0)], [(14.0, 10.0), (14.0, 14.0), (10.0, 14.0)]] {
+                    p.add(Shape::line(v.iter().map(|&(a, b)| q(a, b)).collect(), sk));
+                }
+            }
+            if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+            if n == 0 && hov && ui.input(|i| i.pointer.primary_clicked()) { self.lock = !self.lock; if self.lock { self.goal = Some(LOCK_Y); } }
+        }
     }
 
     /// 맨 위 오른쪽 작은 링크 -- 주문(선 주문·대기선·손절선·주문 상태)은 아직 원래 화면에만
@@ -242,6 +322,69 @@ impl Page {
         p.text(r.center(), egui::Align2::CENTER_CENTER, s, crate::draw::fid(10.0, 700), crate::draw::rgba(crate::fp::Col::Muted, 1.0));
         if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         if hov && ui.input(|i| i.pointer.primary_clicked()) { ui.ctx().open_url(egui::OpenUrl::same_tab("/dashboard/live/?ui=js")); }
+    }
+}
+
+/// 원본 다크 --page-bg(창에 고정 · background-attachment fixed): linear 180° #1d222b 0% · #161a22(--bg) 46% · #13171f 100% 위에
+///   radial ellipse 900×520 at 12% −8% · accent #dfe4ee 10% → 투명 55%. 칠할 곳 = p 의 자르기 상자 · 그림 좌표 = 화면(sr)
+pub fn page_bg(p: &Painter, sr: Rect) {
+    let (w, h) = (sr.width(), sr.height());
+    let mut m = Mesh::default();
+    let stops = [(0.0, Color32::from_rgb(0x1d, 0x22, 0x2b)), (0.46, Color32::from_rgb(0x16, 0x1a, 0x22)), (1.0, Color32::from_rgb(0x13, 0x17, 0x1f))];
+    for (k, &(f, c)) in stops.iter().enumerate() {
+        m.colored_vertex(pos2(sr.left(), sr.top() + f * h), c);
+        m.colored_vertex(pos2(sr.right(), sr.top() + f * h), c);
+        if k > 0 { let i = 2 * k as u32; m.add_triangle(i - 2, i - 1, i); m.add_triangle(i - 1, i + 1, i); }
+    }
+    // 원형 빛: 가운데 → 55% 둘레까지 선형으로 0(부채꼴 -- 반지름 방향으로 정확히 선형)
+    let (c, rx, ry) = (pos2(sr.left() + 0.12 * w, sr.top() - 0.08 * h), 900.0 * 0.55, 520.0 * 0.55);
+    let n0 = m.vertices.len() as u32;
+    m.colored_vertex(c, Color32::from_rgba_unmultiplied(0xdf, 0xe4, 0xee, 26));
+    const N: u32 = 96;
+    for k in 0..=N {
+        let a = std::f32::consts::TAU * k as f32 / N as f32;
+        m.colored_vertex(pos2(c.x + rx * a.cos(), c.y + ry * a.sin()), Color32::TRANSPARENT);
+        if k > 0 { m.add_triangle(n0, n0 + k, n0 + k + 1); }
+    }
+    p.add(Shape::mesh(m));
+}
+
+/// 원본 다크 .panel: 그림자(0 20 54 rgba(0,0,0,.28)) · --panel rgba(35,41,50,.82) · 위→아래 흰 8% → 0 · 테 1px --glass-edge rgba(203,209,227,.094) · 위 안쪽 빛 1px rgba(255,255,255,.055) · 반지름 18
+fn panel_dark(p: &Painter, r: Rect) {
+    p.add(egui::epaint::Shadow { offset: [0, 20], blur: 54, spread: 0, color: Color32::from_rgba_unmultiplied(0, 0, 0, 71) }.as_shape(r, 18.0));
+    p.rect_filled(r, 18.0, Color32::from_rgba_unmultiplied(35, 41, 50, 209));
+    // 둥근 상자 둘레(볼록) → 가운데 부채꼴 · 꼭짓점 색 = 높이에 따라 흰 8% → 0
+    let (rad, mut ring) = (18.0f32, vec![]);
+    for (cx, cy, a0) in [(r.right() - rad, r.top() + rad, -90.0f32), (r.right() - rad, r.bottom() - rad, 0.0), (r.left() + rad, r.bottom() - rad, 90.0), (r.left() + rad, r.top() + rad, 180.0)] {
+        for k in 0..=8 { let a = (a0 + 90.0 * k as f32 / 8.0).to_radians(); ring.push(pos2(cx + rad * a.cos(), cy + rad * a.sin())); }
+    }
+    let col = |y: f32| Color32::from_rgba_unmultiplied(255, 255, 255, (20.4 * (1.0 - ((y - r.top()) / r.height()).clamp(0.0, 1.0))).round() as u8);
+    let mut m = Mesh::default();
+    m.colored_vertex(r.center(), col(r.center().y));
+    for (k, q) in ring.iter().enumerate() { m.colored_vertex(*q, col(q.y)); m.add_triangle(0, k as u32 + 1, ((k + 1) % ring.len()) as u32 + 1); }
+    p.add(Shape::mesh(m));
+    p.line_segment([pos2(r.left() + rad, r.top() + 1.5), pos2(r.right() - rad, r.top() + 1.5)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)));
+    p.rect_stroke(r, 18.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(203, 209, 227, 24)), egui::StrokeKind::Inside);
+}
+
+/// 레일 아이콘(index.html #cardRail svg · viewBox 24 → 22px · 선 1.7 · 둥근 끝): o = 아이콘 상자 왼쪽 위
+fn rail_icon(p: &Painter, n: usize, o: Pos2, c: Color32) {
+    let k = 22.0 / 24.0;
+    let q = |x: f32, y: f32| pos2(o.x + x * k, o.y + y * k);
+    let sk = Stroke::new(1.7 * k, c);
+    let rect = |x: f32, y: f32, w: f32, h: f32, rx: f32| p.rect_stroke(Rect::from_min_max(q(x, y), q(x + w, y + h)), rx * k, sk, egui::StrokeKind::Middle);
+    let line = |v: &[(f32, f32)]| { p.add(Shape::line(v.iter().map(|&(x, y)| q(x, y)).collect(), sk)); };
+    let bez = |a: (f32, f32), b: (f32, f32), c2: (f32, f32), d: (f32, f32)| (0..=16).map(|i| { let t = i as f32 / 16.0; let u = 1.0 - t;
+        q(u * u * u * a.0 + 3.0 * u * u * t * b.0 + 3.0 * u * t * t * c2.0 + t * t * t * d.0, u * u * u * a.1 + 3.0 * u * u * t * b.1 + 3.0 * u * t * t * c2.1 + t * t * t * d.1) }).collect::<Vec<_>>();
+    match n {
+        0 => { rect(5.0, 7.0, 4.0, 7.0, 1.0); rect(15.0, 8.0, 4.0, 7.0, 1.0); for v in [[(7.0, 4.0), (7.0, 7.0)], [(7.0, 14.0), (7.0, 18.0)], [(17.0, 5.0), (17.0, 8.0)], [(17.0, 15.0), (17.0, 19.0)]] { line(&v); } }
+        1 => { p.circle_stroke(q(12.0, 12.0), 9.0 * k, sk); line(&[(3.0, 12.0), (21.0, 12.0)]);
+               for s in [1.0f32, -1.0] { p.add(Shape::line(bez((12.0, 3.0), (12.0 + 3.0 * s, 6.0), (12.0 + 3.0 * s, 18.0), (12.0, 21.0)), sk)); } }
+        2 => { rect(4.0, 5.0, 16.0, 14.0, 2.0); line(&[(8.0, 9.0), (16.0, 9.0)]); line(&[(8.0, 12.0), (16.0, 12.0)]); line(&[(8.0, 15.0), (13.0, 15.0)]); }
+        3 => { line(&[(4.0, 19.0), (20.0, 19.0)]); line(&[(5.0, 15.0), (12.0, 15.0), (19.0, 6.0)]); }
+        _ => { let mut v: Vec<Pos2> = (0..=8).map(|i| { let a = std::f32::consts::PI * (1.0 + 0.5 * i as f32 / 8.0); q(6.0 + 2.0 * a.cos(), 8.0 + 2.0 * a.sin()) }).collect();
+               v.extend([q(18.0, 6.0), q(18.0, 8.0)]); p.add(Shape::line(v, sk));
+               rect(4.0, 8.0, 16.0, 11.0, 2.0); p.circle_stroke(q(16.0, 13.5), 1.2 * k, sk); }
     }
 }
 
@@ -265,7 +408,7 @@ mod t {
     fn layout() {
         let js = fx();
         let rt = boxes(js["boxes"]["optCard"][3].as_f64().unwrap());
-        assert!(rt.len() >= 12);
+        assert!(rt.len() >= 11);
         let d = diff(&rt, &js);
         assert!(d.is_empty(), "{d:#?}");
         // 문서 높이 = 마지막 카드 바닥 + 아래 여백
