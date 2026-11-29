@@ -7,7 +7,7 @@
 //! 사다리 «내 선»(5150 optTouchFront · 청산가·지정가 = /api/binance-account 10초 · 표시용 수평선 -- 누르기·끌기 없음)은 11-29 여덟째.
 //! 안 옮긴 것: 툴팁(title) · «?» 설명 팝업·범위 칩 누르기(모양만) · 좁은 화면(≤720)·세로 화면 배치 ·
 //!   fitLayout 의 사다리 높이·그림 배율 되먹임(사다리 높이 = 입력 lad · 배율 = ck).
-//! ponytail: ::before 이름표(«지금» 등) 글자 사이 .08em 은 안 벌린다(왼쪽 끝·높이만 같다) · 칩 줄·흐름 머리 범례는 한 줄로만(넘쳐 꺾이는 폭이면 고친다).
+//! ponytail: ::before 이름표(«지금» 등) 글자 사이 .08em 은 안 벌린다(왼쪽 끝·높이만 같다) · 흐름 머리 범례는 한 줄로만(넘쳐 꺾이는 폭이면 고친다) -- 칩 줄 닿음 범례는 칸 폭에 안 들어가면 아래 줄로(chip_extra · 1단 카드 폭 < 1270).
 use crate::fp::{Anchor, Clip, Col, Prim};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -248,12 +248,18 @@ fn scope_rows<'a>(o: &'a Value, now: f64) -> Option<&'a [Value]> {
     Some(o["strikes"][k].as_array().map(Vec::as_slice).unwrap_or(&[]))
 }
 
-/// 5167 optLadderChips → 칩 줄 그림(고른 범위 = 켬)
-fn chips(b: &mut Html, x: f64, y: f64, legend: Option<String>) {
+/// 5167 optLadderChips → 칩 줄 그림(고른 범위 = 켬) · 닿음 범례(.opt-touch-legend margin-left 4)가 칸 폭 w 에 안 들어가면 아래 줄로(.opt-chips flex-wrap · 사이 6 · 줄 13) → 늘어난 높이
+const CHIPS: [(&str, &str); 3] = [("가까운 만기", "front"), ("7일 안", "week"), ("전 만기", "all")];
+fn chip_extra(m: Measure, w: f64, legend: Option<&str>) -> f64 {
+    let Some(l) = legend else { return 0.0 };
+    let row: f64 = CHIPS.iter().map(|(t, _)| m(t, 11.5, 700, false) + 22.0 + 6.0).sum();
+    if row + 4.0 + m("선", 11.0, 700, false) + m(l, 11.0, 400, false) > w + 0.01 { 6.0 + 13.0 } else { 0.0 }
+}
+fn chips(b: &mut Html, x: f64, y: f64, w: f64, legend: Option<String>) -> f64 {
     let mut bx = x;
     let cur = scope();
     SCOPE.with(|s| s.borrow_mut().1.clear());
-    for (t, k) in [("가까운 만기", "front"), ("7일 안", "week"), ("전 만기", "all")] {
+    for (t, k) in CHIPS {
         let on = k == cur;
         let bw = (b.m)(t, 11.5, 700, false) + 22.0;
         SCOPE.with(|s| s.borrow_mut().1.push(([bx, y, bw, 26.0], k)));
@@ -262,7 +268,9 @@ fn chips(b: &mut Html, x: f64, y: f64, legend: Option<String>) {
         b.t(bx + 11.0, y + 12.25, t, 11.5, 700, if on { OPT } else { Col::Muted }, 1.0);
         bx += bw + 6.0;
     }
-    if let Some(l) = legend { b.run(bx + 4.0, y + 13.0, &[("선".into(), 700, OPT), (l, 400, Col::Muted)], 11.0); }
+    let ex = chip_extra(b.m, w, legend.as_deref());
+    if let Some(l) = legend { if ex > 0.0 { b.run(x + 4.0, y + 32.0 + 6.5, &[("선".into(), 700, OPT), (l, 400, Col::Muted)], 11.0); } else { b.run(bx + 4.0, y + 13.0, &[("선".into(), 700, OPT), (l, 400, Col::Muted)], 11.0); } }
+    ex
 }
 
 /// 5046 optLaneSvg
@@ -796,17 +804,18 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let st_rows = scope_rows(o, now).is_some_and(|a| !a.is_empty());
     let rolled = scope_rows(o, now).is_none();
     let touch = Touch::new(i.smile.get(&cur), px, now);
+    let touch_leg = touch.as_ref().map(|t| format!(" {} 만기 전 닿을 확률 50·25·10% · 옵션가 역산 · 참고", kst(t.exp, true)));
     // 사다리 칸(가격대) -- 코인·주식 같다
     let ladder = |b: &mut Html, svgs: &mut Vec<(f64, f64, Vec<Prim>)>, xb: f64, t3: f64, wlad: f64| {
         b.line(xb, t3, wlad, Col::Line);
         b.t(xb, t3 + SEC_TOP + 6.5, "가격대", 11.0, 800, Col::Muted, 1.0);
         b.q(xb, t3 + SEC_TOP + LABEL + 1.703, "행사가 사다리");
         let cy = t3 + SEC_TOP + LABEL + H4;
-        chips(b, xb, cy, touch.as_ref().map(|t| format!(" {} 만기 전 닿을 확률 50·25·10% · 옵션가 역산 · 참고", kst(t.exp, true))));
+        let cy = cy + chips(b, xb, cy, wlad, touch_leg.clone());
         if st_rows { svgs.push((xb, cy + 32.0, ladder_svg(o, 640f64.min(jr(wlad)), i.lad, px, touch.as_ref(), now, (i.acct, &cur)))); }
         else { b.t(xb, cy + 32.0 + 7.695, if rolled { "만기 교체 중 — 다음 수집(10분 안)부터 새 가까운 만기" } else { "행사가 데이터 없음(수집기 다음 주기에 채워진다)" }, 11.0, 400, Col::Muted, 0.85); }
     };
-    let lad_min = SEC_TOP + LABEL + H4 + 26.0 + 6.0 + if st_rows { i.lad } else { NOTE } + SEC_BOT;
+    let lad_min = SEC_TOP + LABEL + H4 + 26.0 + 6.0 + chip_extra(m, wlad, touch_leg.as_deref()) + if st_rows { i.lad } else { NOTE } + SEC_BOT;
     let mood_min = kv_min(&md, false, true);
     let move_min = kv_min(&mv, true, true);
     let head = |b: &mut Html, x: f64, top: f64, title: &str, legend: &[(String, u16, Col)]| { let r = b.q(x, top, title); b.run(r + 12.0, top + 9.297, legend, 11.5); };
@@ -1011,6 +1020,15 @@ mod t {
         assert!(n > 900, "{n}");
     }
 
+    /// 칩 줄 닿음 범례 줄바꿈(11-30 · 1단 카드 폭 < 1270 실측 +19): 칩 셋 + 4 + 범례가 칸 폭을 넘으면 아래 줄(사이 6 + 줄 13)
+    #[test]
+    fn chip_wrap() {
+        let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.6;
+        let row: f64 = CHIPS.iter().map(|(t, _)| m(t, 11.5, 700, false) + 28.0).sum::<f64>() + 4.0 + m("선", 11.0, 700, false) + m(" 범례", 11.0, 400, false);
+        assert_eq!(chip_extra(&m, row, Some(" 범례")), 0.0);
+        assert_eq!(chip_extra(&m, row - 1.0, Some(" 범례")), 19.0);
+        assert_eq!(chip_extra(&m, 10.0, None), 0.0, "범례 없으면 한 줄");
+    }
     /// 사다리 범위 칩(5327): 그린 칩 자리를 누르면 그 범위 · 다시 지으면 그 칩이 켜지고(--option 글) 사다리 줄이 그 범위 · 칩 밖·같은 칩 = 안 바뀜
     #[test]
     fn scope_chips() {

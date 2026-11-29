@@ -69,6 +69,8 @@ pub struct Cfg {
     pub h_all: f64,
     /// styles.css 2262 #candleSvgSnapshot --fp-split
     pub split: f64,
+    /// 전체화면(8664 FPW -- html.fp-wide · 2단만): 오른쪽 칸 폭 0(위 한 줄·기둥·아래 띠는 2단 그대로)
+    pub wide: bool,
     /// 창 봉 수(app.js 118 FP_BARS 36 · 버튼·휠이 바꾼다)
     pub window: f64,
     /// 브라우저 new Date().getTimezoneOffset()(분, 서울 −540)
@@ -185,7 +187,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     // ── 기하: 8420-8603 데스크톱 넓은 화면 2단 · split 0 = 1단(창 폭 < 1700 -- --fp-split 없음: S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) ──
     let one = cfg.split == 0.0;
     let (w_all, h_all) = (cfg.w_all, cfg.h_all);
-    let sub_w = if one { w_all } else { ((w_all - 20.0) * cfg.split).round() + 35.0 }; // 8669 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
+    let sub_w = if one { w_all } else if cfg.wide { 0.0 } else { ((w_all - 20.0) * cfg.split).round() + 35.0 }; // 8669 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
     let w = if one { w_all } else { w_all - 20.0 - sub_w }; // 8670
     let h = if one { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
     let sub_total = if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP

@@ -4,7 +4,8 @@
 //!   /api/cycle-path?symbol=&start= (보이는 순환만 · 60초 · 2924).
 //! 자리 = 원본 styles.css(html.fit1 · 1920 화면 #acctCard 1872 폭 · 머리 아래 934)를 헤드리스 크로미움에서 잰 값과 같게 손으로 놓은 것(compare/acc_layout.py → 시험 js_parity).
 //! 누르기(보기만 -- 원본과 같은 상태): 곡선 기간 칩(오늘·1주·1개월·전체) · 아래 탭(순환·성과 통계·달력·복기) · 순환 탭(열린 포지션이 둘 이상) · 달력 달 넘김 ‹ › · 날 고르기.
-//! 안 옮긴 것: 카드 머리(제목 · 순자산 줄 · 요약 알약 · «거래소 실계좌» · 강제 조회 단추) · 메모 칸(/api/acct-notes)·오답노트(/api/acct-wrong) = 입력이라 ⛔(오답노트 탭은 모양만 · 누르지 않는다 · 메모 자리는 비움) ·
+//! 카드 머리(11-30 · head·head_ui -- 제목은 page.rs): 순자산 줄 · 요약 알약 · «거래소 실계좌» · 강제 조회 단추(원본과 같은 주소 · 같은 조건 -- 누를 때 한 번 · 응답 3초 뒤까지 꺼짐).
+//! 안 옮긴 것: 메모 칸(/api/acct-notes)·오답노트(/api/acct-wrong) = 입력이라 ⛔(오답노트 탭은 모양만 · 누르지 않는다 · 메모 자리는 비움) ·
 //!   툴팁(title) · 호버 테 · 초점 테 · 말줄임 아닌 줄바꿈(풀 이름·경고 줄이 넘치면 한 줄로 넘침) · 좁은 화면(900 이하) · 기간 칩 기억(localStorage).
 //! ponytail: 상태는 이 파일의 thread_local(웹어셈블리 = 한 스레드 · news.rs 와 같은 꼴) -- 공용 Feed 를 안 건드리려고.
 //! ponytail: svg 칠 경로(곡선 밑 면 · 낙폭 면)는 «곡선 → 바닥선 → 처음» 꼴만 안다(fp::Prim::Area) -- 원본 그림이 다른 꼴을 쓰면 그때 다각형 칠을 더한다.
@@ -1021,10 +1022,11 @@ pub struct Store {
     pub paths: Vec<(String, Value)>, path_at: Vec<(String, f64)>, pending: std::collections::VecDeque<String>,
     pub span: usize, pub back: i64, pub sel: Option<String>, pub tab: String, pub cytab: String,
     acct_at: f64,
+    /** 낡은 값의 시각(staleAccount.at) · 강제 조회 묻는 중 · 단추 다시 켜는 시각(응답 + 3초) */ stale_at: f64, ref_busy: bool, ref_until: f64,
     pub hits: Vec<([f64; 4], Hit)>,
 }
 impl Default for Store {
-    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, hits: vec![] } }
+    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![] } }
 }
 /// 1649 BINANCE_ACCOUNT_POLL_MS
 const ACCT_POLL_MS: f64 = 10_000.0;
@@ -1038,13 +1040,17 @@ impl Store {
     /// 2970 renderBinanceAccount -- ok 면 그것 · 아니면 서버 last_good(나이만큼 옛날) 또는 30분 안 마지막 정상값으로 그린다(낡은 값 · 오류 글은 보관)
     pub fn on_acct(&mut self, body: Option<&str>, now: f64) {
         let v = body.and_then(|b| serde_json::from_str::<Value>(b).ok());
+        if self.ref_busy { self.ref_busy = false; self.ref_until = now + 3000.0; } // 12756 finally → 3초 뒤 다시 켬(연타로 거래소 한도를 때리지 않게)
         if let Some(v) = v.as_ref().filter(|v| v["ok"] == true) { self.acct = Some(v.clone()); self.good = Some((now, v.clone())); self.stale = None; self.err.clear(); return; }
         self.acct = None;
         let p = v.unwrap_or(Value::Null);
         self.err = [&p["hint"], &p["error"]].iter().find(|x| truthy(x)).map(|x| s(x)).unwrap_or_default();
         let lg = &p["last_good"];
-        self.stale = if truthy(lg) && lg["ok"] == true { Some(lg.clone()) } else { self.good.as_ref().filter(|g| now - g.0 < 1_800_000.0).map(|g| g.1.clone()) };
+        (self.stale, self.stale_at) = if truthy(lg) && lg["ok"] == true { (Some(lg.clone()), now - n0(&lg["age_s"]) * 1000.0) } else { self.good.as_ref().filter(|g| now - g.0 < 1_800_000.0).map_or((None, 0.0), |g| (Some(g.1.clone()), g.0)) };
     }
+    /// 강제 조회 단추(12756): 묻는 중이거나 응답 3초 안이면 꺼짐 · 누르면 10초 문을 열어 다음 tick 이 한 번 묻는다(fresh 없이 -- 원본 refreshBinanceAccount() 기본값) → 받아들였나
+    pub fn ref_disabled(&self, now: f64) -> bool { self.ref_busy || now < self.ref_until }
+    pub fn ref_click(&mut self, now: f64) -> bool { if self.ref_disabled(now) { return false; } self.acct_at = f64::NEG_INFINITY; self.ref_busy = true; true }
     /// /api/cycle-path(보이는 순환 · 60초) -- want = 이번 그림이 보인 순환
     pub fn want(&mut self, want: &[(String, String, f64)], now: f64, api: &str, out: &mut Vec<Req>) {
         for (k, sym, start) in want {
@@ -1076,6 +1082,92 @@ impl Store {
         }
         true
     }
+}
+
+/// 카드 머리(.ops-health-head -- renderSnapshotAccount 2721 · Core 2736·2758): 순자산 줄(#snapAcctBalance) · 요약 알약(#snapAcctSummary) · «거래소 실계좌 · 10초 조회»(.ops-readonly)
+///   x0 = 순자산 줄 왼쪽 · right = 도구 줄 오른쪽 끝 · mid = 머리 세로 가운데(카드 기준) · stale_min = 낡은 값이면 몇 분 전 → (그림, [순자산 줄, 요약, 읽기, 강제 조회 단추] 상자)
+///   ponytail: 순자산 줄 flex-wrap 꺾기는 안 옮김(머리 폭이 그 줄 + 도구 줄보다 좁은 900 이하 화면만 꺾인다)
+pub fn head(a: Option<&Value>, stale_min: Option<f64>, asset: &str, x0: f64, right: f64, mid: f64, m: Measure) -> (Vec<It>, [[f64; 4]; 4]) {
+    let mut cx = Cx { m, v: vec![], k: None };
+    cx.b(17.0, 2.0 * mid - 17.0, right + 1.0, 1.0, Col::SoftLine, 1.0, 0.0); // 머리 아래 선(.ops-health-head border-bottom --soft-line · 머리 = 위 17 ~ 가운데 × 2 − 17 · 폭 = 카드 − 34)
+    let b0 = mid - 13.0; // 줄 높이 26(.aw-headnum 26px/1) · 바닥선 맞춤(12px 글 상자 위 = +11)
+    let (num, lab) = (st(26.0, 600, false, true, Col::Ink).ls(-0.02), st(12.0, 400, false, true, Col::Muted));
+    let mut x = x0;
+    let (sum, tone) = match a {
+        None => { x += cx.t(x, mid - 7.0, "-", lab); ("데이터 없음".to_string(), None) } // 글 하나(12px 줄 14)가 머리 가운데
+        Some(a) => {
+            let w = pools(a);
+            let eq = if w.pools.is_empty() { live_pos(a).iter().map(|p| n0(&p["unrealized_pnl"])).sum::<f64>() + n0(&a["balance"]["wallet"]) } else { w.total };
+            x += cx.t(x, b0 + ((26.0 - cont(26.0, false)) / 2.0).floor(), usd(eq), num) + 10.0;
+            x += cx.t(x, b0 + 11.0, "순자산", lab);
+            if w.pools.len() > 1 { x += 10.0 + cx.t(x + 10.0, b0 + 11.0, w.pools.iter().map(|p| format!("{} {}%", p.name, fixed(p.share, 0))).collect::<Vec<_>>().join(" · "), lab); }
+            // snapshotAccountPosition(2407): 이 코인 시장 심볼 · 수동 실행 심볼(execSymbolFor -- 이 코인 것일 때만)
+            let market = crate::asset_cfg(asset).map_or_else(|| format!("{}USDT", asset.to_uppercase()), |c| c.0.to_string());
+            let ex = &a["exec_symbols"][asset];
+            let exec = (if truthy(ex) { s(ex) } else if asset == "eth" { s(&a["exec_symbol"]) } else { String::new() }).to_uppercase();
+            let base = market.trim_end_matches("USDT").to_string();
+            let order = if !exec.is_empty() && exec != market && exec.starts_with(&base) { vec![exec, market] } else { vec![market] };
+            let ps = a["positions"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let mine = order.iter().find_map(|q| ps.iter().find(|p| s(&p["symbol"]) == *q));
+            match (stale_min, mine) {
+                (Some(n), _) => (format!("낡은 값 · {}분 전 · 갱신 실패", jn(n)), Some(Col::Amber)),
+                (None, Some(p)) => if p["side"] == "LONG" { ("롱 보유".into(), Some(Col::Good)) } else { ("숏 보유".into(), Some(Col::Bad)) },
+                (None, None) => ("포지션 없음".into(), None),
+            }
+        }
+    };
+    let bal = [x0, b0, x - x0, 26.0];
+    // 도구 줄(오른쪽 끝 · 사이 8): 요약 · 읽기 · 단추 34 -- 알약 = 높이 32 · 안쪽 7 12 · 테 1 · 700 11px
+    let pt = st(11.0, 700, false, false, Col::Muted);
+    let pill = |cx: &mut Cx, x: f64, s: &str, fill: Option<Col>, bg: f64| -> f64 {
+        let w = cx.w(s, pt) + 26.0;
+        match fill { Some(c) => cx.b(x, mid - 16.0, w, 32.0, c, 1.0, 16.0), None => { cx.b(x, mid - 16.0, w, 32.0, Col::White, bg, 16.0); cx.v.push(It::O { x, y: mid - 16.0, w, h: 32.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 16.0, k: None }); } }
+        cx.t(x + 13.0, mid - 6.5, s, pt.c(if fill.is_some() { Col::OnFill } else { Col::Muted }));
+        w
+    };
+    let ro_s = "거래소 실계좌 · 10초 조회";
+    let rx = right - 34.0;
+    let ro_w = cx.w(ro_s, pt) + 26.0;
+    let sum_w = cx.w(&sum, pt) + 26.0;
+    let (ro_x, sum_x) = (rx - 8.0 - ro_w, rx - 8.0 - ro_w - 8.0 - sum_w);
+    pill(&mut cx, sum_x, &sum, tone, 0.05);
+    pill(&mut cx, ro_x, ro_s, None, 0.035);
+    (cx.v, [bal, [sum_x, mid - 16.0, sum_w, 32.0], [ro_x, mid - 16.0, ro_w, 32.0], [rx, mid - 17.0, 34.0, 34.0]])
+}
+/// 머리 한 장(page.rs 가 카드 왼쪽 위 o 로): 그림 + 강제 조회 단추(12756: 누르면 10초 문을 열고 /api/binance-account 한 번 -- 응답 3초 뒤까지 꺼짐·돌기 ·
+///   hover = 글 밝게 · 테 good · 바탕 .07 · −30° 돌림) → 상자(페이지 대조용 · 카드 기준)
+pub fn head_ui(ui: &eframe::egui::Ui, p: &eframe::egui::Painter, o: eframe::egui::Pos2, x0: f64, right: f64, mid: f64, asset: &str, now: f64) -> Option<[[f64; 4]; 4]> {
+    use eframe::egui::{pos2, vec2, Stroke};
+    let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
+    ST.with(|s| {
+        let mut b = s.borrow_mut();
+        let st = b.as_mut()?;
+        let a = st.acct.as_ref().or(st.stale.as_ref());
+        let stale = (st.acct.is_none() && st.stale.is_some()).then(|| ((now - st.stale_at) / 60000.0 + 0.5).floor().max(1.0));
+        let (items, bx) = head(a, stale, asset, x0, right, mid, &measure);
+        crate::draw::paint(p, &prims(&items, &measure).into_iter().map(|q| q.1).collect::<Vec<_>>(), o, [0.0; 4], [0.0; 4], 1.0);
+        // 단추
+        let r = eframe::egui::Rect::from_min_size(o + vec2(bx[3][0] as f32, bx[3][1] as f32), vec2(34.0, 34.0));
+        let dis = st.ref_disabled(now);
+        let hov = !dis && ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q));
+        let al = if dis { 0.5 } else { 1.0 };
+        let c = r.center();
+        p.circle_filled(c, 17.0, crate::draw::rgba(Col::White, if hov { 0.07 } else { 0.035 } * al));
+        p.circle_stroke(c, 16.5, Stroke::new(1.0, crate::draw::rgba(if hov { Col::Good } else { Col::Line }, al)));
+        // 아이콘(viewBox 24 → 16 · 선 2.1): 호 (12,12) r 8.5 0° → 314° · 꺾인 선 (20.5,4.5)→(20.5,10)→(15,10) -- 돌림 = 꺼짐이면 1초 한 바퀴 · hover −30°
+        let rot = if dis { (now / 1000.0).rem_euclid(1.0) * std::f64::consts::TAU } else if hov { -30f64.to_radians() } else { 0.0 };
+        let q = |x: f64, y: f64| { let (dx, dy) = ((x - 12.0) * 16.0 / 24.0, (y - 12.0) * 16.0 / 24.0); pos2(c.x + (dx * rot.cos() - dy * rot.sin()) as f32, c.y + (dx * rot.sin() + dy * rot.cos()) as f32) };
+        let sk = Stroke::new(1.4, crate::draw::rgba(if hov { Col::Text } else { Col::Muted }, al));
+        let end = (-6.1f64).atan2(5.9).rem_euclid(std::f64::consts::TAU);
+        p.add(eframe::egui::Shape::line((0..=32).map(|k| { let t = end * k as f64 / 32.0; q(12.0 + 8.5 * t.cos(), 12.0 + 8.5 * t.sin()) }).collect(), sk));
+        p.add(eframe::egui::Shape::line(vec![q(20.5, 4.5), q(20.5, 10.0), q(15.0, 10.0)], sk));
+        if hov {
+            ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand);
+            if ui.input(|i| i.pointer.primary_clicked()) { st.ref_click(now); }
+        }
+        if dis { ui.ctx().request_repaint(); }
+        Some(bx)
+    })
 }
 
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
@@ -1318,5 +1410,31 @@ mod t {
         assert!(s0.click(25.0, 5.0, now) && s0.back == 1);
         assert!(s0.click(45.0, 5.0, now) && s0.tab == "cal");
         assert!(!s0.click(100.0, 5.0, now));
+    }
+
+    /// 머리(11-30): 요약 알약 글·색(데이터 없음 · 포지션 없음 · 이 코인 롱 · 낡은 값) · 도구 줄 오른쪽 맞춤(단추 34 · 사이 8) · 강제 조회 문(누르면 한 번 · 응답 3초 뒤까지 꺼짐)
+    #[test]
+    fn head_summary_and_refresh() {
+        let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.5;
+        let sum = |v: &[It]| v.iter().filter_map(|i| if let It::T { s, c, .. } = i { Some((s.clone(), *c)) } else { None }).find(|q| q.0.contains("보유") || q.0.contains("없음") || q.0.contains("낡은")).unwrap();
+        let (v, b) = head(None, None, "eth", 100.0, 1000.0, 44.0, &m);
+        assert_eq!(sum(&v).0, "데이터 없음");
+        assert_eq!(b[3], [966.0, 27.0, 34.0, 34.0]);
+        assert!((b[2][0] + b[2][2] + 8.0 - 966.0).abs() < 1e-9 && (b[1][0] + b[1][2] + 8.0 - b[2][0]).abs() < 1e-9, "알약 오른쪽 맞춤 {b:?}");
+        let a: Value = serde_json::json!({"ok": true, "balance": {"wallet": 100.0}, "positions": [{"symbol": "ETHUSDT", "side": "LONG", "qty": 1.0, "unrealized_pnl": 5.0}]});
+        assert_eq!(sum(&head(Some(&a), None, "eth", 100.0, 1000.0, 44.0, &m).0), ("롱 보유".into(), Col::OnFill));
+        assert_eq!(sum(&head(Some(&a), None, "btc", 100.0, 1000.0, 44.0, &m).0).0, "포지션 없음"); // 다른 코인 포지션은 안 본다
+        assert_eq!(sum(&head(Some(&a), Some(3.0), "eth", 100.0, 1000.0, 44.0, &m).0).0, "낡은 값 · 3분 전 · 갱신 실패");
+        let mut st = Store::default();
+        let mut out = vec![];
+        st.tick(0.0, false, "", &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(st.ref_click(1000.0) && !st.ref_click(1100.0), "묻는 중엔 다시 안 받는다");
+        st.tick(1200.0, false, "", &mut out);
+        st.tick(1700.0, false, "", &mut out);
+        assert_eq!(out.len(), 2, "누름 한 번 = 한 번만 묻는다");
+        assert!(matches!(&out[1], Req::Get { url, .. } if url == "/api/binance-account"), "fresh 없이");
+        st.on_acct(None, 1500.0);
+        assert!(!st.ref_click(4400.0) && st.ref_click(4500.0), "응답 3초 뒤에 켜짐");
     }
 }
