@@ -43,5 +43,9 @@ const inputs = [
   { rows: [], cond, fold: false, S: null, asset: "eth" },
   { rows: [], cond: [], fold: true, S: S(hot), asset: "eth" },
 ].map((s) => ({ ...s, now: N, G: { ml: 60, mt: 30 }, top: 6 }));
+// 11-29 열셋째: 지표 팝업으로 FVG 를 켠 차트의 판 줄·조건 그대로(fixture/ovl_js.json = 원본 renderObFvg·renderDirMarks 가 민 것 · FVG 지지·저항 둘 + OB) → 판에 «FVG» 줄
+//   ovl::t::js_parity(rtui 줄 = 원본 줄) + 이 입력(원본 줄 → 원본 판 = rtui 판) = 켠 FVG 가 판에 그려지기까지 끝에서 끝
+const ov = JSON.parse(fs.readFileSync(here + "fixture/ovl_js.json", "utf8")).find((o) => ["FVG 지지", "FVG 저항"].every((n) => o.rows.some((r) => r.name === n)) && o.cond.length);
+inputs.push({ rows: ov.rows.map(({ d, name, sub }) => ({ d, name, sub })), cond: ov.cond, fold: false, S: S(hot), asset: "eth", now: N, G: { ml: 60, mt: 30 }, top: 6 });
 fs.writeFileSync(here + "fixture/dirb_in.json", JSON.stringify(inputs) + "\n");
 console.log("입력", inputs.length, "· 코드", code.length, "자");

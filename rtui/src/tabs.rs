@@ -4,7 +4,7 @@
 //!   «전체» = 목록 열고 닫기(안에서 고르거나 바깥을 누르면 닫힘).
 //! 자리·크기 = 원본 styles.css 를 헤드리스 크로미움에서 잰 값(compare/tabs_layout.py → 시험 js_parity): 칸 = 가장 넓은 칸에 맞춘 등폭(grid 1fr) · 칸 안쪽 13 · 트랙 안쪽 3 · 높이 32 ·
 //!   두 묶음 사이 18 · 목록 = 오른쪽 끝 붙임 아래 6 · 안쪽 4 · 테 1 · 칸 27 · 간격 2.
-//! 보기 «체결 버블» = bbm.rs(차트 자리 · 봉 줄 숨김). 안 옮김: 청산·틱 보기(단추 모양만 · 누르기 없음) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
+//! 보기 «체결 버블» = bbm.rs · «청산» = liqv.rs(둘 다 차트 자리 · 봉 줄 숨김). 안 옮김: 틱 보기(단추 모양만 · 누르기 없음 -- 차트 위 주문 선과 엮여 주문 경로 단계에서) · 목록 그림자 · 호버 글자 밝기 · 초점 테 · 전체화면 «보기 ▾»·«봉 ▾» 단추(fp-dd) · 좁은 화면 배치.
 use crate::fp::Col;
 use crate::mt::{It, Measure};
 use std::cell::RefCell;
@@ -75,9 +75,11 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
 
 // ── 페이지 ──
 #[derive(Default)]
-struct St { on: bool, pop: bool, view: &'static str }
+struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)> }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) }
+/// 시험(compare/liqv_e2e.py): 보기·봉 단추 자리 · 이름(View:liq · Win:M5 · More)
+pub fn test_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().hits.clone()) }
 /// 혼자 뜨는 풋프린트 페이지(?card 없음 · 비교 캡처 아님)에서 켠다 -- 차트 상자를 줄 높이만큼 내린다
 pub fn enable(ch: &mut crate::Chart) { ST.with(|s| s.borrow_mut().on = true); ch.origin.y += ROW as f32; }
 
@@ -108,6 +110,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
              else if ch.view.bars > crate::view::FP_BARS { None } else if crate::fp1m::on() { Some(Win::M1) } else { Some(match ch.view.tf_k { 6 => Win::M30, 12 => Win::H1, _ => Win::M5 }) };
     let (pop, view) = ST.with(|s| { let s = s.borrow(); (s.pop, if s.view.is_empty() { "fp" } else { s.view }) });
     let out = build(view, on, pop, &measure);
+    ST.with(|s| s.borrow_mut().hits = out.hits.iter().map(|(r, h)| ([r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]], match h { Hit::View(v) => format!("View:{v}"), Hit::Win(w) => format!("Win:{w:?}"), Hit::More => "More".into() })).collect());
     let (press, click) = ui.input(|i| (if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }));
     let hit = |q: eframe::egui::Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); out.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
     if let Some(q) = press { if pop && !matches!(hit(q), Some(Hit::More) | Some(Hit::Win(_))) { ST.with(|s| s.borrow_mut().pop = false); } } // 바깥 누르기 = 닫기
@@ -121,8 +124,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
                     Win::D1 | Win::H4 => { let per = if w == Win::H4 { "4h" } else { "1d" }; let was = daily && crate::fpd::period() == per; crate::fpd::set_on(!was, per, &ch.feed.asset); ch.feed.dirty = true; }
                 }
             }
-            Hit::View(v @ ("fp" | "bubble")) => { ST.with(|s| { let mut s = s.borrow_mut(); s.view = v; s.pop = false; }); crate::bbm::set_on(v == "bubble"); ch.feed.dirty = true; } // liq_profile.js setView
-            Hit::View(_) => {} // 청산·틱 보기는 안 옮김(풋프린트 그대로)
+            Hit::View(v @ ("fp" | "bubble" | "liq")) => { ST.with(|s| { let mut s = s.borrow_mut(); s.view = v; s.pop = false; }); crate::bbm::set_on(v == "bubble"); crate::liqv::set_on(ch, v == "liq"); ch.feed.dirty = true; } // liq_profile.js setView
+            Hit::View(_) => {} // 틱 보기는 안 옮김(풋프린트 그대로)
         }
         ui.ctx().request_repaint();
     }
@@ -139,13 +142,15 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
     };
     draw(&out.view, out.thumbs[0], 0.0);
     if let Some(w) = &out.win { draw(w, out.thumbs[1], out.view_w + GAP); }
-    if !daily && view != "bubble" { return false; }
+    if !daily && view != "bubble" && view != "liq" { return false; }
     let r = ui.ctx().content_rect();
     let (w, h) = ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64);
     let pa = ui.painter();
     if ch.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, ch.bg); }
     let at = ch.origin;
-    if view == "bubble" { crate::bbm::ui(ch, ui, now, at, w, h); } else { crate::fpd::ui(ch, ui, now, at, w, h); } // 체결 버블 보기 = 일봉은 숨김(styles.css 2794)
+    let y = crate::liqv::Y as f32;
+    if view == "liq" { crate::liqv::ui(ch, ui, now, at + vec2(0.0, y), w, h - y as f64); } // #fpCard.lq-on = 차트·일봉 숨김(styles.css 3323)
+    else if view == "bubble" { crate::bbm::ui(ch, ui, now, at, w, h); } else { crate::fpd::ui(ch, ui, now, at, w, h); } // 체결 버블 보기 = 일봉은 숨김(styles.css 2794)
     true
 }
 

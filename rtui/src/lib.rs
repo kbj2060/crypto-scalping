@@ -20,6 +20,7 @@ pub mod hover;
 pub mod lane;
 pub mod liq;
 pub mod liqx;
+pub mod liqv;
 pub mod marks;
 pub mod profile;
 pub mod rem;
@@ -125,17 +126,22 @@ impl Chart {
     /// «청산» 탭 청산맵 한 장(feed.liq_only) -- svg 상자 = cfg.w_all×h_all(fill 이면 창 − 범례 줄) · 범례는 그 아래
     pub fn ui_liq(&mut self, ui: &mut egui::Ui) {
         if self.fill { let r = ui.ctx().content_rect(); (self.cfg.w_all, self.cfg.h_all) = ((r.width() - 2.0 * self.origin.x) as f64, (r.height() - 2.0 * self.origin.y - 20.0) as f64); }
-        let (w, h, f) = (self.cfg.w_all, self.cfg.h_all, &mut self.feed);
+        let pa = ui.painter();
+        if self.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, self.bg); }
+        self.liq_at(ui, self.origin, self.cfg.w_all, self.cfg.h_all);
+    }
+    /// 청산맵 svg 상자(o · w×h) + 그 아래 범례(«청산» 보기 liqv.rs 도)
+    pub fn liq_at(&mut self, ui: &egui::Ui, o: Pos2, w: f64, h: f64) {
+        let f = &mut self.feed;
         let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
         let p = liq::price(live, f.liq_tab.as_ref());
         let mp = f.liq_map.as_ref().and_then(|m| liq::live_tp(m, &mut f.liq_sw, live, &f.candles)).and_then(|t| liq::map_of(&t, p));
         let pa = ui.painter();
-        if self.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt);
         let mut v = liq::scene(mp.as_ref(), f.liq_tab.as_ref(), f.liq_days as usize, p, w, h).unwrap_or_else(liq::empty);
         v.extend(liq::legend(h, &measure));
         let all = [0.0, 0.0, w, h + 20.0];
-        draw::paint(pa, &v, self.origin, all, all, 1.0);
+        draw::paint(pa, &v, o, all, all, 1.0);
     }
     /// «청산» 탭 «남은 매물 일봉별» 한 장(feed.rem_only) -- 위 = 지표 줄(.lq-rib) · 가운데 = svg 상자 cfg.w_all×h_all(fill 이면 창 − 지표 − 범례) · 아래 = 범례 · 간격 5(.lq-b gap)
     /// Macro Trend 카드(feed.mt) -- 본문 = cfg.w_all×h_all(fill 이면 창 · 1920 화면 #mtBody 1838×917) · 머리 요약(head) = 오른쪽 붙임 · 줄을 누르면 그 지표
@@ -178,24 +184,36 @@ impl Chart {
         for (x, y, v) in &o.svgs { draw::paint(p, v, self.origin + vec2(*x as f32, *y as f32), all, all, 1.0); }
     }
     pub fn ui_rem(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pa = ui.painter();
+        if self.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, self.bg); }
+        if self.fill {
+            let r = ui.ctx().content_rect();
+            self.cfg.w_all = (r.width() - 2.0 * self.origin.x) as f64;
+            let (top, lh) = self.rem_top_lh(ui, now, self.cfg.w_all);
+            self.cfg.h_all = (r.height() - 2.0 * self.origin.y) as f64 - top - 5.0 - lh;
+        }
+        self.rem_at(ui, now, self.origin, self.cfg.w_all, self.cfg.h_all);
+    }
+    /// 남은 매물 .lq-b 안 세로: (지표 줄 + 사이 5, 범례 높이) -- svg 상자 높이 = .lq-b − 이것 − 사이 5
+    pub fn rem_top_lh(&self, ui: &egui::Ui, now: f64, w: f64) -> (f64, f64) {
+        let (f, pa) = (&self.feed, ui.painter());
+        let tab = f.liq_tab.as_ref();
+        let k = rem::kpi(tab, self.rem.win, liq::price(f.prices.get(&f.asset).copied().unwrap_or(0.0), tab));
+        let age = tab.and_then(|t| t["generated_ms"].as_f64()).map(|g| (now - g) / 3_600_000.0);
+        (rem::kpi_h(&k) + 5.0, rem::legend(self.rem.win, age, w, 0.0, &|s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt)).1)
+    }
+    /// 남은 매물 한 장: o = 지표 줄 위 · w × h = svg 상자(지표 줄 아래 · 범례 위) · 끌기·휠·더블클릭
+    pub fn rem_at(&mut self, ui: &egui::Ui, now: f64, o0: Pos2, w: f64, h: f64) {
         let f = &self.feed;
         let tab = f.liq_tab.as_ref();
         let p = liq::price(f.prices.get(&f.asset).copied().unwrap_or(0.0), tab);
         let pa = ui.painter();
-        if self.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt);
         let win = self.rem.win;
         let k = rem::kpi(tab, win, p);
         let top = rem::kpi_h(&k) + 5.0;
         let age = tab.and_then(|t| t["generated_ms"].as_f64()).map(|g| (now - g) / 3_600_000.0);
-        if self.fill {
-            let r = ui.ctx().content_rect();
-            self.cfg.w_all = (r.width() - 2.0 * self.origin.x) as f64;
-            let lh = rem::legend(win, age, self.cfg.w_all, 0.0, &measure).1;
-            self.cfg.h_all = (r.height() - 2.0 * self.origin.y) as f64 - top - 5.0 - lh;
-        }
-        let (w, h) = (self.cfg.w_all, self.cfg.h_all);
-        let o = self.origin + vec2(0.0, top as f32);
+        let o = o0 + vec2(0.0, top as f32);
         let sv = |q: Pos2| ((q.x - o.x) as f64, (q.y - o.y) as f64);
         let inb = |q: Pos2| { let (x, y) = sv(q); x >= 0.0 && y >= 0.0 && x <= w && y <= h };
         let (events, hover, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.pointer.button_double_clicked(PointerButton::Primary)));
@@ -216,7 +234,7 @@ impl Chart {
         if dbl && hover.is_some_and(inb) { self.rem.event(rem::Ev::Dbl); }
         if hover.is_some_and(inb) { ui.ctx().set_cursor_icon(if self.rem.panning() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Crosshair }); }
         let all = [0.0, 0.0, w, top + h + 5.0 + 60.0];
-        draw::paint(pa, &rem::ribbon(&k, w, &measure), self.origin, all, all, 1.0);
+        draw::paint(pa, &rem::ribbon(&k, w, &measure), o0, all, all, 1.0);
         let out = rem::scene(tab, win, p, w, h, &mut self.rem.rv);
         self.rem.geo = out.as_ref().map(|q| q.1);
         match out {
@@ -290,7 +308,7 @@ impl Chart {
         if self.feed.srl_only { self.ui_srl(ui, now); return None; }
         if self.feed.dirs_only { self.ui_dirs(ui, now); return None; }
         if self.feed.liq_only { self.ui_liq(ui); return None; }
-        if self.feed.liqx.is_some() { self.ui_liqx(ui, now); return None; }
+        if self.feed.liqx.is_some() && !tabs::on() { self.ui_liqx(ui, now); return None; } // 풋프린트 페이지 «청산» 보기도 liqx 를 든다(liqv.rs)
         if self.feed.rem_only { self.ui_rem(ui, now); return None; }
         if self.feed.mt.is_some() { self.ui_mt(ui, now); return None; }
         if self.feed.opt.on { self.ui_opt(ui); return None; }

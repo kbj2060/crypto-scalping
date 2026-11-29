@@ -30,6 +30,9 @@ run ind_out inp 's/if (fpIndOpen \&\& !e.target.closest("#fpLineSwitch")) fpIndS
 run fvg_right ovl 's/    const right = x0 > G.ml + G.cw \* 0.6;/    const right = x0 > G.ml + G.cw * 0.5;/'
 run fvg_life ovl 's/    let hit = closed - 1 - (i + 1) >= OB_LIFE;/    let hit = closed - 1 - (i + 1) >= OB_LIFE - 20;/'
 run fvg_name ovl 's/name: `FVG ${z.d > 0 ? "지지" : "저항"}`, anchor/name: `FVG ${z.d > 0 ? "위" : "저항"}`, anchor/'
+# 11-29 열셋째 «지표 방향» 판 FVG 줄(켠 FVG → fpBoard.rows → renderDirBoard) -- 판 그림은 dirb_in.json 의 FVG 입력(ovl_js.json 원본 줄)이 dirb::t::js_parity 로
+run fvg_row_sub ovl 's/닿으면`, tip: ftip });/닿음`, tip: ftip });/'
+run fvg_row_off ovl 's/    if (fpBoard) fpBoard.rows.push({ d: z.d, name: `FVG/    if (false) fpBoard.rows.push({ d: z.d, name: `FVG/'
 # 코인 탭
 run coin_pins inp 's/return new Set(\["eth", "sol", "xrp", "sndk"\]);/return new Set(["eth", "sol", "xrp"]);/'
 run coin_grp inp 's/sec("코인", items.filter((x) => !STOCK_ASSETS.has(x.key))) + sec("주식", items.filter((x) => STOCK_ASSETS.has(x.key)))/sec("주식", items.filter((x) => STOCK_ASSETS.has(x.key))) + sec("코인", items.filter((x) => !STOCK_ASSETS.has(x.key)))/'
@@ -56,6 +59,7 @@ rmut() {   # Rust 쪽 변이: 지금 정답지로
 rmut r_ind_store rtui/src/inp.rs 's/        self.store("mcLine", s);/        let _ = s;/' inp::t::ind_parity
 rmut r_ind_vsess rtui/src/inp.rs 's/k == "vsess" \&\& !self.on("vwap")/k == "vsess" \&\& self.on("vwap")/' inp::t::ind_parity
 rmut r_fvg_hatch rtui/src/ovl.rs 's/o.ob_body.push(E::Hatch { x: x0, y: y0, w: (xr - x0).max(0.0), h: (y1 - y0).max(1.0), d: z.d });/o.ob_body.push(E::Hatch { x: x0, y: y0, w: (xr - x0).max(0.0), h: (y1 - y0).max(2.0), d: z.d });/' ovl::t::js_parity
+rmut r_fvg_row rtui/src/ovl.rs '/if right { x0 - 8.0 } else { x0 + 8.0 }/{n;s/o.rows.push(Row/let _ = (Row/}' ovl::t::js_parity
 rmut r_coin_order rtui/src/inp.rs 's/None => self.pins.push(a.into()) }/None => self.pins.insert(0, a.into()) }/' inp::t::coin_parity
 rmut r_theme rtui/src/inp.rs 's/let v = if self.light { "light" } else { "dark" };/let v = if self.light { "light" } else { "" };/' inp::t::theme_parity
 rmut r_push_resub rtui/src/inp.rs 's/if self.push.step == "dev" \&\& tail/if false \&\& tail/' inp::t::push_parity
