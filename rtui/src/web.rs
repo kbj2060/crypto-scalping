@@ -250,11 +250,11 @@ pub fn first_paint() -> Vec<f64> { FIRST.with(|f| f.borrow().to_vec()) }
 /// 시험(compare/page_layout.py): 지난 장에 그린 카드 상자(페이지 px · 흐름 0) + 누르기 자리(tabs · inp -- 화면 px) + 흐름
 #[wasm_bindgen]
 pub fn page_boxes() -> String {
-    let (b, y, lock) = PG.with(|p| p.borrow().as_ref().map(|p| { let p = p.borrow(); (p.drawn.clone(), p.y, p.lock) })).unwrap_or_default();
+    let (b, y, lock, nat) = PG.with(|p| p.borrow().as_ref().map(|p| { let p = p.borrow(); (p.drawn.clone(), p.y, p.lock, p.nat()) })).unwrap_or_default();
     let inp: Vec<_> = crate::inp::with(|s| s.hits.iter().map(|(r, h)| serde_json::json!([r[0], r[1] + y, r[2], r[3], crate::inp::hit_name(h)])).collect());
     let tabs: Vec<_> = crate::tabs::test_hits().into_iter().map(|(r, n)| serde_json::json!([r[0], r[1] + y, r[2], r[3], n])).collect();
     let z = CTX.with(|c| c.borrow().as_ref().map_or(1.0, |c| c.zoom_factor())); // 점 → CSS px(작은 창 맞춤 확대 -- page.rs)
-    serde_json::json!({"y": y, "z": z, "lock": lock, "boxes": b.into_iter().map(|(n, r)| (n.to_string(), serde_json::json!(r))).collect::<serde_json::Map<_, _>>(), "inp": inp, "tabs": tabs}).to_string()
+    serde_json::json!({"y": y, "z": z, "lock": lock, "nat": nat, "boxes": b.into_iter().map(|(n, r)| (n.to_string(), serde_json::json!(r))).collect::<serde_json::Map<_, _>>(), "inp": inp, "tabs": tabs}).to_string()
 }
 /// 시험: Option 사다리 범위(opt.rs 칩) · 지난 장 칩 자리
 #[wasm_bindgen]

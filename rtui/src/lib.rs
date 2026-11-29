@@ -101,6 +101,15 @@ impl Chart {
         let all = [0.0, 0.0, self.cfg.w_all, mc::H];
         draw::paint(p, &mc::scene(self.feed.mc.as_ref(), &self.feed.asset, self.cfg.w_all), self.origin, all, all, 1.0);
     }
+    /// 1단 시장 맥락 판 셋(mc::wide · 한 화면 page.rs Narrow) -- 폭 = cfg.w_all · 반환 = 높이(⑤ 예측 줄 위)
+    pub fn ui_mc_wide(&mut self, ui: &mut egui::Ui, now: f64) -> f64 {
+        let p = ui.painter();
+        let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
+        let (v, h) = mc::wide(self.feed.mc.as_ref(), &self.feed.asset, self.cfg.w_all, now, self.cfg.dp, &self.cfg.unit, &measure);
+        let all = [0.0, 0.0, self.cfg.w_all, h];
+        draw::paint(p, &v, self.origin, all, all, 1.0);
+        h
+    }
     /// 계좌 칩 한 장(feed.acct_only) -- 폭 = cfg.w_all(fill 이면 창) · 높이 = acct::H · 숫자가 흐르는 동안 계속 다시 그린다
     pub fn ui_acct(&mut self, ui: &mut egui::Ui, now: f64) {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
@@ -178,9 +187,18 @@ impl Chart {
         }
         if let Some(c) = click { if m.click((c.x - o.x) as f64, (c.y - o.y) as f64, now) { ui.ctx().request_repaint(); } }
         let out = mt::body(&m.input(if m.drawn > 0.0 { m.drawn } else { now }, tz), w, h, &measure);
-        (m.sel, m.rows, m.left) = (out.sel, out.rows, out.left);
+        (m.sel, m.rows, m.left, m.h) = (out.sel, out.rows, out.left, out.h);
         draw::paint(p, &mt::prims(&out.items, &measure), o, out.det, out.det, 1.0);
         None
+    }
+    /// Macro Trend 본문 내용 높이만(안 그림 · 누르기 안 받음 -- 한 화면 fit1 밖 카드가 화면 밖일 때) -- 자료 전이면 None
+    pub fn mt_natural(&mut self, ui: &egui::Ui, now: f64) -> Option<f64> {
+        let (w, tz) = (self.cfg.w_all, self.cfg.tz_off_min);
+        let p = ui.painter();
+        let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
+        let m = self.feed.mt.as_mut()?;
+        let out = mt::body(&m.input(if m.drawn > 0.0 { m.drawn } else { now }, tz), w, 0.0, &measure);
+        (out.h > 0.0).then(|| { m.h = out.h; out.h })
     }
     /// Option 카드 한 장(feed.opt.on) -- 폭 = cfg.w_all(fill 이면 창) · 사다리 높이 = cfg.h_all(0 이면 1080 창 fitLadderFormula 514) · /api/gex 가 온 시각·가격으로 그린다(원본도 그때만 다시 그린다)
     pub fn ui_opt(&mut self, ui: &mut egui::Ui) -> f64 {
@@ -192,7 +210,7 @@ impl Chart {
         let c: Vec<(i64, f64)> = f.candles.iter().map(|c| (c.time, c.close)).collect();
         let i = opt::In { asset: &f.asset, now: f.opt.at, tz: self.cfg.tz_off_min as f64, price: f.opt.px, gex: f.opt.gex.as_ref(), smile: &f.opt.smile, candles: &c,
                           acct: f.acct.as_ref(),
-                          lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: if f.opt.ck > 0.0 { f.opt.ck } else { 0.9 } };
+                          lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: if f.opt.ck > 0.0 { f.opt.ck } else { 0.9 }, hd: f.opt.hd };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;
         let o = opt::card(&i, w, &measure);

@@ -1,7 +1,7 @@
 """데스크톱 크기·배율 전수 «눌렀는데 반응 없음» 점검(docs/rtui_bug_sweep_20261129.md).
 127.0.0.1 가짜 서버(fakesrv.py · cap.json = 서버 rtserve GET 캡처 · 계좌 = fixture/acc_in.json 지어낸 값) 위에 원본 화면(dashboard/live)과 rtui 한 화면(rtui/index.html)을 같은 크기로 띄우고,
   원본에서 눈에 보이는 눌러지는 것(button·a·summary·input·[role]·체결 칩)을 모두 모아 **같은 자리**를 두 화면에서 진짜 마우스로 누른다 → 반응 = 화면 픽셀 바뀜(가만히 둔 두 장의 흔들림은 뺀다) · 새 /api 요청 · 흐름 바뀜.
-  rtui 는 그 크기의 원본 html.fit1 배치를 옮긴 것이라 자리가 같다. 원본 fitOn 밖(1700×900 미만)은 rtui 가 1700×900 배치를 줄이므로(page.rs MIN_W·MIN_H) 원본도 그 논리 크기로 연다.
+  rtui 는 그 크기의 원본 배치(html.fit1 · fit1 밖 2단 · 폭 < 1700 1단 -- page.rs Mode)를 옮긴 것이라 자리가 같다. 세로 창·폭 1200 미만만 rtui 가 1700×900 배치를 줄이므로(page.rs MIN_W·MIN_H) 원본도 그 논리 크기로 연다.
   더해 휠(차트 줌)·끌기(차트 옮김)·호버(십자선·툴팁)·Ctrl+휠(브라우저 확대 -- 막지 않아야)·Ctrl+=(egui 자체 확대 -- 없어야)·자리(누르기 상자·카드가 창 안) 점검.
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/sweep.py <worktree> <cap.json> <out 폴더> [크기 이름,..] [--cards]'   (먼저 bash rtui/compare/build.sh · 바깥 접속 없음)
   --gest = 자리·몸짓만 · --hover = 원본 그림 툴팁 자리에 올리기 · --cards = 카드 넷(Macro·News·Option·Account)도 레일로 가서 그 안 눌러지는 것 전부(느림) · 결과 = <out>/sweep_<크기>.json + 표 한 줄씩."""
@@ -28,6 +28,7 @@ SIZES = [("1920x1080", 1920, 1080, 1), ("2560x1440", 2560, 1440, 1), ("1680x1050
          ("3440x1440", 3440, 1440, 1), ("3840x2160", 3840, 2160, 1), ("dpr1.25", 1920, 1080, 1.25), ("dpr1.5", 1920, 1080, 1.5), ("dpr2", 1920, 1080, 2),
          ("zoom90", 2133, 1200, 0.9), ("zoom110", 1745, 982, 1.1), ("zoom125", 1536, 864, 1.25)]
 MIN_W, MIN_H = 1700.0, 900.0   # page.rs
+def zoom_of(vw, vh): return 1.0 if vw > vh and vw >= 1200 else min(1.0, vw / MIN_W, vh / MIN_H)   # page.rs Mode::of(가로 · 폭 1200 이상 = 제 배치) · 그 밖 = 줄여 보이기
 ARGS = ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]
 
 acct = json.loads((HERE / "fixture/acc_in.json").read_text())[0]["acct"]
@@ -125,6 +126,7 @@ class Side:
         else:
             self.pg.goto(base + f"/rtweb/index.html?asset=eth&pdb=1&ws=ws://127.0.0.1:{base.rsplit(':', 1)[1]}/nows/{{sym}}@trade")   # 풋프린트 @trade 직결도 127.0.0.1(없는 경로 -- 끊김)
             self.pg.wait_for_function("window.rtui && !isNaN(rtui.first_paint()[1])", timeout=90000); self.pg.wait_for_timeout(7000)
+            self.pg.evaluate("rtui.page_scroll(10)"); self.pg.wait_for_timeout(300)   # fit1 밖 rtui 첫 흐름 = 카드 위(62) -- 원본과 같은 흐름 10 으로
             self.pg.evaluate(RT_CAP)
             fr = self.pg.evaluate("new Promise((ok) => { let n = 0; const t = performance.now(); const f = () => { n++; if (performance.now() - t < 1500) requestAnimationFrame(f); else ok(1500 / n); }; requestAnimationFrame(f); })")
             self.settle = max(450, round(3 * fr))   # 소프트웨어 GL 한 장 시간 × 3(4K 는 한 장 300ms+)
@@ -171,7 +173,7 @@ def react(r, k=1.0): return r[0] > 800 * max(1.0, k) or r[2]   # 바뀐 넓이(C
 
 
 def run(p, br, name, vw, vh, d):
-    z = min(1.0, vw / MIN_W, vh / MIN_H)
+    z = zoom_of(vw, vh)
     lw, lh = round(vw / z), round(vh / z)
     res = {"size": name, "vw": vw, "vh": vh, "dpr": d, "z": round(z, 4), "logical": [lw, lh], "layout": [], "clicks": [], "gestures": []}
     print(f"  {name}: 원본 여는 중", flush=True); js = Side(br, "js", lw, lh, d * z, 1.0)

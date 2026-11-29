@@ -32,8 +32,14 @@ fn text(x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, mono: bool) -> Pr
 fn rect(x: f64, y: f64, w: f64, h: f64, c: Col, a: f64, rx: f64) -> Prim { Prim::Rect { x, y, w, h, c, a, rx, clip: Clip::No } }
 /// 글자 가운데 y → 바닥선(mc.rs·srl.rs 와 같은 근사)
 fn by(center: f64, size: f64) -> f64 { center + size * 0.36 }
+thread_local! { static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 한 화면 1단(page.rs Narrow · #mcBody 가 mc-cmp 아님): .fc-c 칸 사이 12(mc-cmp 2 · styles.css 2832) · .mc-fc 위 안쪽 8(6) · h4 아래 6(4) · 아래 안쪽 8(0)
+pub fn set_wide(on: bool) { WIDE.with(|c| c.set(on)); }
+fn wide() -> bool { WIDE.with(|c| c.get()) }
+/// .fc-c 칸 사이(srl.rs 칸도 같은 줄)
+pub(crate) fn gap() -> f64 { if wide() { 12.0 } else { 2.0 } }
 /// 칸 가로 자리(srl::scene 과 같다): (게이지 칸 x, 적중 칸 x, 칸 폭)
-fn cols(w: f64) -> (f64, f64, f64) { let cw = (w - 8.0 - 56.0 - 4.0) / 2.0; (62.0, 62.0 + cw + 2.0, cw) }
+fn cols(w: f64) -> (f64, f64, f64) { let g = gap(); let cw = (w - 8.0 - 56.0 - 2.0 * g) / 2.0; (4.0 + 56.0 + g, 4.0 + 56.0 + g + cw + g, cw) }
 
 /// 6036 종합 세 부품 [4h · 추세 · 09시](None = 자료 없음 «-») → (합, 같은 쪽 수, 부품)
 fn parts(i: &In) -> (f64, usize, [(&'static str, Option<f64>); 3]) {
@@ -55,7 +61,7 @@ fn dir4h_now<'a>(i: &In<'a>) -> Option<&'a Value> { ok(i.dir4h).filter(|g| g["as
 fn head(i: &In, w: f64, m: Measure) -> Vec<Prim> {
     let cy = 6.0 + 9.5;
     let bx = w - 15.0;
-    crate::help::reg(bx, 6.0, 15.0, 19.0, "⑤ 예측 · 지금에서 멀리"); // «?» = 설명 팝업(help.rs)
+    crate::help::reg(bx, 6.0 + if wide() { 3.0 } else { 0.0 }, 15.0, 19.0, "⑤ 예측 · 지금에서 멀리"); // «?» = 설명 팝업(help.rs) · 1단은 머리 그림이 3 아래(section)
     let mut v = vec![Prim::Line { pts: (0..=24).map(|k| { let q = k as f64 * std::f64::consts::TAU / 24.0; [bx + 7.5 + 7.0 * q.cos(), cy + 7.0 * q.sin()] }).collect(), c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No },
                      Prim::Text { x: bx + 7.5, y: by(cy, 10.0), s: "?".into(), size: 10.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No }];
     if i.asset != "eth" { return v; }
@@ -255,14 +261,16 @@ pub fn section(i: &In, w: f64, m: Measure) -> (Vec<(f64, Vec<Prim>)>, f64) {
     if i.asset == "eth" { rows.push(sc(srl::cell(i.srl, i.now_s))); }
     rows.extend([sc(dirs::cell(i.dirs, i.pred, i.asset, i.now, "1h")), sc(d4(i)), sc(band(i))]);
     rows.extend(risk(i, w, m));
-    let mut out = vec![(0.0, head(i, w, m))];
-    let mut y = 29.0; // 위 여백 6 + 머리 19 + 4
+    let dy = if wide() { 3.0 } else { 0.0 }; // 1단: 위 테 1 + 안쪽 8(넓은 화면 6 -- 원본 실측 ⑤ 높이 378.9 = 365.9 + 13)
+    let mut out = vec![(dy, head(i, w, m))];
+    let mut y = 29.0 + if wide() { 3.0 + 2.0 } else { 0.0 }; // 위 여백 6 + 머리 19 + 4(1단 = 1 + 8 + 19 + 6)
     for (k, (h, v)) in rows.into_iter().enumerate() {
         if k > 0 { out.push((0.0, vec![Prim::Dashed { pts: vec![[0.0, y + 0.5], [w, y + 0.5]], c: Col::SoftLine, a: 1.0, lw: 1.0, on: 3.0, off: 3.0, clip: Clip::No }])); y += 1.0; }
         out.push((y, v));
         y += h;
     }
     if let Some((h, v)) = xsec(i, w, m) { out.push((y, v)); y += h; }
+    if wide() { y += 8.0; } // 1단: 아래 안쪽 8(.mc-sec)
     (out, y)
 }
 

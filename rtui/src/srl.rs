@@ -73,8 +73,9 @@ pub fn scene(c: &Cell, w: f64, measure: &dyn Fn(&str, f64, u16) -> f64) -> Vec<P
     let rect = |x, y, w, h, c, a, rx| Prim::Rect { x, y, w, h, c, a, rx, clip: Clip::No };
     let cy = height(c) / 2.0;
     let base = |size: f64| cy + size * 0.36; // 가운데 줄 글자 바닥선(mc.rs 와 같은 근사)
-    let cw = (w - 8.0 - 56.0 - 4.0) / 2.0;
-    let (x2, x3) = (4.0 + 56.0 + 2.0, 4.0 + 56.0 + 2.0 + cw + 2.0);
+    let g = crate::fc::gap(); // .fc-c 칸 사이(넓은 화면 mc-cmp 2 · 1단 12)
+    let cw = (w - 8.0 - 56.0 - 2.0 * g) / 2.0;
+    let (x2, x3) = (4.0 + 56.0 + g, 4.0 + 56.0 + g + cw + g);
     let mut v = vec![t(4.0, base(11.0), c.hz.clone(), 11.0, 700, Col::Muted, Anchor::Start)];
     match c.gauge {
         Some(x) => {

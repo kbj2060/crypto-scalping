@@ -19,7 +19,7 @@ const GEX_POLL_MS: f64 = 60_000.0; // 1599
 
 /// 이 카드의 받아 둔 자료(feed::Feed::opt) -- on = 이 카드만 띄운다 · gex = /api/gex · smile = 코인 → /api/opt-smile · at·px = /api/gex 가 온 시각·그때 허브 가격(원본은 그때 다시 그린다)
 #[derive(Default)]
-pub struct Io { pub on: bool, pub gex: Option<Value>, pub smile: HashMap<String, Value>, pub at: f64, pub px: Option<f64>, pub asked: f64, /** 아래 줄 그림 배율(0 = .9 -- 한 화면 page.rs 는 원본 실측 1) */ pub ck: f64 }
+pub struct Io { pub on: bool, pub gex: Option<Value>, pub smile: HashMap<String, Value>, pub at: f64, pub px: Option<f64>, pub asked: f64, /** 아래 줄 그림 배율(0 = .9 -- 한 화면 page.rs 는 원본 실측 1) */ pub ck: f64, /** 머리 더 높이(fit1 밖 = 17 · 머리 72) */ pub hd: f64 }
 impl Io { pub fn due(&mut self, now: f64) -> bool { if now - self.asked < GEX_POLL_MS { return false; } self.asked = now; true } }
 
 impl crate::feed::Feed {
@@ -49,6 +49,8 @@ impl crate::feed::Feed {
 pub struct In<'a> {
     pub asset: &'a str, pub now: f64, pub tz: f64, pub price: Option<f64>, pub gex: Option<&'a Value>, pub smile: &'a HashMap<String, Value>,
     pub candles: &'a [(i64, f64)], pub lad: f64, pub ck: f64,
+    /// 카드 머리 더 높이(.ops-health-head fit1 55 · 그 밖 72 = 17 -- 제목·수집 시각은 그 반)
+    pub hd: f64,
     /// latestBinanceAccount(ok 인 것만 -- 2972 · 없으면 내 선 없음)
     pub acct: Option<&'a Value>,
 }
@@ -640,7 +642,7 @@ fn eq_flow_svg(series: &Value, w: f64) -> Result<Vec<Prim>, usize> {
 #[allow(clippy::too_many_arguments)]
 fn eq_rest(mut b: Html, o: &Value, i: &In, err: Option<&str>, (cw, xa, xb, xd, c1, wlad, c4): (f64, f64, f64, f64, f64, f64, f64), (lad_min, move_min, mood_min): (f64, f64, f64),
            mv: &[Kv], md: &[Kv], ladder: impl Fn(&mut Html, &mut Vec<(f64, f64, Vec<Prim>)>, f64, f64, f64), head: impl Fn(&mut Html, f64, f64, &str, &[(String, u16, Col)])) -> Out {
-    let y0 = 72.0;
+    let y0 = 72.0 + i.hd;
     let mut kt = y0;
     if let Some(e) = err { b.t(17.0, y0 + 3.0 + 7.695, &format!("옵션 갱신 지연({e}) — 마지막으로 받은 값"), 11.0, 400, Col::Amber, 0.85); kt += 3.0 + NOTE + 10.0; }
     let kh = eq_kpi(&mut b, o, kt + 2.0, 17.0, cw);
@@ -696,10 +698,10 @@ fn eq_rest(mut b: Html, o: &Value, i: &In, err: Option<&str>, (cw, xa, xb, xd, c
 pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let mut b = Html { v: vec![], m };
     let cw = w - 34.0;
-    let (x1, y0) = (17.0, 72.0);
+    let (x1, y0) = (17.0, 72.0 + i.hd);
     // 머리(.ops-health-head 55 · 아래 선) · 제목 «Option» 17px · 옆 한 줄 = 수집 시각(5103 optHead · 5096 optAsOf)
-    b.v.push(rc(17.0, 71.0, cw, 1.0, Col::SoftLine, 1.0, 0.0));
-    let tw = b.t(35.0, 43.5, "Option", 17.0, crate::draw::DISPLAY, Col::Text, 1.0);
+    b.v.push(rc(17.0, 71.0 + i.hd, cw, 1.0, Col::SoftLine, 1.0, 0.0));
+    let tw = b.t(35.0, 43.5 + i.hd / 2.0, "Option", 17.0, crate::draw::DISPLAY, Col::Text, 1.0);
     let hx = 35.0 + tw + 26.0;
     let gex = i.gex;
     let cur = cur(i.asset, gex);
@@ -708,7 +710,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let err = gex.and_then(|g| g.get("error")).filter(|e| !e.is_null()).map(|e| e.as_str().map_or_else(|| crate::srl::js(e), String::from));
     let note_row = |b: &mut Html, s: &str, c: Col| { b.t(17.0, y0 + 3.0 + 7.695, s, 11.0, 400, c, 0.85); };
     let Some(o) = o else {
-        b.tn(hx, 42.5, "Deribit · 참고, 신호 아님", 12.0, 400, Col::Muted, 1.0);
+        b.tn(hx, 42.5 + i.hd / 2.0, "Deribit · 참고, 신호 아님", 12.0, 400, Col::Muted, 1.0);
         let s = if cur.is_none() { "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC·SOL·XRP · CBOE 미국 상장 주식만)".to_string() } else if let Some(e) = &err { format!("옵션 수집 지연 ({e})") } else { "옵션 불러오는 중…".into() };
         note_row(&mut b, &s, Col::Muted);
         return Out { html: b.v, svgs: vec![], h: y0 + 3.0 + NOTE + 10.0 + 17.0 };
@@ -721,11 +723,11 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
             let age = (now - t) / 60e3;
             let hm = { let s = ((t - i.tz * 60e3) / 1000.0).floor() as i64; format!("{:02}:{:02}", s.rem_euclid(86400) / 3600, s.rem_euclid(3600) / 60) };
             if age > 25.0 {
-                let x = hx + b.tn(hx, 42.5, &format!("{src} · 참고, 신호 아님 · "), 12.0, 400, Col::Muted, 1.0);
-                b.tn(x, 42.5, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0);
-            } else { b.tn(hx, 42.5, &format!("{src} · 참고, 신호 아님 · {hm} 기준"), 12.0, 400, Col::Muted, 1.0); }
+                let x = hx + b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님 · "), 12.0, 400, Col::Muted, 1.0);
+                b.tn(x, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0);
+            } else { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님 · {hm} 기준"), 12.0, 400, Col::Muted, 1.0); }
         }
-        None => { b.tn(hx, 42.5, &format!("{src} · 참고, 신호 아님"), 12.0, 400, Col::Muted, 1.0); }
+        None => { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님"), 12.0, 400, Col::Muted, 1.0); }
     }
     let eq = o["src"].is_string(); // 주식(CBOE) 판 -- 5388
     let cur = cur.unwrap();
@@ -967,7 +969,7 @@ mod t {
     fn el_same(a: &El, e: &El) -> bool { a.0 == e.0 && a.2 == e.2 && a.3 == e.3 && (a.4 - e.4).abs() < 1e-6 && a.1.len() == e.1.len() && a.1.iter().zip(&e.1).all(|(x, y)| (x - y).abs() < 1e-6) }
 
     pub(crate) fn input<'a>(s: &'a Value, smile: &'a HashMap<String, Value>, c: &'a [(i64, f64)], d: &Value) -> In<'a> {
-        In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), tz: -540.0, price: s["price"].as_f64(), gex: Some(&s["gex"]).filter(|g| !g.is_null()), smile, candles: c, lad: f(&d["lad"]), ck: f(&d["ck"]), acct: s.get("acct").filter(|a| !a.is_null()) }
+        In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), tz: -540.0, price: s["price"].as_f64(), gex: Some(&s["gex"]).filter(|g| !g.is_null()), smile, candles: c, lad: f(&d["lad"]), ck: f(&d["ck"]), acct: s.get("acct").filter(|a| !a.is_null()), hd: 0.0 }
     }
     /// 한 장 맞대기 → (남은 rtui, 못 찾은 원본, svg 남은 rtui, svg 못 찾은 원본, 높이)
     pub(crate) fn check(s: &Value, d: &Value, top: &Value) -> (Vec<It>, Vec<It>, Vec<El>, Vec<El>, f64) {

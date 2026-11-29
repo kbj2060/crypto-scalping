@@ -89,6 +89,10 @@ pub struct Geo {
     /// 현재가 알약·호버 가격 배지 오른쪽 끝(10354 xRR)
     pub x_rr: f64,
 }
+impl Geo {
+    /// FP_LIN(8739 · 넓은 2단): 레인이 플롯 안 바닥 -- 1단은 레인이 플롯 아래(quad_y = 플롯 바닥 + 6)
+    pub fn lin(&self) -> bool { self.quad_y < self.plot_bottom }
+}
 
 impl Geo {
     pub fn x_at(&self, i: usize) -> f64 { self.ml + (i as f64 + self.x0b) * self.slot }
@@ -176,26 +180,31 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let current = inp.current;
     let panned = win.panned;
 
-    // ── 기하: 8420-8603 데스크톱 넓은 화면 2단 ──
-    let (w_all, h) = (cfg.w_all, cfg.h_all);
-    let sub_w = ((w_all - 20.0) * cfg.split).round() + 35.0; // 8429 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
-    let w = w_all - 20.0 - sub_w; // 8430
-    let sub_total = 38.0 + 8.0; // 8451 SUB_LEGEND_H + SUB_GAP
-    let ml = (36.0 - 26.0) + 26.0 - 35.0; // 8499 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT
-    let mr = 34.0 - 26.0; // 8501
-    let mt = 4.0 + sub_total + 6.0; // 8502 mtTop 4 + SUB_TOTAL + FP_TOP_ALIGN(6561)
-    let mb = 4.0; // 8718 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
+    // ── 기하: 8420-8603 데스크톱 넓은 화면 2단 · split 0 = 1단(창 폭 < 1700 -- --fp-split 없음: S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) ──
+    let one = cfg.split == 0.0;
+    let (w_all, h_all) = (cfg.w_all, cfg.h_all);
+    let sub_w = if one { w_all } else { ((w_all - 20.0) * cfg.split).round() + 35.0 }; // 8669 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
+    let w = if one { w_all } else { w_all - 20.0 - sub_w }; // 8670
+    let h = if one { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
+    let sub_total = if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
+    let ml = (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
+    let mr = 34.0 - 26.0; // 8742
+    let mt = if one { 12.0 + sub_total } else { 4.0 + sub_total + 6.0 }; // 8743 mtTop(1단 12 · 2단 4) + SUB_TOTAL + FP_TOP_ALIGN(6561 · 2단만)
+    let mb = if one { 28.0 } else { 4.0 }; // 8743 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
     let ps: f64 = if w >= 1000.0 { 0.75 } else { 0.76 }; // 8573
     let trade_w = (88.0 * ps).round(); // 8577
     let (liq_c, dt_w, dt_g) = ((72.0 * ps).round(), (64.0 * ps).round(), 6.0); // 8584
-    let reg_w = liq_c + trade_w + 2.0 * dt_w + 0.0 + 4.0 * dt_g + 2.0; // 8585 (BOOK_W 0: 2단)
+    // 8816 BOOK_W: 원본 1단은 오른쪽 끝 호가 기둥(84 · 플롯 폭 < 1000 이면 64)을 남겼다 -- 자리는 그대로 비워 둔다(캔들 칸·기둥 셋·청산 기간 단추가 원본 자리)
+    //   ponytail: 그 기둥 안 호가 막대(bookStrip 11183~)·위 막대 계기 넷(변동·불균형·지속·이탈 statsGeo 11224)은 안 옮김 -- rtui 호가 = 옛 청산 칸 5분 띠(book.rs · 11-29 사용자)
+    let book_w = if one { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
+    let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0; // 8826
     let cw = w - ml - mr - reg_w; // 8586
-    let quad_h = 172.0; // 8766 FP_LIN 이면 172(11-23 108 → 172 -- 리본 22 + CVD 캔들 판)
-    let lane_in = quad_h + 24.0; // 8816
-    let ch = h - mt - mb; // 8601 (LANE_IN 이면 레인은 플롯 안)
+    let quad_h = if one { 108.0 } else { 172.0 }; // 8791 FP_LIN 이면 172(11-23 108 → 172 -- 리본 22 + CVD 캔들 판)
+    let lane_in = if one { 0.0 } else { quad_h + 24.0 }; // 8841
+    let ch = if one { h - mt - mb - quad_h - 6.0 } else { h - mt - mb }; // 8842 (LANE_IN 이면 레인은 플롯 안 · 아니면 플롯 아래 LANE_GAP 6)
     let plot_bottom = mt + ch; // 8603
-    let quad_y = plot_bottom - lane_in + 4.0; // 8616
-    let lane_top = quad_y - 8.0; // 8768
+    let quad_y = if one { plot_bottom + 6.0 } else { plot_bottom - lane_in + 4.0 }; // 8857
+    let lane_top = if one { plot_bottom } else { quad_y - 8.0 }; // 9009
 
     // ── 세로 범위: 8646-8689 ──
     let (mut min_p, mut max_p) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -205,7 +214,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let (y_min, y_max) = {
         let pad = { let p = (max_p - min_p) * 0.15; if p == 0.0 || p.is_nan() { 1.0 } else { p } }; // CHART_Y_PAD_FOOTPRINT(163) · `|| 1`
         let (mut lo, mut hi) = (min_p - pad, max_p + pad);
-        if ch > lane_in { lo -= (hi - lo) * lane_in / (ch - lane_in); } // 8675
+        if lane_in > 0.0 && ch > lane_in { lo -= (hi - lo) * lane_in / (ch - lane_in); } // 8916
         if q > 0.0 && !panned { lo = (lo / q).floor() * q; hi = (hi / q).ceil() * q; } // 8678 (8679 현재가 중앙 갈래는 q > 0 이라 안 닿는다)
         if win.pan_y != 0.0 { lo += win.pan_y; hi += win.pan_y; } // 8685 세로 끌기
         (lo, hi)
@@ -255,12 +264,13 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         }
         for i in idx {
             let x = x_at(i) + bw / 2.0;
-            svg.push(Prim::Line { pts: vec![[x, h - mb - 19.0], [x, h - mb - 16.0]], c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No });
+            let (y1, y2, ty) = if one { (h - mb, h - mb + 5.0, h - mb + 21.0) } else { (h - mb - 19.0, h - mb - 16.0, h - mb - 3.0) }; // 9258-9264 플롯 안 바닥이면 글자 위 짧은 눈금
+            svg.push(Prim::Line { pts: vec![[x, y1], [x, y2]], c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No });
             let t = candles[i].time - tz;
             let mut s = format!("{:02}:{:02}", t.rem_euclid(86_400) / 3600, t.rem_euclid(3600) / 60);
             if dated { let (m, d) = month_day(t.div_euclid(86_400)); s = format!("{m}/{d} {s}"); }
             let tw = measure(&s, 13.0, 700);
-            svg.push(Prim::Text { x: x.max(2.0 + tw / 2.0), y: h - mb - 3.0, s, size: 13.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
+            svg.push(Prim::Text { x: x.max(2.0 + tw / 2.0), y: ty, s, size: 13.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
         }
     }
 
@@ -419,8 +429,8 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     if seg.len() > 1 { fg.push(poc_line(seg)); }
 
     let g = Geo { w, h, ml, mr, mt, mb, cw, ch, plot_bottom, quad_y, lane_top, y_min, y_max, y_span, slot, x0b, bw, row_size, off, row_px, current, draw_cells,
-                  trade_x0: ml + cw, trade_w, dt_w, c_tpo: w - mr + 6.0 - dt_g - dt_w, c_del: w - mr + 6.0 - 2.0 * (dt_g + dt_w),
-                  t_anc: w - mr + 6.0 - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 }; // 8587-8588 (cBook = w − mr − BOOK_W(0) + 6) · 10354
+                  trade_x0: ml + cw, trade_w, dt_w, c_tpo: w - mr - book_w + 6.0 - dt_g - dt_w, c_del: w - mr - book_w + 6.0 - 2.0 * (dt_g + dt_w),
+                  t_anc: w - mr - book_w + 6.0 - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 }; // 8829 cBook = w − mr − BOOK_W + 6 · 10601
 
     // ── 현재가 알약: 10476-10528 (데스크톱 풋프린트 = 프로파일 오른쪽 끝에 오른쪽 정렬 · 채운 알약 · 14px 800 · 고정폭 숫자) ──
     let mut pill = vec![];

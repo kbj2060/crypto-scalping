@@ -38,9 +38,11 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
     let l = Clip::Lane;
     let rect = |x, y, w, h, c, a, rx| Prim::Rect { x, y, w, h, c, a, rx, clip: l };
     // 11167-11168 레인 뒤를 차트 바탕색으로 막고 위에 경계선(cvHLine = 폭 1 사각형)
-    fg.push(rect(g.ml, g.quad_y - 8.0, g.cw, g.plot_bottom - g.quad_y + 8.0, Col::ChartBg, 1.0, 0.0));
-    fg.push(rect(g.ml, g.quad_y - 8.0 - 0.5, g.cw, 1.0, Col::Line, 1.0, 0.0));
-    let (top, bot, rib, gap) = (g.quad_y, g.plot_bottom - 20.0, 22.0, 8.0); // 11170
+    if g.lin() { // 11414 LANE_IN 만
+        fg.push(rect(g.ml, g.quad_y - 8.0, g.cw, g.plot_bottom - g.quad_y + 8.0, Col::ChartBg, 1.0, 0.0));
+        fg.push(rect(g.ml, g.quad_y - 8.0 - 0.5, g.cw, 1.0, Col::Line, 1.0, 0.0));
+    }
+    let (top, bot, rib, gap) = (g.quad_y, if g.lin() { g.plot_bottom - 20.0 } else { g.h - g.mb - 4.0 }, 22.0, 8.0); // 11417
     let chart_top = top + rib + gap;
     // 11176-11189 리본: OI 모름 = 불투명 0.12 · 둥근 3 · 칸 52px 이상이면 이름(svg 12px 700, 레인 자르기)
     let dense = g.slot < 8.0; // 8709 DENSE

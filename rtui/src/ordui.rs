@@ -34,6 +34,9 @@ fn key_act(s: &mut St, a: A, now: f64) {
 }
 /// 차트 svg 안 y(원본 #fpLineBtn 줄 가운데 = 지표 단추 줄 가운데 · 1920 실측 page 160 − 차트 위 136)
 const ROW_DY: f32 = 24.0;
+thread_local! { static ROW_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 한 화면 1단(page.rs Narrow · 차트 mtTop 12 -- 2단 4): 줄 가운데 = subLegendY + 19 이 8 아래(원본 1440 실측 page 199 − 차트 위 168)
+pub fn set_one(on: bool) { ROW_ONE.with(|c| c.set(on)); }
 
 /// 이번 장 손: 지난 장 자리로 누르기·끌기·뗌을 상태에 넘기고, 주문 층 위 사건은 지운다(아래 차트가 끌지 않게) -- 차트 ui 앞에서 부른다
 pub fn input(ui: &egui::Ui, now: f64) {
@@ -240,7 +243,7 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         let nosl = pos.as_ref().is_some_and(|q| { let b = &s.acct["bracket_armed"][St::pos_key(q)]; !(nz(&b["sl_price"]) > 0.0 && !truthy(&b["sl_off"])) });
         let ws = [lw("LONG"), lw("SHORT"), if pm { pen.w(&pm_s, &f12) + 40.0 + if nosl { 60.0 } else { 0.0 } } else { 0.0 }];
         let tw = ws[0] + ws[1] + 8.0 + if pm { ws[2] + 17.0 } else { 0.0 } + 12.0;
-        let (mut x, ry) = (e0 + (g.ml + g.cw / 2.0) as f32 - tw / 2.0 + 6.0, f0 + ROW_DY);
+        let (mut x, ry) = (e0 + (g.ml + g.cw / 2.0) as f32 - tw / 2.0 + 6.0, f0 + ROW_DY + if ROW_ONE.with(|c| c.get()) { 8.0 } else { 0.0 });
         p.line_segment([pos2(x - 6.0, ry + 17.0), pos2(x - 6.0 + tw, ry + 17.0)], Stroke::new(1.0, rgba(Col::Line, 1.0)));
         for (k, w) in [("LONG", ws[0]), ("SHORT", ws[1])] {
             let rr = Rect::from_min_size(pos2(x, ry - 17.0), vec2(w, 34.0));
