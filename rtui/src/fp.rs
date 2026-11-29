@@ -110,6 +110,8 @@ pub struct Scene {
     pub dt: Option<crate::profile::Dt>,
     /// 청산 기둥 호버(liqInfo · liqcol.rs)
     pub liqi: Option<crate::liqcol::Info>,
+    /// 호가 띠 호버(book.rs)
+    pub booki: Option<crate::book::Info>,
     /// pxDp · coinUnit (호버 글자)
     pub dp: usize,
     pub unit: String,
@@ -431,7 +433,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = inp.liq.iter().filter_map(|b| Some((crate::data::iso_sec(&b.ts)?, b))).collect(); // 11248 byTs(같은 초면 뒤 것)
-    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, dp: cfg.dp, unit: cfg.unit.clone() };
+    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
     sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });

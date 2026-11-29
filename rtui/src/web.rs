@@ -110,9 +110,6 @@ pub fn on_push(json: &str) -> Result<(), JsValue> {
     Ok(())
 }
 /// 하네스: 창 봉 수를 바로(지금 화면 쪽은 chartWindowBars 를 바로 쓴다 -- compare/capture.py)
-/// 호가 칸 시안(?book=a|b|c · book.rs)
-#[wasm_bindgen]
-pub fn set_book(s: &str) { crate::book::set_mode(s); with(|c| c.feed.dirty = true); }
 #[wasm_bindgen]
 pub fn set_bars(n: f64) { with(|c| { c.view.bars = n; c.feed.dirty = true; }); }
 /// 5m·30m·1h 버튼 = 1·6·12

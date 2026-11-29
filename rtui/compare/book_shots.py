@@ -1,5 +1,5 @@
-"""풋프린트 오른쪽 기둥 호가 시안(book.rs ?book=a|b|c) 실데이터 캡처: 서버 rtserve 에서 읽기 GET 으로 받아 둔 응답 폴더(<cap>) 를 127.0.0.1 가짜 서버가 그대로 내주고
-헤드리스 크로미움 1920×1080 으로 rtui(dist) 를 띄워 시안마다 전체 PNG + 오른쪽 기둥 확대 PNG(2배) 를 <out> 에 찍는다. 시계는 받은 시각(<cap>/at.txt)부터 흐르게.
+"""풋프린트 오른쪽 기둥(지난 5분 호가 띠 book.rs · 청산 기둥 liqcol.rs) 실데이터 캡처: 서버 rtserve 에서 읽기 GET 으로 받아 둔 응답 폴더(<cap>) 를 127.0.0.1 가짜 서버가 그대로 내주고
+헤드리스 크로미움 1920×1080 으로 rtui(dist) 를 띄워 전체 PNG(C.png) + 오른쪽 기둥 확대 PNG(2배) 를 <out> 에 찍는다. 시계는 받은 시각(<cap>/at.txt)부터 흐르게.
 받는 응답(파일 이름): footprint · market-history · footprint-week · liq5m-signal · liq5m-history · trend · swing-lines · situation · sr-lean · liqmap1·7·30 · liq-tab ·
   market-context · heatmap-rows · heatmap-img · ob5m (계좌 응답은 받지 않는다 -- /api/binance-account 는 404).
 실행: unshare -rn bash -c 'ip link set lo up; python3 -I rtui/compare/book_shots.py <worktree> <cap> <out>'   (먼저 bash rtui/compare/build.sh)"""
@@ -45,11 +45,11 @@ base = f"http://127.0.0.1:{srv.server_port}"
 t0 = int((CAP / "at.txt").read_text().strip()) * 1000
 with sync_playwright() as pw:
     br = pw.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
-    for m in "abc":
+    for m in "c":
         ctx = br.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
         pg = ctx.new_page()
         pg.clock.install(time=t0 + 5000); pg.clock.resume()
-        pg.goto(f"{base}/index.html?asset=eth&tz=-540&book={m}")
+        pg.goto(f"{base}/index.html?asset=eth&tz=-540")
         pg.wait_for_function("window.RESULT && window.RESULT.geo", timeout=60000)
         pg.wait_for_timeout(5000)   # 지도 1·7·30일 · 호가 · 시장 맥락이 한 바퀴 돈 뒤
         g = json.loads(pg.evaluate("window.rtui_scene()"))["geo"]

@@ -368,7 +368,7 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
-        { // 오른쪽 기둥: 맨 왼쪽 = 호가 시안(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞
+        { // 오른쪽 기둥: 맨 왼쪽 = 지난 5분 호가 띠(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞
             let f = &mut self.feed;
             let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
             let mc = f.mc.as_ref().filter(|m| m["asset"].as_str() == Some(f.asset.as_str()));
@@ -380,7 +380,8 @@ impl Chart {
             let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
             let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
             sc.liqi = info;
-            let bv = book::draw_now(&sc.g, sc.g.current, &measure);
+            let (bv, bi) = book::draw_now(&sc.g);
+            sc.booki = bi;
             sc.insert_before("profile", "book", bv);
             sc.insert_before("profile", "liqcol", lv);
         }

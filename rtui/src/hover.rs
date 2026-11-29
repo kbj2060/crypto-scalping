@@ -1,6 +1,6 @@
 //! 마우스 반응 첫 걸음: 십자선 · 커서 가격 배지 · 봉/칸/델타·TPO 툴팁. app.js 10680-10903(svg.onmousemove) + showTooltip 11692.
 //! 끌기·휠 확대·시간 단위 바꾸기는 다음 조각 -- 붙일 자리: Chart::ui 의 포인터 입력(lib.rs) · fp::Cfg.window.
-//! 청산 기둥(liqInfo 11058-11072 -- 자리만 옛 TPO 칸 · liqcol.rs) · 범위 밖 갈래(다른 응답이 필요): 포지션 기둥(posInfo) · 호가 칸(book.rs 시안) · 체결 기둥(tradeInfo, 휴대폰) · 호가 띠(bookInfo) · 네 숫자(statsGeo) · 차트 표식 줄(trigLines).
+//! 청산 기둥(liqInfo 11058-11072 -- 자리만 옛 TPO 칸 · liqcol.rs) · 지난 5분 호가 띠(book.rs -- 원본에 없는 칸 · 툴팁 문법만 원본) · 범위 밖 갈래(다른 응답이 필요): 포지션 기둥(posInfo) · 체결 기둥(tradeInfo, 휴대폰) · 호가 띠(bookInfo) · 네 숫자(statsGeo) · 차트 표식 줄(trigLines).
 use crate::data::{fmt_qty, to_fixed};
 use crate::fp::{Anchor, Clip, Col, Prim, Scene, tnum};
 use crate::lane::qname;
@@ -45,14 +45,16 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
         prims.push(Prim::Text { x: g.x_rr - 9.0, y: by + 13.0, s, size: 12.0, wt: 700, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: n });
     }
     let (d_x0, _, t_x0) = profile::cols(g);
+    let tip_of = |rows: Vec<Vec<(String, Option<(Col, f64)>, u16)>>| (!rows.is_empty()).then(|| Tip {
+        lines: rows.into_iter().map(|r| line(r.into_iter().map(|(s, c, wt)| (s, c.map_or(Tc::White, |(c, a)| Tc::C(c, a as f32)), wt)).collect())).collect(),
+        wrap: Some(360.0), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+    if let Some(bi) = sc.booki.as_ref().filter(|b| mx >= b.x0 && mx < b.x1 && my >= g.mt && my <= g.plot_bottom) {
+        // 호가 띠 위: 그 칸(1px 열 × 행)의 시각·가격·잔량 -- 세로 십자선 없음 · 빈 칸이면 툴팁 없음
+        return Hover { prims, tip: tip_of(crate::book::tip(bi, mx, price_at, tz_off_min, sc.dp, &sc.unit)) };
+    }
     if let Some(li) = sc.liqi.as_ref().filter(|li| mx > li.x0 && mx < li.x1 + 2.0) {
         // 11059 청산 기둥 위: 그 가격 행의 추정 청산(배수 구간별) + 현재가에서 그 가격까지 누적 -- 세로 십자선 없음 · 둘 다 없으면 툴팁 없음
-        let rows = crate::liqcol::tip(li, price_at, g, g.current, sc.dp);
-        if !rows.is_empty() {
-            let lines = rows.into_iter().map(|r| line(r.into_iter().map(|(s, c, wt)| (s, c.map_or(Tc::White, |(c, a)| Tc::C(c, a as f32)), wt)).collect())).collect();
-            tip = Some(Tip { lines, wrap: Some(360.0), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
-        }
-        return Hover { prims, tip };
+        return Hover { prims, tip: tip_of(crate::liqcol::tip(li, price_at, g, g.current, sc.dp)) };
     }
     if let Some(dt) = sc.dt.as_ref().filter(|_| mx > d_x0 && mx < t_x0 + g.dt_w) {
         // 10827-10840 델타·TPO 칸 위: 그 가격 행 풀이
