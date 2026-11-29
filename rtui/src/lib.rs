@@ -11,6 +11,7 @@ pub mod draw;
 pub mod feed;
 pub mod fp;
 pub mod head;
+pub mod ice;
 pub mod hover;
 pub mod lane;
 pub mod liq;
@@ -290,6 +291,7 @@ impl Chart {
         if dirb::on() { self.ui_dirb(ui, now); return None; } // 왼쪽 위 «지표 방향» 판(?card=dirb · dirb.rs)
         if news::on() { news::ui(self, ui, now); return None; }
         if acc::on() { acc::ui(self, ui, now); return None; } // Account 카드(?card=acc · acc.rs)
+        if ice::on() { ice::ui(self, ui, now); return None; } // 알림 센터 «전진 검증 중» 아이스버그 칩(?card=ice · ice.rs)
         let t = ui.input(|i| i.time) * 1000.0;
         if self.fill { // 혼자 뜨는 페이지: 창 = 화면 -- 가격 플롯 왼쪽 열(w)이 화면 폭을 채우는 viewBox 폭(8429-8430 을 거꾸로)
             let r = ui.ctx().content_rect();
