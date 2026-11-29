@@ -36,7 +36,9 @@ const FOOT: f64 = 45.7;
 /// 풋프린트 차트 svg 상자(#candleSvgSnapshot)
 pub const CHART: [f64; 4] = [113.0, 136.0, 1751.0, 927.0];
 /// 오른쪽 칸: 1초 수급 svg · ①② 줄(.mc-strip-wall) · ⑤ 줄(.mc-fc) 왼쪽 위·폭
-pub const S1: [f64; 4] = [1400.0, 146.0, 460.0, 375.0];
+/// 1초 수급 = 원본 subSvg(«s1», subX 1283, mtTop 4, subW 468, s1Hd 385) 의 viewport(차트 상자 + x·y) -- 전엔 내용 상자(getBoundingClientRect = 1400,146 460×375)를 써서 글·선이 4~8px 어긋났다.
+///   ponytail: 높이 385 = 이 창·이 시장 맥락 내용 높이(mcNeedH)에서 원본 s1H 식 값 -- 맥락 줄 수가 바뀌면 원본은 따라 변한다
+pub const S1: [f64; 4] = [1396.0, 140.0, 468.0, 385.0];
 pub const MC: [f64; 3] = [1397.0, 542.0, 452.0];
 pub const FC: [f64; 3] = [1397.0, 674.0, 452.0];
 /// 보유 종목 전광판(#pnlTicker 틈 왼쪽 · 폭 = 칸 셋) · 머리 Macro 요약 오른쪽 끝·위(#fpRates) · 머리 보기 단추 줄 왼쪽 위(#fpViewTabs)

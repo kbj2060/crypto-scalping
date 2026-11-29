@@ -70,6 +70,8 @@ with sync_playwright() as p:
         pg.evaluate("scrollTo(0, 10)"); pg.wait_for_timeout(300)   # 원본 첫 흐름 = load 때 카드 고정 scrollIntoView -- 그때 --apph(아직 없음 64 · 뒤에 62)·문서 높이에 따라 0~10(실측 0·4·10) -- rtui LOCK_Y 10 과 같은 순간으로 맞춘다
         js = pg.evaluate("""(sel) => { const R = (r) => [r.left, r.top + scrollY, r.width, r.height].map((v) => Math.round(v * 10) / 10), out = {};
             for (const [k, q] of Object.entries(sel)) { const e = document.querySelector(q); if (e && e.getClientRects().length) out[k] = R(e.getBoundingClientRect()); }
+            const s1 = document.querySelector('#candleSvgSnapshot > svg'), cb = document.getElementById('candleSvgSnapshot').getBoundingClientRect();   // 1초 수급 = viewport(x·y·width·height 속성) -- 중첩 svg 의 getBoundingClientRect 는 내용 상자다
+            out.s1 = R({ left: cb.left + +s1.getAttribute('x'), top: cb.top + +s1.getAttribute('y'), width: +s1.getAttribute('width'), height: +s1.getAttribute('height') });
             const a = document.getElementById('acctCard').getBoundingClientRect(), h = document.querySelector('#acctCard > .ops-health-head').getBoundingClientRect();
             out.accBody = R({ left: a.left, top: h.bottom, width: a.width, height: a.bottom - h.bottom });
             return { doc_h: document.documentElement.scrollHeight, boxes: out }; }""", SEL)
