@@ -169,7 +169,9 @@ async fn t1_events_in_order_with_three_stamps() {
     let mut got = vec![];
     while got.len() < 5 {
         let m = next(&mut ws).await;
-        if !matches!(m.ev, Event::Supply1s(_) | Event::Footprint(_) | Event::Prices { .. } | Event::Situation(_) | Event::Micro(_)) {
+        // 12-01: 묶음 밀기(state.rs flush -- 1초 수급·풋프린트·청산 5분·틱 봉·1분 풋프린트)는 전부 거른다. 틱 봉·1분 풋프린트·청산 5분이 빠져 있어
+        // 부하 때 체결과 호가·마크 사이에 16ms 묶음이 끼면 ex_ms 0 인 TickBars 가 들어와 «시각 셋»에서 실패했다(10회 중 1회)
+        if !matches!(m.ev, Event::Supply1s(_) | Event::Footprint(_) | Event::Liq5m(_) | Event::TickBars(_) | Event::Footprint1m(_) | Event::Prices { .. } | Event::Situation(_) | Event::Micro(_)) {
             got.push(m); // 1초 수급·풋프린트는 supply1s_parity.rs·footprint_parity.rs 가 본다 · 모든 종목 가격(Prices, s="*")은 quote_parity.rs
                          // 1초 박자로 세는 상황·미시 값(ex_ms 0)은 situation_parity.rs·micro_parity.rs -- 안 거르면 박자가 걸릴 때만 실패한다(2026-11-21 15회 중 5회)
         }
