@@ -179,6 +179,29 @@ impl Pen<'_> {
     fn t(&self, at: Pos2, al: Align2, s: &str, f: FontId, c: Color32) { self.p.text(at, al, s, f, c); }
     fn hit(&mut self, r: Rect, a: A) { self.hits.push((r, a)); }
     /// 알약(테두리 = 글 색 · 바탕 = 차트 바탕 90%) -- 가운데 기준 · 반환 = 상자
+    /// 들어간 손절·익절 꼬리표(.lt-tag.lt-mini · 1285 · styles.css 3216): 알약 · 안쪽 2|7|2|5 · 사이 3 · 손잡이 4×8(점 r1.1 · 3×3.7 칸 · .75) · 금액 700 11.5 등폭 ·
+    ///   덧말(.lt-m) = «·» + 3 + 글 · 600 · .72 · 높이 19.8 · 칸 «+ ✕» 이 붙으면(has-acts) 오른쪽 모서리 각
+    fn atag(&self, c: Pos2, main: &str, ms: &[&str], col: Color32, acts: bool) -> Rect {
+        let (f, fm) = (mono(11.5, 700), mono(11.5, 600));
+        let dw = self.w("·", &fm);
+        let mut w = 1.0 + 5.0 + 4.0 + 3.0 + self.w(main, &f);
+        for m in ms { w += 3.0 + dw + 3.0 + self.w(m, &fm); }
+        w += 7.0 + 1.0;
+        let r = Rect::from_center_size(c, vec2(w, 19.8));
+        let cr = if acts { egui::CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 } } else { egui::CornerRadius::same(10) };
+        self.p.rect(r, cr, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside);
+        let gx = r.left() + 6.0 + 1.5;
+        for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, r.center().y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); }
+        let mut x = r.left() + 13.0;
+        self.t(pos2(x, r.center().y), Align2::LEFT_CENTER, main, f.clone(), col);
+        x += self.w(main, &f);
+        let dim = col.gamma_multiply(0.72);
+        for m in ms {
+            x += 3.0; self.t(pos2(x, r.center().y), Align2::LEFT_CENTER, "·", fm.clone(), dim); x += dw + 3.0;
+            self.t(pos2(x, r.center().y), Align2::LEFT_CENTER, m, fm.clone(), dim); x += self.w(m, &fm);
+        }
+        r
+    }
     fn pill(&self, c: Pos2, s: &str, col: Color32, dashed: bool, armed: bool) -> Rect {
         let f = mono(11.5, 600);
         let r = Rect::from_center_size(c, vec2(self.w(s, &f) + 18.0, 23.0));
@@ -307,23 +330,50 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
                 if !mine.is_empty() { let y1 = cy(far); p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7)); }
                 for t in &mine { hline(p, l, rp, cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
             }
-            let tags: Vec<(Rect, &'static str, Option<usize>)> = at.iter().map(|t| (pen.pill(pos2(cx, t.y as f32), &t.label(), if t.cross { amb } else if t.k == "tp" { good } else { bad }, false, false), t.k, t.i)).collect();
+            let acts_on = !s.acts_hidden();
+            let tags: Vec<(Rect, &'static str, Option<usize>, Color32)> = at.iter().map(|t| {
+                let col = if t.cross { amb } else if t.k == "tp" { good } else { bad };
+                let ms: Vec<&str> = [t.pc.as_deref().unwrap_or(""), t.st.as_str(), t.reach.as_str()].into_iter().filter(|m| !m.is_empty()).collect();
+                (pen.atag(pos2(cx, t.y as f32), &format!("{}{}", t.off, t.amt), &ms, col, acts_on), t.k, t.i, col)
+            }).collect();
             let busy = s.edit.as_ref().is_some_and(|e| e.busy);
-            for (rr, k, i) in &tags { if !busy && !s.tool_blocks_armed() { pen.hit(*rr, A::AmTag(k, *i)); } }
+            for (rr, k, i, _) in &tags { if !busy && !s.tool_blocks_armed() { pen.hit(*rr, A::AmTag(k, *i)); } }
             // 칩 «+ ✕»
-            if !s.acts_hidden() {
-                for (rr, k, i) in &tags {
+            // 칩 오른쪽에 이어 붙은 캡슐 [+ │ ✕](.lt-acts · 시안 A 11-13): 테 = 칩 색 · 왼쪽 테 없음(칩 오른쪽 테가 칸막이) · 오른쪽 끝 둥근 · 칸 26(안쪽 7 · 끝 칸 오른쪽 10) ·
+            //   칸 사이 = 칩 색 35% · 아이콘 9×9(viewBox 24 · 굵기 2.8 · M12 5v14M5 12h14 / M6 6l12 12M18 6L6 18) · 막힘 .4 · 두 번 누르기 무장 = «지우기?» 빨강 채움 11px 700
+            if acts_on {
+                for (rr, k, i, col) in &tags {
                     let n = St::legs(&b, k).map_or(1, |l| l.len());
                     let dis = s.acts_dis(&key, k, *i);
                     let id = match i { None => format!("{k}:off:{key}"), Some(i) => format!("leg:rm:{k}:{i}:{key}") };
                     let arm = s.ep_arm == id;
+                    let c = if dis { col.gamma_multiply(0.4) } else { *col };
+                    let (h, top) = (rr.height(), rr.top());
+                    let xw = if arm { pen.w("지우기?", &fid(11.0, 700)) + 20.0 } else { 26.0 };
+                    let aw = if n < 4 { 26.0 } else { 0.0 };
+                    let cap = Rect::from_min_size(pos2(rr.right() - 1.0, top), vec2(aw + xw + 1.0, h));
+                    let rad = (h / 2.0).round() as u8;
+                    let cr = egui::CornerRadius { nw: 0, sw: 0, ne: rad, se: rad };
+                    p.rect(cap, cr, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, *col), StrokeKind::Inside);
+                    let ic = |p: &Painter, ctr: Pos2, plus: bool, c: Color32| {
+                        let (k, st) = (9.0 / 24.0, Stroke::new(2.8 * 9.0 / 24.0, c));
+                        let q = |x: f32, y: f32| pos2(ctr.x + (x - 12.0) * k, ctr.y + (y - 12.0) * k);
+                        if plus { p.line_segment([q(12.0, 5.0), q(12.0, 19.0)], st); p.line_segment([q(5.0, 12.0), q(19.0, 12.0)], st); }
+                        else { p.line_segment([q(6.0, 6.0), q(18.0, 18.0)], st); p.line_segment([q(18.0, 6.0), q(6.0, 18.0)], st); }
+                    };
                     let mut x = rr.right();
-                    let c = if dis { mu.gamma_multiply(0.5) } else { mu };
-                    if n < 4 { let a = Rect::from_min_size(pos2(x, rr.top()), vec2(22.0, rr.height())); p.rect(a, 0.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, c), StrokeKind::Inside); pen.t(a.center(), Align2::CENTER_CENTER, "+", fid(12.0, 800), c); if !dis { pen.hit(a, A::Act(true, k, None)); } x += 22.0; }
-                    let lab = if arm { "지우기?" } else { "✕" };
-                    let a = Rect::from_min_size(pos2(x, rr.top()), vec2(if arm { pen.w(lab, &fid(10.5, 700)) + 12.0 } else { 22.0 }, rr.height()));
-                    p.rect(a, 6.0, if arm { bad } else { rgba(Col::ChartBg, 0.9) }, Stroke::new(1.0, if arm { bad } else { c }), StrokeKind::Inside);
-                    pen.t(a.center(), Align2::CENTER_CENTER, lab, fid(10.5, 700), if arm { rgba(Col::OnFill, 1.0) } else { c });
+                    if n < 4 {
+                        let a = Rect::from_min_size(pos2(x, top), vec2(26.0, h));
+                        ic(p, a.center(), true, c);
+                        if !dis { pen.hit(a, A::Act(true, k, None)); }
+                        x += 26.0;
+                        p.line_segment([pos2(x - 0.5, top + 1.0), pos2(x - 0.5, top + h - 1.0)], Stroke::new(1.0, col.gamma_multiply(0.35)));
+                    }
+                    let a = Rect::from_min_size(pos2(x, top), vec2(xw, h));
+                    if arm {
+                        p.rect_filled(a.shrink(1.0), egui::CornerRadius { nw: 0, sw: 0, ne: rad.saturating_sub(1), se: rad.saturating_sub(1) }, bad);
+                        pen.t(pos2(a.left() + 10.0, a.center().y), Align2::LEFT_CENTER, "지우기?", fid(11.0, 700), rgba(Col::OnFill, 1.0));
+                    } else { ic(p, pos2(a.left() + 7.0 + 4.5, a.center().y), false, c); }
                     if !dis { pen.hit(a, A::Act(false, k, *i)); }
                 }
             }
