@@ -53,6 +53,27 @@ pub fn truthy(v: &Value) -> bool {
     }
 }
 
+/// 파이썬 `int(x)`(JSON 값): 정수 · 실수는 0 쪽으로 자름(유한만) · 정수 글자(앞뒤 공백 허용) · True/False = 1/0. 못 바꾸면 None(오류 문구는 부르는 쪽).
+pub fn py_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.trunc() as i64)),
+        Value::String(s) => s.trim().parse().ok(),
+        Value::Bool(b) => Some(i64::from(*b)),
+        _ => None,
+    }
+}
+
+/// 파이썬 `float(x)`(JSON 값): 수 · 실수 글자(앞뒤 공백 허용) · True/False = 1.0/0.0. 못 바꾸면 None.
+// ponytail: 글자의 밑줄(`1_0`)·NaN/inf 낱말 차이는 파이썬만 받는다 -- 거래소는 안 보낸다.
+pub fn py_float(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        _ => None,
+    }
+}
+
 /// 파이썬 float.__repr__(json.dumps 가 쓰는 것): 가장 짧은 왕복 숫자 · 지수가 -4 이상 16 미만이면 고정 소수(`.0` 붙음) · 아니면 `1e-05`·`1.5e+16`.
 pub fn float_repr(x: f64) -> String {
     if !x.is_finite() {

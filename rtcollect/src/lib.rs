@@ -57,27 +57,22 @@ pub(crate) fn need<'a>(o: &'a Map<String, Value>, k: &str) -> Result<&'a Value, 
     o.get(k).ok_or_else(|| Reconnect(format!("KeyError: '{k}'")))
 }
 
-/// 파이썬 float(x). ponytail: 문자열의 밑줄(`1_0`)·JSON 의 NaN/Infinity 낱말은 파이썬만 받는다 -- 거래소는 안 보낸다.
+/// 파이썬 float(x)(rtbase::py_float) -- 못 바꾸면 원본 예외 이름.
 pub(crate) fn py_float(v: &Value) -> Result<f64, Reconnect> {
-    match v {
-        Value::Number(n) => n.as_f64().ok_or_else(|| Reconnect("ValueError".into())),
-        Value::String(s) => s.trim().parse::<f64>().map_err(|_| Reconnect(format!("ValueError: float {s:?}"))),
-        Value::Bool(b) => Ok(*b as i64 as f64),
-        _ => Err(Reconnect("TypeError: float".into())),
-    }
+    rtbase::py_float(v).ok_or_else(|| Reconnect(match v {
+        Value::String(s) => format!("ValueError: float {s:?}"),
+        Value::Number(_) => "ValueError".into(),
+        _ => "TypeError: float".into(),
+    }))
 }
 
-/// 파이썬 int(x): 정수 · 실수는 0 쪽으로 자름 · 정수 문자열.
+/// 파이썬 int(x)(rtbase::py_int) -- 못 바꾸면 원본 예외 이름.
 pub(crate) fn py_int(v: &Value) -> Result<i64, Reconnect> {
-    match v {
-        Value::Number(n) => n
-            .as_i64()
-            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.trunc() as i64))
-            .ok_or_else(|| Reconnect("ValueError: int".into())),
-        Value::String(s) => s.trim().parse::<i64>().map_err(|_| Reconnect(format!("ValueError: int {s:?}"))),
-        Value::Bool(b) => Ok(*b as i64),
-        _ => Err(Reconnect("TypeError: int".into())),
-    }
+    rtbase::py_int(v).ok_or_else(|| Reconnect(match v {
+        Value::String(s) => format!("ValueError: int {s:?}"),
+        Value::Number(_) => "ValueError: int".into(),
+        _ => "TypeError: int".into(),
+    }))
 }
 
 /// 구독 글자 = 원본 `json.dumps({"op": "subscribe", "args": [...]})` 기본 모양(", " · ": "). `args` = 이미 JSON 글자인 원소들.

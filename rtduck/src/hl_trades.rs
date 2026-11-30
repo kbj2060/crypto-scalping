@@ -38,21 +38,11 @@ fn py_str(v: &Value) -> String {
 }
 
 fn py_float(v: &Value) -> Result<f64, Reconnect> {
-    match v {
-        Value::Number(n) => n.as_f64().ok_or_else(|| Reconnect("OverflowError".into())),
-        Value::String(s) => s.trim().parse::<f64>().map_err(|_| Reconnect("ValueError".into())),
-        Value::Bool(b) => Ok(*b as u8 as f64),
-        _ => Err(Reconnect("TypeError".into())),
-    }
+    rtbase::py_float(v).ok_or_else(|| Reconnect(match v { Value::Number(_) => "OverflowError", Value::String(_) => "ValueError", _ => "TypeError" }.into()))
 }
 
 fn py_int(v: &Value) -> Result<i64, Reconnect> {
-    match v {
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.trunc() as i64)).ok_or_else(|| Reconnect("ValueError".into())),
-        Value::String(s) => s.trim().parse::<i64>().map_err(|_| Reconnect("ValueError".into())),
-        Value::Bool(b) => Ok(*b as i64),
-        _ => Err(Reconnect("TypeError".into())),
-    }
+    rtbase::py_int(v).ok_or_else(|| Reconnect(match v { Value::Number(_) | Value::String(_) => "ValueError", _ => "TypeError" }.into()))
 }
 
 /// `parse`(:80-92). Err = 원본 예외(연결을 접는다 -- 이 메시지의 행은 버퍼에 못 들어간다).
