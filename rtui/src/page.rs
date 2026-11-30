@@ -151,6 +151,9 @@ pub struct Page {
     /** Option 카드를 안 보일 때 마지막으로 잰 시각(높이가 아래 Account 자리를 정한다 -- 1초마다) */ opt_at: f64,
     /// 지난 장에 그린 상자(page_boxes -- 흐름 0 기준)
     pub drawn: Vec<(&'static str, [f64; 4])>,
+    /// 느린 카드 그림 다시 쓰기(카드 차례마다): 자료가 느린 카드(Macro·News·Option·Account·⑤·시장 맥락·1초 수급·머리 요약)는 매 장 다시 계산하지 않고
+    ///   지난 그림(모양 + 대조 상자)을 그대로 다시 낸다 -- 주기가 지났거나 · 화면 흐름·창·테마·코인이 바뀌었거나 · 마우스가 그 위에 있으면 새로 그린다
+    pub cache: Vec<Option<Shot>>,
     /// 카드 고정(html.fp-lock -- 기본 켬: 페이지 휠·키보드 막음 · 차트 줌은 그대로) · 부드러운 이동 목표(레일 railGo · 잠금 scrollIntoView)
     pub lock: bool, pub goal: Option<f64>,
     /// 차트 전체화면(fpWideSet · 기억 = localStorage fpWide -- None = 처음 장에 inp 가 읽은 값)
@@ -206,6 +209,11 @@ fn size(k: K, ch: &mut Chart, l: &L) {
     }
 }
 
+/// 카드 한 장 그림(다시 쓰기용) -- key = 화면 흐름·창·테마·코인 등 · area = 그린 모양 테두리(마우스가 들어오면 새로 그림)
+pub struct Shot { at: f64, key: u64, layer: LayerId, shapes: Vec<egui::epaint::ClippedShape>, drawn: Vec<(&'static str, [f64; 4])>, area: Rect }
+/// 카드별 다시 쓰기 주기(ms · 0 = 매 장) -- 서로 나누어떨어지지 않게 어긋난 값(한 장에 여럿이 몰려 튀지 않게)
+///   ponytail: 자료 도착과 상관없이 주기마다 새로(느린 자료라 최대 이만큼 늦게 보인다 · 풋프린트·전광판은 매 장 · 1초 수급 = 1초 자료라 0.2초)
+fn shot_ms(k: K) -> f64 { match k { K::Mt => 2003.0, K::News => 1709.0, K::Opt => 997.0, K::Acc => 1103.0, K::Mth => 907.0, K::Fc => 503.0, K::Mc => 251.0, K::S1 => 199.0, _ => 0.0 } }
 impl Page {
     /// 전역 모듈 켜기(head·news·acc·inp·tabs) + 카드 열하나
     pub fn new(asset: &str, u: &feed::Urls, tz: i64, now: f64) -> Option<Self> {
@@ -214,7 +222,7 @@ impl Page {
         crate::head::start(); crate::head::set_top(l.x, l.w, false); crate::news::start(); crate::acc::start();
         crate::tabs::place((TABS[0] - l.chart[0]) as f32, (TABS[1] - l.chart[1]) as f32);
         crate::inp::enable(asset, now, &u.api);
-        Some(Self { cards, y: LOCK_Y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, side: None, l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
+        Some(Self { cards, y: LOCK_Y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, side: None, cache: vec![], l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
     }
     pub fn main(&mut self) -> &mut Chart { &mut self.cards[0].ch }
     /// 시험(page_boxes): fit1 밖 내용 높이 [Macro 본문, ①②④, ⑤](아직 못 잰 것 = null)
@@ -267,6 +275,8 @@ impl Page {
 
     /// 한 장: 창 → 자리 · 흐름 → 바탕·카드 면·제목 → 카드(풋프린트 먼저 -- 그 안의 팝업·단추가 누르기를 먼저 가져간다) · 반환 = 풋프린트 장면(하네스 scene())
     pub fn ui(&mut self, ui: &mut egui::Ui, now: f64) -> Option<(crate::fp::Scene, Option<crate::hover::Hover>)> {
+        let p0 = crate::clock();
+        crate::PROF.with(|p| p.borrow_mut().1 += 1);
         let ctx = ui.ctx().clone();
         // 배치 갈래(Mode::of) 밖(세로 창 · 폭 1200 미만) = Fit 배치를 줄여 다 보이게 · 확대는 이것 하나만 정한다(egui 키보드 확대 끔 -- web.rs)
         let css = ctx.content_rect().size() * ctx.zoom_factor();
@@ -390,9 +400,27 @@ impl Page {
             let hov = ui.input(|i| i.pointer.hover_pos());
             ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !on_side(*pos), Event::MouseWheel { .. } => !hov.is_some_and(on_side), _ => true }));
         }
+        let mut pt = crate::clock(); crate::prof_add(11, pt - p0);
+        if self.cache.len() != self.cards.len() { self.cache = self.cards.iter().map(|_| None).collect(); }
+        let pkey = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new();
+            for v in [y, sr.width() as f64, sr.height() as f64, self.opt_h] { v.to_bits().hash(&mut h); }
+            (lt, wide, side, tick, narrow, &self.asset).hash(&mut h); h.finish() };
+        let hov = ui.input(|i| i.pointer.hover_pos());
+        let base_layer = ui.painter().layer_id();
+        let plen = |ui: &egui::Ui| ui.ctx().graphics_mut(|g| g.entry(base_layer).next_idx());
         for i in 0..self.cards.len() {
+            let t1 = crate::clock(); crate::prof_add(if i == 0 { 11 } else { i - 1 }, t1 - pt); pt = t1; // 앞 카드 몫(첫 바퀴 = 앞)
             let k = self.cards[i].k;
             if wide && k != K::Main { continue; } // 전체화면 = 풋프린트 카드만(1초 수급·시장 맥락 = FPW 가 안 그림 · #mcBody 숨김)
+            let per = shot_ms(k);
+            if per > 0.0 {
+                if let Some(c) = self.cache[i].as_ref().filter(|c| c.key == pkey && now - c.at < per && !hov.is_some_and(|q| c.area.expand(6.0).contains(q))) {
+                    ui.ctx().graphics_mut(|g| { let pl = g.entry(c.layer); for s in &c.shapes { pl.add(s.clip_rect, s.shape.clone()); } });
+                    drawn.extend(c.drawn.iter().copied());
+                    continue;
+                }
+            }
+            let (s0, d0) = (if per > 0.0 { plen(ui) } else { egui::layers::ShapeIdx(0) }, drawn.len());
             crate::set_cur(k.slot());
             let ch = &mut self.cards[i].ch;
             match k {
@@ -461,7 +489,13 @@ impl Page {
                     }
                     drawn.push(("accBody", [l.x, acc_top + l.bdy, l.w, l.hs[4] - l.bdy])); }
             }
+            if per > 0.0 { // 이번 장 그림을 담아 둔다(바닥 층 · s0 부터)
+                let shapes: Vec<egui::epaint::ClippedShape> = ui.ctx().graphics_mut(|g| g.entry(base_layer).all_entries().skip(s0.0).cloned().collect());
+                let area = shapes.iter().fold(Rect::NOTHING, |a, s| a.union(s.shape.visual_bounding_rect().intersect(s.clip_rect)));
+                self.cache[i] = Some(Shot { at: now, key: pkey, layer: base_layer, shapes, drawn: drawn[d0..].to_vec(), area });
+            }
         }
+        { let t1 = crate::clock(); crate::prof_add(self.cards.len() - 1, t1 - pt); pt = t1; }
         if wide { self.side_ui(ui, now, &l, tab_r, side, dl, lt); }
         crate::set_cur(slot::ALL);
         for (k, n) in ["fpCard", "mtCard", "newsCard", "optCard", "acctCard"].iter().enumerate() { if k != 3 { drawn.push((n, if wide && k == 0 { [0.0, y, sr.width() as f64, sr.height() as f64] } else { [l.x, t[k], l.w, l.hs[k]] })); } }
@@ -470,6 +504,7 @@ impl Page {
         if wide { drawn.push(("lock", [lock_x, 6.0 + y, 36.0, 34.0])); drawn.push(("wide", [lock_x + 44.0, 6.0 + y, 36.0, 34.0])); }
         else { drawn.push(("lock", [lock_x, LOCK[1] + l.dy, 40.0, 40.0])); if !narrow { drawn.push(("wide", [lock_x + WIDE[0] - LOCK[0], WIDE[1] + l.dy, 40.0, 40.0])); } }
         self.drawn = drawn;
+        crate::prof_add(12, crate::clock() - pt);
         crate::help::paint(ui.ctx());
         if let Some(a) = want.filter(|a| crate::inp::with(|s| s.active != *a && s.pins.iter().any(|p| p == a))) {
             if crate::inp::with(|s| s.pick(&a)) { crate::inp::switch(&mut self.cards[0].ch, &a); }
