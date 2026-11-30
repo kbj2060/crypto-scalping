@@ -282,3 +282,70 @@ fn tp_leg_filled_from_stream_queue_drops_that_leg_only() {
     assert_eq!(w.logs, ["bracket LONG: 분할 익절 조각 체결 dbtpLa -- 남은 조각 2"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 선 무장 발동 첫걸음(watch.rs `lines_cancel_tp`) -- 2026-11-30 PR 200 양성 대조에서 아무 시험도 못 잡은 경로.
+/// 걸린 익절을 **먼저** 지우고 fired 로 굳힌다(손절 해제 sl_off 뒤면 "tp") · tp_resting=false · 청산 시작 **전에** 파일에도 · 취소 실패 = 10초 뒤 다시 + 사유 ·
+/// 주문 잠금·그 사이 선 수정·그 사이 손절 해제면 이번 틱은 미룬다.
+#[test]
+fn lines_fire_cancels_resting_tp_first_and_locks_fired() {
+    // 돌려주기 = (틱 뒤 파일의 무장, 호출 [시각, 이름, …], 감시의 exiting)
+    let run = |name: &str, extra: Value, px: f64, clear: Value, lock: bool, patch: Value| {
+        let dir = std::env::temp_dir().join(format!("rtorder_lines_tp_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut b = json!({"symbol": "ETHUSDC", "side": "LONG", "sl_price": 2480.0, "sl_level": 2480.0, "tp_price": 2550.0, "tp_level": 2550.0, "backstop_price": null,
+                           "rule": false, "lines": true, "sl_up": null, "tp_resting": true, "armed_at": T0 - 600.0, "placed": {}, "mod": {"at": T0 - 300.0}});
+        for (k, v) in extra.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        bracket_save(&dir, &serde_json::from_value(json!({"ETHUSDC:LONG": b})).unwrap()).unwrap();
+        let mut w = Watcher::new(&dir, "ETHUSDC");
+        let mut io = ScriptIo::new(&dir);
+        (io.t, io.lock) = (T0, lock);
+        io.account = json!({"ok": true, "generated_at": iso_utc(T0), "positions": [{"symbol": "ETHUSDC", "side": "LONG", "qty": 0.5}]});
+        io.sec = json!({"eth": [[T0 - 1.0, px]]});
+        io.bars = json!({"eth": []});
+        io.bars_patch = patch.as_array().cloned().unwrap_or_default(); // 첫 bars 호출 때 = 틱이 무장을 읽은 뒤(그 사이 수정)
+        io.script = serde_json::from_value(json!({"clear_bracket": [clear], "exit_plan": [{"plan": plan_for("ETHUSDC", "LONG")}],
+                                                  "run_exit": [{"slot": {"phase": "error", "error": "시험: 청산 멈춤"}}],
+                                                  "cancel_exit_orders": [{"ret": {"cancelled": 0, "errors": []}}]})).unwrap();
+        block_on(w.bracket_tick(&mut io)).unwrap();
+        let after = bracket_load(&dir).get("ETHUSDC:LONG").cloned().unwrap_or(Value::Null);
+        let _ = std::fs::remove_dir_all(&dir);
+        (after, io.calls, w.exiting.iter().collect::<Vec<_>>())
+    };
+    let names = |calls: &[Value]| calls.iter().map(|c| c[1].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let ok = json!({"ret": {"cancelled": 1}});
+
+    // ① 손절 닿음: 익절 지우기(전부) → 조립 → 청산 · 청산 시작 순간의 파일 = fired true · tp_resting false
+    let (after, calls, exiting) = run("fire", json!({}), 2470.0, ok.clone(), false, json!([]));
+    assert_eq!(names(&calls), ["account", "bars", "sec", "clear_bracket", "exit_plan", "run_exit"], "익절 지우기가 먼저");
+    assert_eq!(calls[3].as_array().unwrap()[2..], [json!("ETHUSDC"), json!("LONG"), json!(false), json!(false)]);
+    let at_exit = &calls[5][4]["ETHUSDC:LONG"];
+    assert_eq!((&at_exit["fired"], &at_exit["tp_resting"]), (&json!(true), &json!(false)), "청산 전에 파일에 굳힘 {at_exit}");
+    assert!(exiting.is_empty(), "끝나면 exiting 에서 뺀다");
+    assert_eq!((&after["fired"], &after["tp_resting"]), (&json!(true), &json!(false)), "청산이 멈춰 무장이 남아도 굳힌 채 {after}");
+
+    // ② 손절 해제(sl_off) 뒤 익절 닿음(거래소에 못 건 익절 = 감시 몫) = fired "tp"(손절 해제로 멈춘 손절 청산 true 와 구별)
+    let (_, calls, _) = run("sl_off", json!({"sl_off": true, "tp_resting": false}), 2560.0, ok.clone(), false, json!([]));
+    let at_exit = &calls.iter().find(|c| c[1] == "run_exit").unwrap_or_else(|| panic!("익절로 청산 {calls:?}"))[4]["ETHUSDC:LONG"];
+    assert_eq!((&at_exit["fired"], &at_exit["tp_resting"]), (&json!("tp"), &json!(false)), "{at_exit}");
+
+    // ③ 취소 실패: 청산 안 감 · 10초 뒤 다시 · 사유 · fired 안 굳힘 · exiting 에서 뺌
+    let (after, calls, exiting) = run("cancel_fail", json!({}), 2470.0, json!({"ret": {"errors": ["500 x", "-2011 y"]}}), false, json!([]));
+    assert_eq!(names(&calls), ["account", "bars", "sec", "clear_bracket"]);
+    assert_eq!(after["retry_after"], json!(T0 + TP_CANCEL_RETRY_SEC));
+    assert_eq!(after["last_error"], json!("익절 지정가 취소 실패: 500 x; -2011 y"));
+    assert!(after.get("fired").is_none() && after["tp_resting"] == json!(true), "{after}");
+    assert!(exiting.is_empty());
+
+    // ④ 주문 잠금 · ⑤ 그 사이 선 수정(mod.at) · ⑥ 그 사이 손절 해제(파일에만 sl_off) = 이번 틱은 아무것도 안 보내고 안 굳힌다
+    for (name, lock, patch) in [("lock", true, json!([])),
+                                ("moved", false, json!([{"key": "ETHUSDC:LONG", "set": {"mod": {"at": T0 - 1.0}}}])),
+                                ("sl_off_new", false, json!([{"key": "ETHUSDC:LONG", "set": {"sl_off": true}}]))] {
+        let (after, calls, exiting) = run(name, json!({}), 2470.0, ok.clone(), lock, patch);
+        assert_eq!(names(&calls), ["account", "bars", "sec"], "{name}: 미뤄야");
+        assert!(after.get("fired").is_none() && after["tp_resting"] == json!(true) && after.get("retry_after").is_none(), "{name}: {after}");
+        assert!(exiting.is_empty(), "{name}");
+    }
+}
