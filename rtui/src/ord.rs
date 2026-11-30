@@ -1248,6 +1248,8 @@ pub fn with<R>(f: impl FnOnce(&mut St) -> R) -> Option<R> { ST.with(|s| s.borrow
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
 pub fn enable(asset: &str, api: &str, now: f64, store: &Value) { ST.with(|s| *s.borrow_mut() = Some(St::new(asset, api, now, store))); }
 pub fn take_out() -> Vec<Value> { with(|s| s.take_out()).unwrap_or_default() }
+/// 1815: 주문 막대(MANAGE)·선 초안·선 확인이 열려 있으면 참(전체화면 [ ] 가 코인을 안 바꾼다)
+pub fn busy() -> bool { with(|s| s.pop.is_some() || s.draft.is_some() || s.edit.as_ref().is_some_and(|e| e.cfm)).unwrap_or(false) }
 
 #[cfg(test)]
 mod t {

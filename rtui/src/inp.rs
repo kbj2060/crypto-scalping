@@ -43,7 +43,7 @@ const STOCK: [&str; 4] = ["sndk", "soxl", "skhynix", "mu"];
 
 /// 누르기 자리
 #[derive(Clone, Debug, PartialEq)]
-pub enum Hit { Ind, Chip(&'static str), Tab(&'static str), More, Pick(&'static str), Pin(&'static str), Theme, Bell }
+pub enum Hit { Ind, Chip(&'static str), Tab(&'static str), More, Pick(&'static str), Pin(&'static str), Theme, Bell, /** 전체화면 코인 이름(#fpCoinBtn) */ Coin }
 
 #[derive(Default)]
 pub struct Push {
@@ -64,6 +64,8 @@ pub struct St {
     pub active: String, pub pins: Vec<String>, pub pop: bool,
     pub light: bool,
     /** 차트 전체화면(localStorage fpWide -- page.rs 가 처음 장에 읽고 바꿀 때 적는다) */ pub fp_wide: bool,
+    /** 전체화면 오른쪽 칸 서랍(localStorage fpSide · 4092) */ pub fp_side: bool,
+    /** 전체화면 코인 이름 단추 자리(화면 px · page.rs 가 매 장 · 아니면 None) -- 선택 창이 그 아래에 뜬다(1801 open(coinBtn)) */ pub coin_at: Option<[f64; 2]>,
     pub nc: Option<Value>, nc_at: f64, pub nc_open: bool, pub seen: f64, seen_pending: bool, pub push: Push,
     pub notes: Option<Map<String, Value>>, notes_at: f64, pub busy: &'static str, pub drafts: HashMap<String, String>,
     /// textarea(날 · 받은 뒤인가 · 글)
@@ -100,6 +102,7 @@ impl St {
         if let Some(Value::Array(a)) = s["snapPins"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()) { self.pins = a.iter().map(js_str).collect(); }
         self.light = s["dashTheme"].as_str() == Some("light");
         self.fp_wide = s["fpWide"].as_str() == Some("1"); // 4121
+        self.fp_side = s["fpSide"].as_str() == Some("1"); // 4092
         self.seen = s["ncSeenAt"].as_str().and_then(|t| t.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
     }
 
@@ -585,16 +588,29 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
         boxes.push([px, py, pw, ph]);
     }
     // 코인·주식 선택 창(#assetPop · 폭 min(540, 창 − 16) · «전체» 단추 아래 8 · 왼쪽 = 단추 왼쪽, 화면 안으로)
+    // 전체화면 코인 이름(.fp-coin-btn · 높이 34 · 안쪽 8|14 · 글 15px 800 등폭 자간 .14em · 사이 8 · 화살표 11 · 열리면 뒤집힘) -- 폭 = 41 + 글
+    let coin = s.coin_at.map(|[cx, cy]| {
+        let sym = s.active.to_uppercase();
+        let w = 8.0 + m(&sym, 15.0, 800, true) + 2.1 * sym.chars().count() as f64 + 8.0 + 11.0 + 14.0;
+        v.push(It::T { x: cx + 8.0, y: cy + 7.0, s: sym, size: 15.0, wt: 800, mono: true, ls: 2.1, c: Col::Text, a: 1.0, k: false });
+        let (a, b) = if s.pop { (7.5, 4.0) } else { (4.5, 8.0) };
+        v.push(It::S { x: cx + w - 14.0 - 11.0, y: cy + 11.5, w: 11.0, h: 11.0, vb: [12.0, 12.0], meet: true, a: 1.0, k: false,
+                       els: vec![crate::mt::El::Path { segs: vec![vec![[2.5, a], [6.0, b], [9.5, a]]], c: if s.pop { Col::Text } else { Col::Muted }, a: 1.0, sw: 1.8, dash: None, ns: false }] });
+        hits.push(([cx, cy, w, 34.0], Hit::Coin));
+        boxes.push([cx, cy, w, 34.0]);
+        [cx, cy + 34.0]
+    });
     if s.pop {
         let w = 540f64.min(sw - 16.0);
-        let px = 8f64.max(more_x.min(sw - w - 8.0));
-        let py = y0 + BH + 8.0;
+        let px = coin.map_or(8f64.max(more_x.min(sw - w - 8.0)), |c| c[0]);
+        let py = coin.map_or(y0 + BH + 8.0, |c| c[1] + 8.0);
         let groups = s.pop_groups();
         let cols = 4.0;
         let cwid = (w - 24.0 - 6.0 * (cols - 1.0)) / cols;
         let mut h = 12.0;
         for g in &groups { h += 18.0 + ((g.1.len() as f64) / cols).ceil() * 36.0; }
         h += 4.0;
+        if coin.is_some() { h += 37.0; } // 전체화면 = 단축키 줄(.asset-pop-keys · 위 10 · 선 · 안쪽 8 · 11px)
         bx(&mut pv, px, py, w, h, Col::Rgb(0x23, 0x28, 0x31), 1.0, 14.0);
         ol(&mut pv, px, py, w, h, Col::Line, 1.0, 14.0);
         let mut gy = py + 12.0;
@@ -614,6 +630,12 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
             }
             gy += ((list.len() as f64) / cols).ceil() * 36.0;
         }
+        if coin.is_some() { // ponytail: 검색 칸(⛔ 입력)이 없어 «이름 입력 후 Enter» 는 뺐다
+            bx(&mut pv, px + 16.0, gy + 6.0, w - 32.0, 1.0, Col::Line, 1.0, 0.0);
+            let mut kx = px + 16.0;
+            for k in ["[", "]"] { ol(&mut pv, kx, gy + 15.0, 15.0, 17.0, Col::Line, 1.0, 4.0); txt(&mut pv, kx + 4.5, gy + 18.5, k, 10.0, 700, Col::Muted, 1.0); kx += 19.0; }
+            txt(&mut pv, kx + 2.0, gy + 18.0, "이전·다음 · 전체화면 그대로", 11.0, 600, Col::Muted, 1.0);
+        }
         boxes.push([px, py, w, h]);
     }
     match s.ind_at { Some(_) => { boxes.push([row_x, y0 - 1.0, x1 - row_x, BH + 2.0]); boxes.push([ind_x, y - 1.0, iw, 34.0]); } None => boxes.push([x, y - 1.0, x1 - x, BH + 2.0]) }
@@ -624,11 +646,11 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
 pub fn press(s: &mut St, h: Option<Hit>, now: f64, api: &str) -> Option<&'static str> {
     // 바깥 누르기 = 팝업 닫기(6711 · 1826) -- 팝업 안·제 단추는 아님
     if s.ind && !matches!(h, Some(Hit::Ind | Hit::Chip(_))) { s.ind = false; }
-    if s.pop && !matches!(h, Some(Hit::More | Hit::Pick(_) | Hit::Pin(_))) { s.pop = false; }
+    if s.pop && !matches!(h, Some(Hit::More | Hit::Coin | Hit::Pick(_) | Hit::Pin(_))) { s.pop = false; }
     match h? {
         Hit::Ind => s.ind = !s.ind,
         Hit::Chip(k) => s.toggle(k),
-        Hit::More => s.pop = !s.pop,
+        Hit::More | Hit::Coin => s.pop = !s.pop,
         Hit::Pin(a) => s.pin(a),
         Hit::Pick(a) => { s.pop = false; if s.pick(a) { return Some(a); } }
         Hit::Tab(a) => if s.pick(a) { return Some(a); },
@@ -687,6 +709,20 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
             ui.ctx().request_repaint();
         }
         if esc { with(|s| { s.ind = false; s.pop = false; }); }
+        // 1813 [ ] = 이전·다음 코인(보이는 탭 = 칩 차례 · 목록에만 있는 코인이면 처음·끝) -- 전체화면에서만 · 주문 확인·초안이 열려 있으면 안 바꾼다
+        let br = ui.input(|i| if i.modifiers.ctrl || i.modifiers.alt || i.modifiers.command { 0 } else if i.key_pressed(egui::Key::CloseBracket) { 1 } else if i.key_pressed(egui::Key::OpenBracket) { -1 } else { 0 });
+        if br != 0 && !crate::ord::busy() {
+            let next = with(|s| {
+                if s.coin_at.is_none() { return None; }
+                let ks = s.chips(); let n = ks.len() as i32;
+                if n < 2 { return None; }
+                let i = ks.iter().position(|a| *a == s.active).map(|i| i as i32);
+                let j = match i { None => if br > 0 { 0 } else { n - 1 }, Some(i) => (i + br + n) % n };
+                let a = ks[j as usize];
+                s.pick(a).then_some(a)
+            });
+            if let Some(a) = next { switch(ch, a); ui.ctx().request_repaint(); }
+        }
         let hov = ui.input(|i| i.pointer.hover_pos());
         ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !inside(*pos), Event::MouseWheel { .. } => !hov.is_some_and(inside), _ => true }));
         if hov.is_some_and(|q| hit(q).is_some()) { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
@@ -1127,7 +1163,7 @@ mod t {
 
 /// 시험(compare/inp_e2e.py): 누르기 이름(Ind · Chip:fvg · Tab:sol · More · Pick:sol · Pin:btc · Theme · Bell)
 pub fn hit_name(h: &Hit) -> String {
-    match h { Hit::Ind => "Ind".into(), Hit::Chip(k) => format!("Chip:{k}"), Hit::Tab(a) => format!("Tab:{a}"), Hit::More => "More".into(), Hit::Pick(a) => format!("Pick:{a}"),
+    match h { Hit::Ind => "Ind".into(), Hit::Chip(k) => format!("Chip:{k}"), Hit::Tab(a) => format!("Tab:{a}"), Hit::More => "More".into(), Hit::Coin => "Coin".into(), Hit::Pick(a) => format!("Pick:{a}"),
               Hit::Pin(a) => format!("Pin:{a}"), Hit::Theme => "Theme".into(), Hit::Bell => "Bell".into() }
 }
 /// 시험: egui 위젯(알림 센터 모달 단추 · 오답 ✕) 대신 같은 처리기 -- toggle · test · local · wdel:ID (막힌 단추는 안 누른다)

@@ -65,11 +65,13 @@ impl Rem {
     }
 }
 
-/// app.js densityColor(t) -- 다크 DENSITY_STOPS_DARK
+/// app.js densityColor(t) -- 다크 DENSITY_STOPS_DARK · 글래스 DENSITY_STOPS_LIGHT(8582 · data-theme light)
 pub(crate) fn density(t: f64) -> Col {
-    const S: [(f64, [f64; 3]); 4] = [(0.0, [34.0, 56.0, 84.0]), (0.35, [44.0, 82.0, 120.0]), (0.7, [62.0, 118.0, 166.0]), (1.0, [96.0, 156.0, 208.0])];
+    const D: [(f64, [f64; 3]); 4] = [(0.0, [34.0, 56.0, 84.0]), (0.35, [44.0, 82.0, 120.0]), (0.7, [62.0, 118.0, 166.0]), (1.0, [96.0, 156.0, 208.0])];
+    const L: [(f64, [f64; 3]); 4] = [(0.0, [214.0, 225.0, 240.0]), (0.35, [158.0, 186.0, 221.0]), (0.7, [86.0, 132.0, 190.0]), (1.0, [21.0, 58.0, 115.0])];
+    let st = if crate::draw::light() { L } else { D };
     let t = t.clamp(0.0, 1.0);
-    for w in S.windows(2) {
+    for w in st.windows(2) {
         let ((t0, c0), (t1, c1)) = (w[0], w[1]);
         if t <= t1 {
             let f = (t - t0) / (t1 - t0);
@@ -77,7 +79,7 @@ pub(crate) fn density(t: f64) -> Col {
             return Col::Rgb(m(0), m(1), m(2));
         }
     }
-    Col::Rgb(96, 156, 208)
+    let l = st[3].1; Col::Rgb(l[0] as u8, l[1] as u8, l[2] as u8)
 }
 /// .lq-cu / .lq-cd = color-mix(in srgb, good|bad 60%, --chart-bg)
 pub(crate) const CU: Col = Col::Rgb(65, 125, 93);

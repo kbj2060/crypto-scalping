@@ -200,7 +200,9 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let (liq_c, dt_w, dt_g) = ((72.0 * ps).round(), (64.0 * ps).round(), 6.0); // 8584
     // 8816 BOOK_W: 원본 1단은 오른쪽 끝 호가 기둥(84 · 플롯 폭 < 1000 이면 64) -- 그 안 호가 막대·위 막대 계기 넷 = bookcol.rs(lib.rs 가 1단만 그린다)
     let book_w = if one { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
-    let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0; // 8826
+    // 11-30 사용자 «호가 프로파일 너비 2배»: 맨 왼쪽 호가 띠(book.rs · trade_x0 + 4 ~ 체결·델타 − 6 = liq_c + trade_w + 2·dt_g − 2)를 그 폭만큼 더 -- 캔들 칸이 그만큼 좁아진다(원본 화면엔 이 칸이 없다)
+    let book2 = liq_c + trade_w + 2.0 * dt_g - 2.0;
+    let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2; // 8826 + 호가 띠 2배
     let cw = w - ml - mr - reg_w; // 8586
     let quad_h = if one { 108.0 } else { 172.0 }; // 8791 FP_LIN 이면 172(11-23 108 → 172 -- 리본 22 + CVD 캔들 판)
     let lane_in = if one { 0.0 } else { quad_h + 24.0 }; // 8841
