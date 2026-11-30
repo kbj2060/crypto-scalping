@@ -70,6 +70,157 @@ fn hms(s: f64, tz: i64, n: usize) -> String {
 
 struct Row { t: f64, p: f64, b: f64, s: f64, u: f64 }
 struct Lb { x: f64, y: f64, r: f64, u: f64 }
+/// 그림 칸 축: 시간 t0 ~ t0 + win → 왼쪽 l0 · 폭 pw · 가격 lo ~ hi → 위 top · 높이 ph
+struct Ax { t0: f64, win: f64, l0: f64, pw: f64, top: f64, ph: f64, lo: f64, hi: f64 }
+impl Ax {
+    fn x_of(&self, t: f64) -> f64 { self.l0 + (t - self.t0) / self.win * self.pw }
+    fn y_of(&self, p: f64) -> f64 { self.top + self.ph - (p - self.lo) / (self.hi - self.lo) * self.ph }
+    fn clip(&self, g: &mut G) { g.save(); g.begin(); g.rect(self.l0, self.top, self.pw, self.ph); g.clip(); }
+}
+/// 축 글(테 3 · 차트 바탕)
+fn halo(g: &mut G, s: &str, x: f64, y: f64, c: &str) { g.s.lw = 3.0; g.s.stroke = "--chart-bg".into(); g.stroke_text(s, x, y); g.s.fill = c.into(); g.text(s, x, y, false); }
+/// 그림 칸 위 글(테 4 · 짙은 바탕 -- 버블 금액·지지/저항) -- halo 와 테 두께·색이 다르다
+fn dark_halo(g: &mut G, s: &str, x: f64, y: f64, c: &str) { (g.s.lw, g.s.stroke) = (4.0, "rgba(14,30,44,0.9)".into()); g.stroke_text(s, x, y); g.s.fill = c.into(); g.text(s, x, y, false); }
+
+/// 체결 열지도(칸 = dt × bs · 색 = lut)
+fn heat(g: &mut G, ax: &Ax, mr: &Ras, t_end: f64) {
+    let lt = lut();
+    let (col_w, row_h) = (mr.dt / ax.win * ax.pw, mr.bs / (ax.hi - ax.lo) * ax.ph);
+    for c2 in 0..mr.cols {
+        let tc2 = mr.t0 + c2 as f64 * mr.dt;
+        if tc2 + mr.dt <= ax.t0 || tc2 > t_end { continue; }
+        for j in 0..mr.nb {
+            let v = mr.q[c2 * mr.nb + j]; if v == 0 { continue; }
+            let pj = (mr.blo + j as f64) * mr.bs; if pj < ax.lo - mr.bs || pj > ax.hi + mr.bs { continue; }
+            g.s.fill = lt[(v as i32).abs().min(127) as usize].clone(); g.fill_rect(ax.x_of(tc2), ax.y_of(pj + mr.bs / 2.0), col_w + 0.6, row_h + 0.6);
+        }
+    }
+}
+/// 1초 버블(작은 쪽부터 · 큰 것 = 고리 + 금액 이름표 -- 겹치면 뺀다)
+fn bubbles(g: &mut G, ax: &Ax, rows: &mut [Row], narrow: bool, sc: f64) {
+    let win = ax.win;
+    let zs = (180.0 / win).sqrt();
+    let k = if narrow { 5.0 } else { 10.0 } * zs;
+    let mut labels: Vec<Lb> = vec![];
+    rows.sort_by(|p, q| p.u.total_cmp(&q.u));
+    for x in rows.iter() {
+        let col = if x.b >= x.s { "--good" } else { "--bad" };
+        let (cx, cy) = (ax.x_of(x.t + 0.5), ax.y_of(x.p));
+        (g.s.fill, g.s.stroke) = (col.into(), col.into());
+        if x.u < 25000.0 * sc { g.s.a = 0.7; g.begin(); g.arc(cx, cy, if narrow { 1.6 } else { 2.0 }); g.fill(); continue; }
+        let r = (if narrow { 13.0 } else { 28.0 } * zs).min(3.0 + k * (x.u / 1e5 / sc).sqrt());
+        g.begin(); g.arc(cx, cy, r); g.s.a = 0.6; g.fill(); g.s.a = 1.0; g.s.lw = 1.2; g.stroke();
+        if x.u >= if narrow { 2e5 } else { 1e5 } * sc * win / 180.0 {
+            (g.s.lw, g.s.stroke) = (1.6, PRICE.into()); g.begin(); g.arc(cx, cy, r + 2.5); g.stroke();
+            labels.push(Lb { x: cx, y: cy, r, u: x.u });
+        }
+    }
+    g.s.a = 1.0;
+    g.font(800, if narrow { 10.5 } else { 12.0 }); (g.s.base, g.s.align) = ("middle", "left");
+    let mut placed: Vec<(f64, f64)> = vec![];
+    labels.sort_by(|p, q| q.u.total_cmp(&p.u));
+    for lb in labels.iter().take(if win > 180.0 { 10 } else { 40 }) {
+        let txt = won_usd(lb.u);
+        let tw = g.measure(&txt);
+        let mut tx = lb.x + lb.r + 5.0;
+        if tx + tw > ax.l0 + ax.pw - 4.0 { tx = lb.x - lb.r - 5.0 - tw; }
+        if placed.iter().any(|p| (p.1 - lb.y).abs() < 14.0 && (p.0 - tx).abs() < tw + 6.0) { continue; }
+        placed.push((tx, lb.y));
+        dark_halo(g, &txt, tx, lb.y, PRICE);
+    }
+}
+/// 지지·저항 선(범위 밖 첫 줄 = 위·아래 끝에 화살표 글)
+fn sr_lines(g: &mut G, ax: &Ax, sr: &Sr, last: f64) {
+    let (l0, pw, top, ph) = (ax.l0, ax.pw, ax.top, ax.ph);
+    let mut edge: Vec<(bool, String, f64)> = vec![];
+    let sr_line = |g: &mut G, yy: f64, c: &str, lw: f64| {
+        ax.clip(g);
+        (g.s.stroke, g.s.lw) = (c.into(), lw); g.s.dash = vec![6.0, 4.0]; g.line(l0, yy, l0 + pw, yy);
+        g.restore();
+    };
+    g.font(700, 11.0); (g.s.base, g.s.align) = ("middle", "left");
+    for (res, lv) in [(true, &sr.res), (false, &sr.sup)] {
+        let c = if res { "--liq-resistance" } else { "--liq-support" };
+        for (i, &(pv, wp)) in lv.iter().enumerate() {
+            let tag = format!("{}{}", if res { "저항" } else { "지지" }, i + 1);
+            if !(pv > 0.0) { continue; }
+            if pv < ax.lo || pv > ax.hi { if i == 0 { edge.push((res, tag, pv)); } continue; }
+            let yy = round(ax.y_of(pv)) + 0.5;
+            sr_line(g, yy, c, 1f64.max(4f64.min(round(1.0 + wp * 3.0))));
+            dark_halo(g, &format!("{tag} {}", fmt_px(pv)), l0 + 6.0, yy - 9.0, c);
+        }
+    }
+    for (res, tag, p) in edge {
+        let d = (p / last - 1.0) * 100.0;
+        let c = if res { "--liq-resistance" } else { "--liq-support" };
+        let txt = format!("{tag} {}{}{}{}%", fmt_px(p), if res { " ↑ " } else { " ↓ " }, if d > 0.0 { "+" } else { "" }, fixed(d, 2));
+        sr_line(g, if res { top + 1.5 } else { top + ph - 1.5 }, c, 2.0);
+        dark_halo(g, &txt, l0 + 6.0, if res { top + 13.0 } else { top + ph - 13.0 }, c);
+    }
+}
+/// 아래 거래대금 막대(bkk 초 묶음 · 매수 | 매도) + 눈금 선 → (bkk, 눈금 간격, 위 끝)
+fn vol_bars(g: &mut G, ax: &Ax, rows: &[Row], t_end: f64, narrow: bool, base: f64, vh: f64) -> (f64, f64, f64) {
+    let (win, l0, pw, t0) = (ax.win, ax.l0, ax.pw, ax.t0);
+    let bkk = 1f64.max(round(win / if narrow { 30.0 } else { 60.0 }));
+    let k0 = (t0 / bkk).floor();
+    let nb = ((t_end / bkk).floor() - k0 + 1.0) as usize;
+    let mut vb = vec![[0.0f64; 2]; nb];
+    for x in rows { let i = ((x.t / bkk).floor() - k0).max(0.0).min(nb as f64 - 1.0) as usize; vb[i][0] += x.b; vb[i][1] += x.s; }
+    let vmax = vb.iter().fold(1f64, |m, b| m.max(b[0]).max(b[1]));
+    let vs = nice(vmax / 2.0);
+    let vtop = vs * (vmax / vs).ceil();
+    let y_v = |val: f64| y_v(base, vh, vtop, val);
+    (g.s.lw, g.s.stroke, g.s.a) = (1.0, "--line".into(), 0.82);
+    let mut gv = vs;
+    while gv <= vtop + 1e-9 { let gy = round(y_v(gv)) + 0.5; g.line(l0, gy, l0 + pw, gy); gv += vs; }
+    g.s.a = 1.0;
+    let bw2 = pw * bkk / win;
+    let hw = 1f64.max(bw2 * 0.39);
+    g.save(); g.begin(); g.rect(l0, base - vh, pw, vh + 1.0); g.clip();
+    for (i2, b) in vb.iter().enumerate() {
+        let x = ax.x_of((k0 + i2 as f64) * bkk) + bw2 * 0.11;
+        let (hb, hs) = (base - y_v(b[0]), base - y_v(b[1]));
+        g.s.a = 0.86; g.s.fill = "--good".into(); g.fill_rect(x, base - hb, hw, hb); g.s.fill = "--bad".into(); g.fill_rect(x + hw, base - hs, hw, hs);
+    }
+    g.restore(); g.s.a = 1.0;
+    (bkk, vs, vtop)
+}
+/// 거래대금 → y(바닥 base · 높이 vh − 2 = 위 끝 vtop)
+fn y_v(base: f64, vh: f64, vtop: f64, val: f64) -> f64 { base - val / vtop * (vh - 2.0) }
+/// 오른쪽 가격 눈금 + 현재가 알약(넓은 화면만)
+fn price_axis(g: &mut G, ax: &Ax, last: f64, r0: f64) {
+    let (l0, pw, top, ph) = (ax.l0, ax.pw, ax.top, ax.ph);
+    let ly = ax.y_of(last);
+    let ps = nice((ax.hi - ax.lo) / 3f64.max(ph / 70.0));
+    let dec = 0f64.max(-((ps.ln() / std::f64::consts::LN_10) + 1e-9).floor()) as usize;
+    g.font(600, 12.0); (g.s.base, g.s.align) = ("middle", "left");
+    let mut p = (ax.lo / ps).ceil() * ps;
+    while p <= ax.hi { let y = ax.y_of(p); if !(y < top + 6.0 || y > top + ph - 6.0 || (y - ly).abs() < 14.0) { halo(g, &fixed(p, dec), l0 + pw + 6.0, y, "--muted"); } p += ps; }
+    if ly >= top && ly <= top + ph {
+        let lab = fmt_px(last); g.font(800, 13.0);
+        let bw = (r0 - 4.0).min(g.measure(&lab) + 12.0);
+        g.s.fill = PRICE.into(); g.begin(); g.round_rect(l0 + pw + 2.0, ly - 11.0, bw, 22.0, 6.0); g.fill();
+        g.s.fill = BG.into(); g.text(&lab, l0 + pw + 8.0, ly + 1.0, false);
+    }
+}
+/// 아래 시각 눈금(30초~10분 간격 · 세로 점선)
+fn time_axis(g: &mut G, ax: &Ax, t_end: f64, tz: i64, narrow: bool, base: f64) {
+    let (l0, pw, top) = (ax.l0, ax.pw, ax.top);
+    let ev = [30.0, 60.0, 120.0, 300.0, 600.0].into_iter().find(|&s| s >= ax.win / 2f64.max(pw / 70.0)).unwrap_or(600.0);
+    g.font(700, if narrow { 12.0 } else { 13.0 }); (g.s.align, g.s.base, g.s.stroke) = ("center", "top", "--line".into());
+    let mut s = (ax.t0 / ev).ceil() * ev;
+    while s < t_end {
+        let xs = ax.x_of(s);
+        if !(xs < l0 + 24.0 || xs > l0 + pw - 24.0) {
+            g.s.fill = "--muted".into(); g.text(&hms(s, tz, if ev < 60.0 { 8 } else { 5 }), xs, base + 8.0, false);
+            let xr = round(xs) + 0.5;
+            g.line(xr, base, xr, base + 5.0);
+            g.s.a = 0.35; g.s.dash = vec![3.0, 4.0]; g.line(xr, top, xr, base); g.s.dash = vec![]; g.s.a = 1.0;
+        }
+        s += ev;
+    }
+    g.s.stroke = "--line".into(); g.line(l0, base + 0.5, l0 + pw, base + 0.5);
+}
 
 impl St {
     /// 31 drawInto(cv, st, false) -- 반환 = (명령, 상태 글 #bubbleMapStatus)
@@ -113,151 +264,32 @@ impl St {
         let vh = round(ih * 0.2);
         let ph = ih - vh - gap;
         let base = top + ih;
-        let vy0 = base - vh;
-        let x_of = |t: f64| l0 + (t - t0) / win * pw;
-        let y_of = |p: f64| top + ph - (p - lo) / (hi - lo) * ph;
+        let ax = Ax { t0, win, l0, pw, top, ph, lo, hi };
         self.geo = Some((t0, l0, pw));
-        let halo = |g: &mut G, s: &str, x: f64, y: f64, c: &str| { g.s.lw = 3.0; g.s.stroke = "--chart-bg".into(); g.stroke_text(s, x, y); g.s.fill = c.into(); g.text(s, x, y, false); };
 
-        g.save(); g.begin(); g.rect(l0, top, pw, ph); g.clip();
+        ax.clip(&mut g);
         g.s.fill = BG.into(); g.fill_rect(l0, top, pw, ph);
-        if let Some(mr) = mm {
-            let lt = lut();
-            let (col_w, row_h) = (mr.dt / win * pw, mr.bs / (hi - lo) * ph);
-            for c2 in 0..mr.cols {
-                let tc2 = mr.t0 + c2 as f64 * mr.dt;
-                if tc2 + mr.dt <= t0 || tc2 > t_end { continue; }
-                for j in 0..mr.nb {
-                    let v = mr.q[c2 * mr.nb + j]; if v == 0 { continue; }
-                    let pj = (mr.blo + j as f64) * mr.bs; if pj < lo - mr.bs || pj > hi + mr.bs { continue; }
-                    g.s.fill = lt[(v as i32).abs().min(127) as usize].clone(); g.fill_rect(x_of(tc2), y_of(pj + mr.bs / 2.0), col_w + 0.6, row_h + 0.6);
-                }
-            }
-        }
+        if let Some(mr) = mm { heat(&mut g, &ax, mr, t_end); }
         if !mids.is_empty() {
             let cw = mm.unwrap().dt / win * pw;
             (g.s.stroke, g.s.lw) = (PRICE.into(), 2.0); g.begin();
-            for (i, d) in mids.iter().enumerate() { let (x, y) = (x_of(d[0]), y_of(d[1])); if i > 0 { g.lt(x, y); } else { g.mv(x, y); } g.lt(x + cw, y); }
+            for (i, d) in mids.iter().enumerate() { let (x, y) = (ax.x_of(d[0]), ax.y_of(d[1])); if i > 0 { g.lt(x, y); } else { g.mv(x, y); } g.lt(x + cw, y); }
             g.stroke();
         }
-        let zs = (180.0 / win).sqrt();
-        let k = if narrow { 5.0 } else { 10.0 } * zs;
-        let mut labels: Vec<Lb> = vec![];
-        rows.sort_by(|p, q| p.u.total_cmp(&q.u));
-        for x in &rows {
-            let col = if x.b >= x.s { "--good" } else { "--bad" };
-            let (cx, cy) = (x_of(x.t + 0.5), y_of(x.p));
-            (g.s.fill, g.s.stroke) = (col.into(), col.into());
-            if x.u < 25000.0 * self.sc { g.s.a = 0.7; g.begin(); g.arc(cx, cy, if narrow { 1.6 } else { 2.0 }); g.fill(); continue; }
-            let r = (if narrow { 13.0 } else { 28.0 } * zs).min(3.0 + k * (x.u / 1e5 / self.sc).sqrt());
-            g.begin(); g.arc(cx, cy, r); g.s.a = 0.6; g.fill(); g.s.a = 1.0; g.s.lw = 1.2; g.stroke();
-            if x.u >= if narrow { 2e5 } else { 1e5 } * self.sc * win / 180.0 {
-                (g.s.lw, g.s.stroke) = (1.6, PRICE.into()); g.begin(); g.arc(cx, cy, r + 2.5); g.stroke();
-                labels.push(Lb { x: cx, y: cy, r, u: x.u });
-            }
-        }
-        g.s.a = 1.0;
-        g.font(800, if narrow { 10.5 } else { 12.0 }); (g.s.base, g.s.align) = ("middle", "left");
-        let mut placed: Vec<(f64, f64)> = vec![];
-        labels.sort_by(|p, q| q.u.total_cmp(&p.u));
-        for lb in labels.iter().take(if win > 180.0 { 10 } else { 40 }) {
-            let txt = won_usd(lb.u);
-            let tw = g.measure(&txt);
-            let mut tx = lb.x + lb.r + 5.0;
-            if tx + tw > l0 + pw - 4.0 { tx = lb.x - lb.r - 5.0 - tw; }
-            if placed.iter().any(|p| (p.1 - lb.y).abs() < 14.0 && (p.0 - tx).abs() < tw + 6.0) { continue; }
-            placed.push((tx, lb.y));
-            (g.s.lw, g.s.stroke) = (4.0, "rgba(14,30,44,0.9)".into()); g.stroke_text(&txt, tx, lb.y); g.s.fill = PRICE.into(); g.text(&txt, tx, lb.y, false);
-        }
+        bubbles(&mut g, &ax, &mut rows, narrow, self.sc);
         g.restore();
-
-        if let Some(sr) = sr {
-            let mut edge: Vec<(bool, String, f64)> = vec![];
-            let sr_txt = |g: &mut G, s: &str, x: f64, y: f64, c: &str| { (g.s.lw, g.s.stroke) = (4.0, "rgba(14,30,44,0.9)".into()); g.stroke_text(s, x, y); g.s.fill = c.into(); g.text(s, x, y, false); };
-            let sr_line = |g: &mut G, yy: f64, c: &str, lw: f64| {
-                g.save(); g.begin(); g.rect(l0, top, pw, ph); g.clip();
-                (g.s.stroke, g.s.lw) = (c.into(), lw); g.s.dash = vec![6.0, 4.0]; g.line(l0, yy, l0 + pw, yy);
-                g.restore();
-            };
-            g.font(700, 11.0); (g.s.base, g.s.align) = ("middle", "left");
-            for (res, lv) in [(true, &sr.res), (false, &sr.sup)] {
-                let c = if res { "--liq-resistance" } else { "--liq-support" };
-                for (i, &(pv, wp)) in lv.iter().enumerate() {
-                    let tag = format!("{}{}", if res { "저항" } else { "지지" }, i + 1);
-                    if !(pv > 0.0) { continue; }
-                    if pv < lo || pv > hi { if i == 0 { edge.push((res, tag, pv)); } continue; }
-                    let yy = round(y_of(pv)) + 0.5;
-                    sr_line(&mut g, yy, c, 1f64.max(4f64.min(round(1.0 + wp * 3.0))));
-                    sr_txt(&mut g, &format!("{tag} {}", fmt_px(pv)), l0 + 6.0, yy - 9.0, c);
-                }
-            }
-            for (res, tag, p) in edge {
-                let d = (p / last - 1.0) * 100.0;
-                let c = if res { "--liq-resistance" } else { "--liq-support" };
-                let txt = format!("{tag} {}{}{}{}%", fmt_px(p), if res { " ↑ " } else { " ↓ " }, if d > 0.0 { "+" } else { "" }, fixed(d, 2));
-                sr_line(&mut g, if res { top + 1.5 } else { top + ph - 1.5 }, c, 2.0);
-                sr_txt(&mut g, &txt, l0 + 6.0, if res { top + 13.0 } else { top + ph - 13.0 }, c);
-            }
-        }
-
-        let bkk = 1f64.max(round(win / if narrow { 30.0 } else { 60.0 }));
-        let k0 = (t0 / bkk).floor();
-        let nb = ((t_end / bkk).floor() - k0 + 1.0) as usize;
-        let mut vb = vec![[0.0f64; 2]; nb];
-        for x in &rows { let i = ((x.t / bkk).floor() - k0).max(0.0).min(nb as f64 - 1.0) as usize; vb[i][0] += x.b; vb[i][1] += x.s; }
-        let vmax = vb.iter().fold(1f64, |m, b| m.max(b[0]).max(b[1]));
-        let vs = nice(vmax / 2.0);
-        let vtop = vs * (vmax / vs).ceil();
-        let y_v = |val: f64| base - val / vtop * (vh - 2.0);
-        (g.s.lw, g.s.stroke, g.s.a) = (1.0, "--line".into(), 0.82);
-        let mut gv = vs;
-        while gv <= vtop + 1e-9 { let gy = round(y_v(gv)) + 0.5; g.line(l0, gy, l0 + pw, gy); gv += vs; }
-        g.s.a = 1.0;
-        let bw2 = pw * bkk / win;
-        let hw = 1f64.max(bw2 * 0.39);
-        g.save(); g.begin(); g.rect(l0, vy0, pw, vh + 1.0); g.clip();
-        for (i2, b) in vb.iter().enumerate() {
-            let x = x_of((k0 + i2 as f64) * bkk) + bw2 * 0.11;
-            let (hb, hs) = (base - y_v(b[0]), base - y_v(b[1]));
-            g.s.a = 0.86; g.s.fill = "--good".into(); g.fill_rect(x, base - hb, hw, hb); g.s.fill = "--bad".into(); g.fill_rect(x + hw, base - hs, hw, hs);
-        }
-        g.restore(); g.s.a = 1.0;
-
-        let ly = y_of(last);
-        let ps = nice((hi - lo) / 3f64.max(ph / 70.0));
-        let dec = 0f64.max(-((ps.ln() / std::f64::consts::LN_10) + 1e-9).floor()) as usize;
+        if let Some(sr) = sr { sr_lines(&mut g, &ax, sr, last); }
+        let (bkk, vs, vtop) = vol_bars(&mut g, &ax, &rows, t_end, narrow, base, vh);
         if !narrow {
-            g.font(600, 12.0); (g.s.base, g.s.align) = ("middle", "left");
-            let mut p = (lo / ps).ceil() * ps;
-            while p <= hi { let y = y_of(p); if !(y < top + 6.0 || y > top + ph - 6.0 || (y - ly).abs() < 14.0) { halo(&mut g, &fixed(p, dec), l0 + pw + 6.0, y, "--muted"); } p += ps; }
-            if ly >= top && ly <= top + ph {
-                let lab = fmt_px(last); g.font(800, if narrow { 11.5 } else { 13.0 });
-                let bw = (r0 - 4.0).min(g.measure(&lab) + 12.0);
-                g.s.fill = PRICE.into(); g.begin(); g.round_rect(l0 + pw + 2.0, ly - 11.0, bw, 22.0, 6.0); g.fill();
-                g.s.fill = BG.into(); g.text(&lab, l0 + pw + 8.0, ly + 1.0, false);
-            }
+            price_axis(&mut g, &ax, last, r0);
             g.font(600, 12.0); g.s.align = "left";
             let mut gv2 = vs;
-            while gv2 <= vtop + 1e-9 { halo(&mut g, &won_usd(gv2), l0 + pw + 6.0, y_v(gv2), "--muted"); gv2 += vs; }
+            while gv2 <= vtop + 1e-9 { halo(&mut g, &won_usd(gv2), l0 + pw + 6.0, y_v(base, vh, vtop, gv2), "--muted"); gv2 += vs; }
             halo(&mut g, &format!("{}초 합", bkk as i64), l0 + pw + 6.0, base - 8.0, "--muted");
         }
         g.font(700, 13.0); g.s.align = "center";
         halo(&mut g, &format!("현재가 {}{}", fmt_px(last), if back != 0.0 { " · 지난 구간(더블클릭 = 실시간)" } else { "" }), l0 + pw / 2.0, 10.0, "--text");
-
-        let ev = [30.0, 60.0, 120.0, 300.0, 600.0].into_iter().find(|&s| s >= win / 2f64.max(pw / 70.0)).unwrap_or(600.0);
-        g.font(700, if narrow { 12.0 } else { 13.0 }); (g.s.align, g.s.base, g.s.stroke) = ("center", "top", "--line".into());
-        let mut s = (t0 / ev).ceil() * ev;
-        while s < t_end {
-            let xs = x_of(s);
-            if !(xs < l0 + 24.0 || xs > l0 + pw - 24.0) {
-                g.s.fill = "--muted".into(); g.text(&hms(s, tz, if ev < 60.0 { 8 } else { 5 }), xs, base + 8.0, false);
-                let xr = round(xs) + 0.5;
-                g.line(xr, base, xr, base + 5.0);
-                g.s.a = 0.35; g.s.dash = vec![3.0, 4.0]; g.line(xr, top, xr, base); g.s.dash = vec![]; g.s.a = 1.0;
-            }
-            s += ev;
-        }
-        g.s.stroke = "--line".into(); g.line(l0, base + 0.5, l0 + pw, base + 0.5);
+        time_axis(&mut g, &ax, t_end, tz, narrow, base);
         (g.ops, st)
     }
 

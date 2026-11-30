@@ -586,17 +586,65 @@ fn stats(cx: &mut Cx, a: &[&Trip], x0: f64, y0: f64, w: f64, h: f64) {
     }
 }
 
-/// 2621 acctCalendar + 달력 머리(2822) · 아래 알림 줄
-#[allow(clippy::too_many_arguments)]
-fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &str, sel: Option<&str>, wallet_at: &dyn Fn(f64, Option<f64>) -> f64,
-            inc: Option<&serde_json::Map<String, Value>>, inc_from: &str, inc_cut: f64, x0: f64, y0: f64, w: f64, h: f64) {
-    struct Dd<'a> { pnl: f64, n: usize, inc: Option<&'a Value> }
+/// 달력 하루: 손익 · 왕복 수 · 지갑 기록(인컴 · 있으면 손익 = 그 값)
+struct Dd<'a> { pnl: f64, n: usize, inc: Option<&'a Value> }
+/// 날(키)별 합: 닫힌 왕복 → inc_from 부터는 지갑 기록(없던 날도 |손익| ≥ 0.005 면 더함)
+fn cal_days<'a>(tr: &[Trip], inc: Option<&'a serde_json::Map<String, Value>>, inc_from: &str) -> Vec<(String, Dd<'a>)> {
     let mut days: Vec<(String, Dd)> = vec![];
     for t in tr { let k = key(t.exit); match days.iter_mut().find(|q| q.0 == k) { Some(q) => { q.1.pnl += t.pnl; q.1.n += 1; } None => days.push((k, Dd { pnl: t.pnl, n: 1, inc: None })) } }
     if let Some(m) = inc {
         for (k, o) in days.iter_mut() { if k.as_str() >= inc_from { o.inc = Some(m.get(k.as_str()).unwrap_or(&Value::Null)); o.pnl = o.inc.map_or(0.0, |v| n0(&v["pnl"])); } }
         for (k, o) in m { if k.as_str() >= inc_from && !days.iter().any(|q| &q.0 == k) && n0(&o["pnl"]).abs() >= 0.005 { days.push((k.clone(), Dd { pnl: n0(&o["pnl"]), n: 0, inc: Some(o) })); } }
     }
+    days
+}
+/// 기본 단추(‹ › -- 바탕 #efefef · 2px 돋움 테 · 13.33px · 막힘 = 흐림) → 폭
+fn cal_btn(cx: &mut Cx, x: f64, y0: f64, s0: &str, dis: bool) -> f64 {
+    let t = st(13.3333, 400, false, false, Col::Rgb(0, 0, 0));
+    let bw = cx.w(s0, t) + 16.0;
+    let al = if dis { 0.3 * 0.35 } else { 1.0 };
+    cx.b(x, y0, bw, 21.0, Col::Rgb(239, 239, 239), al, 0.0);
+    cx.o(x, y0, bw, 21.0, 2.0, if dis { Col::Rgb(118, 118, 118) } else { Col::Rgb(0, 0, 0) }, if dis { 0.3 * 0.35 } else { 1.0 }, 0.0);
+    cx.t(x + 8.0, y0 + 3.0, s0, t.c(if dis { Col::Rgb(16, 16, 16) } else { Col::Rgb(0, 0, 0) }).a(if dis { 0.3 * 0.35 } else { 1.0 }));
+    bw
+}
+/// 아래 알림 줄(.acct-foot: 안쪽 0 20 16 · 11px · 경고 = 위 6 · 11.5px 줄 1.5 · 주황) → 높이 -- 바닥에 붙인다 · inc_from = 지갑 기록이 있으면 그 시작 날
+#[allow(clippy::too_many_arguments)]
+fn cal_foot(cx: &mut Cx, a: &Value, tr: &[Trip], ym: &str, oldest: &str, inc_from: Option<&str>, inc_cut: f64, x0: f64, bottom: f64) -> f64 {
+    let fail: Vec<String> = a["trades_failed"].as_array().into_iter().flatten().map(s).collect();
+    let cut: Vec<String> = a["trades_truncated"].as_array().into_iter().flatten().map(s).collect();
+    let warn = [if fail.is_empty() { String::new() } else { format!("체결 조회 실패: {} — 이 심볼의 진행 중 순환·원장이 잠시 빠졌습니다(다음 조회에 복구)", fail.join(", ")) },
+                if cut.is_empty() { String::new() } else { format!("체결 이력 잘림: {} — 오래된 왕복·진행 중 합계가 창 안 몫만일 수 있습니다", cut.join(", ")) }].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+    let foot = if inc_from.is_some_and(|f| ym <= f.get(..7).unwrap_or("")) {
+        Some(format!("칸 = 그날 지갑에 들어온 실현+펀딩+수수료 · {}부터(바이낸스 기록은 최근 3개월){}", md(inc_cut), if tr.first().is_some_and(|t| t.exit < inc_cut) { " · 그 앞은 닫힌 거래 왕복 합" } else { "" }))
+    } else if !tr.is_empty() && ym <= oldest { Some(format!("원장은 {}부터입니다(서버 꼬리 최근 400왕복).", md(tr[0].exit))) } else { None };
+    // (위 바깥 · 줄 높이 · 글) -- 격자 줄 사이 6 · 아래 안쪽 16
+    let mut feet: Vec<(f64, f64, String, St)> = vec![];
+    if let Some(t) = foot { feet.push((0.0, 13.0, t, st(11.0, 400, false, false, Col::Muted))); }
+    if !warn.is_empty() { feet.push((6.0, 17.25, warn, st(11.5, 400, false, false, Col::Amber))); }
+    let fh: f64 = feet.iter().map(|q| 6.0 + q.0 + q.1 + 16.0).sum();
+    let mut fy = bottom - fh;
+    for (mt, lh, t, sty) in feet { fy += 6.0 + mt; cx.t(x0 + 20.0, gt(fy, lh, sty.z, false), t, sty); fy += lh + 16.0; }
+    fh
+}
+/// 칸 값 두 줄(손익 · 비율 -- 오른쪽 붙임 · 칸 높이 rh 가운데)
+#[allow(clippy::too_many_arguments)]
+fn cal_val(cx: &mut Cx, right: f64, top: f64, rh: f64, b: &str, e: &str, c: Col, bw: u16) {
+    let vb = st(10.5, 700, true, false, Col::Text).ls(-0.02);
+    let ve = st(9.5, 700, true, false, Col::Text).ls(-0.03);
+    let vt = top + fl((rh - 22.0) / 2.0);
+    let bs = vb.c(c).w(bw);
+    let w1 = cx.w(b, bs);
+    cx.t(right - w1, gt(vt, 10.5, 10.5, true), b, bs);
+    let w2 = cx.w(e, ve.c(c));
+    cx.t(right - w2, gt(vt + 12.5, 9.5, 9.5, true), e, ve.c(c).a(0.78));
+}
+
+/// 2621 acctCalendar + 달력 머리(2822) · 아래 알림 줄
+#[allow(clippy::too_many_arguments)]
+fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &str, sel: Option<&str>, wallet_at: &dyn Fn(f64, Option<f64>) -> f64,
+            inc: Option<&serde_json::Map<String, Value>>, inc_from: &str, inc_cut: f64, x0: f64, y0: f64, w: f64, h: f64) {
+    let days = cal_days(tr, inc, inc_from);
     let get = |k: &str| days.iter().find(|q| q.0 == k).map(|q| &q.1);
     let (ty, tm, _) = ymd(today);
     let mi = ty * 12 + tm - 1 - i.back;
@@ -614,23 +662,14 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
     let (mut mo, mut wd, mut ld) = (0.0, 0, 0);
     for d in 1..=dim { if let Some(o) = get(&format!("{ym}-{d:02}")) { mo += o.pnl; if o.n > 0 || o.inc.is_some_and(|v| truthy(&v["realized"])) { if o.pnl > 0.0 { wd += 1 } else { ld += 1 } } } }
     let mo_pct = pct_of(mo, first, first + dim as f64 * DAY);
-    // 머리(.acct-cal-head: 가운데 맞춤 · 사이 8) -- ‹ › = 기본 단추(바탕 #efefef · 2px 돋움 테 · 13.33px)
-    let ub = |cx: &mut Cx, x: f64, s0: &str, dis: bool| -> f64 {
-        let t = st(13.3333, 400, false, false, Col::Rgb(0, 0, 0));
-        let bw = cx.w(s0, t) + 16.0;
-        let al = if dis { 0.3 * 0.35 } else { 1.0 };
-        cx.b(x, y0, bw, 21.0, Col::Rgb(239, 239, 239), al, 0.0);
-        cx.o(x, y0, bw, 21.0, 2.0, if dis { Col::Rgb(118, 118, 118) } else { Col::Rgb(0, 0, 0) }, if dis { 0.3 * 0.35 } else { 1.0 }, 0.0);
-        cx.t(x + 8.0, y0 + 3.0, s0, t.c(if dis { Col::Rgb(16, 16, 16) } else { Col::Rgb(0, 0, 0) }).a(if dis { 0.3 * 0.35 } else { 1.0 }));
-        bw
-    };
+    // 머리(.acct-cal-head: 가운데 맞춤 · 사이 8)
     let dis_l = ym <= oldest;
-    let w1 = ub(cx, x0, "‹", dis_l);
+    let w1 = cal_btn(cx, x0, y0, "‹", dis_l);
     if !dis_l { out.hits.push(([x0, y0, w1, 21.0], Hit::Month(1))); }
     let ty_s = format!("{}년 {}월", yy, mm);
     let tw = cx.t(x0 + w1 + 8.0, y0 + 3.0, ty_s, st(13.0, 700, false, false, Col::Text));
     let x2 = x0 + w1 + 8.0 + tw + 8.0;
-    let w2 = ub(cx, x2, "›", i.back == 0);
+    let w2 = cal_btn(cx, x2, y0, "›", i.back == 0);
     if i.back != 0 { out.hits.push(([x2, y0, w2, 21.0], Hit::Month(-1))); }
     let m12 = st(12.0, 400, false, false, Col::Muted);
     let (s1, s2, s3) = (format!("이익일 {wd} · 손실일 {ld} · "), su(mo), pct(mo_pct));
@@ -641,21 +680,7 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
     xx += cx.t(xx, y0 + 3.5, s1, m12);
     xx += cx.t(xx, y0 + 3.5, s2, m12.w(700).c(mc)) + sp;
     cx.t(xx, y0 + 3.5, s3, m12.w(700).c(mc));
-    // 아래 알림 줄(.acct-foot: 안쪽 0 20 16 · 11px · 경고 = 위 6 · 11.5px 줄 1.5 · 주황)
-    let fail: Vec<String> = a["trades_failed"].as_array().into_iter().flatten().map(s).collect();
-    let cut: Vec<String> = a["trades_truncated"].as_array().into_iter().flatten().map(s).collect();
-    let warn = [if fail.is_empty() { String::new() } else { format!("체결 조회 실패: {} — 이 심볼의 진행 중 순환·원장이 잠시 빠졌습니다(다음 조회에 복구)", fail.join(", ")) },
-                if cut.is_empty() { String::new() } else { format!("체결 이력 잘림: {} — 오래된 왕복·진행 중 합계가 창 안 몫만일 수 있습니다", cut.join(", ")) }].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
-    let foot = if inc.is_some() && ym.as_str() <= inc_from.get(..7).unwrap_or("") {
-        Some(format!("칸 = 그날 지갑에 들어온 실현+펀딩+수수료 · {}부터(바이낸스 기록은 최근 3개월){}", md(inc_cut), if tr.first().is_some_and(|t| t.exit < inc_cut) { " · 그 앞은 닫힌 거래 왕복 합" } else { "" }))
-    } else if !tr.is_empty() && ym <= oldest { Some(format!("원장은 {}부터입니다(서버 꼬리 최근 400왕복).", md(tr[0].exit))) } else { None };
-    // (위 바깥 · 줄 높이 · 글) -- 격자 줄 사이 6 · 아래 안쪽 16
-    let mut feet: Vec<(f64, f64, String, St)> = vec![];
-    if let Some(t) = foot { feet.push((0.0, 13.0, t, st(11.0, 400, false, false, Col::Muted))); }
-    if !warn.is_empty() { feet.push((6.0, 17.25, warn, st(11.5, 400, false, false, Col::Amber))); }
-    let fh: f64 = feet.iter().map(|q| 6.0 + q.0 + q.1 + 16.0).sum();
-    let mut fy = y0 + h - fh;
-    for (mt, lh, t, sty) in feet { fy += 6.0 + mt; cx.t(x0 + 20.0, gt(fy, lh, sty.z, false), t, sty); fy += lh + 16.0; }
+    let fh = cal_foot(cx, a, tr, &ym, &oldest, inc.map(|_| inc_from), inc_cut, x0, y0 + h);
     // 달력 격자(7 1fr + 1.1fr · 사이 3 · 요일 줄 auto · 주 줄들이 남는 높이를 고르게)
     let gy = y0 + 21.0 + 6.0;
     let gh = h - 21.0 - 6.0 - fh;
@@ -664,16 +689,6 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
     for (k, d) in ["월", "화", "수", "목", "금", "토", "일", "주"].iter().enumerate() { let dw = cx.w(d, dow); cx.t(cols[k].0 + (cols[k].1 - dw) / 2.0, gy, *d, dow); }
     let nrow = (lead as usize + dim).div_ceil(7);
     let rows = tracks(gy + 13.0 + 3.0, gh - 13.0 - 3.0, &vec![1.0; nrow], 3.0);
-    let vb = st(10.5, 700, true, false, Col::Text).ls(-0.02);
-    let ve = st(9.5, 700, true, false, Col::Text).ls(-0.03);
-    let cell_v = |cx: &mut Cx, right: f64, top: f64, rh: f64, b: &str, e: &str, c: Col, bw: u16| {
-        let vt = top + fl((rh - 22.0) / 2.0);
-        let bs = vb.c(c).w(bw);
-        let w1 = cx.w(b, bs);
-        cx.t(right - w1, gt(vt, 10.5, 10.5, true), b, bs);
-        let w2 = cx.w(e, ve.c(c));
-        cx.t(right - w2, gt(vt + 12.5, 9.5, 9.5, true), e, ve.c(c).a(0.78));
-    };
     let (mut wk, mut col, mut wk0) = (0.0, lead as usize, first);
     let mut row = 0;
     for d in 1..=dim {
@@ -699,14 +714,14 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
         if let Some(o) = o {
             let dp = pct_of(o.pnl, day0(&k), day0(&k) + DAY);
             let b = if o.pnl.abs() < 9.95 { format!("{}${}", if o.pnl >= 0.0 { "+" } else { "−" }, fixed(o.pnl.abs(), 1)) } else { suc(o.pnl) };
-            cell_v(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700);
+            cal_val(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700);
         }
         cx.k = kc;
         col += 1;
         if col == 7 || d == dim {
             let (wx, ww) = cols[7];
             cx.b(wx, ry, 1.0, rh, Col::SoftLine, 1.0, 0.0);
-            if wk != 0.0 { cell_v(cx, wx + ww - 4.0, ry, rh, &suc(wk), &pct(pct_of(wk, wk0, day0(&k) + DAY)), tc(tone(wk), Col::Text), 900); }
+            if wk != 0.0 { cal_val(cx, wx + ww - 4.0, ry, rh, &suc(wk), &pct(pct_of(wk, wk0, day0(&k) + DAY)), tc(tone(wk), Col::Text), 900); }
             wk = 0.0; col = 0; row += 1;
         }
     }
