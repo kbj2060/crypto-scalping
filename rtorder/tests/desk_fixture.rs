@@ -302,7 +302,7 @@ fn account_cache_rules_and_last_good() {
     let fx = fixture();
     let ok_in = &fx["account"].as_array().unwrap().iter().find(|c| c["name"] == "normal_usdc").unwrap()["in"];
     let bad_in = &fx["account"].as_array().unwrap().iter().find(|c| c["name"] == "risk_ban_418").unwrap()["in"];
-    let mut book = AccountBook { eth_symbol: "ETHUSDC".into(), last_good: None, trades: true };
+    let mut book = AccountBook { eth_symbol: "ETHUSDC".into(), last_good: None, trades: true, fills: Default::default(), fills_ttl: 0.0, force_trades: false };
     let mut r1 = FakeRest::new(ok_in);
     let good = block_on(book.produce(&mut r1)).unwrap();
     assert_eq!(good["ok"], json!(true));
@@ -316,4 +316,28 @@ fn account_cache_rules_and_last_good() {
     let bad2 = block_on(book.produce(&mut r2)).unwrap();
     assert!(bad2.get("last_good").is_none(), "30분 지나면 안 붙는다");
     assert_eq!(book.symbols().len(), 11, "시세 심볼(시세만 코인 뺌) + 주문 심볼, 중복 없이");
+}
+
+/// 2026-11-30 userTrades 심볼별 기억(fills_ttl): 수명 안 두 번째 읽기 = userTrades 안 물음 · 결과(원장·entry_at)는 같다 · force(체결 뒤) = 다시 물음 · 수명 지나면 다시
+#[test]
+fn trades_cache_skips_user_trades_within_ttl() {
+    use rtorder::account::AccountBook;
+    let fx = fixture();
+    let ok_in = &fx["account"].as_array().unwrap().iter().find(|c| c["name"] == "normal_usdc").unwrap()["in"];
+    let ut = |r: &FakeRest| r.calls.iter().filter(|c| c[0] == "/fapi/v1/userTrades").count();
+    let mut book = AccountBook { eth_symbol: "ETHUSDC".into(), last_good: None, trades: true, fills: Default::default(), fills_ttl: 60.0, force_trades: false };
+    let mut r1 = FakeRest::new(ok_in);
+    let a = block_on(book.produce(&mut r1)).unwrap();
+    assert_eq!(ut(&r1), 11, "처음 = 심볼마다");
+    let mut r2 = FakeRest::new(ok_in); r2.t = r1.t + 10.0;
+    let b = block_on(book.produce(&mut r2)).unwrap();
+    assert_eq!(ut(&r2), 0, "수명 안 = 안 물음");
+    assert_eq!((&a["trades"], &a["positions"]), (&b["trades"], &b["positions"]), "기억으로 만든 원장·entry_at 이 같다");
+    book.force_trades = true;
+    let mut r3 = FakeRest::new(ok_in); r3.t = r1.t + 20.0;
+    block_on(book.produce(&mut r3)).unwrap();
+    assert_eq!(ut(&r3), 11, "체결 뒤(force) = 다시");
+    let mut r4 = FakeRest::new(ok_in); r4.t = r1.t + 81.0;
+    block_on(book.produce(&mut r4)).unwrap();
+    assert_eq!(ut(&r4), 11, "수명(60초) 지나면 다시");
 }

@@ -43,7 +43,7 @@ const STOCK: [&str; 4] = ["sndk", "soxl", "skhynix", "mu"];
 
 /// 누르기 자리
 #[derive(Clone, Debug, PartialEq)]
-pub enum Hit { Ind, Chip(&'static str), Tab(&'static str), More, Pick(&'static str), Pin(&'static str), Theme, Bell, /** 전체화면 코인 이름(#fpCoinBtn) */ Coin }
+pub enum Hit { Ind, Chip(&'static str), Tab(&'static str), More, Pick(&'static str), Pin(&'static str), Theme, Bell, /** 전체화면 코인 이름(#fpCoinBtn) */ Coin, /** 선택 창 안(검색 칸·빈 곳 -- 누르면 안 닫힘 1827) */ PopIn }
 
 #[derive(Default)]
 pub struct Push {
@@ -65,6 +65,7 @@ pub struct St {
     pub light: bool,
     /** 차트 전체화면(localStorage fpWide -- page.rs 가 처음 장에 읽고 바꿀 때 적는다) */ pub fp_wide: bool,
     /** 전체화면 오른쪽 칸 서랍(localStorage fpSide · 4092) */ pub fp_side: bool,
+    /** 코인 선택 창 검색 글(#assetSearch · 열 때 비움 · 1803) · 열 때 초점 요청 */ pub q: String, pub q_focus: bool,
     /** 전체화면 코인 이름 단추 자리(화면 px · page.rs 가 매 장 · 아니면 None) -- 선택 창이 그 아래에 뜬다(1801 open(coinBtn)) */ pub coin_at: Option<[f64; 2]>,
     pub nc: Option<Value>, nc_at: f64, pub nc_open: bool, pub seen: f64, seen_pending: bool, pub push: Push,
     pub notes: Option<Map<String, Value>>, notes_at: f64, pub busy: &'static str, pub drafts: HashMap<String, String>,
@@ -132,7 +133,8 @@ impl St {
     }
     /// 1785 renderAssetPop(넓은 화면 · 검색 없음) -- (묶음 이름, [코인])
     pub fn pop_groups(&self) -> Vec<(&'static str, Vec<&'static str>)> {
-        let all: Vec<&'static str> = ASSETS.to_vec();
+        let q = self.q.trim().to_lowercase();
+        let all: Vec<&'static str> = ASSETS.iter().copied().filter(|a| q.is_empty() || a.contains(q.as_str())).collect(); // 1789 글(대문자 이름) · 열쇠 둘 다 소문자로 견줌
         [("고정", all.iter().copied().filter(|a| self.pinned(a)).collect::<Vec<_>>()), ("코인", all.iter().copied().filter(|a| !STOCK.contains(a)).collect()),
          ("주식", all.iter().copied().filter(|a| STOCK.contains(a)).collect())].into_iter().filter(|g| !g.1.is_empty()).collect()
     }
@@ -492,7 +494,7 @@ fn ipill(v: &mut Vec<It>, m: Measure, x: f64, y: f64, s: &str, on: bool, bell: b
 type Chip = (u8, &'static str, &'static str, bool, Option<(Col, bool)>);
 
 /// 한 장의 그림 + 누르기 자리 + 상자(이 안의 누르기·휠은 차트가 안 받는다) -- x1 = 오른쪽 끝 · y = 줄 위 · sw = 화면 폭
-pub struct Out { pub items: Vec<It>, pub pops: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, pub boxes: Vec<[f64; 4]> }
+pub struct Out { pub items: Vec<It>, pub pops: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, pub boxes: Vec<[f64; 4]>, /** 선택 창 검색 칸 자리(열렸을 때) */ pub search: Option<[f64; 4]> }
 pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) -> Out {
     let y0 = y;
     let (mut v, mut pv, mut hits, mut boxes) = (vec![], vec![], vec![], vec![]);
@@ -600,6 +602,10 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
         boxes.push([cx, cy, w, 34.0]);
         [cx, cy + 34.0]
     });
+    // 선택 창(3084·3159 .asset-pop: 안쪽 12 · 둥근 14 · 바탕 --pop-bg · 테 선) = 검색 칸(.asset-search 높이 34 · 둥근 10 · 바탕 --bg · 13px) →
+    //   묶음(.asset-grp 위 12 · 10px 700 자간 .14em · 아래 6) · 4칸 격자(사이 6) · 칸(.asset-cell 높이 38 · 둥근 10 · 바탕 글색 7% · 고른 칸 = 글색 채움 + 바탕색 글 · 이름 12px 700 안쪽 10 · ★ 32) ·
+    //   없으면 «찾는 코인·주식이 없습니다.» · 전체화면 = 단축키 줄(.asset-pop-keys 위 10 · 선 · 안쪽 8 · 11px 600)
+    let mut search = None;
     if s.pop {
         let w = 540f64.min(sw - 16.0);
         let px = coin.map_or(8f64.max(more_x.min(sw - w - 8.0)), |c| c[0]);
@@ -607,50 +613,69 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
         let groups = s.pop_groups();
         let cols = 4.0;
         let cwid = (w - 24.0 - 6.0 * (cols - 1.0)) / cols;
-        let mut h = 12.0;
-        for g in &groups { h += 18.0 + ((g.1.len() as f64) / cols).ceil() * 36.0; }
-        h += 4.0;
-        if coin.is_some() { h += 37.0; } // 전체화면 = 단축키 줄(.asset-pop-keys · 위 10 · 선 · 안쪽 8 · 11px)
-        bx(&mut pv, px, py, w, h, Col::Rgb(0x23, 0x28, 0x31), 1.0, 14.0);
+        let rows = |n: usize| (n as f64 / cols).ceil();
+        let mut h = 12.0 + 34.0;
+        for g in &groups { h += 12.0 + 12.0 + 6.0 + rows(g.1.len()) * 38.0 + (rows(g.1.len()) - 1.0).max(0.0) * 6.0; }
+        if groups.is_empty() { h += 34.0; }
+        if coin.is_some() { h += 10.0 + 1.0 + 8.0 + 17.0; }
+        h += 12.0;
+        let pop_bg = if s.light { Col::Rgb(0xf7, 0xf9, 0xfd) } else { Col::Rgb(0x1b, 0x21, 0x2b) };
+        bx(&mut pv, px, py, w, h, pop_bg, 1.0, 14.0);
         ol(&mut pv, px, py, w, h, Col::Line, 1.0, 14.0);
-        let mut gy = py + 12.0;
+        let sr = [px + 12.0, py + 12.0, w - 24.0, 34.0];
+        bx(&mut pv, sr[0], sr[1], sr[2], sr[3], if s.light { Col::Rgb(0xdf, 0xe4, 0xee) } else { Col::Rgb(22, 26, 34) }, 1.0, 10.0);
+        ol(&mut pv, sr[0], sr[1], sr[2], sr[3], Col::Line, 1.0, 10.0);
+        if s.q.is_empty() { txt(&mut pv, sr[0] + 12.0, sr[1] + 10.0, "코인·주식 검색 (예: nv, sol)", 13.0, 400, Col::Muted, 0.8); }
+        search = Some(sr);
+        let mut gy = py + 12.0 + 34.0;
         for (name, list) in &groups {
-            txt(&mut pv, px + 12.0, gy, name, 11.0, 700, Col::Muted, 1.0);
-            gy += 18.0;
+            gy += 12.0;
+            pv.push(It::T { x: px + 16.0, y: gy, s: (*name).into(), size: 10.0, wt: 700, mono: false, ls: 1.4, c: Col::Muted, a: 1.0, k: false });
+            gy += 12.0 + 6.0;
             for (k, a) in list.iter().enumerate() {
-                let (cx, cy) = (px + 12.0 + (k as f64 % cols) * (cwid + 6.0), gy + (k as f64 / cols).floor() * 36.0);
+                let (cx, cy) = (px + 12.0 + (k as f64 % cols) * (cwid + 6.0), gy + (k as f64 / cols).floor() * 44.0);
                 let on = *a == s.active;
-                bx(&mut pv, cx, cy, cwid, 30.0, Col::White, if on { 0.1 } else { 0.035 }, 9.0);
-                ol(&mut pv, cx, cy, cwid, 30.0, if on { Col::Accent } else { Col::Line }, if on { 0.5 } else { 1.0 }, 9.0);
-                txt(&mut pv, cx + 10.0, cy + 8.5, &a.to_uppercase(), 12.0, 700, if on { Col::Text } else { Col::Muted }, 1.0);
+                bx(&mut pv, cx, cy, cwid, 38.0, Col::Text, if on { 1.0 } else { 0.07 }, 10.0);
+                txt(&mut pv, cx + 10.0, cy + 12.5, &a.to_uppercase(), 12.0, 700, if on { Col::OnFill } else { Col::Text }, 1.0);
                 let pin = s.pinned(a);
-                txt(&mut pv, cx + cwid - 22.0, cy + 8.0, "★", 12.0, 700, if pin { Col::Amber } else { Col::Muted }, if pin { 1.0 } else { 0.45 });
-                hits.push(([cx + cwid - 28.0, cy, 28.0, 30.0], Hit::Pin(a)));
-                hits.push(([cx, cy, cwid - 28.0, 30.0], Hit::Pick(a)));
+                txt(&mut pv, cx + cwid - 32.0 + 10.0, cy + 12.5, "★", 12.0, 700, if pin { Col::Amber } else if on { Col::OnFill } else { Col::Muted }, if pin { 1.0 } else { 0.45 });
+                hits.push(([cx + cwid - 32.0, cy, 32.0, 38.0], Hit::Pin(a)));
+                hits.push(([cx, cy, cwid - 32.0, 38.0], Hit::Pick(a)));
             }
-            gy += ((list.len() as f64) / cols).ceil() * 36.0;
+            gy += rows(list.len()) * 44.0 - 6.0;
         }
-        if coin.is_some() { // ponytail: 검색 칸(⛔ 입력)이 없어 «이름 입력 후 Enter» 는 뺐다
-            bx(&mut pv, px + 16.0, gy + 6.0, w - 32.0, 1.0, Col::Line, 1.0, 0.0);
+        if groups.is_empty() { txt(&mut pv, px + 16.0, gy + 12.0, "찾는 코인·주식이 없습니다.", 12.0, 400, Col::Muted, 1.0); gy += 34.0; }
+        if coin.is_some() {
+            gy += 10.0;
+            bx(&mut pv, px + 16.0, gy, w - 32.0, 1.0, Col::Line, 1.0, 0.0);
+            gy += 9.0;
             let mut kx = px + 16.0;
-            for k in ["[", "]"] { ol(&mut pv, kx, gy + 15.0, 15.0, 17.0, Col::Line, 1.0, 4.0); txt(&mut pv, kx + 4.5, gy + 18.5, k, 10.0, 700, Col::Muted, 1.0); kx += 19.0; }
-            txt(&mut pv, kx + 2.0, gy + 18.0, "이전·다음 · 전체화면 그대로", 11.0, 600, Col::Muted, 1.0);
+            for k in ["[", "]"] { ol(&mut pv, kx, gy, 15.0, 17.0, Col::Line, 1.0, 4.0); txt(&mut pv, kx + 4.5, gy + 3.5, k, 10.0, 700, Col::Muted, 1.0); kx += 19.0; }
+            txt(&mut pv, kx + 2.0, gy + 3.0, "이전·다음 · 이름 입력 후", 11.0, 600, Col::Muted, 1.0);
+            let ex = kx + 2.0 + m("이전·다음 · 이름 입력 후", 11.0, 600, false) + 5.0;
+            let ew = m("Enter", 10.0, 700, true) + 10.0;
+            ol(&mut pv, ex, gy, ew, 17.0, Col::Line, 1.0, 4.0);
+            pv.push(It::T { x: ex + 5.0, y: gy + 3.5, s: "Enter".into(), size: 10.0, wt: 700, mono: true, ls: 0.0, c: Col::Muted, a: 1.0, k: false });
+            txt(&mut pv, ex + ew + 5.0, gy + 3.0, "· 전체화면 그대로", 11.0, 600, Col::Muted, 1.0);
         }
+        hits.push((sr, Hit::PopIn));
+        hits.push(([px, py, w, h], Hit::PopIn));
         boxes.push([px, py, w, h]);
     }
     match s.ind_at { Some(_) => { boxes.push([row_x, y0 - 1.0, x1 - row_x, BH + 2.0]); boxes.push([ind_x, y - 1.0, iw, 34.0]); } None => boxes.push([x, y - 1.0, x1 - x, BH + 2.0]) }
-    Out { items: v, pops: pv, hits, boxes }
+    Out { items: v, pops: pv, hits, boxes, search }
 }
 
 /// 누르기 하나 → 상태(원본 처리기) · 코인을 바꾸면 Some(코인)
 pub fn press(s: &mut St, h: Option<Hit>, now: f64, api: &str) -> Option<&'static str> {
     // 바깥 누르기 = 팝업 닫기(6711 · 1826) -- 팝업 안·제 단추는 아님
     if s.ind && !matches!(h, Some(Hit::Ind | Hit::Chip(_))) { s.ind = false; }
-    if s.pop && !matches!(h, Some(Hit::More | Hit::Coin | Hit::Pick(_) | Hit::Pin(_))) { s.pop = false; }
+    if s.pop && !matches!(h, Some(Hit::More | Hit::Coin | Hit::Pick(_) | Hit::Pin(_) | Hit::PopIn)) { s.pop = false; }
     match h? {
         Hit::Ind => s.ind = !s.ind,
         Hit::Chip(k) => s.toggle(k),
-        Hit::More | Hit::Coin => s.pop = !s.pop,
+        Hit::More | Hit::Coin => { s.pop = !s.pop; if s.pop { s.q.clear(); s.q_focus = true; } } // 1805 열 때 검색 비움 · 초점(마우스 기기)
+        Hit::PopIn => {}
         Hit::Pin(a) => s.pin(a),
         Hit::Pick(a) => { s.pop = false; if s.pick(a) { return Some(a); } }
         Hit::Tab(a) => if s.pick(a) { return Some(a); },
@@ -711,7 +736,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         if esc { with(|s| { s.ind = false; s.pop = false; }); }
         // 1813 [ ] = 이전·다음 코인(보이는 탭 = 칩 차례 · 목록에만 있는 코인이면 처음·끝) -- 전체화면에서만 · 주문 확인·초안이 열려 있으면 안 바꾼다
         let br = ui.input(|i| if i.modifiers.ctrl || i.modifiers.alt || i.modifiers.command { 0 } else if i.key_pressed(egui::Key::CloseBracket) { 1 } else if i.key_pressed(egui::Key::OpenBracket) { -1 } else { 0 });
-        if br != 0 && !crate::ord::busy() {
+        if br != 0 && !crate::ord::busy() && !ui.ctx().memory(|m| m.focused().is_some()) { // 1814 글 쓰는 칸이면 무시
             let next = with(|s| {
                 if s.coin_at.is_none() { return None; }
                 let ks = s.chips(); let n = ks.len() as i32;
@@ -734,6 +759,21 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let all = [-1e5, -1e5, 2e5, 2e5];
     crate::draw::paint(&p, &crate::mt::prims(&out.items, &measure), egui::Pos2::ZERO, all, all, 1.0);
     crate::draw::paint(&p, &crate::mt::prims(&out.pops, &measure), egui::Pos2::ZERO, all, all, 1.0);
+    // 검색 칸(#assetSearch): 글 바뀌면 목록을 다시(1823 input) · Enter = 첫 칸 고르기(1824) · 열 때 초점(1808 · 마우스 기기)
+    if let Some(sr) = out.search {
+        let r = egui::Rect::from_min_size(egui::pos2(sr[0] as f32 + 12.0, sr[1] as f32 + 7.0), egui::vec2(sr[2] as f32 - 24.0, 20.0));
+        let (mut q, focus) = with(|s| (s.q.clone(), std::mem::take(&mut s.q_focus)));
+        let mut picked = None;
+        ui.scope_builder(egui::UiBuilder::new().layer_id(p.layer_id()).max_rect(r), |ui| {
+            let te = egui::TextEdit::singleline(&mut q).frame(egui::Frame::NONE).font(crate::draw::fid(13.0, 400)).text_color(c32(Col::Text, 1.0)).desired_width(r.width()).id_salt("rtui_asset_search");
+            let resp = ui.add(te);
+            if focus { resp.request_focus(); }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { picked = with(|s| s.pop_groups().first().and_then(|g| g.1.first().copied())); }
+        });
+        let changed = with(|s| { let c = s.q != q; s.q = q; c });
+        if changed { ui.ctx().request_repaint(); }
+        if let Some(a) = picked { if with(|s| { s.pop = false; s.pick(a) }) { switch(ch, a); } ui.ctx().request_repaint(); }
+    }
     if modal { nc_modal(ui.ctx(), now, tz, &api); }
 }
 
@@ -1163,7 +1203,7 @@ mod t {
 
 /// 시험(compare/inp_e2e.py): 누르기 이름(Ind · Chip:fvg · Tab:sol · More · Pick:sol · Pin:btc · Theme · Bell)
 pub fn hit_name(h: &Hit) -> String {
-    match h { Hit::Ind => "Ind".into(), Hit::Chip(k) => format!("Chip:{k}"), Hit::Tab(a) => format!("Tab:{a}"), Hit::More => "More".into(), Hit::Coin => "Coin".into(), Hit::Pick(a) => format!("Pick:{a}"),
+    match h { Hit::Ind => "Ind".into(), Hit::Chip(k) => format!("Chip:{k}"), Hit::Tab(a) => format!("Tab:{a}"), Hit::More => "More".into(), Hit::Coin => "Coin".into(), Hit::PopIn => "PopIn".into(), Hit::Pick(a) => format!("Pick:{a}"),
               Hit::Pin(a) => format!("Pin:{a}"), Hit::Theme => "Theme".into(), Hit::Bell => "Bell".into() }
 }
 /// 시험: egui 위젯(알림 센터 모달 단추 · 오답 ✕) 대신 같은 처리기 -- toggle · test · local · wdel:ID (막힌 단추는 안 누른다)
