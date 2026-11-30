@@ -382,6 +382,7 @@ impl Page {
         let remeasure = !l.fit() && now - self.nat_at >= 1000.0; // 안 보이는 내용 높이 카드도 1초마다 그려 잰다(화면 밖 모양은 버려진다)
         if remeasure { self.nat_at = now; ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
         let tick = crate::tick::on(); // 틱 보기 = svg 상자 전체(오른쪽 수급·맥락·예측 칸도 덮는다 -- fp_daily.js placeOverlay full · styles.css fp-tick-on)
+        crate::ovl::set_ext(self.ext(now)); // max pain·HL 청산가 선(옵션·시장 맥락 카드가 받은 자료)
         // 서랍·손잡이 위 누르기·휠은 뒤 차트가 안 받는다(서랍 z 3 · 손잡이 z 5)
         let tab_r = Rect::from_min_size(pos2((if side { dl - 29.0 } else { sw - 29.0 }) as f32, (sh / 2.0 - 56.4).round() as f32), vec2(29.0, 112.8));
         if wide {
@@ -559,6 +560,25 @@ impl Page {
         }
     }
     /// 4069 fpWideSet: 켜고 끄기 + 기억(localStorage fpWide) -- 자리는 다음 장(Page::ui 의 l.fpw)
+    /// 풋프린트 위 다른 자료 선: max pain = 5021 optData(gex.available · currencies[코인].options) → optFront(만기가 지금 뒤인 첫 만기).pain ·
+    ///   HL = latestMarketCtx(available · 같은 코인).hl_liq.below(롱)·above(숏) 금액 큰 둘
+    fn ext(&self, now: f64) -> crate::ovl::Ext {
+        let card = |k: K| self.cards.iter().find(|c| c.k == k).map(|c| &c.ch.feed);
+        let a = self.asset.to_uppercase();
+        let pain = card(K::Opt).and_then(|f| f.opt.gex.as_ref()).filter(|g| g["available"] == true)
+            .and_then(|g| g["currencies"][a.as_str()]["options"]["expiries"].as_array().cloned())
+            .and_then(|es| es.into_iter().find(|e| e["exp_ms"].as_f64().is_some_and(|t| t > now)))
+            .and_then(|e| e["pain"].as_f64());
+        let mut hl = vec![];
+        if let Some(mc) = card(K::Mc).and_then(|f| f.mc.as_ref()).filter(|m| m["available"] == true && m["asset"].as_str() == Some(self.asset.as_str())) {
+            for (side, long) in [("below", true), ("above", false)] {
+                let mut v: Vec<(f64, f64)> = mc["hl_liq"][side].as_array().map(|a| a.iter().filter_map(|l| Some((l["px"].as_f64()?, l["usd"].as_f64().unwrap_or(0.0)))).collect()).unwrap_or_default();
+                v.sort_by(|x, y| y.1.total_cmp(&x.1));
+                hl.extend(v.into_iter().take(2).map(|(p, u)| (p, u, long)));
+            }
+        }
+        crate::ovl::Ext { pain, hl }
+    }
     fn set_side(&mut self, on: bool) {
         self.side = Some(on);
         crate::inp::with(|s| { s.fp_side = on; s.store("fpSide", if on { "1" } else { "0" }.into()); });

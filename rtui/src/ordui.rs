@@ -181,7 +181,9 @@ impl Pen<'_> {
     /// 알약(테두리 = 글 색 · 바탕 = 차트 바탕 90%) -- 가운데 기준 · 반환 = 상자
     /// 들어간 손절·익절 꼬리표(.lt-tag.lt-mini · 1285 · styles.css 3216): 알약 · 안쪽 2|7|2|5 · 사이 3 · 손잡이 4×8(점 r1.1 · 3×3.7 칸 · .75) · 금액 700 11.5 등폭 ·
     ///   덧말(.lt-m) = «·» + 3 + 글 · 600 · .72 · 높이 19.8 · 칸 «+ ✕» 이 붙으면(has-acts) 오른쪽 모서리 각
-    fn atag(&self, c: Pos2, main: &str, ms: &[&str], col: Color32, acts: bool) -> Rect {
+    fn atag(&self, c: Pos2, main: &str, ms: &[&str], col: Color32, acts: bool) -> Rect { self.atag_d(c, main, ms, col, acts, false) }
+    /// dashed = 초안(.lt-draft .lt-tag 끊긴 테 border-style dashed)
+    fn atag_d(&self, c: Pos2, main: &str, ms: &[&str], col: Color32, acts: bool, dashed: bool) -> Rect {
         let (f, fm) = (mono(11.5, 700), mono(11.5, 600));
         let dw = self.w("·", &fm);
         let mut w = 1.0 + 5.0 + 4.0 + 3.0 + self.w(main, &f);
@@ -189,7 +191,8 @@ impl Pen<'_> {
         w += 7.0 + 1.0;
         let r = Rect::from_center_size(c, vec2(w, 19.8));
         let cr = if acts { egui::CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 } } else { egui::CornerRadius::same(10) };
-        self.p.rect(r, cr, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside);
+        if dashed { self.p.rect_filled(r, cr, rgba(Col::ChartBg, 0.9)); dash_rrect(self.p, r, 10.0, col, 3.0, 3.0); }
+        else { self.p.rect(r, cr, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside); }
         let gx = r.left() + 6.0 + 1.5;
         for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, r.center().y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); }
         let mut x = r.left() + 13.0;
@@ -202,6 +205,35 @@ impl Pen<'_> {
         }
         r
     }
+    /// 진입·대기 꼬리표(.lt-tag.en.lt-mini · 893 · 대기 728): 진입선 색 · 테 = 지정가(.lim) 실선 / 아니면 점선(dotted) · 손잡이 · 글 700 11.5 등폭 · 높이 19.8 ·
+    ///   덧칸(kind): 0 PEG·TAKER(.lt-tkr 왼쪽 6 · 안쪽 1|7 · 테 1 · 10px 700 등폭 자간 .08em · 높이 15 · pg = 진입선 색 · 무장 = 채움) · 1 상자(.lt-unf 10px 700 · 테 55%) · 2 ✕(.lt-tx 왼쪽 4 · 안쪽 0|4 · 800)
+    ///   x = 왼쪽 끝(center 면 가운데) · 반환 = (꼬리표 상자, 덧칸 상자들)
+    fn etag(&self, x: f32, center: bool, y: f32, text: &str, ex: &[(String, u8, Color32, bool)], col: Color32, solid: bool) -> (Rect, Vec<Rect>) {
+        let (f, fk) = (mono(11.5, 700), mono(10.0, 700));
+        let ew = |q: &str, k: u8| match k { 0 => 6.0 + 8.0 + self.w(q, &fk) + 0.8 * q.chars().count() as f32 + 8.0, 1 => 6.0 + 8.0 + self.w(q, &fid(10.0, 700)) + 8.0, _ => 4.0 + 4.0 + self.w(q, &mono(11.5, 800)) + 4.0 };
+        let w = 1.0 + 5.0 + 4.0 + 3.0 + self.w(text, &f) + ex.iter().map(|e| ew(&e.0, e.1)).sum::<f32>() + 7.0 + 1.0;
+        let r = Rect::from_min_size(pos2(if center { x - w / 2.0 } else { x }, y - 9.9), vec2(w, 19.8));
+        if solid { self.p.rect(r, 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside); } else { self.p.rect_filled(r, 10.0, rgba(Col::ChartBg, 0.9)); dash_rrect(self.p, r, 10.0, col, 1.0, 1.5); }
+        let gx = r.left() + 6.0 + 1.5;
+        for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); }
+        let mut cx = r.left() + 13.0;
+        self.t(pos2(cx, y), Align2::LEFT_CENTER, text, f.clone(), col);
+        cx += self.w(text, &f);
+        let mut out = vec![];
+        for (q, k, c, armed) in ex {
+            let wq = ew(q, *k);
+            let b = match k { 2 => Rect::from_min_size(pos2(cx + 4.0, y - 8.0), vec2(wq - 4.0, 16.0)), _ => Rect::from_min_size(pos2(cx + 6.0, y - 7.5), vec2(wq - 6.0, 15.0)) };
+            match k {
+                0 => { if *armed { self.p.rect_filled(b, 7.5, *c); } else { self.p.rect_stroke(b, 7.5, Stroke::new(1.0, *c), StrokeKind::Inside); }
+                       self.t(b.center(), Align2::CENTER_CENTER, q, fk.clone(), if *armed { rgba(Col::OnFill, 1.0) } else { *c }); }
+                1 => { self.p.rect_stroke(b, 7.5, Stroke::new(1.0, c.gamma_multiply(0.55)), StrokeKind::Inside); self.t(b.center(), Align2::CENTER_CENTER, q, fid(10.0, 700), *c); }
+                _ => self.t(b.center(), Align2::CENTER_CENTER, q, mono(11.5, 800), *c),
+            }
+            out.push(b);
+            cx += wq;
+        }
+        (r, out)
+    }
     fn pill(&self, c: Pos2, s: &str, col: Color32, dashed: bool, armed: bool) -> Rect {
         let f = mono(11.5, 600);
         let r = Rect::from_center_size(c, vec2(self.w(s, &f) + 18.0, 23.0));
@@ -209,6 +241,17 @@ impl Pen<'_> {
         self.t(r.center(), Align2::CENTER_CENTER, s, f, col);
         r
     }
+}
+/// 둥근 상자 테를 점선으로(CSS border dashed·dotted -- egui 에 없어 둘레 점을 이어 dashed_line) · 둥근 = 모서리 반지름(같음)
+fn dash_rrect(p: &Painter, r: Rect, rad: f32, c: Color32, dash: f32, gap: f32) {
+    let r = r.shrink(0.5);
+    let rad = rad.min(r.width() / 2.0).min(r.height() / 2.0);
+    let mut v = vec![];
+    for (cx, cy, a0) in [(r.max.x - rad, r.min.y + rad, -90f32), (r.max.x - rad, r.max.y - rad, 0.0), (r.min.x + rad, r.max.y - rad, 90.0), (r.min.x + rad, r.min.y + rad, 180.0)] {
+        for k in 0..=8 { let a = (a0 + 90.0 * k as f32 / 8.0).to_radians(); v.push(pos2(cx + rad * a.cos(), cy + rad * a.sin())); }
+    }
+    v.push(v[0]);
+    p.add(egui::Shape::dashed_line(&v, Stroke::new(1.0, c), dash, gap));
 }
 fn hline(p: &Painter, x0: f32, x1: f32, y: f32, w: f32, c: Color32, dash: bool) {
     if x1 <= x0 { return; }
@@ -297,10 +340,10 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
     for t in s.parked.iter().filter(|t| t.placed && t.entry > 0.0 && t.asset == s.asset) {
         let y = cy(t.entry);
         hline(p, x0, r, y, 1.0, acc.gamma_multiply(0.8), t.stop_p);
-        let lbl = format!("{} 추가{} {}  ✕", if t.add_side == "SHORT" { "SHORT" } else { "LONG" }, if t.stop_p { " 감시" } else { "" }, line_fmt(t.entry));
-        let rr = pen.pill(pos2(x0 + (r - x0) * 0.3, y), &lbl, acc, false, false);
+        let lbl = format!("{} 추가{} {}", if t.add_side == "SHORT" { "SHORT" } else { "LONG" }, if t.stop_p { " 감시" } else { "" }, line_fmt(t.entry));
+        let (rr, xs) = pen.etag(x0 + (r - x0) * 0.3, true, y, &lbl, &[("✕".into(), 2, acc, false)], acc, true); // 728 .lt-tag.en.lt-mini.lim.wait-c
         pen.hit(rr, A::Parked(t.wid1()));
-        pen.hit(Rect::from_min_max(pos2(rr.right() - 22.0, rr.top()), rr.max), A::ParkedX(t.wid1()));
+        pen.hit(xs[0], A::ParkedX(t.wid1()));
     }
     // ── peg 꼬리표 ──
     if let Some(o) = s.peg.as_ref().filter(|_| s.peg_shown()) {
@@ -394,7 +437,8 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         let dp = if price > 0.0 { (d.level / price - 1.0) * 100.0 } else { 0.0 };
         let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
         let rs = s.reach_span(d.level);
-        let rr = pen.pill(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%{}", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, ord::to_fixed(dp.abs(), 2), if rs.is_empty() { String::new() } else { format!(" · {rs}") }), col, true, false);
+        let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
+        let rr = pen.atag_d(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, ord::to_fixed(dp.abs(), 2)), &ms, col, false, true); // 1074 .lt-draft .lt-tag.lt-mini(점선 테)
         if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
         let xr = Rect::from_min_size(pos2(rr.right() + 4.0, y - 11.0), vec2(22.0, 22.0));
         p.circle(xr.center(), 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, mu));
@@ -415,7 +459,8 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
                 let off = s.off_arrow(v);
                 if off.is_empty() { hline(p, l, rp, cy(v), 1.5, c, true); }
                 let rs = s.reach_span(v);
-                let rr = pen.pill(pos2(cx, cy(v)), &format!("{off}{}{}", s.tag_amt(v), if rs.is_empty() { String::new() } else { format!(" · {rs}") }), c, false, false);
+                let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
+                let rr = pen.atag(pos2(cx, cy(v)), &format!("{off}{}", s.tag_amt(v)), &ms, c, false); // 876 .lt-tag.lt-mini
                 pen.hit(rr, A::LtTag(k));
             }
         }
@@ -423,31 +468,19 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
         if lim { hline(p, x0, rp, ynow, 1.0, mu.gamma_multiply(0.7), true); }
         // 진입 꼬리표(대기면 가운데 · PEG·TAKER·상자·✕ 칸)
         let base = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim && t.placed { format!(" {}", line_fmt(rf)) } else { String::new() });
-        let f = mono(11.5, 600);
-        let mut parts: Vec<(String, Option<A>, bool)> = vec![(base, None, false)];
+        let mut ex: Vec<(String, u8, Color32, bool)> = vec![];
+        let mut acts: Vec<A> = vec![];
         if lim && t.placed && !t.trig {
-            parts.push((if t.busy && t.tk_k == "peg" { "…".into() } else { "PEG".into() }, Some(A::Taker("peg")), false));
-            parts.push((if t.busy && t.tk_k != "peg" { "…".into() } else { "TAKER".into() }, Some(A::Taker("market")), s.taker_armed(now)));
+            ex.push((if t.busy && t.tk_k == "peg" { "…".into() } else { "PEG".into() }, 0, acc, false)); acts.push(A::Taker("peg"));
+            let ma = s.taker_armed(now);
+            ex.push((if t.busy && t.tk_k != "peg" { "…".into() } else { "TAKER".into() }, 0, if ma { bad } else { amb }, ma)); acts.push(A::Taker("market"));
         }
-        if lim && t.placed && s.fold { parts.push(("상자".into(), Some(A::Fold(false)), false)); }
-        if lim && t.placed { parts.push(("✕".into(), Some(A::Tx), false)); }
-        let ws: Vec<f32> = parts.iter().map(|(q, a, _)| pen.w(q, &f) + if a.is_some() { 16.0 } else { 0.0 }).collect();
-        let tw = ws.iter().sum::<f32>() + 8.0 * (parts.len() as f32 - 1.0) + 18.0;
+        if lim && t.placed && s.fold { ex.push(("상자".into(), 1, acc, false)); acts.push(A::Fold(false)); }
+        if lim && t.placed { ex.push(("✕".into(), 2, acc, false)); acts.push(A::Tx); }
         let wait_c = lim && t.placed;
-        let er = Rect::from_min_size(pos2(if wait_c { cx - tw / 2.0 } else { x0 + 6.0 }, yp - 11.5), vec2(tw, 23.0));
-        p.rect(er, 11.5, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, acc.gamma_multiply(if lim { 1.0 } else { 0.6 })), StrokeKind::Inside);
+        let (er, xs) = pen.etag(if wait_c { cx } else { x0 + 6.0 }, wait_c, yp, &base, &ex, acc, lim);
         pen.hit(er, A::LtTag("en"));
-        let mut x = er.left() + 9.0;
-        for ((q, a, armed), w) in parts.iter().zip(&ws) {
-            if let Some(a) = a {
-                let rr = Rect::from_min_size(pos2(x, yp - 8.0), vec2(*w, 16.0));
-                let c = match a { A::Taker("market") => if *armed { bad } else { amb }, _ => acc };
-                if *armed { p.rect_filled(rr, 8.0, bad); } else if !matches!(a, A::Tx) { p.rect_stroke(rr, 8.0, Stroke::new(1.0, c), StrokeKind::Inside); }
-                pen.t(rr.center(), Align2::CENTER_CENTER, q, mono(10.0, 700), if *armed { rgba(Col::OnFill, 1.0) } else { c });
-                pen.hit(rr, a.clone());
-            } else { pen.t(pos2(x, yp), Align2::LEFT_CENTER, q, f.clone(), acc); }
-            x += w + 8.0;
-        }
+        for (b, a) in xs.into_iter().zip(acts) { pen.hit(b, a); }
         if s.drag.as_ref().is_some_and(|d| d.k == "en") && lim { pen.pill(pos2(r + 8.0 + 40.0, yp), &line_fmt(rf), acc, false, false); }
         // 상자(.lt-tk · 플롯 왼쪽 · 두 꼬리표 띠를 피한 빈 칸)
         if !(t.placed && s.fold) { tool_box(pen, s, t, l, top, bot, yt, ys, now); }
