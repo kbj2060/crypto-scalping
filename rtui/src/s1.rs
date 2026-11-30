@@ -110,28 +110,32 @@ pub struct Src { pub supply: BTreeMap<i64, Row>, pub liq: BTreeMap<i64, Liq>, pu
 type Sw = (Col, f64, f64, Option<[f64; 2]>);
 struct Pt { s: i64, v: f64 }
 
-/// 7128 renderSupply1s(데스크톱) -- None = 이 봉의 초가 2개 미만(부르는 쪽: 지난 그림이 있으면 흐리게 남기고 없으면 wait_text)
-/// tz_off_min = getTimezoneOffset() · measure = 글자 폭(글자, 크기, 굵기)
-pub fn scene(st: &State, w: f64, h: f64, tz_off_min: i64, measure: &dyn Fn(&str, f64, u16) -> f64) -> Option<Vec<Prim>> {
-    let sr = st.merged();
-    let narrow = w < 760.0;
-    let (mt, mb, ml, mr) = (6.0, 4.0, 100.0, 8.0);
-    let cw = w - ml - mr;
-    let (flow_top, flow_h) = (mt, h - mb - mt);
-    let now = sr.now;
-    let first = now.div_euclid(SEG) * SEG;
-    let secs: Vec<i64> = sr.supply.range(first..=now).map(|(s, _)| *s).collect();
-    if secs.len() < 2 { return None; }
-    let mut v: Vec<Prim> = vec![];
-    let x_at = |s: i64| ml + (s - first) as f64 / SEG as f64 * cw;
-    let r1 = |x: f64| crate::data::fixed_num(x, 1); // toFixed(1)
-    let text = |v: &mut Vec<Prim>, x: f64, y: f64, s: String, c: Col, anchor: Anchor, size: f64, wt: u16| v.push(Prim::Text { x, y, s, size, wt, c, a: 1.0, anchor, halo: false, clip: Clip::No });
-    let seg = |l: [f64; 4], c: Col, a: f64, lw: f64, dash: Option<[f64; 2]>| match dash {
+/// toFixed(1)
+fn r1(x: f64) -> f64 { crate::data::fixed_num(x, 1) }
+#[allow(clippy::too_many_arguments)]
+fn text(v: &mut Vec<Prim>, x: f64, y: f64, s: String, c: Col, anchor: Anchor, size: f64, wt: u16) { v.push(Prim::Text { x, y, s, size, wt, c, a: 1.0, anchor, halo: false, clip: Clip::No }); }
+fn seg(l: [f64; 4], c: Col, a: f64, lw: f64, dash: Option<[f64; 2]>) -> Prim {
+    match dash {
         Some([on, off]) => Prim::Dashed { pts: vec![[l[0], l[1]], [l[2], l[3]]], c, a, lw, on, off, clip: Clip::No },
         None => Prim::Line { pts: vec![[l[0], l[1]], [l[2], l[3]]], c, a, lw, dash: None, clip: Clip::No },
-    };
-    // 7203 pathOf -- 5초(또는 gap) 넘게 비거나 구간 경계면 끊는다(한 조각 = 그리기 하나 · 자료 선 = Clip::Plot 표식, 자르기 상자는 카드 전체)
-    let path = |v: &mut Vec<Prim>, rows: &[Pt], y_of: &dyn Fn(f64) -> f64, gap: i64, sw: Sw| {
+    }
+}
+fn sgn(x: f64) -> String { let s = fmt_qty(x.abs()); format!("{}{}", if x >= 0.0 { "+" } else { "−" }, if s.is_empty() { "0".into() } else { s }) }
+fn cs_of(rows: &[Pt]) -> f64 { rows.iter().fold(1e-9f64, |m, r| m.max(r.v.abs())) }
+fn scaled(zc: f64, hh: f64, cs: f64) -> impl Fn(f64) -> f64 { move |x: f64| zc - (x / cs) * hh * 0.9 }
+/// 봉 안 초마다 누적(f = 그 초 칸 → 증분)
+fn cum(sr: &Src, secs: &[i64], f: &dyn Fn(&Row) -> f64) -> Vec<Pt> {
+    let mut a = 0.0;
+    secs.iter().map(|s| { a += f(&sr.supply.get(s).copied().unwrap_or([0.0; 7])); Pt { s: *s, v: a } }).collect()
+}
+
+/// 한 봉 그림 자리: 왼쪽 칸 ml · 그림 폭 cw · 창 폭 w · 봉 시작 first · 흐름 위·높이 · 줄 높이
+struct Sx { ml: f64, cw: f64, w: f64, first: i64, flow_top: f64, lane_h: f64, narrow: bool }
+const HEAD: f64 = 18.0;
+impl Sx {
+    fn x_at(&self, s: i64) -> f64 { self.ml + (s - self.first) as f64 / SEG as f64 * self.cw }
+    /// 7203 pathOf -- 5초(또는 gap) 넘게 비거나 구간 경계면 끊는다(한 조각 = 그리기 하나 · 자료 선 = Clip::Plot 표식, 자르기 상자는 카드 전체)
+    fn path(&self, v: &mut Vec<Prim>, rows: &[Pt], y_of: &dyn Fn(f64) -> f64, gap: i64, sw: Sw) {
         let mut cur: Vec<[f64; 2]> = vec![];
         let mut flush = |cur: &mut Vec<[f64; 2]>| {
             if cur.len() >= 2 { let pts = std::mem::take(cur); v.push(match sw.3 { Some([on, off]) => Prim::Dashed { pts, c: sw.0, a: sw.2, lw: sw.1, on, off, clip: Clip::Plot }, None => Prim::Line { pts, c: sw.0, a: sw.2, lw: sw.1, dash: None, clip: Clip::Plot } }); }
@@ -140,34 +144,19 @@ pub fn scene(st: &State, w: f64, h: f64, tz_off_min: i64, measure: &dyn Fn(&str,
         let mut prev: Option<i64> = None;
         for r in rows {
             if prev.is_none_or(|p| r.s - p > gap || r.s.div_euclid(SEG) != p.div_euclid(SEG)) { flush(&mut cur); }
-            cur.push([r1(x_at(r.s)), r1(y_of(r.v))]);
+            cur.push([r1(self.x_at(r.s)), r1(y_of(r.v))]);
             prev = Some(r.s);
         }
         flush(&mut cur);
-    };
-    let qty = |x: f64| { let s = fmt_qty(x.abs()); if s.is_empty() { "0".into() } else { s } };
-    let sgn = |x: f64| format!("{}{}", if x >= 0.0 { "+" } else { "−" }, qty(x));
-    let cell = |s: i64| sr.supply.get(&s).copied().unwrap_or([0.0; 7]);
-    let cum = |f: &dyn Fn(&Row) -> f64| { let mut a = 0.0; secs.iter().map(|s| { a += f(&cell(*s)); Pt { s: *s, v: a } }).collect::<Vec<_>>() };
-    let cs_of = |rows: &[Pt]| rows.iter().fold(1e-9f64, |m, r| m.max(r.v.abs()));
-
-    // 7255 OI: 경계 직전 마지막 관측(없으면 첫 관측)을 0 으로 둔 누적 증분
-    let mut oi_base: Option<f64> = None;
-    for (x, o) in sr.oi.range(..=now) { if *x <= first || oi_base.is_none() { oi_base = Some(*o); } }
-    let oi_rows: Vec<Pt> = sr.oi.range(first + 1..=now).map(|(x, o)| Pt { s: *x, v: o - oi_base.unwrap_or(0.0) }).collect();
-    let lane_h = flow_h / 2.0;
-    // 7262 5초 넘게 빈 초 = «모름» 띠
-    for p in secs.windows(2) {
-        if p[1] - p[0] > GAP { v.push(Prim::Rect { x: x_at(p[0]), y: flow_top, w: (x_at(p[1]) - x_at(p[0])).max(1.0), h: flow_h, c: Col::Neutral, a: 0.07, rx: 0.0, clip: Clip::No }); }
     }
-    const HEAD: f64 = 18.0;
-    // 7277 laneFrame(데스크톱): 0선 · 구분선 · 왼쪽 칸 견본 + 이름(작게) + 값(14 · 800 · 부호 색)
-    let lane_frame = |v: &mut Vec<Prim>, k: usize, items: &[(String, Sw)]| {
-        let y0 = flow_top + k as f64 * lane_h;
+    /// 7277 laneFrame(데스크톱): 0선 · 구분선 · 왼쪽 칸 견본 + 이름(작게) + 값(14 · 800 · 부호 색) → (줄 위, 0선 y, 반 높이)
+    fn lane_frame(&self, v: &mut Vec<Prim>, k: usize, items: &[(String, Sw)]) -> (f64, f64, f64) {
+        let (ml, cw, lane_h) = (self.ml, self.cw, self.lane_h);
+        let y0 = self.flow_top + k as f64 * lane_h;
         let zc = y0 + HEAD + (lane_h - HEAD) / 2.0;
         v.push(seg([ml, zc, ml + cw, zc], Col::Ink, 0.18, 1.0, None));
-        if k > 0 { v.push(seg([4.0, y0, w - 4.0, y0], Col::Line, 1.0, 1.0, None)); }
-        let fs = if narrow { 11.0 } else { 13.0 };
+        if k > 0 { v.push(seg([4.0, y0, self.w - 4.0, y0], Col::Line, 1.0, 1.0, None)); }
+        let fs = if self.narrow { 11.0 } else { 13.0 };
         let gap = fs + 9.0;
         let mut y = zc - items.len() as f64 * gap / 2.0 + fs - gap;
         for (txt, sw) in items {
@@ -179,11 +168,44 @@ pub fn scene(st: &State, w: f64, h: f64, tz_off_min: i64, measure: &dyn Fn(&str,
             text(v, ml - 2.0, y + 1.0, val.into(), c, Anchor::End, 14.0, 800);
         }
         (y0, zc, (lane_h - HEAD) / 2.0 - 4.0)
-    };
-    let scaled = |zc: f64, hh: f64, cs: f64| move |x: f64| zc - (x / cs) * hh * 0.9;
+    }
+}
 
-    // ── 줄 1: CVD · OI ──
-    let cvd = cum(&|c| c[4] - c[5]);
+/// 7128 renderSupply1s(데스크톱) -- None = 이 봉의 초가 2개 미만(부르는 쪽: 지난 그림이 있으면 흐리게 남기고 없으면 wait_text)
+/// tz_off_min = getTimezoneOffset() · measure = 글자 폭(글자, 크기, 굵기)
+pub fn scene(st: &State, w: f64, h: f64, tz_off_min: i64, measure: &dyn Fn(&str, f64, u16) -> f64) -> Option<Vec<Prim>> {
+    let sr = st.merged();
+    let (mt, mb, ml, mr) = (6.0, 4.0, 100.0, 8.0);
+    let (flow_top, flow_h) = (mt, h - mb - mt);
+    let now = sr.now;
+    let first = now.div_euclid(SEG) * SEG;
+    let secs: Vec<i64> = sr.supply.range(first..=now).map(|(s, _)| *s).collect();
+    if secs.len() < 2 { return None; }
+    let sx = Sx { ml, cw: w - ml - mr, w, first, flow_top, lane_h: flow_h / 2.0, narrow: w < 760.0 };
+    let cw = sx.cw;
+    let mut v: Vec<Prim> = vec![];
+    // 7262 5초 넘게 빈 초 = «모름» 띠
+    for p in secs.windows(2) {
+        if p[1] - p[0] > GAP { v.push(Prim::Rect { x: sx.x_at(p[0]), y: flow_top, w: (sx.x_at(p[1]) - sx.x_at(p[0])).max(1.0), h: flow_h, c: Col::Neutral, a: 0.07, rx: 0.0, clip: Clip::No }); }
+    }
+    lane_flow(&mut v, &sx, st, &sr, &secs, tz_off_min, measure);
+    lane_tiers(&mut v, &sx, &sr, &secs);
+    // 7426 «지금» 세로선 · 아직 안 온 시간 음영
+    let nx = sx.x_at(now);
+    v.push(seg([nx, flow_top, nx, flow_top + flow_h], Col::Ink, 0.35, 1.0, Some([2.0, 3.0])));
+    v.push(Prim::Rect { x: nx, y: flow_top, w: (ml + cw - nx).max(0.0), h: flow_h, c: Col::Lift, a: 0.05, rx: 0.0, clip: Clip::No });
+    // 7440 원천이 죽었을 때만 빨간 경고
+    if sr.stale { text(&mut v, ml + 4.0, flow_top + 12.0, format!("합산 · 바이낸스 선물 · OKX  ·  {}", sr.age), Col::Bad, Anchor::Start, 10.0, 400); }
+    Some(v)
+}
+/// 줄 1: CVD(선물 · 현물) · OI 누적 증분 + 청산 점 · 머리 띠 시각
+fn lane_flow(v: &mut Vec<Prim>, sx: &Sx, st: &State, sr: &Src, secs: &[i64], tz_off_min: i64, measure: &dyn Fn(&str, f64, u16) -> f64) {
+    let (ml, cw, first, now) = (sx.ml, sx.cw, sx.first, sr.now);
+    // 7255 OI: 경계 직전 마지막 관측(없으면 첫 관측)을 0 으로 둔 누적 증분
+    let mut oi_base: Option<f64> = None;
+    for (x, o) in sr.oi.range(..=now) { if *x <= first || oi_base.is_none() { oi_base = Some(*o); } }
+    let oi_rows: Vec<Pt> = sr.oi.range(first + 1..=now).map(|(x, o)| Pt { s: *x, v: o - oi_base.unwrap_or(0.0) }).collect();
+    let cvd = cum(sr, secs, &|c| c[4] - c[5]);
     let acc = cvd.last().map_or(0.0, |r| r.v);
     let mut sa = 0.0;
     let spot: Vec<Pt> = st.spot.range(first..=now).map(|(x, c)| { sa += c[4] - c[5]; Pt { s: *x, v: sa } }).collect();
@@ -192,59 +214,53 @@ pub fn scene(st: &State, w: f64, h: f64, tz_off_min: i64, measure: &dyn Fn(&str,
     let mut items = vec![(format!("선물 {}", sgn(acc)), (Col::Ink, 1.8, 0.9, None))];
     if spot_on { items.push((format!("현물 {}", sgn(sa)), (Col::Spot, 1.6, 0.95, None))); }
     items.push((format!("OI {}", oi_end.map_or("—".into(), sgn)), (Col::Amber, 1.8, 0.95, None)));
-    let (y0, zc, hh) = lane_frame(&mut v, 0, &items);
+    let (y0, zc, hh) = sx.lane_frame(v, 0, &items);
     { // 7369 머리 띠 시각(봉 시작 · 끝 · 지금) -- 배지가 없으니 시작 꼬리표는 왼쪽 칸 끝(ml)부터
         let hhmm = |t: i64| { let d = (t - tz_off_min * 60).rem_euclid(86400); format!("{:02}:{:02}", d / 3600, d / 60 % 60) };
         let (ty, t0) = (y0 + 14.0, format!("{} 봉 시작", hhmm(first)));
         let x0_end = ml + measure(&t0, 10.0, 500) + 8.0;
-        text(&mut v, ml, ty, t0, Col::Muted, Anchor::Start, 10.0, 400);
-        text(&mut v, ml + cw, ty, hhmm(first + SEG), Col::Muted, Anchor::End, 10.0, 400);
-        if !narrow && ((now - first) as f64) < SEG as f64 * 0.82 && x_at(now) + 4.0 > x0_end {
-            text(&mut v, x_at(now) + 4.0, ty, format!("지금 ({}초 경과)", now - first), Col::Muted, Anchor::Start, 10.0, 400);
+        text(v, ml, ty, t0, Col::Muted, Anchor::Start, 10.0, 400);
+        text(v, ml + cw, ty, hhmm(first + SEG), Col::Muted, Anchor::End, 10.0, 400);
+        if !sx.narrow && ((now - first) as f64) < SEG as f64 * 0.82 && sx.x_at(now) + 4.0 > x0_end {
+            text(v, sx.x_at(now) + 4.0, ty, format!("지금 ({}초 경과)", now - first), Col::Muted, Anchor::Start, 10.0, 400);
         }
     }
-    if cvd.len() >= 2 { path(&mut v, &cvd, &scaled(zc, hh, cs_of(&cvd)), GAP, (Col::Ink, 1.8, 0.9, None)); }
-    if spot_on { path(&mut v, &spot, &scaled(zc, hh, cs_of(&spot)), 20, (Col::Spot, 1.6, 0.95, None)); }
-    if oi_rows.len() >= 2 {
-        let y_oi = scaled(zc, hh, cs_of(&oi_rows));
-        path(&mut v, &oi_rows, &y_oi, 20, (Col::Amber, 1.8, 0.95, None));
-        // 7384 oiAt: 그 초의 OI 누적선 값(20초 넘게 빈 사이는 가까운 쪽 · 아니면 선형)
-        let oi_at = |sec: i64| {
-            if sec <= oi_rows[0].s { return oi_rows[0].v; }
-            for i in 1..oi_rows.len() {
-                if oi_rows[i].s < sec { continue; }
-                let (a, b) = (&oi_rows[i - 1], &oi_rows[i]);
-                if b.s - a.s > 20 { return if b.s - sec <= sec - a.s { b.v } else { a.v }; }
-                return a.v + (b.v - a.v) * (sec - a.s) as f64 / (b.s - a.s) as f64;
-            }
-            oi_rows[oi_rows.len() - 1].v
-        };
-        for x in &secs {
-            let Some(lc) = sr.liq.get(x) else { continue };
-            if !(lc[0] > 0.0 || lc[1] > 0.0) { continue; }
-            let d = lc[1] - lc[0];
-            v.push(Prim::Circle { x: r1(x_at(*x)), y: r1(y_oi(oi_at(*x))), r: r1(2.0 + (1.0 + d.abs()).log10() / 3001f64.log10() * 7.0),
-                                  c: if d >= 0.0 { Col::Good } else { Col::Bad }, a: 0.92, clip: Clip::No });
+    if cvd.len() >= 2 { sx.path(v, &cvd, &scaled(zc, hh, cs_of(&cvd)), GAP, (Col::Ink, 1.8, 0.9, None)); }
+    if spot_on { sx.path(v, &spot, &scaled(zc, hh, cs_of(&spot)), 20, (Col::Spot, 1.6, 0.95, None)); }
+    if oi_rows.len() < 2 { return; }
+    let y_oi = scaled(zc, hh, cs_of(&oi_rows));
+    sx.path(v, &oi_rows, &y_oi, 20, (Col::Amber, 1.8, 0.95, None));
+    // 7384 oiAt: 그 초의 OI 누적선 값(20초 넘게 빈 사이는 가까운 쪽 · 아니면 선형)
+    let oi_at = |sec: i64| {
+        if sec <= oi_rows[0].s { return oi_rows[0].v; }
+        for i in 1..oi_rows.len() {
+            if oi_rows[i].s < sec { continue; }
+            let (a, b) = (&oi_rows[i - 1], &oi_rows[i]);
+            if b.s - a.s > 20 { return if b.s - sec <= sec - a.s { b.v } else { a.v }; }
+            return a.v + (b.v - a.v) * (sec - a.s) as f64 / (b.s - a.s) as f64;
         }
+        oi_rows[oi_rows.len() - 1].v
+    };
+    for x in secs {
+        let Some(lc) = sr.liq.get(x) else { continue };
+        if !(lc[0] > 0.0 || lc[1] > 0.0) { continue; }
+        let d = lc[1] - lc[0];
+        v.push(Prim::Circle { x: r1(sx.x_at(*x)), y: r1(y_oi(oi_at(*x))), r: r1(2.0 + (1.0 + d.abs()).log10() / 3001f64.log10() * 7.0),
+                              c: if d >= 0.0 { Col::Good } else { Col::Bad }, a: 0.92, clip: Clip::No });
     }
-    // ── 줄 2: 고래 · 중형 · 리테일 (눈금 공유) ── 7249 TIERS
+}
+/// 줄 2: 고래 · 중형 · 리테일 (눈금 공유) -- 7249 TIERS
+fn lane_tiers(v: &mut Vec<Prim>, sx: &Sx, sr: &Src, secs: &[i64]) {
     let tiers: [(&str, &dyn Fn(&Row) -> f64, f64, f64, Option<[f64; 2]>); 3] = [
         ("고래", &|c: &Row| c[2] - c[3], 2.4, 0.95, None),
         ("중형", &|c: &Row| (c[4] - c[2] - c[0]).max(0.0) - (c[5] - c[3] - c[1]).max(0.0), 1.7, 0.75, Some([6.0, 3.0])),
         ("리테일", &|c: &Row| c[0] - c[1], 1.5, 0.6, Some([2.0, 3.0])),
     ];
-    let series: Vec<_> = tiers.iter().map(|(n, f, lw, op, dash)| (*n, cum(*f), (Col::Ink, *lw, *op, *dash))).collect();
+    let series: Vec<_> = tiers.iter().map(|(n, f, lw, op, dash)| (*n, cum(sr, secs, *f), (Col::Ink, *lw, *op, *dash))).collect();
     let items: Vec<(String, Sw)> = series.iter().map(|(n, r, sw)| (format!("{n} {}", sgn(r.last().map_or(0.0, |p| p.v))), *sw)).collect();
-    let (_, zc, hh) = lane_frame(&mut v, 1, &items);
+    let (_, zc, hh) = sx.lane_frame(v, 1, &items);
     let cs = series.iter().fold(1e-9f64, |m, (_, r, _)| m.max(cs_of(r)));
-    for (_, r, sw) in &series { if r.len() >= 2 { path(&mut v, r, &scaled(zc, hh, cs), GAP, *sw); } }
-    // 7426 «지금» 세로선 · 아직 안 온 시간 음영
-    let nx = x_at(now);
-    v.push(seg([nx, flow_top, nx, flow_top + flow_h], Col::Ink, 0.35, 1.0, Some([2.0, 3.0])));
-    v.push(Prim::Rect { x: nx, y: flow_top, w: (ml + cw - nx).max(0.0), h: flow_h, c: Col::Lift, a: 0.05, rx: 0.0, clip: Clip::No });
-    // 7440 원천이 죽었을 때만 빨간 경고
-    if sr.stale { text(&mut v, ml + 4.0, flow_top + 12.0, format!("합산 · 바이낸스 선물 · OKX  ·  {}", sr.age), Col::Bad, Anchor::Start, 10.0, 400); }
-    Some(v)
+    for (_, r, sw) in &series { if r.len() >= 2 { sx.path(v, r, &scaled(zc, hh, cs), GAP, *sw); } }
 }
 
 /// 7183 초가 2개 미만이고 지난 그림도 없을 때
