@@ -1013,6 +1013,8 @@ impl St {
 
     // ── 보이는 것(그리기·시험) ──
     pub fn tool_shown(&self) -> bool { self.tool.is_some() && self.show_ok() && self.price > 0.0 }
+    /// 답 기다리는 요청 수(시험 ord_e2e: 걸음마다 답이 다 반영될 때까지 기다린다)
+    pub fn inflight(&self) -> usize { self.conts.len() }
     pub fn armed_shown(&self) -> bool { self.armed().is_some() && self.show_ok() }
     pub fn draft_shown(&self) -> bool { self.draft.is_some() && self.show_ok() }
     /// 들어간 선 칩 «+ ✕» 를 숨기나(끄는 중·확인·보내는 중·선 도구·초안)

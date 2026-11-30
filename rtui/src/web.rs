@@ -209,7 +209,7 @@ pub fn ord_pt(pt: &str) { crate::ordui::set_pt(pt); }
 #[wasm_bindgen]
 pub fn ord_state() -> String {
     crate::ord::with(|s| serde_json::json!({"geo": s.geo.map(|g| [g.ymax, g.ymin, g.mt, g.pb, g.ml, g.cw, g.e, g.f]), "price": s.price, "asset": s.asset,
-        "tool": s.tool.as_ref().map(|t| serde_json::json!({"tp": t.tp, "sl": t.sl, "entry": t.entry, "placed": t.placed, "arm": t.arm})), "pt": s.pt, "pop": s.pop, "acct": !s.acct.is_null(), "armed": s.armed().map(|a| a.0), "edit": s.edit.as_ref().map(|e| format!("{e:?}")), "adrag": s.adrag, "drag": s.drag.is_some(), "shown": s.armed_shown(), "focus": crate::ordui::focus_name(), "tick": s.tick, "alt": s.alt}).to_string()).unwrap_or_default()
+        "tool": s.tool.as_ref().map(|t| serde_json::json!({"tp": t.tp, "sl": t.sl, "entry": t.entry, "placed": t.placed, "arm": t.arm})), "pt": s.pt, "pop": s.pop, "acct": !s.acct.is_null(), "armed": s.armed().map(|a| a.0), "edit": s.edit.as_ref().map(|e| format!("{e:?}")), "adrag": s.adrag, "drag": s.drag.is_some(), "shown": s.armed_shown(), "focus": crate::ordui::focus_name(), "tick": s.tick, "alt": s.alt, "inflight": s.inflight()}).to_string()).unwrap_or_default()
 }
 #[wasm_bindgen]
 pub fn inp_act(name: &str) { with(|c| { let api = c.feed.urls.api.clone(); crate::inp::act(name, &api); c.feed.dirty = true; }); }

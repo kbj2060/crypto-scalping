@@ -155,6 +155,16 @@ window.__do = async (s) => {
 
 
 def scene(page, sc):
+    setup(page, sc)
+    return [step(page, s) for s in sc["steps"]]
+
+
+def step(page, s):
+    """한 걸음 → {reqs, snap} (끝에서 끝 ord_e2e.py 는 rtui 걸음마다 한 번씩 -- 정답지가 그 걸음에 보낸 요청을 rtui 가 다 보낼 때까지 기다린다)"""
+    return page.evaluate("(s) => __do(s)", s)
+
+
+def setup(page, sc):
     page.goto("http://ord.invalid/")
     page.evaluate("""(st) => { localStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); }""", sc["store"])
     g = sc.get("geo") or SCN["geo"]
@@ -162,14 +172,10 @@ def scene(page, sc):
     page.add_script_tag(content=PRE.replace("__NOW", str(SCN["now"])) + CODE + POST)
     page.evaluate("""([sc, g]) => { __resp = JSON.parse(JSON.stringify(sc.resp)); __acct0 = sc.acct; latestBinanceAccount = JSON.parse(JSON.stringify(sc.acct)); latestLivePriceByAsset.eth = sc.price;
       chartGeo = { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw }; el("candleSvgSnapshot").getScreenCTM = () => ({ a: 1, b: 0, c: 0, d: 1, e: g.e, f: g.f }); __render(); }""", [sc, g])
-    rec = []
-    for s in sc["steps"]:
-        rec.append(page.evaluate("(s) => __do(s)", s))
-    return rec
 
 
-def run(scn, browser, srv=None):
-    """scn = {"geo", "now", "scenes"} → {"scenes": [{name, rec}]} -- 끝에서 끝(ord_e2e.py)도 rtui 가 그린 자리·가격으로 이 함수를 부른다 · srv(방법, 주소) → {s, b} 면 응답 표 대신"""
+def page(scn, browser, srv=None):
+    """정답지 페이지(가짜 출처 · 바깥 abort) → (page, 페이지 오류 목록) · srv(방법, 주소) → {s, b} 면 응답 표 대신(끝에서 끝 ord_e2e.py 와 같은 가짜 서버 함수)"""
     global SCN
     SCN = scn
     pg = browser.new_page()
@@ -177,6 +183,12 @@ def run(scn, browser, srv=None):
     pg.route("**/*", lambda r: r.fulfill(status=200, content_type="text/html", body="<!doctype html><title>ord</title>") if r.request.url.startswith("http://ord.invalid/") else r.abort())
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
+    return pg, errs
+
+
+def run(scn, browser, srv=None):
+    """scn = {"geo", "now", "scenes"} → {"scenes": [{name, rec}]}"""
+    pg, errs = page(scn, browser, srv)
     out = {"scenes": [{"name": sc["name"], "rec": scene(pg, sc)} for sc in scn["scenes"]]}
     pg.close()
     if errs: raise SystemExit("페이지 오류: " + "; ".join(errs[:5]))
