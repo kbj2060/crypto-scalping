@@ -7,6 +7,7 @@
 //! ponytail: 머리 h4·꼬리 줄·figcaption 은 한 줄로 둔다(원본은 넘치면 접힘) · 오류 키 차례 = 이름순(serde_json 맵 -- 원본은 받은 차례).
 use crate::fp::{Anchor, Clip, Col, Prim};
 use crate::srl::{js, truthy};
+use crate::data::num_or_nan as f;
 use serde_json::Value;
 
 /// 글자 폭(글, 크기, 굵기, 고정폭 --font-mono 인가) -- 자간 빼고
@@ -38,7 +39,6 @@ pub fn fixed(x: f64, d: usize) -> String {
     if d == 0 { s } else { format!("{}.{}", &s[..n], &s[n..]) }
 }
 fn num(v: &Value) -> Option<f64> { v.as_f64().filter(|x| x.is_finite()) }
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
 /// Math.round
 fn jround(x: f64) -> f64 { (x + 0.5).floor() }
 /// 3392 mtFmt

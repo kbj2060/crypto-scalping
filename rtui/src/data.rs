@@ -67,9 +67,9 @@ pub struct LiqBar {
     pub short_usd: f64,
     #[serde(default, deserialize_with = "num")]
     pub events: f64,
-    #[serde(default, deserialize_with = "truthy")]
+    #[serde(default, deserialize_with = "de_truthy")]
     pub partial: bool,
-    #[serde(default, deserialize_with = "truthy")]
+    #[serde(default, deserialize_with = "de_truthy")]
     pub okx: bool,
     #[serde(default)]
     pub okx_detail: Option<LiqVenue>,
@@ -95,10 +95,23 @@ fn num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
     Ok(match v { serde_json::Value::Number(n) => n.as_f64().unwrap_or(0.0), serde_json::Value::String(s) => s.trim().parse().unwrap_or(0.0), serde_json::Value::Bool(b) => b as u8 as f64, _ => 0.0 })
 }
 /// JS `!!x`
-fn truthy<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    let v = serde_json::Value::deserialize(d)?;
-    Ok(match v { serde_json::Value::Null => false, serde_json::Value::Bool(b) => b, serde_json::Value::Number(n) => n.as_f64() != Some(0.0), serde_json::Value::String(s) => !s.is_empty(), _ => true })
+fn de_truthy<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> { Ok(truthy(&serde_json::Value::deserialize(d)?)) }
+
+// ── JS 값 흉내(카드 모듈 공용) ──
+/// JS 참·거짓 `!!v`(0·NaN·null·빈 글 = 거짓 · 빈 배열·객체 = 참 -- 자바스크립트 규칙, 파이썬과 다르다)
+pub fn truthy(v: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match v { Value::Null => false, Value::Bool(b) => *b, Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()), Value::String(s) => !s.is_empty(), _ => true }
 }
+/// JS Number(v) -- 없음·null = 0 · 빈 글 = 0 · 못 읽는 글·배열·객체 = NaN
+pub fn js_number(v: &serde_json::Value) -> f64 {
+    use serde_json::Value;
+    match v { Value::Number(n) => n.as_f64().unwrap_or(f64::NAN), Value::String(s) => { let s = s.trim(); if s.is_empty() { 0.0 } else { s.parse().unwrap_or(f64::NAN) } } Value::Bool(b) => *b as u8 as f64, Value::Null => 0.0, _ => f64::NAN }
+}
+/// 수면 그 값 · 아니면 NaN(글자 수도 NaN -- js_number 와 다르다)
+pub fn num_or_nan(v: &serde_json::Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
+/// 수면 그 값 · 아니면 0(JS `x || 0` 중 수만 읽는 쪽)
+pub fn num_or_0(v: &serde_json::Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 
 /// Date.parse(ISO 글자) → 초(내림). 받는 꼴: YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM] · 시간대 없으면 UTC 로 본다
 // ponytail: JS 는 시간대 없는 날짜+시각을 지역 시각으로 읽는다 -- 서버 ts 는 늘 +00:00/Z 를 단다(fixture 도). 아니면 여기서 tz 를 받는다
@@ -122,14 +135,14 @@ pub fn iso_of(sec: i64) -> String {
     format!("{y:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}.000Z", t / 3600, t % 3600 / 60, t % 60)
 }
 // Howard Hinnant 날짜 식
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

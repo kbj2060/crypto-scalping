@@ -2,7 +2,7 @@
 //! 자료 = rtcore 허브 /rt 의 snapshot.supply · supply1s(proto.rs Supply1s) 만. 줄 번호 = dashboard/live/app.js(이 작업 시점).
 //! 안 옮긴 것: 청산 급증 배지(7349 · 시장 맥락 응답이 필요) · 휴대폰(compact) 분기 · 마우스 툴팁(<title>).
 //! 바이낸스 OI = 허브 supply 의 `oi`(2026-11-28 · rtcore bnoi.rs · 원본 /api/supply-1s 의 oi 와 같은 칸) -- 293 oiSum 은 두 거래소가 다 있어야.
-use crate::data::fmt_qty;
+use crate::data::{fmt_qty, num_or_0 as num}; // num = JS `c[i] || 0`
 use crate::fp::{Anchor, Clip, Col, Prim};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -25,7 +25,6 @@ pub struct State {
     pub okx_trade_age: Option<f64>, pub spot_trade_age: Option<f64>,
 }
 
-fn num(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) } // JS `c[i] || 0`
 fn rows<const N: usize>(v: &Value, m: &mut BTreeMap<i64, [f64; N]>) {
     for r in v.as_array().into_iter().flatten() {
         let Some(a) = r.as_array() else { continue };

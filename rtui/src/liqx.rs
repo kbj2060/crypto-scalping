@@ -12,6 +12,7 @@ use crate::fp::{Anchor, Clip, Col, Prim};
 use crate::liq::{f1, nice_step, pc, px, ticks, usd};
 use crate::rem::{CD, CU};
 use eframe::egui::{self, Color32, Painter, Pos2, pos2, vec2};
+use crate::data::num_or_nan as f;
 use serde_json::Value;
 
 pub const PERS: [&str; 7] = ["12H", "24H", "48H", "3D", "1W", "2W", "1M"];
@@ -76,7 +77,6 @@ impl<'de> serde::Deserialize<'de> for Coins {
     }
 }
 
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
 fn sgn(x: f64, d: usize) -> String { format!("{}{}", if x >= 0.0 { "+" } else { "−" }, to_fixed(x.abs(), d)) }
 fn amt(share: bool, v: f64) -> String { if share { format!("{} 몫", pc(v, 1)) } else { usd(v) } }
 fn phi(x: f64) -> f64 {

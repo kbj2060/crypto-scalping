@@ -6,21 +6,11 @@
 //! 안 옮긴 것: 칸 누르면 그 코인 탭으로(이 페이지는 코인 탭이 없다) · 올리면 흐름 멈춤 · 휴대폰 «다른 포지션» 칩(posChipsSet) · 크롬 탭 제목 ·
 //!   상자 자리 계산(세션~코인 이름 틈 -- 이 페이지는 틈 = 창 폭) · 체결 알림 acct_seq 즉시 조회(SSE /api/events -- 접착에 SSE 가 없다, 10초 조회만).
 //! ponytail: 이름 굵기 600 = 700 글꼴 · letter-spacing .02em 없음 · 흐름 양끝 10px 흐려짐(mask) 없음 -- 글꼴·마스크를 더하면 된다.
-use crate::data::to_fixed;
+use crate::data::{js_number as num, to_fixed}; // num = JS Number(쓰임이 전부 `|| 0`·`> 0` 뒤)
 use crate::fp::Col;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// JS Number(v) -- null·없음 = 0(이 카드의 쓰임에선 undefined 의 NaN 과 결과가 같다: 전부 `|| 0`·`> 0` 뒤에 쓴다)
-fn num(v: &Value) -> f64 {
-    match v {
-        Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
-        Value::String(s) => { let s = s.trim(); if s.is_empty() { 0.0 } else { s.parse().unwrap_or(f64::NAN) } }
-        Value::Bool(b) => *b as u8 as f64,
-        Value::Null => 0.0,
-        _ => f64::NAN,
-    }
-}
 /// `Number(x) || d`
 fn or(x: f64, d: f64) -> f64 { if x == 0.0 || x.is_nan() { d } else { x } }
 /// 2475 acctCoin

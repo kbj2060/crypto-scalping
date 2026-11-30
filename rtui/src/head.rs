@@ -9,6 +9,7 @@
 //! ponytail: 상태는 이 파일의 thread_local(웹어셈블리 = 한 스레드) -- 공용 Feed 구조체를 안 건드리려고.
 use crate::fp::Col;
 use crate::mt::{cont, fixed, It, Measure};
+use crate::data::js_number as num; // JS Number(쓰임이 전부 `|| 0`·`> 0` 뒤)
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -46,10 +47,6 @@ fn mv(v: Vec<It>, dx: f64, dy: f64) -> impl Iterator<Item = It> {
 }
 
 // ── JS 수 ──
-/// Number(v) -- 없음·null = 0(쓰임이 전부 `|| 0`·`> 0` 뒤)
-fn num(v: &Value) -> f64 {
-    match v { Value::Number(n) => n.as_f64().unwrap_or(f64::NAN), Value::String(s) => { let s = s.trim(); if s.is_empty() { 0.0 } else { s.parse().unwrap_or(f64::NAN) } } Value::Bool(b) => *b as u8 as f64, Value::Null => 0.0, _ => f64::NAN }
-}
 fn or0(x: f64) -> f64 { if x.is_nan() { 0.0 } else { x } }
 /// toLocaleString("en-US", 소수 d 고정)
 fn loc(x: f64, d: usize) -> String {

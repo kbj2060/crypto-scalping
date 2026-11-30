@@ -7,6 +7,7 @@
 use crate::feed::{Kind, Req};
 use crate::fp::Col;
 use crate::mt::{asc, cont, It, Measure};
+use crate::data::num_or_nan as f;
 use serde_json::Value;
 use std::cell::RefCell;
 
@@ -17,7 +18,6 @@ const ASSETS: [&str; 2] = ["eth", "xrp"]; // 5615 ICE_ASSETS
 /// g = /api/iceberg 응답(+ _at = 받은 시각 ms) · now = Date.now()
 pub struct In<'a> { pub g: Option<&'a Value>, pub now: f64 }
 
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
 fn jr(x: f64) -> f64 { (x + 0.5).floor() }
 fn lu(x: f64) -> f64 { (x * 64.0).floor() / 64.0 }
 /// 줄 상자 위 → 글 상자 위(반 행간 내림)
