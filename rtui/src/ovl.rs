@@ -155,6 +155,10 @@ pub struct Out { pub rows: Vec<Row>, pub cond: Vec<Cond>, pub lines: Vec<E>, pub
                  /** 추세 veto 묶음 · #obfvg 몸(자름)·알약 */ pub veto: Vec<E>, pub ob_body: Vec<E>, pub ob_marks: Vec<E>,
                  /** fpNotes(가격 · 이름 · 색) -- 원본 넣는 차례 */ pub notes: Vec<(f64, String, Col)>, /** 가격 꼬리표 칸(tags) */ pub tags: Tags }
 
+thread_local! { static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 전체화면(page.rs) -- 지표 방향 판 위 16(8666 fpBoard top FPW ? 16 : 6 · 떠 있는 도구 줄 아래)
+pub fn set_wide(on: bool) { WIDE.with(|w| w.set(on)); }
+fn board_top() -> f64 { if WIDE.with(|w| w.get()) { 16.0 } else { 6.0 } }
 pub struct In<'a> {
     pub g: &'a Geo,
     /// 보이는 봉(G.bars · 지금 tf) · chartFull(5분봉) · chartTfK 1·6·12
@@ -926,7 +930,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
         let s = s.borrow();
         let read = crate::dirb::read_now(s.sit.as_ref(), asset, now);
         let g = &sc.g;
-        let board = [g.ml + 6.0, g.mt + 6.0, crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) }]; // fpBoardBox(접힘 = 48)
+        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) }]; // fpBoardBox(접힘 = 48)
         let bars = live_bars(c5, &sc.candles, tf_k);
         let lv = levels(map, s.all.as_ref(), s.trend.as_ref(), price, cs, tf_k, asset, &sc.candles);
         let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv };
@@ -942,7 +946,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("ovl_veto", vt);
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
-    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + 6.0, m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
+    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
     sc.add("board", b);
     sc
 }
@@ -1033,7 +1037,7 @@ mod t {
             // 판 줄·그림
             let sit = Some(&s["sit"]).filter(|v| !v.is_null());
             let read = crate::dirb::read_now(sit, s["asset"].as_str().unwrap(), s["now"].as_f64().unwrap());
-            let board = [g.ml + 6.0, g.mt + 6.0, crate::dirb::W, 210.0 + crate::dirb::read_h(read.as_ref())];
+            let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, 210.0 + crate::dirb::read_h(read.as_ref())];
             let nn = |q: &str| Some(&s[q]).filter(|v| !v.is_null());
             // 가격 꼬리표 자료(riskLevels) -- 지지·저항(1일 지도) · 최대 고통(S.all) · 추세 전환(보이는 봉)
             let (price, tf_k, asset) = (s["price"].as_f64().unwrap(), s["tfK"].as_i64().unwrap(), s["asset"].as_str().unwrap());

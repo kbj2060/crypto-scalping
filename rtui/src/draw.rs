@@ -36,6 +36,7 @@ pub fn rgba(c: Col, a: f64) -> Color32 {
 /// 라이트(«글래스») 테마 -- inp.rs 테마 단추가 켠다
 static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_light(on: bool) { LIGHT.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub fn light() -> bool { LIGHT.load(std::sync::atomic::Ordering::Relaxed) }
 /// styles.css 104-150 [data-theme="light"] 토큰(--lift 20 26 40 · --lev25·50 = 2590) -- ponytail: 이름 없는 색(Col::Rgb)·유리 흐림·그림자는 다크 그대로
 fn light_rgba(c: Col) -> Option<(u8, u8, u8, f64)> {
     Some(match c {
@@ -44,6 +45,7 @@ fn light_rgba(c: Col) -> Option<(u8, u8, u8, f64)> {
         Col::ChartBg => (255, 255, 255, 0.42), Col::Text => (0x16, 0x18, 0x1d, 1.0), Col::Turnover => (0x1d, 0x55, 0x90, 1.0), Col::SoftLine => (20, 26, 40, 0.075),
         Col::HoverLine => (20, 26, 40, 0.30), Col::Spot => (0x6b, 0x46, 0xc9, 1.0), Col::Neutral => (0x14, 0x1a, 0x28, 1.0), Col::White => (20, 26, 40, 1.0),
         Col::Lev25 => (0x4a, 0x52, 0xb8, 1.0), Col::Lev50 => (0x9a, 0x7a, 0x12, 1.0),
+        Col::Rgb(46, 52, 62) => (255, 255, 255, 0.72 / 0.92), // --panel-strong(다크 .92 를 a 로 넘기는 곳들 -- 글래스 rgba(255,255,255,.72))
         _ => return None,
     })
 }

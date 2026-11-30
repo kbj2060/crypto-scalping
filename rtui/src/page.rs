@@ -155,6 +155,8 @@ pub struct Page {
     pub lock: bool, pub goal: Option<f64>,
     /// 차트 전체화면(fpWideSet · 기억 = localStorage fpWide -- None = 처음 장에 inp 가 읽은 값)
     pub wide: Option<bool>,
+    /// 전체화면 오른쪽 칸 서랍(4092 fpSideOpen · 처음 장에 localStorage fpSide)
+    pub side: Option<bool>,
     /// 지금 창의 자리(매 장 content_rect 로) · 1단 ⑤ 높이(지난 장 -- 풋프린트 카드 바닥)
     pub l: L, fc_h: Option<f64>, mc_h: Option<f64>, mt_h: Option<f64>,
     /** fit1 밖: 안 보이는 Macro·①②④·⑤ 높이를 마지막으로 잰 시각(1초마다 -- 아래 카드 자리) */ nat_at: f64,
@@ -212,7 +214,7 @@ impl Page {
         crate::head::start(); crate::head::set_top(l.x, l.w, false); crate::news::start(); crate::acc::start();
         crate::tabs::place((TABS[0] - l.chart[0]) as f32, (TABS[1] - l.chart[1]) as f32);
         crate::inp::enable(asset, now, &u.api);
-        Some(Self { cards, y: LOCK_Y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
+        Some(Self { cards, y: LOCK_Y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, side: None, l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
     }
     pub fn main(&mut self) -> &mut Chart { &mut self.cards[0].ch }
     /// 시험(page_boxes): fit1 밖 내용 높이 [Macro 본문, ①②④, ⑤](아직 못 잰 것 = null)
@@ -283,9 +285,16 @@ impl Page {
         let mut wide = can_wide && *self.wide.get_or_insert_with(|| crate::inp::with(|s| s.fp_wide));
         if wide && ui.input(|i| i.key_pressed(egui::Key::Escape))
             && !crate::ord::with(|s| s.pop.is_some() || s.draft.is_some() || s.edit.as_ref().is_some_and(|e| e.cfm)).unwrap_or(false)
-            && !crate::inp::with(|s| s.pop || s.ind || s.nc_open) && !crate::tabs::pop_open() { self.set_wide(false); wide = false; }
+            && !crate::inp::with(|s| s.pop || s.ind || s.nc_open) && !crate::tabs::pop_open() {
+            if self.side == Some(true) { self.set_side(false); } else { self.set_wide(false); wide = false; } } // 4085 열린 서랍부터
         if wide { l.fpw = Some([sr.width() as f64 - 16.0, sr.height() as f64 - 4.0]); }
-        if (l.w - self.l.w).abs() > 0.1 || (l.card_h - self.l.card_h).abs() > 0.1 || l.x != self.l.x || l.mode != self.l.mode || l.hs != self.l.hs || l.chart != self.l.chart || l.fpw != self.l.fpw {
+        // 4093 서랍(fpSidePlace): 차트 폭은 그대로 · 평소 오른쪽 칸을 차트 위 서랍에 -- 자리 = 1920×1080 실측(서랍 왼쪽 1392 · 머리 46 · 1초 수급 50 · 시장 맥락 창 아래 532)
+        //   ponytail: 서랍 왼쪽 = 창 폭 × .725(1920 실측 비) -- 원본은 평소 오른쪽 칸 자리(svg sX)라 다른 폭에서 몇 px 다를 수 있다
+        let side = wide && *self.side.get_or_insert_with(|| crate::inp::with(|s| s.fp_side));
+        let (sw, sh) = (sr.width() as f64, sr.height() as f64);
+        let dl = (sw * 0.725).round();
+        if side { let mx = dl + 14.0; (l.mth, l.s1, l.mc, l.fc) = ([sw - 12.0, 3.5], [dl + 15.0, 50.0, sw - dl - 22.0, sh - 594.0], [mx, sh - 532.0, sw - 24.0 - mx], [mx, sh - 396.0, sw - 24.0 - mx]); }
+        if (l.w - self.l.w).abs() > 0.1 || (l.card_h - self.l.card_h).abs() > 0.1 || l.x != self.l.x || l.mode != self.l.mode || l.hs != self.l.hs || l.chart != self.l.chart || l.fpw != self.l.fpw || l.s1 != self.l.s1 || l.mc != self.l.mc || l.fc != self.l.fc || l.mth != self.l.mth {
             if l.mode != self.l.mode && self.lock { self.y = l.lock_y; self.goal = None; }
             if l.mode != self.l.mode || l.mt_one != self.l.mt_one { (self.mt_h, self.mc_h, self.fc_h) = (None, None, None); } // 다른 갈래에서 잰 높이
             self.l = l;
@@ -341,12 +350,21 @@ impl Page {
         // 머리 줄 = 원본 flex: 제목(.card-title 500 17px · 자간 −.005em · 오른쪽 14) → 사이 18 → 보기·봉 단추 줄 → 사이 18 → 잠금 · 전체화면(+58) -- 글 폭이 정한다(상수였을 때 리눅스 힌팅 폭에 맞춰 3px 어긋남)
         let tabs_x = tx + crate::draw::measure(&p, "Footprint", 17.0, crate::draw::DISPLAY) - 9.0 * 0.085 + 14.0 + 18.0;
         let lock_x = if wide { // 전체화면 머리 = 화면 왼쪽 위 떠 있는 도구 줄(.ops-health-head top 6 · left 18 · 안쪽 6 · 높이 34 · 바닥 실선): 보기·봉 단추 줄 → 사이 16 → 잠금 · 전체화면(+44 · 납작 36×34)
-            crate::tabs::place(16.0, 7.0);
-            let lx = 24.0 + crate::tabs::row_w().max(0.0) + 16.0;
-            p.rect_filled(Rect::from_min_size(pos2(18.0, 40.0), vec2((lx + 44.0 + 36.0 + 6.0 - 18.0) as f32, 1.0)), 0.0, crate::draw::rgba(crate::fp::Col::Line, 1.0));
+            // 시안 B(11-20): 맨 앞 코인 이름(#fpCoinBtn 24 · 폭 41 + 글 · 오른쪽 4 + 사이 8) → «보기 ▾»·«봉 ▾»(tabs.rs) → 사이 8 + 잠금 왼쪽 8 · 머리 오른쪽 끝 = 전체화면 단추 + 22(실측 433.2)
+            let sym = crate::inp::with(|s| { s.coin_at = Some([24.0, 6.0]); s.active.to_uppercase() });
+            let cw = 41.0 + p.layout_no_wrap(sym.clone(), crate::draw::mono(15.0, 800), egui::Color32::WHITE).size().x as f64 + 2.1 * sym.chars().count() as f64;
+            let dx = 24.0 + cw + 12.0;
+            crate::tabs::set_wide(true);
+            crate::ovl::set_wide(true);
+            crate::tabs::place((dx - 8.0) as f32, 6.0); // 차트 상자 왼쪽 위 = (8, 0)
+            let lx = dx + crate::tabs::row_w().max(0.0) + 16.0;
+            p.rect_filled(Rect::from_min_size(pos2(18.0, 40.0), vec2((lx + 44.0 + 36.0 + 22.0 - 18.0) as f32, 1.0)), 0.0, crate::draw::rgba(crate::fp::Col::Line, 1.0));
             self.lock_btns(ui, &p, pos2(lx as f32, 6.0), Some(pos2(lx as f32 + 44.0, 6.0)), true);
             lx
         } else {
+            crate::inp::with(|s| s.coin_at = None);
+            crate::tabs::set_wide(false);
+            crate::ovl::set_wide(false);
             crate::tabs::place((tabs_x - l.chart[0]) as f32, (TABS[1] + l.dy - l.chart[1]) as f32);
             let lx = match crate::tabs::row_w() { w if w > 0.0 => tabs_x + w + 18.0, _ => LOCK[0] + l.x - X };
             self.lock_btns(ui, &p, off(lx, LOCK[1] + l.dy), (!narrow).then(|| off(lx + WIDE[0] - LOCK[0], WIDE[1] + l.dy)), false); // 전체화면 단추 = 2단만(FPW_MQ)
@@ -354,7 +372,7 @@ impl Page {
         };
         let row_y = if narrow { l.row[1] - l.chart[1] } else { l.row[1] - LOCK_Y - l.chart[1] + y };
         // 코인 탭 줄 = 앱바(화면 16 고정 · 1단은 흐름) · 지표 단추 = 카드 -- 전체화면: 앱바는 카드에 덮인다(코인 탭 줄은 화면 밖으로) · 지표 단추 = 화면 오른쪽 끝 − 36 · 위 6(실측 #fpLineSwitch)
-        crate::inp::with(|s| { s.at = Some(if wide { [l.row[0] - 8.0, -10_000.0, sr.width() as f64 - 44.0, 6.0] } else { [l.row[0] - l.chart[0], row_y, l.ind[0] - l.chart[0], l.ind[1] - l.chart[1]] }); s.mid = narrow.then(|| l.x + l.w / 2.0 - l.chart[0]); });
+        crate::inp::with(|s| { s.at = Some(if wide { [l.row[0] - 8.0, -10_000.0, sr.width() as f64 - 44.0, if side { -10_000.0 } else { 6.0 }] } else { [l.row[0] - l.chart[0], row_y, l.ind[0] - l.chart[0], l.ind[1] - l.chart[1]] }); s.mid = narrow.then(|| l.x + l.w / 2.0 - l.chart[0]); });
 
         let vis = |top: f64, h: f64| top + h > y && top < y + sr.height() as f64;
         let mut drawn: Vec<(&'static str, [f64; 4])> = vec![];
@@ -364,6 +382,13 @@ impl Page {
         let remeasure = !l.fit() && now - self.nat_at >= 1000.0; // 안 보이는 내용 높이 카드도 1초마다 그려 잰다(화면 밖 모양은 버려진다)
         if remeasure { self.nat_at = now; ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
         let tick = crate::tick::on(); // 틱 보기 = svg 상자 전체(오른쪽 수급·맥락·예측 칸도 덮는다 -- fp_daily.js placeOverlay full · styles.css fp-tick-on)
+        // 서랍·손잡이 위 누르기·휠은 뒤 차트가 안 받는다(서랍 z 3 · 손잡이 z 5)
+        let tab_r = Rect::from_min_size(pos2((if side { dl - 29.0 } else { sw - 29.0 }) as f32, (sh / 2.0 - 56.4).round() as f32), vec2(29.0, 112.8));
+        if wide {
+            let on_side = |q: Pos2| tab_r.contains(q) || (side && q.x as f64 >= dl);
+            let hov = ui.input(|i| i.pointer.hover_pos());
+            ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !on_side(*pos), Event::MouseWheel { .. } => !hov.is_some_and(on_side), _ => true }));
+        }
         for i in 0..self.cards.len() {
             let k = self.cards[i].k;
             if wide && k != K::Main { continue; } // 전체화면 = 풋프린트 카드만(1초 수급·시장 맥락 = FPW 가 안 그림 · #mcBody 숨김)
@@ -436,6 +461,7 @@ impl Page {
                     drawn.push(("accBody", [l.x, acc_top + l.bdy, l.w, l.hs[4] - l.bdy])); }
             }
         }
+        if wide { self.side_ui(ui, now, &l, tab_r, side, dl, lt); }
         crate::set_cur(slot::ALL);
         for (k, n) in ["fpCard", "mtCard", "newsCard", "optCard", "acctCard"].iter().enumerate() { if k != 3 { drawn.push((n, if wide && k == 0 { [0.0, y, sr.width() as f64, sr.height() as f64] } else { [l.x, t[k], l.w, l.hs[k]] })); } }
         // 레일 단추(창에 고정 -- 페이지 px = 화면 + 흐름) · 잠금·전체화면(카드 머리)
@@ -533,6 +559,54 @@ impl Page {
         }
     }
     /// 4069 fpWideSet: 켜고 끄기 + 기억(localStorage fpWide) -- 자리는 다음 장(Page::ui 의 l.fpw)
+    fn set_side(&mut self, on: bool) {
+        self.side = Some(on);
+        crate::inp::with(|s| { s.fp_side = on; s.store("fpSide", if on { "1" } else { "0" }.into()); });
+    }
+    /// 전체화면 오른쪽 끝 손잡이(.fp-side-tab · 29×112.8 · 가운데 · 왼쪽 모서리 12 · 바탕 --bg · 아이콘 14 + 세로 글 «오른쪽 칸» 12px 700 자간 .12em) + 열면 서랍(.fp-side · --chart-bg · 왼쪽 선)
+    ///   서랍 안 = 평소 오른쪽 칸 카드 그대로(머리 = 발표 띠 #fpRates · 1초 수급 · 시장 맥락 · ⑤) -- 자리는 l(ui 앞에서 서랍으로 바꿔 둠)
+    fn side_ui(&mut self, ui: &mut egui::Ui, now: f64, l: &L, tr: Rect, side: bool, dl: f64, lt: bool) {
+        let lay = LayerId::new(Order::Middle, Id::unique("rtui_side"));
+        let sp = ui.ctx().layer_painter(lay);
+        let sr = ui.ctx().content_rect();
+        let line = crate::draw::rgba(crate::fp::Col::Line, 1.0);
+        if side {
+            let r = Rect::from_min_max(pos2(dl as f32, 0.0), sr.max);
+            for k in 1..=10 { let a = (0.42 * (1.0 - k as f32 / 11.0) * 0.18 * 255.0) as u8; sp.rect_filled(Rect::from_min_max(pos2(r.min.x - k as f32 * 3.0, 0.0), pos2(r.min.x, sr.max.y)), 0.0, Color32::from_black_alpha(a)); } // 그림자(−14 0 36 · 엷게)
+            sp.rect_filled(r, 0.0, crate::draw::rgba(crate::fp::Col::ChartBg, 1.0));
+            sp.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, line));
+            sp.line_segment([pos2(dl as f32 + 14.0, 46.5), pos2(sr.max.x - 12.0, 46.5)], Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::SoftLine, 1.0)));
+            for i in 0..self.cards.len() {
+                let k = self.cards[i].k;
+                if !matches!(k, K::Mth | K::S1 | K::Mc | K::Fc) { continue; }
+                crate::set_cur(k.slot());
+                let ch = &mut self.cards[i].ch;
+                ui.scope_builder(UiBuilder::new().layer_id(lay), |ui| match k {
+                    K::Mth => { ch.origin = pos2(0.0, l.mth[1] as f32); ch.ui_mt(ui, now); }
+                    K::S1 => { ch.origin = pos2(l.s1[0] as f32, l.s1[1] as f32); ch.ui_s1(ui); }
+                    K::Mc => { ch.origin = pos2(l.mc[0] as f32, l.mc[1] as f32); ch.ui_mc(ui); }
+                    _ => { ch.origin = pos2(l.fc[0] as f32, l.fc[1] as f32); crate::help::origin(ch.origin); ch.ui_dirs(ui, now); }
+                });
+            }
+        }
+        let hov = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| tr.contains(q));
+        let bg = if side { Color32::from_rgb(46, 52, 62) } else if lt { Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(22, 26, 34) };
+        let cr = egui::CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 };
+        sp.rect(tr, cr, bg, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        let ic = crate::draw::rgba(if side || hov { crate::fp::Col::Text } else { crate::fp::Col::Muted }, 1.0);
+        let (cx, iy) = (tr.center().x, tr.min.y + 12.0); // 아이콘 14(viewBox 24: 테 3,4 18×16 둥근 2 · 세로선 x 14)
+        let s = 14.0 / 24.0;
+        sp.rect_stroke(Rect::from_min_size(pos2(cx - 7.0 + 3.0 * s, iy + 4.0 * s), vec2(18.0 * s, 16.0 * s)), 2.0 * s, Stroke::new(2.0 * s, ic), egui::StrokeKind::Middle);
+        sp.line_segment([pos2(cx - 7.0 + 14.0 * s, iy + 4.0 * s), pos2(cx - 7.0 + 14.0 * s, iy + 20.0 * s)], Stroke::new(2.0 * s, ic));
+        let mut ty = iy + 14.0 + 7.0;
+        for c in "오른쪽 칸".chars() {
+            if c == ' ' { ty += 5.0; continue; }
+            sp.text(pos2(cx, ty as f32), egui::Align2::CENTER_TOP, c, crate::draw::fid(12.0, 800), crate::draw::rgba(crate::fp::Col::Text, 1.0));
+            ty += 13.44;
+        }
+        if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if hov && ui.input(|i| i.pointer.primary_clicked()) { self.set_side(!side); ui.ctx().request_repaint(); }
+    }
     fn set_wide(&mut self, on: bool) {
         self.wide = Some(on);
         crate::inp::with(|s| { s.fp_wide = on; s.store("fpWide", if on { "1" } else { "0" }.into()); });

@@ -21,7 +21,7 @@ pub const ROW: f64 = 44.0;
 
 pub struct Out { pub view: Vec<It>, pub win: Option<Vec<It>>, pub view_w: f64, pub win_w: f64, pub thumbs: [Option<[f64; 4]>; 2], pub hits: Vec<([f64; 4], Hit)> }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { View(&'static str), Win(Win), More }
+pub enum Hit { View(&'static str), Win(Win), More, /** 전체화면 «보기 ▾»(1)·«봉 ▾»(2) 단추(fp-dd) */ Dd(u8) }
 
 fn tw(m: Measure, s: &str, on: bool) -> f64 { m(s, 11.0, if on { 800 } else { 600 }, false) }
 fn txt(v: &mut Vec<It>, x: f64, s: &str, on: bool, y: f64) { v.push(It::T { x, y, s: s.into(), size: 11.0, wt: if on { 800 } else { 600 }, mono: false, ls: 0.0, c: Col::White, a: if on { 1.0 } else { 0.72 }, k: false }); }
@@ -46,7 +46,9 @@ fn chev(x: f64, a: f64) -> It {
 
 /// 한 장: view = 켜진 보기 · on = 켜진 봉(None = 넓힌 창 · 어느 칸도 아님) · pop = «전체» 목록 열림
 /// 펼친 목록이 열려 있나(page.rs 전체화면 Esc -- 원본 .dd-open 이면 Esc 가 그것만 닫는다)
-pub fn pop_open() -> bool { ST.with(|s| s.borrow().pop) }
+pub fn pop_open() -> bool { ST.with(|s| { let s = s.borrow(); s.pop || s.dd != 0 }) }
+/// 전체화면이면 보기·봉 줄 대신 «보기 ▾»·«봉 ▾» 단추(2051 fpDd*) -- 끌 때 펼침도 닫는다(4073 fpDdClose)
+pub fn set_wide(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.wide = on; if !on { s.dd = 0; } }); }
 pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
     let vi = VIEWS.iter().position(|q| q.0 == view).unwrap_or(0);
     let (vv, vw, vcw) = track(m, &VIEWS.iter().enumerate().map(|(i, q)| (q.1.to_string(), i == vi, false)).collect::<Vec<_>>());
@@ -77,7 +79,7 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
 
 // ── 페이지 ──
 #[derive(Default)]
-struct St { on: bool, pop: bool, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)>, /** 한 화면(page.rs): 줄 왼쪽 위 = 차트 상자 + 이것(없으면 차트 바로 위 ROW) */ off: Option<[f32; 2]>, /** 지난 장 줄 폭(보기 + 사이 + 봉) -- page.rs 잠금 단추 자리 */ row_w: f64 }
+struct St { on: bool, pop: bool, /** 전체화면(page.rs set_wide) · 열린 펼침(0 없음 · 1 보기 · 2 봉) */ wide: bool, dd: u8, view: &'static str, /** 시험(test_hits): 지난 장의 누르기 자리(화면 px) */ hits: Vec<([f64; 4], String)>, /** 한 화면(page.rs): 줄 왼쪽 위 = 차트 상자 + 이것(없으면 차트 바로 위 ROW) */ off: Option<[f32; 2]>, /** 지난 장 줄 폭(보기 + 사이 + 봉) -- page.rs 잠금 단추 자리 */ row_w: f64 }
 thread_local! { static ST: RefCell<St> = RefCell::new(St::default()); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) && crate::cur(crate::slot::MAIN) }
 /// 주문 층 숨김(원본 ordAltOn · #fpCard.lq-on): 0 = 아님 · 1 = 체결 버블·일봉이 덮음(층·위 줄 숨김 · 상태 줄은 남음) · 2 = 청산 보기(차트 상자째 숨김) -- 틱은 덮개지만 층이 그 위에 산다
@@ -118,13 +120,40 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
              else if ch.view.bars > crate::view::FP_BARS { None } else if crate::fp1m::on() { Some(Win::M1) } else { Some(match ch.view.tf_k { 6 => Win::M30, 12 => Win::H1, _ => Win::M5 }) };
     let (pop, view) = ST.with(|s| { let s = s.borrow(); (s.pop, if s.view.is_empty() { "fp" } else { s.view }) });
     let out = build(view, on, pop, &measure);
-    ST.with(|s| s.borrow_mut().row_w = out.view_w + out.win.as_ref().map_or(0.0, |_| GAP + out.win_w));
-    ST.with(|s| s.borrow_mut().hits = out.hits.iter().map(|(r, h)| ([r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]], match h { Hit::View(v) => format!("View:{v}"), Hit::Win(w) => format!("Win:{w:?}"), Hit::More => "More".into() })).collect());
+    let (wide, dd) = ST.with(|s| { let s = s.borrow(); (s.wide, s.dd) });
+    // 전체화면(2051): «보기 풋프린트 ▾»·«봉 5m ▾» 단추(.fp-dd · 높이 34 · 안쪽 14 · <i> 10.5px 600 흐림 · 사이 8 · <b> 12px 등폭 자간 .08em · 사이 8 · 화살표 10 · 단추 사이 8)
+    //   누르면 그 아래 6(위 40)에 같은 탭 줄(.dd-open · 안쪽 4 · 테 1 · --panel-strong) · 단추 글 = 켜진 탭 글(넓힌 창 = «넓힘») · 보기가 풋프린트가 아니면 «봉» 단추 숨김(fpDdSync)
+    let mut wd: Vec<(f64, f64, &str, String)> = vec![];
+    if wide {
+        let vi = VIEWS.iter().position(|q| q.0 == view).unwrap_or(0);
+        let wl = match on { Some(w) => POP.iter().find(|q| q.0 == w).map_or(if w == Win::D1 { "1d" } else { "5m" }, |q| q.1), None => "넓힘" };
+        let mb = |s: &str| p.layout_no_wrap(s.to_owned(), crate::draw::mono(12.0, 800), eframe::egui::Color32::WHITE).size().x as f64 + 0.96 * s.chars().count() as f64;
+        let mut x = 0.0;
+        for (i, b) in [("보기", VIEWS[vi].1.to_string()), ("봉", wl.to_string())].into_iter().enumerate() {
+            if i == 1 && view != "fp" { break; }
+            let w = 14.0 + measure(b.0, 10.5, 600, false) + 8.0 + mb(&b.1) + 8.0 + 10.0 + 14.0;
+            wd.push((x, w, b.0, b.1)); x += w + 8.0;
+        }
+    }
+    let row_w = if wide { wd.last().map_or(0.0, |d| d.0 + d.1) } else { out.view_w + out.win.as_ref().map_or(0.0, |_| GAP + out.win_w) };
+    ST.with(|s| s.borrow_mut().row_w = row_w);
+    // 누르기 자리: 전체화면 = 단추 둘 + 열린 펼침의 탭(펼침 자리 = 단추 왼쪽 + 2 · 위 42) · 아니면 줄 그대로
+    let ddx = |k: u8| wd.get(k as usize - 1).map_or(0.0, |d| d.0);
+    let hits: Vec<([f64; 4], Hit)> = if wide {
+        let mut h: Vec<([f64; 4], Hit)> = wd.iter().enumerate().map(|(i, d)| ([d.0, 0.0, d.1, 34.0], Hit::Dd(i as u8 + 1))).collect();
+        if dd == 1 { h.extend(out.hits.iter().filter(|q| matches!(q.1, Hit::View(_))).map(|(r, k)| ([r[0] + ddx(1) + 2.0, r[1] + 42.0, r[2], r[3]], *k))); }
+        if dd == 2 { let sh = ddx(2) + 2.0 - (out.view_w + GAP); h.extend(out.hits.iter().filter(|q| !matches!(q.1, Hit::View(_))).map(|(r, k)| ([r[0] + sh, r[1] + 42.0, r[2], r[3]], *k))); }
+        h
+    } else { out.hits.clone() };
+    ST.with(|s| s.borrow_mut().hits = hits.iter().map(|(r, h)| ([r[0] + o.x as f64, r[1] + o.y as f64, r[2], r[3]], match h { Hit::View(v) => format!("View:{v}"), Hit::Win(w) => format!("Win:{w:?}"), Hit::More => "More".into(), Hit::Dd(k) => format!("Dd:{k}") })).collect());
     let (press, click) = ui.input(|i| (if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None }, if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }));
-    let hit = |q: eframe::egui::Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); out.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
+    let hit = |q: eframe::egui::Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
     if let Some(q) = press { if pop && !matches!(hit(q), Some(Hit::More) | Some(Hit::Win(_))) { ST.with(|s| s.borrow_mut().pop = false); } } // 바깥 누르기 = 닫기
+    // 2072 «.fp-dd 밖 누르기 = 펼침 닫기» -- ponytail: 원본은 «전체 ▾» 를 눌러도 펼침이 닫혀(목록째 숨음) 못 쓰던 것을 여기선 열어 둔다
+    if let Some(q) = click { if dd != 0 && !matches!(hit(q), Some(Hit::Dd(_)) | Some(Hit::More)) { ST.with(|s| s.borrow_mut().dd = 0); } }
     if let Some(h) = click.and_then(hit) {
         match h {
+            Hit::Dd(k) => ST.with(|s| { let mut s = s.borrow_mut(); s.dd = if s.dd == k { 0 } else { k }; s.pop = false; }),
             Hit::More => ST.with(|s| { let mut s = s.borrow_mut(); s.pop = !s.pop; }),
             Hit::Win(w) => {
                 ST.with(|s| s.borrow_mut().pop = false);
@@ -137,19 +166,37 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
         }
         ui.ctx().request_repaint();
     }
-    if ui.input(|i| i.key_pressed(eframe::egui::Key::Escape)) { ST.with(|s| s.borrow_mut().pop = false); }
+    if ui.input(|i| i.key_pressed(eframe::egui::Key::Escape)) { ST.with(|s| { let mut s = s.borrow_mut(); s.pop = false; s.dd = 0; }); }
     if let Some(q) = ui.input(|i| i.pointer.hover_pos()) { if hit(q).is_some() { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand); } }
     // 그리기: 트랙 → 조각 → 글(조각이 글 밑)
     let all = [-1e5, -1e5, 2e5, 2e5];
-    let draw = |items: &[It], thumb: Option<[f64; 4]>, dx: f64| {
-        let at = o + vec2(dx as f32, 0.0);
+    let draw = |items: &[It], thumb: Option<[f64; 4]>, dx: f64, dy: f64, track: bool| {
+        let at = o + vec2(dx as f32, dy as f32);
         let pr = crate::mt::prims(items, &measure);
-        crate::draw::paint(&p, &pr[..1], at, all, all, 1.0);
+        if track { crate::draw::paint(&p, &pr[..1], at, all, all, 1.0); }
         if let Some(t) = thumb { crate::draw::paint(&p, &[crate::fp::Prim::Rect { x: t[0], y: t[1], w: t[2], h: t[3], c: Col::White, a: 0.14, rx: 13.0, clip: crate::fp::Clip::No }], at, all, all, 1.0); }
         crate::draw::paint(&p, &pr[1..], at, all, all, 1.0);
     };
-    draw(&out.view, out.thumbs[0], 0.0);
-    if let Some(w) = &out.win { draw(w, out.thumbs[1], out.view_w + GAP); }
+    if wide {
+        let mut v: Vec<It> = vec![];
+        for (i, d) in wd.iter().enumerate() {
+            let open = dd == i as u8 + 1;
+            v.push(It::T { x: d.0 + 14.0, y: 9.7, s: d.2.into(), size: 10.5, wt: 600, mono: false, ls: 0.0, c: Col::Muted, a: 1.0, k: false });
+            let bx = d.0 + 14.0 + measure(d.2, 10.5, 600, false) + 8.0;
+            v.push(It::T { x: bx, y: 8.8, s: d.3.clone(), size: 12.0, wt: 800, mono: true, ls: 0.96, c: Col::Text, a: 1.0, k: false });
+            let (a, b) = if open { (7.5, 4.0) } else { (4.5, 8.0) };
+            v.push(It::S { x: d.0 + d.1 - 24.0, y: 12.0, w: 10.0, h: 10.0, vb: [12.0, 12.0], meet: true, a: 1.0, k: false,
+                           els: vec![crate::mt::El::Path { segs: vec![vec![[2.5, a], [6.0, b], [9.5, a]]], c: if open { Col::Text } else { Col::Muted }, a: 1.0, sw: 1.8, dash: None, ns: false }] });
+        }
+        draw(&v, None, 0.0, 0.0, true); // 첫 그림도 그린다(트랙 바탕 없음)
+        let panel = |x: f64, w: f64| { let pv = vec![It::B { x, y: 40.0, w, h: 36.0, c: Col::Rgb(46, 52, 62), a: 0.92, rad: 18.0, k: false }, It::O { x, y: 40.0, w, h: 36.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 18.0, k: false }];
+                                      crate::draw::paint(&p, &crate::mt::prims(&pv, &measure), o, all, all, 1.0); };
+        if dd == 1 { panel(ddx(1), out.view_w + 4.0); draw(&out.view, out.thumbs[0], ddx(1) + 2.0, 42.0, false); }
+        if dd == 2 { if let Some(w) = &out.win { panel(ddx(2), out.win_w + 4.0); draw(w, out.thumbs[1], ddx(2) + 2.0, 42.0, false); } }
+    } else {
+        draw(&out.view, out.thumbs[0], 0.0, 0.0, true);
+        if let Some(w) = &out.win { draw(w, out.thumbs[1], out.view_w + GAP, 0.0, true); }
+    }
     if !daily && !matches!(view, "bubble" | "liq" | "tick") { return false; }
     let r = ui.ctx().content_rect();
     let (w, h) = if ch.fill { ((r.width() - 2.0 * ch.origin.x) as f64, (r.height() - ch.origin.y - 8.0) as f64) } else { (ch.cfg.w_all, ch.cfg.h_all) }; // 한 화면 = 차트 상자
