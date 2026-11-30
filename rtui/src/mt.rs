@@ -24,6 +24,7 @@ fn tname(k: &str) -> &'static str { match k { "NQ" => "나스닥100(XYZ100)", "S
 pub fn fixed(x: f64, d: usize) -> String {
     if x.is_nan() { return "NaN".into(); }
     if x < 0.0 { return format!("-{}", fixed(-x, d)); }
+    if x.is_sign_positive() && !crate::data::maybe_tie(x, d) { return format!("{x:.d$}"); } // 동점이 아니면 가장 가까운 쪽 = 아래 자릿수 올림과 같다(120 자리 전개 생략)
     let e = format!("{x:.120}");
     let (ip, fp) = e.split_at(e.find('.').unwrap());
     let fp = &fp[1..];

@@ -181,6 +181,7 @@ impl Candle {
 
 /// JS Number.prototype.toFixed: 정확히 반인 값은 0 에서 먼 쪽으로(Rust `{:.N}` 은 짝수 쪽 -- 42.25 → "42.2" 대 JS "42.3")
 pub fn to_fixed(v: f64, d: usize) -> String {
+    if !maybe_tie(v, d) { return format!("{v:.d$}"); } // 1100 자리 전개는 동점일 수 있을 때만(매 장 수천 번 -- 11-30 풋프린트 겹침 선 1ms+)
     let exact = format!("{:.1100}", v.abs());
     let frac = &exact[exact.find('.').unwrap() + 1..];
     if frac[d..].starts_with('5') && frac[d + 1..].bytes().all(|b| b == b'0') {
@@ -188,6 +189,17 @@ pub fn to_fixed(v: f64, d: usize) -> String {
         return format!("{}{:.*}", if v < 0.0 { "-" } else { "" }, d, ((v.abs() * m).floor() + 1.0) / m);
     }
     format!("{v:.d$}")
+}
+/// |v|·10^d 가 정확히 «정수 + 0.5» 일 수 있나 -- 그런 수는 2^52 아래에서 곱해도 그대로 나오므로 소수 부분이 0.5 가 아니면 동점이 아니다
+pub(crate) fn maybe_tie(v: f64, d: usize) -> bool {
+    let y = v.abs() * 10f64.powi(d as i32);
+    !(y < 1e15) || y - y.floor() == 0.5
+}
+/// Number(v.toFixed(d)) -- 동점이 아니면 글자를 거치지 않는다(반올림 방향은 동점 아닐 때 곱의 반올림과 같다 · k/10^d = 글 «k/10^d» 를 읽은 값)
+pub fn fixed_num(v: f64, d: usize) -> f64 {
+    if maybe_tie(v, d) { return to_fixed(v, d).parse().unwrap(); }
+    let m = 10f64.powi(d as i32);
+    (v * m).round() / m
 }
 
 /// `Number(l[i]) || 0` -- 칸 배열이 짧거나 NaN 이면 0
@@ -206,6 +218,35 @@ pub fn fmt_qty(v: f64) -> String {
 
 #[cfg(test)]
 mod t {
+    /// 빠른 길(maybe_tie · fixed_num) = 옛 1100 자리 전개 그대로
+    #[test]
+    fn to_fixed_fast_path() {
+        fn slow(v: f64, d: usize) -> String {
+            let exact = format!("{:.1100}", v.abs());
+            let frac = &exact[exact.find('.').unwrap() + 1..];
+            if frac[d..].starts_with('5') && frac[d + 1..].bytes().all(|b| b == b'0') {
+                let m = 10f64.powi(d as i32);
+                return format!("{}{:.*}", if v < 0.0 { "-" } else { "" }, d, ((v.abs() * m).floor() + 1.0) / m);
+            }
+            format!("{v:.d$}")
+        }
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut vs = vec![42.25, -42.25, 0.05, -0.05, 0.15, 1.005, -0.04, -0.0, 0.0, 0.25, 2.5, -2.5, 1e14 + 0.5, 3e15, 1642.45, 1642.55, 0.125];
+        for _ in 0..200_000 {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            let r = (x >> 11) as f64 / (1u64 << 53) as f64;
+            vs.push((r - 0.5) * [1.0, 100.0, 5000.0, 1e7][(x % 4) as usize]);
+            vs.push(((r * 20000.0).round() + 0.5) / [10.0, 100.0, 1000.0][(x % 3) as usize]); // 동점 근처
+        }
+        for &v in &vs {
+            for d in 0..4 {
+                assert_eq!(super::to_fixed(v, d), slow(v, d), "{v} {d}");
+                let (a, b) = (super::fixed_num(v, d), slow(v, d).parse::<f64>().unwrap());
+                assert!(a.to_bits() == b.to_bits(), "{v} {d}: {a} vs {b}");
+                if v.is_sign_positive() { assert_eq!((crate::mt::fixed(v, d), crate::dirs::fixed(v, d)), (slow(v, d), slow(v, d)), "{v} {d}"); } // 같은 빠른 길을 쓰는 다른 toFixed 둘(음수·−0 처리는 서로 달라 안 합침)
+            }
+        }
+    }
     use super::*;
     #[test]
     fn iso() {
