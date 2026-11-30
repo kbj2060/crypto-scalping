@@ -109,3 +109,35 @@ fn deribit_binary_loop() {
     eprintln!("deribit 접속 루프: 연결 2 · 다시 붙기 {redial:.2}초 · REST 백필 {} · 체결 {} · 공백 {g:?}", r.len(), ids.len());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 체인·대조 스레드(main.rs chain_loop)의 이음새: 켜면 뜨자마자 체인 폴링 한 바퀴(OKX·Bybit 옵션 · Deribit 체인 4코인)와 매시 대조 한 번을 시도하고,
+/// 시험 모드(RTCOLLECT_TEST=1)라 바깥 주소는 전부 거절 → 원천마다 실패 줄 · 상태 파일은 쓰고 · 프로세스는 살아 있다가 SIGTERM 에 0.
+// ponytail: 주소가 코드에 박혀 있어(Deribit·OKX·Bybit) 가짜 서버로 끝까지 못 돈다 -- 계산은 deribit_gex_poll·deribit_recon_parity 가 본다. 여기선 스레드·요청 도우미·오류 처리만.
+#[test]
+fn deribit_chain_thread_runs_and_survives_refusals() {
+    let dir = std::env::temp_dir().join(format!("rtduck_deribit_chain_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // 닫힌 포트(WS·REST 백필은 거절당하며 다시 붙기만 한다)
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_rtduck"))
+        .env("RTDUCK_KIND", "deribit").env("DERIBIT_BT_DIR", &dir).env("RTDUCK_REST", "1").env("RTDUCK_DERIBIT_CHAIN", "1").env("RTCOLLECT_TEST", "1")
+        .env("RTDUCK_DERIBIT_WS", format!("ws://127.0.0.1:{dead}/ws/api/v2")).env("RTDUCK_DERIBIT_REST", format!("http://127.0.0.1:{dead}/api/v2/public/get_last_trades_by_currency_and_time"))
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let t0 = Instant::now();
+    while !dir.join("deribit_gex_state.json").exists() && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(1500)); // 대조 한 번이 끝날 틈
+    assert!(std::process::Command::new("kill").args(["-TERM", &child.id().to_string()]).status().unwrap().success());
+    let out = child.wait_with_output().unwrap();
+    let (so, se) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "SIGTERM 은 0:\n{so}\n{se}");
+    assert!(!so.contains("panicked") && !se.contains("panicked"), "{so}\n{se}");
+    for (coin, what) in [("ETH", "OKX 옵션 실패"), ("ETH", "Bybit 옵션 실패"), ("BTC", "OKX 옵션 실패"), ("BTC", "Bybit 옵션 실패"),
+                         ("ETH", "체인 조회 실패"), ("BTC", "체인 조회 실패"), ("SOL", "체인 조회 실패"), ("XRP", "체인 조회 실패")] {
+        assert!(so.lines().any(|l| l.starts_with(&format!("[deribit_gex] {coin}: {what} 시험인데 바깥 주소 https://"))), "{coin} {what}:\n{so}");
+    }
+    assert!(so.lines().any(|l| l.starts_with("대조 실패: 시험인데 바깥 주소 https://history.deribit.com/")), "매시 대조:\n{so}");
+    assert!(dir.join("deribit_gex_state.json").exists(), "체인 상태 파일");
+    let _ = std::fs::remove_dir_all(&dir);
+}
