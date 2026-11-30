@@ -89,13 +89,12 @@ impl Book {
 
 /// REST 스냅숏(막는 호출 -- spawn_blocking 안에서). 밴 중·실패 = None.
 fn snapshot(url: &str, ban: &std::path::Path) -> Option<Value> {
-    use rtcollect::rest::{ban_left, ban_note, wall_s};
-    if ban_left(ban, wall_s()) > 0.0 { return None; }
+    if rtbase::ban_left(ban, rtbase::wall_s()) > 0.0 { return None; }
     let mut r = rtcollect::rest::agent(Duration::from_secs(10)).get(url).call().map_err(|e| eprintln!("tilt 스냅숏 실패: {e}")).ok()?;
     let st = r.status().as_u16();
     let ra = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
     let body = r.body_mut().read_to_string().ok()?;
-    ban_note(ban, st, &body, ra.as_deref(), wall_s());
+    rtbase::ban_note(ban, st, &body, ra.as_deref(), rtbase::wall_s());
     if !(200..300).contains(&st) { eprintln!("tilt 스냅숏 실패: HTTP {st}"); return None; }
     serde_json::from_str(&body).ok()
 }

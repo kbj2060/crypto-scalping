@@ -114,21 +114,9 @@ fn num(x: &str) -> Option<f64> {
     x.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-/// 파이썬 참거짓(None·""·0·False·빈 목록 = 거짓). `"0"` 문자열은 **참**이다 -- `o.get("z") or o.get("q")` 가 "0" 에서 멈춘다.
-fn py_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 /// 파이썬 `a or b or ...`: 첫 참인 값, 없으면 None(= 뒤의 기본값).
 fn py_or<'a>(vs: &[Option<&'a Value>]) -> Option<&'a Value> {
-    vs.iter().flatten().copied().find(|v| py_truthy(v))
+    vs.iter().flatten().copied().find(|v| rtbase::truthy(v))
 }
 
 /// 파이썬 float(x). 못 읽으면 None(파이썬은 예외 → 재연결 · 여기는 메시지 건너뜀). 무한·NaN 도 None(파이썬은 inf 를 그대로 쌓는다).
@@ -188,7 +176,7 @@ pub fn parse_spot(text: &str, sym: &str, rx_us: i64) -> Option<Stamped> {
         return None;
     }
     let ts = py_ts(&t, "T", rx_us)?;
-    let sell = t.get("m").is_some_and(py_truthy); // 매수자가 메이커 -> 공격자는 매도
+    let sell = t.get("m").is_some_and(rtbase::truthy); // 매수자가 메이커 -> 공격자는 매도
     Some(stamped(sym, ts, rx_us, Event::Flow { venue: Venue::Spot, px, qty, sell }))
 }
 
@@ -203,7 +191,7 @@ pub fn parse_okx(text: &str, rx_us: i64) -> Vec<Stamped> {
         return vec![];
     }
     let Some(d) = json_or_count(text) else { return vec![] };
-    if let Some(ev) = d.get("event").filter(|e| py_truthy(e)) {
+    if let Some(ev) = d.get("event").filter(|e| rtbase::truthy(e)) {
         if ev.as_str() == Some("error") {
             // 파이썬은 끊고 다시 붙는다(곧바로 -- 쉬지 않음). 여기는 남기기만: 같은 구독은 다시 붙어도 또 거부된다.
             println!("rtcore okx: 구독 거부 {}", d.get("msg").map_or(String::new(), Value::to_string));

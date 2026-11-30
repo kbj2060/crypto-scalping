@@ -84,7 +84,7 @@ fn timegm_z(s: &str) -> R<i64> {
     if !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || se > 61 {
         return bad();
     }
-    Ok(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se)
+    Ok(rtbase::days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se)
 }
 
 pub(crate) fn days_in_month(y: i64, m: i64) -> i64 {
@@ -94,16 +94,6 @@ pub(crate) fn days_in_month(y: i64, m: i64) -> i64 {
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     }
-}
-
-/// 1970-01-01 부터 날 수(그레고리력)
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 fn is_params_name(nm: &str) -> bool {
@@ -119,7 +109,7 @@ fn risk_radar_payload(root: &Path, now: f64) -> R<V> {
         return Ok(json!({"ok": false, "reason": "기록 대기"}));
     }
     let d = py::loads(&read_text(&latest).ok_or_else(|| PyErr("UnicodeDecodeError: utf-8".into()))?)?;
-    let nm = py::get(&d, "params")?.filter(|v| py::truthy(v)).map(py::to_str).unwrap_or_default();
+    let nm = py::get(&d, "params")?.filter(|v| rtbase::truthy(v)).map(py::to_str).unwrap_or_default();
     let mut params = root.join("dashboard/risk_radar_params_20261116.json");
     if is_params_name(&nm) && root.join("dashboard").join(&nm).exists() {
         params = root.join("dashboard").join(&nm);
@@ -236,7 +226,7 @@ fn sr_lean_payload(d: &Path, now: f64) -> R<V> {
     let done: Vec<&&Map<String, V>> = shown.iter().filter(|e| !e["y"].is_null()).collect();
     let ok: Vec<i64> = done.iter().map(|e| i64::from(py::eq(&e["y"], &json!(1)) == (e["grp"] == "top"))).collect();
     let default_rate = json!({"top": [989, 1752], "bot": [1269, 2804]});
-    let rate = py::get(&st, "rate")?.filter(|v| py::truthy(v)).unwrap_or(&default_rate);
+    let rate = py::get(&st, "rate")?.filter(|v| rtbase::truthy(v)).unwrap_or(&default_rate);
     // 원본: round(100 * a / b) · round(100 * (1 - a / b))
     let pct = |k: &str, invert: bool| -> R<i64> {
         let r = item(rate, k)?;
@@ -247,7 +237,7 @@ fn sr_lean_payload(d: &Path, now: f64) -> R<V> {
         if invert { py::round0(100.0 * (1.0 - py::div(at(0)?, at(1)?)?)) } else { py::round0(py::div(&py::mul(&json!(100), at(0)?)?, at(1)?)?) }
     };
     let (top, bot) = (pct("top", false)?, pct("bot", true)?);
-    let done_at = py::get(&st, "done")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!(0));
+    let done_at = py::get(&st, "done")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!(0));
     let stale = py::gt(&py::sub(&f(now), &done_at)?, &json!(45))?;
     let cut = f(now - SR_SHOW_S);
     let mut ev_out = Vec::new();
@@ -315,7 +305,7 @@ fn pd_ts_ms(v: &V) -> Option<i64> {
             ns = format!("{frac:0<9}").parse().ok()?;
         }
     }
-    let secs = days_from_civil(y, m, d) * 86400 + hh * 3600 + mm * 60 + ss;
+    let secs = rtbase::days_from_civil(y, m, d) * 86400 + hh * 3600 + mm * 60 + ss;
     // Timestamp.timestamp() = round(ns / 1e9, 6)
     let t = py::round_nd((secs as i128 * 1_000_000_000 + ns as i128) as f64 / 1e9, 6);
     Some((t * 1000.0).trunc() as i64)
@@ -601,7 +591,7 @@ fn ob5m_payload(db: &Path, now: f64) -> R<V> {
         None => (Value::Null, json!([])),
     };
     let mut live_t = Value::Null;
-    if py::truthy(&lb) && (rs.is_empty() || py::gt(item(&lb, "t")?, &rs[rs.len() - 1][0])?) {
+    if rtbase::truthy(&lb) && (rs.is_empty() || py::gt(item(&lb, "t")?, &rs[rs.len() - 1][0])?) {
         let g = |k: &str| item(&lb, k).cloned();
         rs.push(vec![g("t")?, g("warm")?, g("imb50")?, Value::Null, g("wall_px_b")?, g("wall_usd_b")?, g("wall_px_a")?, g("wall_usd_a")?]);
         live_t = g("t")?;
@@ -613,14 +603,14 @@ fn ob5m_payload(db: &Path, now: f64) -> R<V> {
         let mut b = Map::new();
         b.insert("t".into(), t.clone());
         b.insert("tilt_pct".into(), if imb.is_null() { Value::Null } else { py::round_v(&py::mul(imb, &json!(100))?, 2)? });
-        b.insert("book_ok".into(), json!(!py::truthy(warm) && !imb.is_null()));
+        b.insert("book_ok".into(), json!(!rtbase::truthy(warm) && !imb.is_null()));
         b.insert("events_known".into(), json!(!ev.is_null()));
         if !live_t.is_null() && py::eq(t, &live_t) {
             b.insert("live".into(), json!(true));
         }
         bars.push(b);
         for (side, px, usd) in [("bid", &r[4], &r[5]), ("ask", &r[6], &r[7])] {
-            let usd0 = if py::truthy(usd) { usd.clone() } else { f(0.0) };
+            let usd0 = if rtbase::truthy(usd) { usd.clone() } else { f(0.0) };
             let pos = run.iter().position(|(s, _)| *s == side);
             if let Some(k) = pos {
                 let w = &mut run[k].1;
@@ -648,7 +638,7 @@ fn ob5m_payload(db: &Path, now: f64) -> R<V> {
     walls.extend(run.into_iter().map(|(_, w)| Value::Object(w)));
     let mut marks = Vec::new();
     for r in rows(db, "SELECT t, bar_t, side, kind, px, usd, dist_bp FROM marks WHERE bar_t >= ? ORDER BY t", &[Sql::Integer(cut)]).map_err(sqlerr)? {
-        let usd = if py::truthy(&r[5]) { r[5].clone() } else { json!(0) };
+        let usd = if rtbase::truthy(&r[5]) { r[5].clone() } else { json!(0) };
         marks.push(json!({"t": r[0], "bar_t": r[1], "side": r[2], "kind": r[3], "px": r[4], "usd": py::round0_v(&usd)?, "dist_bp": py::round_v(&r[6], 2)?}));
     }
     let mut known: std::collections::HashSet<String> = bars.iter().filter(|b| b["events_known"] == true).map(|b| py::hkey(&b["t"])).collect();
@@ -732,7 +722,7 @@ pub(crate) fn iso_parse(s: &str) -> Option<(i64, bool)> {
             off = sign * (zh * 3600 + zm * 60);
         }
     }
-    Some(((days_from_civil(y, m, d) * 86400 + hh * 3600 + mm * 60 + ss - off) * 1_000_000 + us, aware))
+    Some(((rtbase::days_from_civil(y, m, d) * 86400 + hh * 3600 + mm * 60 + ss - off) * 1_000_000 + us, aware))
 }
 
 /// `datetime.fromtimestamp(now)` 의 마이크로초(짝수 반올림)

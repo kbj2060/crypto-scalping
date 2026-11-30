@@ -6,7 +6,7 @@
 //! 🔴스냅숏 REST(`/fapi/v1/depth?limit=1000`, 가중치 20, 시각마다 1회)는 기본 꺼짐(main.rs `RTCOLLECT_REST=1`) -- 끄면 첫 줄이
 //!   `{"_snapshot":null,…}`(원본이 REST 실패 때 쓰는 것과 같다) = 읽는 쪽이 그 시 파일로 북을 못 세운다(«no_snapshot»). 전환 때는 켠다.
 //! 줄 단위로 같게 쓰는 것이 핵심이라 압축 바이트(헤더의 파일 이름·시각)는 원본과 다르다 -- 읽는 쪽은 gzip 으로 풀어 읽는다.
-use crate::{ms, py_dumps, py_eq, py_int, Reconnect};
+use crate::{ms, py_eq, py_int, Reconnect};
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -21,16 +21,7 @@ pub const FLUSH_ROWS: usize = 300;
 pub fn hour_key(ts_ms: i64) -> Option<String> {
     let secs = ts_ms.div_euclid(1000);
     let (days, h) = (secs.div_euclid(86_400), secs.rem_euclid(86_400) / 3600);
-    // days → (y, m, d): Howard Hinnant civil_from_days
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (m <= 2) as i64;
+    let (y, m, d) = rtbase::civil_from_days(days);
     (1..=9999).contains(&y).then(|| format!("{y:04}-{m:02}-{d:02}T{h:02}"))
 }
 
@@ -106,7 +97,7 @@ impl HourFile {
             let mut w = BufWriter::new(f);
             if new {
                 let s = snap();
-                let head = py_dumps(&json!({"_snapshot": s, "at_ms": ms(wall)}));
+                let head = rtbase::dumps_compact(&json!({"_snapshot": s, "at_ms": ms(wall)}));
                 writeln!(w, "{head}").map_err(|e| Reconnect(format!("OSError: {e}")))?;
             }
             (self.fh, self.rows) = (Some(w), 0);
@@ -164,7 +155,7 @@ impl DepthCollector {
         let d: Value = serde_json::from_str(raw).map_err(|e| Reconnect(format!("JSONDecodeError: {e}")))?;
         let Value::Object(o) = &d else { return Err(Reconnect("AttributeError: .get".into())) };
         // int(d.get("T") or d.get("E") or time.time() * 1000)
-        let ts = match o.get("T").filter(|v| crate::py_truthy(v)).or_else(|| o.get("E").filter(|v| crate::py_truthy(v))) {
+        let ts = match o.get("T").filter(|v| rtbase::truthy(v)).or_else(|| o.get("E").filter(|v| rtbase::truthy(v))) {
             Some(v) => py_int(v)?,
             None => ms(wall),
         };
@@ -172,7 +163,7 @@ impl DepthCollector {
         if let Some(prev) = &self.prev_u {
             if !py_eq(&pu, prev) {
                 self.gaps += 1; // 구멍은 숨기지 않고 센다 + 파일에 표시
-                let g = py_dumps(&json!({"_gap": true, "expected_pu": prev, "got_pu": pu}));
+                let g = rtbase::dumps_compact(&json!({"_gap": true, "expected_pu": prev, "got_pu": pu}));
                 self.out.write(ts, &g, wall, snap)?;
             }
         }

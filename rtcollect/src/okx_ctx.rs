@@ -8,7 +8,7 @@
 //! 🔴청산은 instType=SWAP 전 종목이 한 구독에 온다 -- ETH 종목만 구독한다(종목마다 받으면 프로세스 수만큼 중복 저장, 2026-09-26).
 //! 원본의 시작 때 REST ctVal 대조(assert_ct_val)는 `rest_venue::assert_ct_val`(기본 꺼짐).
 use crate::store::{in_tx, open_hot};
-use crate::{ms, py_f, py_f_int, py_repr, py_str, py_truthy, Reconnect};
+use crate::{ms, py_f, py_f_int, py_str, Reconnect};
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -77,7 +77,7 @@ impl Batch {
 fn dicts<'a>(v: Option<&'a Value>) -> Result<Vec<&'a Map<String, Value>>, Reconnect> {
     match v {
         Some(Value::Array(a)) => a.iter().map(|x| x.as_object().ok_or_else(|| Reconnect("AttributeError: .get".into()))).collect(),
-        Some(v) if py_truthy(v) => Err(Reconnect("AttributeError: .get".into())),
+        Some(v) if rtbase::truthy(v) => Err(Reconnect("AttributeError: .get".into())),
         _ => Ok(vec![]),
     }
 }
@@ -85,7 +85,7 @@ fn dicts<'a>(v: Option<&'a Value>) -> Result<Vec<&'a Map<String, Value>>, Reconn
 /// `parse_message`(:101-144) -- WS 메시지 하나 → 행. 못 믿을 행은 조용히 버린다. `wall` = 펀딩 ts 가 없을 때 쓰는 벽시계(원본 time.time()).
 pub fn parse_message(p: &Map<String, Value>, wall: f64) -> Result<Batch, Reconnect> {
     let mut out = Batch::default();
-    let ch = match p.get("arg").filter(|v| py_truthy(v)) {
+    let ch = match p.get("arg").filter(|v| rtbase::truthy(v)) {
         None => None,
         Some(Value::Object(a)) => a.get("channel").and_then(Value::as_str),
         Some(_) => return Err(Reconnect("AttributeError: arg".into())),
@@ -192,7 +192,7 @@ impl CtxCollector {
             format!("없음 -- {LIQ_INST} 프로세스(okx_context.duckdb)가 전 종목을 받는다")
         };
         for (k, v) in [
-            (format!("ct_val:{inst}"), py_repr(ct)),
+            (format!("ct_val:{inst}"), rtbase::float_repr(ct)),
             (format!("liquidation_scope:{inst}"), scope),
             ("bk_px_note".into(), "파산가격이다 -- 바이낸스 forceOrder 의 체결가와 다르다".into()),
             ("okx_oi_note".into(), "2026-09-23 05:30~23:59 KST 행은 REST 0.25초 폴링분이라 A->B->A 되돌림(응답 노드 불일치) 잡음이 ~60% 섞여 있다. 그 뒤는 WS open-interest(진짜 거래소 ts, 5~10초 간격)".into()),
@@ -240,7 +240,7 @@ impl CtxCollector {
             eprintln!("[{}] 🔴구독 거부: {:?} (code {:?})", self.inst, p.get("msg"), p.get("code"));
             return Err(Reconnect("구독 거부".into()));
         }
-        if event.is_some_and(py_truthy) {
+        if event.is_some_and(rtbase::truthy) {
             return Ok(());
         }
         let batch = parse_message(p, wall)?;

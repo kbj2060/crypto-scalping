@@ -3,7 +3,7 @@
 //! 🔧의도한 차이(SHADOW.md §11): 원본은 간격도 벽시계로 잰다(시계가 뒤로 뛰면 ping·플러시가 멎는다 -- 개발기 WSL 실측 32초마다 2.4초) ·
 //!   원본은 바인딩 못 하는 값(목록·사전 종목)이 든 행 하나가 버퍼에 남아 **재시작까지 모든 쓰기가 실패**한다 -- 여기는 그 행만 버리고 계속 쓴다.
 //! 🔴`side` 는 Bybit 규약 그대로 = **청산된 포지션의 방향**(Buy = 롱 청산). 바이낸스 S(강제 주문, 롱 청산 = SELL)와 반대.
-use crate::{ms, need, py_float, py_int, py_sql, py_truthy, Reconnect};
+use crate::{ms, need, py_float, py_int, py_sql, Reconnect};
 use rusqlite::types::Value as Sql;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -35,7 +35,7 @@ pub fn parse(msg: &Value, recv_ms: i64) -> Result<Vec<Row>, Reconnect> {
     }
     let data = match m.get("data") {
         Some(Value::Array(a)) => a.as_slice(),
-        Some(v) if py_truthy(v) => return Err(Reconnect("TypeError: 원소가 사전이 아님".into())), // 사전 열쇠·글자·숫자
+        Some(v) if rtbase::truthy(v) => return Err(Reconnect("TypeError: 원소가 사전이 아님".into())), // 사전 열쇠·글자·숫자
         _ => &[],
     };
     data.iter()

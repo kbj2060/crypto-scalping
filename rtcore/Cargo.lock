@@ -469,6 +469,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtbase"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "rtcollect"
 version = "0.1.0"
 dependencies = [
@@ -476,6 +483,8 @@ dependencies = [
  "futures-util",
  "quick-xml",
  "regex",
+ "ring",
+ "rtbase",
  "rusqlite",
  "rustls",
  "serde_json",
@@ -489,6 +498,7 @@ name = "rtcore"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "rtbase",
  "rtcollect",
  "rusqlite",
  "rustls",

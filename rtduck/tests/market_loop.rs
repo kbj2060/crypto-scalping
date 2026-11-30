@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn now_ms() -> i64 {
-    (rtcollect::rest::wall_s() * 1000.0) as i64
+    (rtbase::wall_s() * 1000.0) as i64
 }
 
 fn fo(side: &str, z: f64) -> String {
@@ -101,7 +101,7 @@ fn market_binary_loop_tail_micro_dashboard() {
         cmd
     };
     // 밴 중: REST 요청 0(웹소켓은 붙는다) -- 웹소켓이 붙은 것을 본 뒤 끈다(고정 잠 대신 조건 대기)
-    std::fs::write(dir.join("ban_on"), format!("{:.3}\n", rtcollect::rest::wall_s() + 600.0)).unwrap();
+    std::fs::write(dir.join("ban_on"), format!("{:.3}\n", rtbase::wall_s() + 600.0)).unwrap();
     let (wp0, rp0, ws0, rest0) = servers();
     let c = run("ban_on", wp0, rp0).spawn().unwrap();
     while ws0.lock().unwrap().len() < 3 && t0.elapsed() < Duration::from_secs(30) {

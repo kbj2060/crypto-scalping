@@ -358,7 +358,7 @@ impl Iceberg {
             let lines = &lines[..lines.len().saturating_sub(1)]; // split 의 마지막 빈 조각(줄 끝) 뺌
             for ln in lines {
                 if self.book.is_none() {
-                    let snap = serde_json::from_slice::<Value>(ln).ok().and_then(|f| f.get("_snapshot").filter(|s| crate::py_truthy(s)).cloned());
+                    let snap = serde_json::from_slice::<Value>(ln).ok().and_then(|f| f.get("_snapshot").filter(|s| rtbase::truthy(s)).cloned());
                     match snap.and_then(|s| Book::new(&s, self.tick, self.per)) {
                         Some(b) => self.book = Some(b),
                         None => {
@@ -402,7 +402,7 @@ impl Iceberg {
                     if !self.seen.contains(&key) {
                         use std::io::Write;
                         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.out.join(format!("{coin_l}_events.jsonl"))).unwrap();
-                        let _ = writeln!(f, "{}", crate::py_dumps_default(&e));
+                        let _ = writeln!(f, "{}", rtbase::dumps_default(&e));
                         self.seen.insert(key);
                         self.n += (key.0 >= FWD0) as i64;
                         println!("아이스버그 {e}");
@@ -413,7 +413,7 @@ impl Iceberg {
                 self.last_w = Some(w.w);
             }
         }
-        let st = crate::py_dumps_default(&json!({
+        let st = rtbase::dumps_default(&json!({
             "updated_at": now, "file": self.path.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().to_string()),
             "valid": self.book.as_ref().map_or(0, |b| b.valid), "last_window_end": self.last_w.map(|l| (l + 1) * WIN), "n_forward": self.n,
             "target": if self.sym == "ETHUSDT" { Value::from(150) } else { Value::Null }, "fwd0": FWD0,

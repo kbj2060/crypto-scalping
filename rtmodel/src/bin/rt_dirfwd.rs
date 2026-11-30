@@ -20,10 +20,6 @@ fn die(code: i32, msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(code)
 }
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
 /// 원본 urlopen(timeout 15) · json. 밴 중이면 보내지 않는다.
 fn get(gate: &mut Gate, url: &str) -> Result<Value, String> {
     let (status, body) = gate.send(url, true).map_err(|e| match e {
@@ -42,7 +38,7 @@ fn main() {
     if python && env("RT_DIRFWD_TAKEOVER", "") != "1" {
         die(2, &format!("🔴{} 는 원본 기록기의 자리다(eth_direction_forward.jsonl) -- 그림자는 다른 경로에(기본 data/live/rt_dirfwd). 전환이면 RT_DIRFWD_TAKEOVER=1", out.display()));
     }
-    let now: i64 = std::env::var("RT_DIRFWD_NOW_MS").ok().map_or_else(|| (wall() * 1000.0) as i64, |v| v.parse().unwrap_or_else(|_| die(2, "RT_DIRFWD_NOW_MS")));
+    let now: i64 = std::env::var("RT_DIRFWD_NOW_MS").ok().map_or_else(|| (rtbase::wall_s() * 1000.0) as i64, |v| v.parse().unwrap_or_else(|_| die(2, "RT_DIRFWD_NOW_MS")));
     let (base, ban) = (env("RT_DIRFWD_REST", "https://fapi.binance.com"), PathBuf::from(env("RT_SR_BAN_FILE", "data/live/binance_ban_until")));
     let mut gate = Gate::new(Duration::from_secs(15), ban); // 모든 바깥 요청의 한 문(rtmodel::gate)
     let mut g = |url: &str| get(&mut gate, url);

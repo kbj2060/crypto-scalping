@@ -56,17 +56,6 @@ fn push<T>(d: &mut VecDeque<T>, cap: usize, v: T) {
     d.push_back(v);
 }
 
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 fn pf(v: Option<&Value>, d: f64) -> Result<f64, ()> {
     match v {
         None => Ok(d),
@@ -261,7 +250,7 @@ impl Scanner {
     pub fn on_trade(&mut self, now: f64, raw: &str) {
         let Ok(Value::Object(m)) = serde_json::from_str::<Value>(raw) else { return };
         self.trade_last = now;
-        let bm = m.get("m").is_some_and(truthy);
+        let bm = m.get("m").is_some_and(rtbase::truthy);
         let (Ok(q), Ok(p), Ok(ts)) = (pf(m.get("q"), 0.0), pf(m.get("p"), 0.0), pi(m.get("T"))) else { return };
         let usd = q * p;
         if usd > 0.0 {
@@ -339,7 +328,7 @@ impl Scanner {
                 continue;
             }
             let (Ok(p), Ok(q), Ok(ts)) = (pf(r.get("p"), 0.0), pf(r.get("q"), 0.0), pi(r.get("T"))) else { continue };
-            let bm = r.get("m").is_some_and(truthy);
+            let bm = r.get("m").is_some_and(rtbase::truthy);
             let usd = p * q;
             if usd <= 0.0 || ts <= 0 {
                 continue;
@@ -678,7 +667,7 @@ pub fn replay(inp: &Value, db: &Path) -> (Vec<(String, usize)>, Vec<String>, Vec
         while nxt <= t {
             for c in sc.iter_mut() {
                 let s = c.scan(nxt);
-                sigs.push((c.symbol.clone(), rtcollect::py_dumps_default(&Value::Object(s))));
+                sigs.push((c.symbol.clone(), rtbase::dumps_default(&Value::Object(s))));
             }
             nxt = ((nxt / 10.0).floor() + 1.0) * 10.0 + 0.05;
         }

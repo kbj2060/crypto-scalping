@@ -332,93 +332,131 @@ fn fuse(ev: &V, x: &V) -> V {
     ])
 }
 
+/// 관계 줄 하나(flow_read 의 줄 튜플). dir = 방향 근거(등급이 «근거»·«약함»일 때만 0 아님).
+struct Line {
+    topic: &'static str,
+    text: String,
+    note: String,
+    grade: &'static str,
+    dir: i64,
+}
+
+#[derive(Default)]
+struct Lines(Vec<Line>);
+
+impl Lines {
+    fn add(&mut self, topic: &'static str, text: String, note: impl Into<String>, grade: &'static str, d: i64) {
+        let dir = if grade == "근거" || grade == "약함" { d } else { 0 };
+        self.0.push(Line { topic, text, note: note.into(), grade, dir });
+    }
+}
+
 /// flow_read.read(250~427): 관계 줄 · 요약 · 융합. `ev` = classify evidence · `x` = _flow_read_ctx.
 pub fn read(ev: &V, x: &V) -> V {
-    let mut l: Vec<(String, String, String, String, i64)> = vec![];
-    let mut add = |topic: &str, text: String, note: String, grade: &str, d: i64| {
-        l.push((topic.into(), text, note, grade.into(), if grade == "근거" || grade == "약함" { d } else { 0 }));
-    };
-    // ① 가격 ↔ 체결
+    let mut l = Lines::default();
+    price_flow(ev, x, &mut l);
+    size_split(x, &mut l);
+    price_oi(x, &mut l);
+    liquidations(ev, x, &mut l);
+    book_flow(ev, x, &mut l);
+    liq_map_levels(x, &mut l);
+    basis_funding(ev, &mut l);
+    eth_btc(ev, &mut l);
+    trend_move(ev, &mut l);
+    activity(x, &mut l);
+    assemble(ev, x, &l.0)
+}
+
+/// ① 가격 ↔ 체결
+fn price_flow(ev: &V, x: &V, l: &mut Lines) {
     let (mv, rg, cvd) = (n(ev, "move_bp"), n(ev, "range_bp"), n(ev, "cvd"));
     let (okx, cz) = (n(x, "okx30"), n(x, "cvd30_z"));
-    if let (Some(mv), Some(cvd)) = (mv, cvd) {
-        let obs = format!("30분 {}bp · 바이낸스 체결 {} ETH{}", fx(mv, 0, true), fc(cvd, 0, true), okx.map_or(String::new(), |o| format!(" · OKX {}", fc(o, 0, true))));
-        let flat = rg.is_some_and(|r| mv.abs() < FLAT_FRAC * r);
-        let loud = cz.is_none_or(|z| z.abs() >= CVD_Z_BIG);
-        let t = if flat && loud && cvd != 0.0 {
-            format!("{obs} — 시장가가 {}로 몰렸는데 가격은 제자리: 반대편 지정가가 받아내는 중(흡수)", side(cvd, "매수", "매도"))
-        } else if s(Some(cvd)) == s(Some(mv)) || cvd == 0.0 {
-            format!("{obs} — 시장가가 가격을 {}", if mv > 0.0 { "올렸다" } else { "내렸다" })
-        } else if okx.is_some() && s(okx) == s(Some(mv)) {
-            format!("{obs} — 바이낸스 시장가는 {}인데 가격은 {}: OKX 가 {}로 끌었다", side(cvd, "매수", "매도"), updn(mv), side(okx.unwrap(), "매수", "매도"))
-        } else {
-            format!("{obs} — 시장가는 {}인데 가격은 {}: 지정가 {}가 받아냈다(흡수)", side(cvd, "매수", "매도"), updn(mv), side(mv, "매수", "매도"))
-        };
-        add("가격↔체결", t, evid("price_flow").into(), "설명", 0);
+    let (Some(mv), Some(cvd)) = (mv, cvd) else { return };
+    let obs = format!("30분 {}bp · 바이낸스 체결 {} ETH{}", fx(mv, 0, true), fc(cvd, 0, true), okx.map_or(String::new(), |o| format!(" · OKX {}", fc(o, 0, true))));
+    let flat = rg.is_some_and(|r| mv.abs() < FLAT_FRAC * r);
+    let loud = cz.is_none_or(|z| z.abs() >= CVD_Z_BIG);
+    let t = if flat && loud && cvd != 0.0 {
+        format!("{obs} — 시장가가 {}로 몰렸는데 가격은 제자리: 반대편 지정가가 받아내는 중(흡수)", side(cvd, "매수", "매도"))
+    } else if s(Some(cvd)) == s(Some(mv)) || cvd == 0.0 {
+        format!("{obs} — 시장가가 가격을 {}", if mv > 0.0 { "올렸다" } else { "내렸다" })
+    } else if okx.is_some() && s(okx) == s(Some(mv)) {
+        format!("{obs} — 바이낸스 시장가는 {}인데 가격은 {}: OKX 가 {}로 끌었다", side(cvd, "매수", "매도"), updn(mv), side(okx.unwrap(), "매수", "매도"))
+    } else {
+        format!("{obs} — 시장가는 {}인데 가격은 {}: 지정가 {}가 받아냈다(흡수)", side(cvd, "매수", "매도"), updn(mv), side(mv, "매수", "매도"))
+    };
+    l.add("가격↔체결", t, evid("price_flow"), "설명", 0);
+}
+
+/// ② 고래 ↔ 중형 ↔ 리테일
+fn size_split(x: &V, l: &mut Lines) {
+    let nonempty = |k: &str| x.get(k).filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
+    let Some(net) = nonempty("net60") else { return };
+    let obs = format!("60분 순매수 고래 {} · 중형 {} · 리테일 {} ETH", fc(n(net, "whale").unwrap(), 0, true), fc(n(net, "mid").unwrap(), 0, true), fc(n(net, "retail").unwrap(), 0, true));
+    let Some(z) = nonempty("z60") else {
+        return l.add("고래↔리테일", obs + " — 기준 분포 수집 중(서버 기동 뒤 6시간)", evid("same_side"), "설명", 0);
+    };
+    let (zw, zm, zr) = (n(z, "whale").unwrap(), n(z, "mid").unwrap(), n(z, "retail").unwrap());
+    let big = |v: f64| v.abs() >= Z_SIDE;
+    let m60 = n(x, "move60");
+    let against = m60.is_some() && s(Some(zw)) == -s(m60);
+    if big(zw) && big(zr) && s(Some(zw)) != s(Some(zr)) {
+        l.add("고래↔리테일", format!("{obs} — 고래 {} · 리테일 {}로 갈렸다: 고래 쪽{}", side(zw, "매수", "매도"), side(zr, "매수", "매도"), if against { " (고래가 가격과 반대로 섰다 — 이때 더 강했다 +10bp)" } else { "" }), evid("whale_retail"), "약함", s(Some(zw)));
+    } else if big(zw) && big(zm) && s(Some(zw)) != s(Some(zm)) {
+        l.add("고래↔중형", format!("{obs} — 고래 {} · 중형 {}로 갈렸다: 고래 쪽", side(zw, "매수", "매도"), side(zm, "매수", "매도")), evid("whale_mid"), "약함", s(Some(zw)));
+    } else if big(zw) && big(zm) && big(zr) && s(Some(zw)) == s(Some(zm)) && s(Some(zm)) == s(Some(zr)) {
+        l.add("고래↔리테일", format!("{obs} — 셋 다 {}: 한쪽 쏠림", side(zw, "매수", "매도")), evid("same_side"), "설명", 0);
+    } else {
+        l.add("고래↔리테일", format!("{obs} — 크기별로 뚜렷한 갈림·쏠림 없음"), evid("same_side"), "설명", 0);
     }
-    // ② 고래 ↔ 중형 ↔ 리테일
-    let net = x.get("net60").filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
-    let z = x.get("z60").filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
-    if let Some(net) = net {
-        let obs = format!("60분 순매수 고래 {} · 중형 {} · 리테일 {} ETH", fc(n(net, "whale").unwrap(), 0, true), fc(n(net, "mid").unwrap(), 0, true), fc(n(net, "retail").unwrap(), 0, true));
-        match z {
-            None => add("고래↔리테일", obs + " — 기준 분포 수집 중(서버 기동 뒤 6시간)", evid("same_side").into(), "설명", 0),
-            Some(z) => {
-                let (zw, zm, zr) = (n(z, "whale").unwrap(), n(z, "mid").unwrap(), n(z, "retail").unwrap());
-                let big = |v: f64| v.abs() >= Z_SIDE;
-                let m60 = n(x, "move60");
-                let against = m60.is_some() && s(Some(zw)) == -s(m60);
-                if big(zw) && big(zr) && s(Some(zw)) != s(Some(zr)) {
-                    add("고래↔리테일", format!("{obs} — 고래 {} · 리테일 {}로 갈렸다: 고래 쪽{}", side(zw, "매수", "매도"), side(zr, "매수", "매도"), if against { " (고래가 가격과 반대로 섰다 — 이때 더 강했다 +10bp)" } else { "" }), evid("whale_retail").into(), "약함", s(Some(zw)));
-                } else if big(zw) && big(zm) && s(Some(zw)) != s(Some(zm)) {
-                    add("고래↔중형", format!("{obs} — 고래 {} · 중형 {}로 갈렸다: 고래 쪽", side(zw, "매수", "매도"), side(zm, "매수", "매도")), evid("whale_mid").into(), "약함", s(Some(zw)));
-                } else if big(zw) && big(zm) && big(zr) && s(Some(zw)) == s(Some(zm)) && s(Some(zm)) == s(Some(zr)) {
-                    add("고래↔리테일", format!("{obs} — 셋 다 {}: 한쪽 쏠림", side(zw, "매수", "매도")), evid("same_side").into(), "설명", 0);
-                } else {
-                    add("고래↔리테일", format!("{obs} — 크기별로 뚜렷한 갈림·쏠림 없음"), evid("same_side").into(), "설명", 0);
-                }
-            }
-        }
-    }
-    // ③ 가격 ↔ OI
+}
+
+/// ③ 가격 ↔ OI
+fn price_oi(x: &V, l: &mut Lines) {
     let (m60, oi60, p75) = (n(x, "move60"), n(x, "oi60"), n(x, "move60_p75"));
-    if let (Some(m60), Some(oi60)) = (m60, oi60) {
-        let obs = format!("1시간 {}bp · OI {} ETH", fx(m60, 0, true), fc(oi60, 0, true));
-        if p75.is_none_or(|p| m60.abs() < p) {
-            add("가격↔OI", format!("{obs} — 이동이 작다(하루 상위 25% 밖): OI 방향만으로는 말할 게 없다"), evid("oi_small").into(), "설명", 0);
-        } else if m60 < 0.0 && oi60 > 0.0 {
-            add("가격↔OI", format!("{obs} — 하락 + OI 증가: 새 숏이 밀고 있다"), evid("oi_dn_up").into(), "근거", -1);
-        } else if m60 < 0.0 {
-            add("가격↔OI", format!("{obs} — 하락 + OI 감소: 롱이 손절·청산으로 빠진다"), evid("oi_dn_dn").into(), "근거", 1);
-        } else if oi60 > 0.0 {
-            add("가격↔OI", format!("{obs} — 상승 + OI 증가: 새 롱 유입"), evid("oi_up").into(), "미측정", 0);
-        } else {
-            add("가격↔OI", format!("{obs} — 상승 + OI 감소: 숏 커버(스퀴즈)로 오른다"), evid("oi_up").into(), "미측정", 0);
-        }
+    let (Some(m60), Some(oi60)) = (m60, oi60) else { return };
+    let obs = format!("1시간 {}bp · OI {} ETH", fx(m60, 0, true), fc(oi60, 0, true));
+    if p75.is_none_or(|p| m60.abs() < p) {
+        l.add("가격↔OI", format!("{obs} — 이동이 작다(하루 상위 25% 밖): OI 방향만으로는 말할 게 없다"), evid("oi_small"), "설명", 0);
+    } else if m60 < 0.0 && oi60 > 0.0 {
+        l.add("가격↔OI", format!("{obs} — 하락 + OI 증가: 새 숏이 밀고 있다"), evid("oi_dn_up"), "근거", -1);
+    } else if m60 < 0.0 {
+        l.add("가격↔OI", format!("{obs} — 하락 + OI 감소: 롱이 손절·청산으로 빠진다"), evid("oi_dn_dn"), "근거", 1);
+    } else if oi60 > 0.0 {
+        l.add("가격↔OI", format!("{obs} — 상승 + OI 증가: 새 롱 유입"), evid("oi_up"), "미측정", 0);
+    } else {
+        l.add("가격↔OI", format!("{obs} — 상승 + OI 감소: 숏 커버(스퀴즈)로 오른다"), evid("oi_up"), "미측정", 0);
     }
-    // ④ 청산
+}
+
+/// ④ 청산
+fn liquidations(ev: &V, x: &V, l: &mut Lines) {
+    if ev.get("liq_long").is_none() {
+        return;
+    }
     let (ll, ls) = (n(ev, "liq_long").unwrap_or(0.0), n(ev, "liq_short").unwrap_or(0.0));
     let s60 = x.get("liq60s").cloned().unwrap_or(V::Null);
     let (s6l, s6s) = (n(&s60, "long"), n(&s60, "short"));
     let tail = if s6l.unwrap_or(0.0) + s6s.unwrap_or(0.0) > 0.0 { format!(" · 최근 60초 롱 ${} / 숏 ${}", fc(s6l.unwrap_or(0.0), 0, false), fc(s6s.unwrap_or(0.0), 0, false)) } else { String::new() };
-    if ev.get("liq_long").is_none() {
-    } else if ll + ls < LIQ_MIN_USD {
-        add("청산", format!("30분 청산 롱 ${} · 숏 ${}{tail} — 거의 없다", fc(ll, 0, false), fc(ls, 0, false)), evid("liq_result").into(), "설명", 0);
-    } else {
-        let dom = if ls > ll { 1 } else { -1 };
-        let veto = ev.get("veto").and_then(V::as_i64).unwrap_or(0);
-        let who = if dom > 0 { "숏" } else { "롱" };
-        let obs = format!("30분 청산 롱 ${} · 숏 ${}{tail}", fc(ll, 0, false), fc(ls, 0, false));
-        if veto != 0 && dom == -veto {
-            add("청산↔추세", format!("{obs} — 12시간 추세({})의 반대편({who})이 털렸다: 눌림 청산", updn(veto as f64)), evid("liq_flush").into(), "약함", veto);
-        } else if mv.is_some() && s(mv) == dom {
-            add("청산↔가격", format!("{obs} — 이동이 {who}을 청산시켰다(결과)"), evid("liq_result").into(), "설명", 0);
-        } else {
-            add("청산↔가격", format!("{obs} — {who} 청산이 우세"), evid("liq_result").into(), "설명", 0);
-        }
+    if ll + ls < LIQ_MIN_USD {
+        return l.add("청산", format!("30분 청산 롱 ${} · 숏 ${}{tail} — 거의 없다", fc(ll, 0, false), fc(ls, 0, false)), evid("liq_result"), "설명", 0);
     }
-    // ⑤ 호가 ↔ 체결
-    let (ip, imb) = (n(x, "imb40_pct"), n(x, "imb40"));
+    let dom = if ls > ll { 1 } else { -1 };
+    let veto = ev.get("veto").and_then(V::as_i64).unwrap_or(0);
+    let who = if dom > 0 { "숏" } else { "롱" };
+    let obs = format!("30분 청산 롱 ${} · 숏 ${}{tail}", fc(ll, 0, false), fc(ls, 0, false));
+    let mv = n(ev, "move_bp");
+    if veto != 0 && dom == -veto {
+        l.add("청산↔추세", format!("{obs} — 12시간 추세({})의 반대편({who})이 털렸다: 눌림 청산", updn(veto as f64)), evid("liq_flush"), "약함", veto);
+    } else if mv.is_some() && s(mv) == dom {
+        l.add("청산↔가격", format!("{obs} — 이동이 {who}을 청산시켰다(결과)"), evid("liq_result"), "설명", 0);
+    } else {
+        l.add("청산↔가격", format!("{obs} — {who} 청산이 우세"), evid("liq_result"), "설명", 0);
+    }
+}
+
+/// ⑤ 호가 ↔ 체결
+fn book_flow(ev: &V, x: &V, l: &mut Lines) {
+    let (ip, imb, cvd) = (n(x, "imb40_pct"), n(x, "imb40"), n(ev, "cvd"));
     let (agree, live) = (x.get("agree").and_then(V::as_str), x.get("trigger_live").is_some_and(|v| v.as_bool().unwrap_or(false)));
     if let (Some(ip), Some(imb), true) = (ip, imb, ip.is_some_and(|p| p >= DEEP_HI || p <= DEEP_LO)) {
         let d = if ip >= DEEP_HI { 1 } else { -1 };
@@ -427,100 +465,116 @@ pub fn read(ev: &V, x: &V) -> V {
         if truthy(cvd) && s(cvd) == -d {
             t += &format!(", 시장가({})를 받아낼 쪽이 두껍다", side(cvd.unwrap(), "매수", "매도"));
         }
-        add("호가↔체결", t, evid("deep_wall").into(), "약함", d);
+        l.add("호가↔체결", t, evid("deep_wall"), "약함", d);
     } else if matches!(agree, Some("동조매수") | Some("동조매도")) && live {
-        add("호가↔체결", format!("최우선 호가 기울기와 호가 증감이 {} 쪽으로 동조(방금)", agree.unwrap().chars().skip(2).collect::<String>()), evid("qi").into(), "설명", 0);
+        l.add("호가↔체결", format!("최우선 호가 기울기와 호가 증감이 {} 쪽으로 동조(방금)", agree.unwrap().chars().skip(2).collect::<String>()), evid("qi"), "설명", 0);
     } else {
         let (obi, pers) = (n(ev, "obi"), n(ev, "persist"));
-        let mut t = "호가 불균형 자료 없음".to_string();
-        if let Some(o) = obi {
-            t = format!("호가 불균형 {}{} — 깊은 벽 쏠림 없음", fx(o, 2, true), pers.map_or(String::new(), |p| format!(" · 벽 지속 {}%", fx(p * 100.0, 0, false))));
-        }
-        add("호가↔체결", t, evid("wall_sr").into(), "설명", 0);
+        let t = match obi {
+            Some(o) => format!("호가 불균형 {}{} — 깊은 벽 쏠림 없음", fx(o, 2, true), pers.map_or(String::new(), |p| format!(" · 벽 지속 {}%", fx(p * 100.0, 0, false)))),
+            None => "호가 불균형 자료 없음".to_string(),
+        };
+        l.add("호가↔체결", t, evid("wall_sr"), "설명", 0);
     }
-    // ⑥ 청산맵 지지/저항
+}
+
+/// ⑥ 청산맵 지지/저항
+fn liq_map_levels(x: &V, l: &mut Lines) {
     let sr = x.get("sr").cloned().unwrap_or(V::Null);
     let (sb, rb) = (n(&sr, "sup_bp"), n(&sr, "res_bp"));
-    if sb.is_some() || rb.is_some() {
-        let mut parts = vec![];
-        if let Some(rb) = rb {
-            parts.push(format!("저항 {}(+{}bp)", fc(n(&sr, "res").unwrap(), 1, false), fx(rb, 0, false)));
-        }
-        if let Some(sb) = sb {
-            parts.push(format!("지지 {}(−{}bp)", fc(n(&sr, "sup").unwrap(), 1, false), fx(sb, 0, false)));
-        }
-        let near = sr.get("near").and_then(V::as_str).filter(|s| !s.is_empty()).unwrap_or("없음").to_string();
-        if near != "없음" {
-            let mut t = format!("{} — {}에 붙어 있다: 청산이 날 자리", parts.join(" · "), near.chars().take(2).collect::<String>());
-            match sr.get("deep_wall").and_then(V::as_str).filter(|s| !s.is_empty()) {
-                Some(dw) => {
-                    t += &format!(", 깊은 벽은 {dw}");
-                    let hold = dw == "레벨쪽";
-                    add("지지/저항", t, format!("{} · {}", evid("sr_near"), evid("sr_wall")), if hold { "약함" } else { "설명" }, if hold { if near == "지지근접" { 1 } else { -1 } } else { 0 });
-                }
-                None => add("지지/저항", t, evid("sr_near").into(), "설명", 0),
-            }
-        } else {
-            add("지지/저항", format!("{} — 둘 다 ±{}bp 밖", parts.join(" · "), fx(NEAR_BP, 0, false)), evid("sr_near").into(), "설명", 0);
-        }
+    if sb.is_none() && rb.is_none() {
+        return;
     }
-    // ⑦ 선물 ↔ 현물 · 펀딩
-    let (bas, bd, lead, fr, crowd) = (n(ev, "basis_bp"), n(ev, "basis_d_bp"), ev.get("lead").and_then(V::as_i64), n(ev, "funding"), ev.get("crowd").and_then(V::as_i64));
-    if let Some(bas) = bas {
-        let mut t = format!("베이시스 {}bp{}", fx(bas, 1, true), bd.map_or(String::new(), |b| format!("(30분 {})", fx(b, 1, true))));
-        if bd.is_none() {
-            t += " — 30분 변화 수집 중";
-        } else if !truthy(n(ev, "dir")) {
-            t += " — 30분 추세가 없어 주도 판정 보류";
-        } else {
-            t += match lead.unwrap_or(0) {
-                1 => " — 선물이 이동을 끌었다",
-                -1 => " — 현물이 이동을 끌었다",
-                _ => " — 선물·현물 한쪽이 끈 흔적 없음",
-            };
+    let mut parts = vec![];
+    if let Some(rb) = rb {
+        parts.push(format!("저항 {}(+{}bp)", fc(n(&sr, "res").unwrap(), 1, false), fx(rb, 0, false)));
+    }
+    if let Some(sb) = sb {
+        parts.push(format!("지지 {}(−{}bp)", fc(n(&sr, "sup").unwrap(), 1, false), fx(sb, 0, false)));
+    }
+    let near = sr.get("near").and_then(V::as_str).filter(|s| !s.is_empty()).unwrap_or("없음");
+    if near == "없음" {
+        return l.add("지지/저항", format!("{} — 둘 다 ±{}bp 밖", parts.join(" · "), fx(NEAR_BP, 0, false)), evid("sr_near"), "설명", 0);
+    }
+    let mut t = format!("{} — {}에 붙어 있다: 청산이 날 자리", parts.join(" · "), near.chars().take(2).collect::<String>());
+    match sr.get("deep_wall").and_then(V::as_str).filter(|s| !s.is_empty()) {
+        Some(dw) => {
+            t += &format!(", 깊은 벽은 {dw}");
+            let hold = dw == "레벨쪽";
+            let d = if !hold { 0 } else if near == "지지근접" { 1 } else { -1 };
+            l.add("지지/저항", t, format!("{} · {}", evid("sr_near"), evid("sr_wall")), if hold { "약함" } else { "설명" }, d);
         }
-        if let Some(f) = fr {
-            t += &format!(" · 펀딩 {}%{}", fx(f * 100.0, 4, true), match crowd.unwrap_or(0) { 1 => "(롱 쏠림)", -1 => "(숏 쏠림)", _ => "" });
-        }
-        add("선물↔현물", t, format!("{} · {}", evid("basis"), evid("funding")), if lead.unwrap_or(0) != 0 { "미측정" } else { "설명" }, 0);
+        None => l.add("지지/저항", t, evid("sr_near"), "설명", 0),
     }
-    // ⑧ ETH ↔ BTC
-    if let Some(bm) = n(ev, "btc_move_bp") {
-        let rel = ev.get("btc_rel").and_then(V::as_str).unwrap_or("");
-        add("ETH↔BTC", format!("BTC 30분 {}bp — {}", fx(bm, 0, true), match rel { "동행" => "같이 움직인다(시장 전체)", "단독" => "ETH 혼자 움직인다", _ => "ETH 가 추세가 아니라 비교 보류" }), evid("btc").into(), "설명", 0);
-    }
-    // ⑨ 추세 veto ↔ 30분 이동
-    let (veto, d30) = (ev.get("veto").and_then(V::as_i64).unwrap_or(0), ev.get("dir").and_then(V::as_i64).unwrap_or(0));
-    if veto != 0 && d30 != 0 {
-        let al = veto == d30;
-        add("추세↔이동", format!("12시간 추세 {} 안의 30분 {} — {}", updn(veto as f64), updn(d30 as f64), if al { "정렬: 더 갈 쪽에 조금 기운다" } else { "추세 안의 짧은 역행: 지속은 동전" }), evid("veto_align").into(), if al { "약함" } else { "설명" }, if al { d30 } else { 0 });
-    }
-    // ⑩ 활동
-    let (act, vp) = (x.get("act").and_then(V::as_str).filter(|s| !s.is_empty()), n(x, "vol_pct"));
-    if let Some(vp) = vp {
-        let edge = vp >= 0.8 || vp <= 0.2;
-        add("활동", format!("60초 거래량 같은 시간대 {}분위{} — {}", fx(100.0 * vp, 0, false), act.map_or(String::new(), |a| format!("({a})")), if vp >= 0.8 { "움직임이 커질 자리" } else if vp <= 0.2 { "움직임이 작을 자리" } else { "움직임 크기 평소" }), evid("act").into(), if edge { "근거" } else { "설명" }, 0);
-    }
+}
 
+/// ⑦ 선물 ↔ 현물 · 펀딩
+fn basis_funding(ev: &V, l: &mut Lines) {
+    let (bas, bd, lead, fr, crowd) = (n(ev, "basis_bp"), n(ev, "basis_d_bp"), ev.get("lead").and_then(V::as_i64), n(ev, "funding"), ev.get("crowd").and_then(V::as_i64));
+    let Some(bas) = bas else { return };
+    let mut t = format!("베이시스 {}bp{}", fx(bas, 1, true), bd.map_or(String::new(), |b| format!("(30분 {})", fx(b, 1, true))));
+    if bd.is_none() {
+        t += " — 30분 변화 수집 중";
+    } else if !truthy(n(ev, "dir")) {
+        t += " — 30분 추세가 없어 주도 판정 보류";
+    } else {
+        t += match lead.unwrap_or(0) {
+            1 => " — 선물이 이동을 끌었다",
+            -1 => " — 현물이 이동을 끌었다",
+            _ => " — 선물·현물 한쪽이 끈 흔적 없음",
+        };
+    }
+    if let Some(f) = fr {
+        t += &format!(" · 펀딩 {}%{}", fx(f * 100.0, 4, true), match crowd.unwrap_or(0) { 1 => "(롱 쏠림)", -1 => "(숏 쏠림)", _ => "" });
+    }
+    l.add("선물↔현물", t, format!("{} · {}", evid("basis"), evid("funding")), if lead.unwrap_or(0) != 0 { "미측정" } else { "설명" }, 0);
+}
+
+/// ⑧ ETH ↔ BTC
+fn eth_btc(ev: &V, l: &mut Lines) {
+    let Some(bm) = n(ev, "btc_move_bp") else { return };
+    let rel = ev.get("btc_rel").and_then(V::as_str).unwrap_or("");
+    l.add("ETH↔BTC", format!("BTC 30분 {}bp — {}", fx(bm, 0, true), match rel { "동행" => "같이 움직인다(시장 전체)", "단독" => "ETH 혼자 움직인다", _ => "ETH 가 추세가 아니라 비교 보류" }), evid("btc"), "설명", 0);
+}
+
+/// ⑨ 추세 veto ↔ 30분 이동
+fn trend_move(ev: &V, l: &mut Lines) {
+    let (veto, d30) = (ev.get("veto").and_then(V::as_i64).unwrap_or(0), ev.get("dir").and_then(V::as_i64).unwrap_or(0));
+    if veto == 0 || d30 == 0 {
+        return;
+    }
+    let al = veto == d30;
+    l.add("추세↔이동", format!("12시간 추세 {} 안의 30분 {} — {}", updn(veto as f64), updn(d30 as f64), if al { "정렬: 더 갈 쪽에 조금 기운다" } else { "추세 안의 짧은 역행: 지속은 동전" }), evid("veto_align"), if al { "약함" } else { "설명" }, if al { d30 } else { 0 });
+}
+
+/// ⑩ 활동
+fn activity(x: &V, l: &mut Lines) {
+    let (act, vp) = (x.get("act").and_then(V::as_str).filter(|s| !s.is_empty()), n(x, "vol_pct"));
+    let Some(vp) = vp else { return };
+    let edge = vp >= 0.8 || vp <= 0.2;
+    l.add("활동", format!("60초 거래량 같은 시간대 {}분위{} — {}", fx(100.0 * vp, 0, false), act.map_or(String::new(), |a| format!("({a})")), if vp >= 0.8 { "움직임이 커질 자리" } else if vp <= 0.2 { "움직임이 작을 자리" } else { "움직임 크기 평소" }), evid("act"), if edge { "근거" } else { "설명" }, 0);
+}
+
+/// 줄마다 계기(gauges) 붙이기 + 방향 요약 + 융합.
+fn assemble(ev: &V, x: &V, l: &[Line]) -> V {
     let fused = fuse(ev, x);
     let g = gauges(ev, x);
-    let mut lines = vec![];
-    for (topic, text, note, grade, d) in &l {
-        let key = if topic.starts_with("고래") { "고래" } else if topic.starts_with("청산") { "청산" } else { topic.as_str() };
+    let lines = l.iter().map(|ln| {
+        let key = if ln.topic.starts_with("고래") { "고래" } else if ln.topic.starts_with("청산") { "청산" } else { ln.topic };
         let mut gg = g.iter().find(|x| x.0 == key).map(|x| x.1.clone()).unwrap_or(V::Null);
-        if !gg.is_null() && *d != 0 {
+        if !gg.is_null() && ln.dir != 0 {
             let v = gg["v"].as_f64().unwrap();
-            gg["v"] = json!(*d as f64 * f64::max(v.abs(), 30.0));
+            gg["v"] = json!(ln.dir as f64 * f64::max(v.abs(), 30.0));
             gg["on"] = json!(true);
         }
-        lines.push(obj(vec![("topic", json!(topic)), ("text", json!(text)), ("note", json!(note)), ("grade", json!(grade)), ("dir", json!(d)), ("g", gg)]));
-    }
-    let dirs: Vec<&(String, String, String, String, i64)> = l.iter().filter(|x| x.4 != 0).collect();
-    let (up, dn) = (dirs.iter().filter(|x| x.4 > 0).count(), dirs.iter().filter(|x| x.4 < 0).count());
+        obj(vec![("topic", json!(ln.topic)), ("text", json!(ln.text)), ("note", json!(ln.note)), ("grade", json!(ln.grade)), ("dir", json!(ln.dir)), ("g", gg)])
+    }).collect();
+    let dirs: Vec<&Line> = l.iter().filter(|x| x.dir != 0).collect();
+    let (up, dn) = (dirs.iter().filter(|x| x.dir > 0).count(), dirs.iter().filter(|x| x.dir < 0).count());
     let summary = if dirs.is_empty() {
         "방향을 말할 근거가 있는 관계가 지금은 없다 — 아래는 상태 설명".to_string()
     } else {
-        let names = dirs.iter().map(|x| format!("{}({})", x.0, if x.4 > 0 { "↑" } else { "↓" })).collect::<Vec<_>>().join(" · ");
+        let names = dirs.iter().map(|x| format!("{}({})", x.topic, if x.dir > 0 { "↑" } else { "↓" })).collect::<Vec<_>>().join(" · ");
         format!("방향 근거 {}개: {names}{}", dirs.len(), if up > 0 && dn > 0 { " — 서로 엇갈린다" } else { "" })
     };
     obj(vec![("lines", V::Array(lines)), ("summary", json!(summary)), ("up", json!(up)), ("down", json!(dn)), ("fused", fused)])
@@ -576,7 +630,7 @@ pub fn situation_payload(now: &V, computed_at: &V, fo: &V, mp: &V, read: &V, vol
 
 /// SSE `event: situation` 한 건(api_stream 3175~3179): `json.dumps(…, ensure_ascii=False, separators=(',', ':'))`.
 pub fn sse_situation(payload: &V) -> String {
-    format!("event: situation\ndata: {}\n\n", crate::py::dumps(payload, (",", ":"), false, None))
+    format!("event: situation\ndata: {}\n\n", rtbase::dumps(payload, (",", ":"), false, None))
 }
 
 /// 코어 수신 상태 → 원본 fo_state(1801)·mp_state(1774) dict 모양(키 차례 그대로). mp 의 next_funding_ms 는 첫 마크 뒤에야 키가 생긴다(1893~1894).
@@ -610,7 +664,7 @@ pub fn fused_log_line(now: f64, read: &V, mid: &V, card_p: &V, feat_bar: &V) -> 
         "reach_p": if o3.get("reach_src").and_then(V::as_str) == Some("model") { card_p.get("reach").cloned().unwrap_or(V::Null) } else { V::Null },
         "feat_bar": feat_bar, "dir_src": o3.get("dir_src").cloned().unwrap_or(V::Null), "up_share": o3.get("up_share").cloned().unwrap_or(V::Null),
         "up": cols[0].get("target").cloned().unwrap_or(V::Null), "dn": cols[1].get("target").cloned().unwrap_or(V::Null)});
-    Some(crate::py::dumps(&line, (", ", ": "), false, None) + "\n")
+    Some(rtbase::dumps(&line, (", ", ": "), false, None) + "\n")
 }
 
 /// server.py _last_logged_bar(2408~2416): 꼬리 16KB 의 마지막 줄 bar. 못 읽으면 None.

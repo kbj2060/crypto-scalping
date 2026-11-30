@@ -55,7 +55,7 @@ fn fpd_routes_over_http() {
         let full: Value = serde_json::from_str(want_full.as_ref().unwrap()).unwrap();
         let d = full["cols"]["d"].as_array().unwrap();
         let since = d[d.len() - 3].as_str().unwrap();
-        let want_since = rtserve::py::dumps(&rtserve::fpd::cols_since(&full, Some(since)), (", ", ": "), true, None);
+        let want_since = rtbase::dumps(&rtserve::fpd::cols_since(&full, Some(since)), (", ", ": "), true, None);
         let mut cases: Vec<(String, u16, String)> = vec![(format!("/api/footprint-daily?asset={asset}&since={since}"), 200, want_since)];
         for (q, why) in [("/api/footprint-daily?asset=doge", "asset"), ("/api/footprint-daily?asset=ETH", "asset"), ("/api/footprint-daily?asset={a}&since=2026-02-30", "bad_date"),
                          ("/api/footprint-daily?asset={a}&since=", "bad_date"), ("/api/footprint-daily/cells?asset={a}&from=2026-11-01", "from_to"),

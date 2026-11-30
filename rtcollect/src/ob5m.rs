@@ -152,7 +152,7 @@ pub fn replay(lines: &mut dyn Iterator<Item = Vec<u8>>, tick: f64, ks: [f64; 3],
     let Some(first) = lines.next() else { return "no_snapshot" };
     let Ok(first) = serde_json::from_slice::<Value>(&first) else { return "no_snapshot" };
     let snap = match first.get("_snapshot") {
-        Some(s) if crate::py_truthy(s) => s.clone(),
+        Some(s) if rtbase::truthy(s) => s.clone(),
         _ => return "no_snapshot",
     };
     for (arr, key) in [(&mut bid, "bids"), (&mut ask, "asks")] {
@@ -174,7 +174,7 @@ pub fn replay(lines: &mut dyn Iterator<Item = Vec<u8>>, tick: f64, ks: [f64; 3],
     let mut cur_sec: Option<i64> = None;
     for line in lines {
         let Ok(m) = serde_json::from_slice::<Value>(&line) else { return "truncated" };
-        if m.get("_gap").is_some_and(crate::py_truthy) {
+        if m.get("_gap").is_some_and(rtbase::truthy) {
             return "gap";
         }
         if m.get("e").and_then(Value::as_str) != Some("depthUpdate") {
@@ -348,7 +348,7 @@ fn get(r: &Rec, k: &str) -> V {
 pub fn dumps(r: &Rec) -> String {
     let f = |v: &V| match v {
         V::I(i) => i.to_string(),
-        V::F(x) => crate::py_float_repr(*x),
+        V::F(x) => rtbase::float_repr(*x),
         V::N => "null".into(),
     };
     format!("{{{}}}", r.iter().map(|(k, v)| format!("\"{k}\": {}", f(v))).collect::<Vec<_>>().join(", "))
@@ -377,7 +377,7 @@ pub struct Mark {
 
 pub fn marks_json(m: &[Mark]) -> String {
     format!("[{}]", m.iter().map(|m| format!(r#"{{"t": {}, "bar_t": {}, "side": "{}", "kind": "{}", "px": {}, "usd": {}, "dist_bp": {}}}"#,
-        m.t, m.bar_t, m.side, m.kind, crate::py_float_repr(m.px), crate::py_float_repr(m.usd), crate::py_float_repr(m.dist_bp))).collect::<Vec<_>>().join(", "))
+        m.t, m.bar_t, m.side, m.kind, rtbase::float_repr(m.px), rtbase::float_repr(m.usd), rtbase::float_repr(m.dist_bp))).collect::<Vec<_>>().join(", "))
 }
 
 /// 테이프 읽기: (lo_s, hi_s) → (행[(ts_sec, price_bin, buy, sell)], 공백[(from_s, to_s)])

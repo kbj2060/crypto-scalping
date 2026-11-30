@@ -6,7 +6,7 @@
 //! 🔴주말엔 CME 가 쉬어 XYZ100 도 거의 안 움직인다 · JPY·EUR 은 얇다(체결 없는 분은 1분봉이 빈다 -- 가격은 ctx 의 oracle 이 낫다).
 //! 🔧의도한 차이(SHADOW.md §11): 원본은 끊기면(예외·시한 셋·글자 아닌 메시지) 마지막 플러시 뒤 받은 행(최대 2초)을 버린다 -- 여기는 끊길 때 쓴다(종료 때도).
 use crate::store::{in_tx, open_hot};
-use crate::{py_float, py_int, py_sql, py_truthy, Reconnect};
+use crate::{py_float, py_int, py_sql, Reconnect};
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -39,13 +39,13 @@ pub type Ctx = (Value, i64, Option<f64>, Option<f64>, Option<f64>);
 
 /// `candle_row`(:47-55): 웹소켓 candle·REST candleSnapshot 공통 원소 → 행. 종목을 모르거나 못 읽으면 None.
 pub fn candle_row(c: &Map<String, Value>, coin: Option<&str>) -> Option<Bar> {
-    let coin = match (c.get("s").filter(|v| py_truthy(v)), coin) {
+    let coin = match (c.get("s").filter(|v| rtbase::truthy(v)), coin) {
         (Some(s), _) => s.clone(),
         (None, Some(c)) if !c.is_empty() => Value::from(c),
         _ => return None,
     };
     let f = |k: &str| c.get(k).ok_or(()).and_then(|v| py_float(v).map_err(drop));
-    let or0 = |k: &str| c.get(k).filter(|v| py_truthy(v));
+    let or0 = |k: &str| c.get(k).filter(|v| rtbase::truthy(v));
     let t = py_int(c.get("t")?).ok()?.div_euclid(1000);
     let (o, h, l, cl) = (f("o").ok()?, f("h").ok()?, f("l").ok()?, f("c").ok()?);
     let v = match or0("v") {
@@ -62,8 +62,8 @@ pub fn candle_row(c: &Map<String, Value>, coin: Option<&str>) -> Option<Bar> {
 /// `ctx_row`(:58-68): activeAssetCtx → (coin, 받은 초, mid, mark, oracle). 셋 다 없거나 종목을 모르면 None.
 /// 🔴ctx 가 참인 비사전이면 원본은 AttributeError(재연결) -- 잡는 예외가 TypeError·ValueError 뿐이다.
 pub fn ctx_row(data: &Map<String, Value>, recv_ms: i64) -> Result<Option<Ctx>, Reconnect> {
-    let ctx = data.get("ctx").filter(|v| py_truthy(v));
-    let Some(coin) = data.get("coin").filter(|v| py_truthy(v)) else { return Ok(None) };
+    let ctx = data.get("ctx").filter(|v| rtbase::truthy(v));
+    let Some(coin) = data.get("coin").filter(|v| rtbase::truthy(v)) else { return Ok(None) };
     let empty = Map::new();
     let ctx = match ctx {
         None => &empty,

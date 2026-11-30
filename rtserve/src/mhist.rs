@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value as V};
 
-use crate::api::days_from_civil;
 use crate::ctx_rest::{evidence_frame, ewm_mean, parse_klines, rolling_mean, Kline, TREND_VETO_K, TREND_VETO_N, VETO_TAIL};
 use crate::model::fetch_binance;
 use crate::py::{round_nd, PyErr, R};
@@ -63,26 +62,14 @@ pub fn trend_veto_rows(rows: &[Kline], tail: usize) -> BTreeMap<i64, Map<String,
     out
 }
 
-/// 그레고리력 날 수 → (년, 월, 일)
-fn civil(d: i64) -> (i64, i64, i64) {
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + (m <= 2) as i64, m, doy - (153 * mp + 2) / 5 + 1)
-}
-
 /// y 년 m 월 n 째 일요일(n = 0 이면 마지막)의 날 수 -- 1970-01-01 = 목요일
 fn sunday(y: i64, m: i64, n: i64) -> i64 {
     let dow = |d: i64| (d + 4).rem_euclid(7); // 0 = 일요일
     if n == 0 {
-        let last = if m == 12 { days_from_civil(y + 1, 1, 1) } else { days_from_civil(y, m + 1, 1) } - 1;
+        let last = if m == 12 { rtbase::days_from_civil(y + 1, 1, 1) } else { rtbase::days_from_civil(y, m + 1, 1) } - 1;
         last - dow(last)
     } else {
-        let first = days_from_civil(y, m, 1);
+        let first = rtbase::days_from_civil(y, m, 1);
         first + (7 - dow(first)) % 7 + 7 * (n - 1)
     }
 }
@@ -92,7 +79,7 @@ const SESSIONS: [&str; 3] = ["아시아", "유럽", "미국"];
 /// session_starts(day): 도쿄 09:00(+9 · 서머타임 없음) · 런던 08:00(BST = 3월 마지막 일요일 ~ 10월 마지막 일요일 · 전환 01:00 UTC 가 08:00 앞) ·
 /// 뉴욕 09:30(EDT = 3월 둘째 일요일 ~ 11월 첫 일요일 · 전환 02:00 현지가 09:30 앞) -- ZoneInfo 와 같은 규칙(2007~ 미국 · 1996~ 유럽).
 pub fn session_starts(day: i64) -> [i64; 3] {
-    let (y, _, _) = civil(day);
+    let (y, _, _) = rtbase::civil_from_days(day);
     let bst = day >= sunday(y, 3, 0) && day < sunday(y, 10, 0);
     let edt = day >= sunday(y, 3, 2) && day < sunday(y, 11, 1);
     let d0 = day * 86_400;

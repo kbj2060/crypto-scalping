@@ -87,7 +87,7 @@ pub fn session_flags(t: f64) -> [f64; 3] {
 /// `write_dashboard_state` 의 글자(json.dumps 기본 모양).
 pub fn dashboard_state_text(t: f64) -> String {
     let f = session_flags(t);
-    rtcollect::py_dumps_default(&json!({"session": {"session_asia": f[0], "session_europe": f[1], "session_us": f[2]},
+    rtbase::dumps_default(&json!({"session": {"session_asia": f[0], "session_europe": f[1], "session_us": f[2]},
                                         "updated_at": kst_iso(t), "source": "duckdb_persist_worker"}))
 }
 
@@ -141,7 +141,7 @@ fn py_str(v: Option<&Value>) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) => "None".into(),
         Some(Value::Bool(b)) => if *b { "True" } else { "False" }.into(),
-        Some(Value::Number(n)) => n.as_i64().map_or_else(|| rtcollect::py_float_repr(n.as_f64().unwrap_or(f64::NAN)), |i| i.to_string()),
+        Some(Value::Number(n)) => n.as_i64().map_or_else(|| rtbase::float_repr(n.as_f64().unwrap_or(f64::NAN)), |i| i.to_string()),
         Some(v) => v.to_string(),
     }
 }
@@ -346,7 +346,7 @@ impl TailRisk {
     pub fn burst_text(&self, l: f64, s: f64, now: f64) -> String {
         let (zl, zs) = self.z(l, s);
         let (_, age, valid) = self.health(now);
-        rtcollect::py_dumps_default(&json!({
+        rtbase::dumps_default(&json!({
             "updated_at": utc_iso_z(now), "hawkes_active": self.hawkes_active, "hawkes_decay_level": self.decay,
             "crisis_type": self.crisis.unwrap_or(""), "z_long": zl, "z_short": zs, "long_usd_1m": l, "short_usd_1m": s,
             "liq_event_count_1m": self.count(now), "ws_connected": self.ws_connected, "ws_age_sec": age, "valid_liq_stream": valid,

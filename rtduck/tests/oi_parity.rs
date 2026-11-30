@@ -75,7 +75,7 @@ fn oi_binary_one_round_against_fake_binance() {
             .output().unwrap();
         assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
     };
-    std::fs::write(dir.join("ban_on"), format!("{:.3}\n", rtcollect::rest::wall_s() + 600.0)).unwrap();
+    std::fs::write(dir.join("ban_on"), format!("{:.3}\n", rtbase::wall_s() + 600.0)).unwrap();
     run("ban_on");
     assert!(seen.lock().unwrap().is_empty(), "밴 중이면 보내지 않는다");
     run("ban_none");

@@ -2,7 +2,7 @@
 //!   끝난 주말(월 16:00 ET 봉 + 10분) 중 장부에 없는 것만 한 줄씩: SOXL·ETH 의 토 00·월 00·월 09:30·월 16:00 ET 직전 5분봉 종가(+lag) · SOXL 펀딩 합·횟수.
 //!   🔴판정(`--look`)·표본 안(`--insample`)은 옮기지 않았다 -- 사람이 한 번 돌리는 판정 도구라 파이썬 그대로(판정 기록 looks 장부도 파이썬 것).
 //!   시각 = 뉴욕 벽시계(zoneinfo fold=0 = cboe_summary::et_to_utc) · 펀딩 0건이면 원본 sum([]) = 정수 0.
-use crate::cboe_summary::{civil, days_from_civil, et_to_utc, BINANCE};
+use crate::cboe_summary::{et_to_utc, BINANCE};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -14,19 +14,14 @@ const POINTS: [(&str, i64, i64, i64); 4] = [("sat00", 0, 0, 0), ("mon00", 2, 0, 
 /// `points(sat)` -- 토요일 일 번호 → (이름, UTC ms).
 fn points(sat: i64) -> Vec<(&'static str, i64)> {
     POINTS.iter().map(|&(k, dd, h, m)| {
-        let (y, mo, d) = civil(sat + dd);
+        let (y, mo, d) = rtbase::civil_from_days(sat + dd);
         (k, et_to_utc(y, mo, d, h, m, 0) * 1000)
     }).collect()
 }
 
-fn iso_date(day: i64) -> String {
-    let (y, m, d) = civil(day);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// `closed_weekends(FWD_FROM, now_ms)`
 fn closed_weekends(now_ms: i64) -> Vec<i64> {
-    let mut d = days_from_civil(FWD_FROM.0, FWD_FROM.1, FWD_FROM.2);
+    let mut d = rtbase::days_from_civil(FWD_FROM.0, FWD_FROM.1, FWD_FROM.2);
     let mut out = vec![];
     while points(d)[3].1 + 600_000 <= now_ms {
         out.push(d);
@@ -54,7 +49,7 @@ fn fnum(v: &Value) -> Result<f64, String> {
 fn record_weekend(sat: i64, now_s: f64, g: Get) -> Result<Map<String, Value>, String> {
     let pt = points(sat);
     let mut row = Map::new();
-    row.insert("weekend".into(), json!(iso_date(sat)));
+    row.insert("weekend".into(), json!(rtbase::date_ymd(sat)));
     for (k, v) in &pt {
         row.insert(format!("{k}_utc_ms"), json!(v));
     }
@@ -80,7 +75,7 @@ fn record_weekend(sat: i64, now_s: f64, g: Get) -> Result<Map<String, Value>, St
     row.insert("SOXLUSDT_funding_sum".into(), sum);
     row.insert("SOXLUSDT_funding_n".into(), json!(f.len()));
     let s = now_s.floor() as i64;
-    row.insert("recorded_at_utc".into(), json!(format!("{}T{:02}:{:02}:{:02}Z", iso_date(s.div_euclid(86_400)), s.rem_euclid(86_400) / 3600, s.rem_euclid(3600) / 60, s.rem_euclid(60))));
+    row.insert("recorded_at_utc".into(), json!(format!("{}T{:02}:{:02}:{:02}Z", rtbase::date_ymd(s.div_euclid(86_400)), s.rem_euclid(86_400) / 3600, s.rem_euclid(3600) / 60, s.rem_euclid(60))));
     Ok(row)
 }
 
@@ -92,21 +87,21 @@ pub fn record(out: &Path, now_s: f64, g: Get) -> Result<Vec<String>, String> {
     }
     let mut wrote = vec![];
     for sat in closed_weekends((now_s * 1000.0) as i64) {
-        if done.contains(&iso_date(sat)) {
+        if done.contains(&rtbase::date_ymd(sat)) {
             continue;
         }
         let row = record_weekend(sat, now_s, g)?;
         use std::io::Write;
         std::fs::OpenOptions::new().create(true).append(true).open(out)
-            .and_then(|mut f| f.write_all((crate::py_dumps_default_utf8(&Value::Object(row)) + "\n").as_bytes())).map_err(|e| format!("OSError: {e}"))?;
-        wrote.push(iso_date(sat));
+            .and_then(|mut f| f.write_all((rtbase::dumps_default_utf8(&Value::Object(row)) + "\n").as_bytes())).map_err(|e| format!("OSError: {e}"))?;
+        wrote.push(rtbase::date_ymd(sat));
     }
     Ok(wrote)
 }
 
 /// `--status` 한 줄
 pub fn status(out: &Path) -> Result<String, String> {
-    let from = iso_date(days_from_civil(FWD_FROM.0, FWD_FROM.1, FWD_FROM.2));
+    let from = rtbase::date_ymd(rtbase::days_from_civil(FWD_FROM.0, FWD_FROM.1, FWD_FROM.2));
     let rows: Vec<Value> = read_rows(out)?.into_iter().filter(|r| r["weekend"].as_str().is_some_and(|w| w >= from.as_str())).collect();
     let last = rows.last().and_then(|r| r["weekend"].as_str()).unwrap_or("-");
     Ok(format!("전진 {}주말 기록 · 마지막 {last} · 1차 점검 26 · 최종 52", rows.len()))

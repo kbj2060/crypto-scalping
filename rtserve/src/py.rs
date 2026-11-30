@@ -58,17 +58,6 @@ pub fn type_name(v: &V) -> &'static str {
     }
 }
 
-pub fn truthy(v: &V) -> bool {
-    match v {
-        V::Null => false,
-        V::Bool(b) => *b,
-        V::Number(n) => n.as_f64() != Some(0.0),
-        V::String(s) => !s.is_empty(),
-        V::Array(a) => !a.is_empty(),
-        V::Object(o) => !o.is_empty(),
-    }
-}
-
 /// 파이썬 `a == b`
 pub fn eq(a: &V, b: &V) -> bool {
     match (int_of(a), int_of(b)) {
@@ -257,7 +246,7 @@ pub fn hkey(v: &V) -> String {
             match int_of(v) {
                 Some(n) => n.to_string(),
                 None if x.fract() == 0.0 && x.abs() < 9.2e18 => (x as i64).to_string(),
-                None => rtcollect::py_float_repr(x),
+                None => rtbase::float_repr(x),
             }
         }
         V::String(s) => format!("s{s}"),
@@ -274,8 +263,8 @@ pub fn to_str(v: &V) -> String {
         V::Null => "None".into(),
         V::Bool(b) => if *b { "True" } else { "False" }.into(),
         V::Number(n) if is_int(v) => n.to_string(),
-        V::Number(n) => rtcollect::py_float_repr(n.as_f64().unwrap()),
-        _ => rtcollect::py_dumps_default(v), // ponytail: 목록·사전의 str() 은 따옴표가 ' 라 다르다 -- 코인 이름 자리에 올 일이 없다
+        V::Number(n) => rtbase::float_repr(n.as_f64().unwrap()),
+        _ => rtbase::dumps_default(v), // ponytail: 목록·사전의 str() 은 따옴표가 ' 라 다르다 -- 코인 이름 자리에 올 일이 없다
     }
 }
 
@@ -325,83 +314,6 @@ mod tests {
         assert_eq!(mul(&json!(3), &json!(1000)).unwrap(), json!(3000));
         assert_eq!(hkey(&json!(1.0)), hkey(&json!(1)));
     }
-}
-
-/// 파이썬 `json.dumps(v, separators=sep, ensure_ascii=a, indent=n)` -- 열쇠 순서 그대로 · 실수 = float repr.
-/// ensure_ascii=False 여도 제어 글자(< 0x20)는 \uXXXX · `"`·`\` 는 벗긴다(파이썬 py_encode_basestring 과 같다).
-pub fn dumps(v: &V, sep: (&str, &str), ascii: bool, indent: Option<usize>) -> String {
-    fn s(out: &mut String, t: &str, ascii: bool) {
-        out.push('"');
-        for c in t.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                '\u{08}' => out.push_str("\\b"),
-                '\u{0c}' => out.push_str("\\f"),
-                c if (c as u32) < 0x20 || (ascii && (c as u32) > 0x7e) => {
-                    let mut b = [0u16; 2];
-                    for u in c.encode_utf16(&mut b) {
-                        out.push_str(&format!("\\u{u:04x}"));
-                    }
-                }
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-    }
-    fn go(out: &mut String, v: &V, sep: (&str, &str), ascii: bool, ind: Option<usize>, depth: usize) {
-        let nl = |out: &mut String, d: usize| {
-            if let Some(n) = ind {
-                out.push('\n');
-                out.push_str(&" ".repeat(n * d));
-            }
-        };
-        let item_sep = if ind.is_some() { "," } else { sep.0 };
-        match v {
-            V::Null => out.push_str("null"),
-            V::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            V::Number(n) => match (n.as_i64(), n.as_u64()) {
-                (Some(i), _) => out.push_str(&i.to_string()),
-                (_, Some(u)) => out.push_str(&u.to_string()),
-                _ => out.push_str(&rtcollect::py_float_repr(n.as_f64().unwrap())),
-            },
-            V::String(t) => s(out, t, ascii),
-            V::Array(a) if a.is_empty() => out.push_str("[]"),
-            V::Object(o) if o.is_empty() => out.push_str("{}"),
-            V::Array(a) => {
-                out.push('[');
-                for (k, x) in a.iter().enumerate() {
-                    if k > 0 {
-                        out.push_str(item_sep);
-                    }
-                    nl(out, depth + 1);
-                    go(out, x, sep, ascii, ind, depth + 1);
-                }
-                nl(out, depth);
-                out.push(']');
-            }
-            V::Object(o) => {
-                out.push('{');
-                for (k, (key, x)) in o.iter().enumerate() {
-                    if k > 0 {
-                        out.push_str(item_sep);
-                    }
-                    nl(out, depth + 1);
-                    s(out, key, ascii);
-                    out.push_str(sep.1);
-                    go(out, x, sep, ascii, ind, depth + 1);
-                }
-                nl(out, depth);
-                out.push('}');
-            }
-        }
-    }
-    let mut out = String::new();
-    go(&mut out, v, sep, ascii, indent, 0);
-    out
 }
 
 /// 파이썬 `statistics.stdev(xs)`(3.11): 정확한 유리수로 표본 분산 → 정확히 반올림한 제곱근(_float_sqrt_of_frac). 유한 실수만.

@@ -23,10 +23,6 @@ fn die(code: i32, msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(code)
 }
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
 /// 원본 rest_klines: urlopen(timeout 20) · json. 밴 중이면 보내지 않는다.
 fn get(gate: &mut Gate, base: &str, path: &str, params: &[(&'static str, String)]) -> Result<Value, String> {
     let q: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -54,7 +50,7 @@ fn main() {
         }
     }
     let b = Bundle::from_json(&mj).unwrap_or_else(|e| die(2, &format!("모델: {e}")));
-    let now: i64 = std::env::var("RT_REGIME_NOW_MS").ok().map_or_else(|| (wall() * 1000.0) as i64, |v| v.parse().unwrap_or_else(|_| die(2, "RT_REGIME_NOW_MS")));
+    let now: i64 = std::env::var("RT_REGIME_NOW_MS").ok().map_or_else(|| (rtbase::wall_s() * 1000.0) as i64, |v| v.parse().unwrap_or_else(|_| die(2, "RT_REGIME_NOW_MS")));
     let (base, ban) = (env("RT_REGIME_REST", "https://fapi.binance.com"), PathBuf::from(env("RT_SR_BAN_FILE", "data/live/binance_ban_until")));
     let mut gate = Gate::new(Duration::from_secs(20), ban); // 모든 바깥 요청의 한 문(가중치 문턱·간격·밴 파일 -- rtmodel::gate)
     let mut g = |path: &str, params: &[(&'static str, String)]| get(&mut gate, &base, path, params);

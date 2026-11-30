@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+rtbase = { path = "../rtbase" }
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip: 코어 스냅숏(restore.rs)의 실수를 읽을 때 비트까지 되살린다(기본 파서는 긴 가수에서 1ulp 틀릴 수 있다) -- rtcollect 와 같은 기능.
 serde_json = { version = "1", features = ["float_roundtrip"] }

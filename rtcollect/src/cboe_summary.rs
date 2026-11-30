@@ -25,30 +25,16 @@ pub const BINANCE: &str = "https://fapi.binance.com";
 
 // ── 시각(미 동부) ─────────────────────────────────────────────────────────────
 
-pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-pub(crate) fn civil(days: i64) -> (i64, i64, i64) {
-    let k = crate::depth::hour_key(days * 86_400_000).unwrap();
-    (k[..4].parse().unwrap(), k[5..7].parse().unwrap(), k[8..10].parse().unwrap())
-}
-
 /// 그 해 m 월 n 번째 일요일(일 번호).
 fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
-    let d1 = days_from_civil(y, m, 1);
+    let d1 = rtbase::days_from_civil(y, m, 1);
     let wd = (d1 + 4).rem_euclid(7); // 1970-01-01 = 목(4) · 0 = 일
     d1 + (7 - wd) % 7 + 7 * (n - 1)
 }
 
 /// 미 동부 지역 시각 → UTC 초(zoneinfo fold=0: 없는 시각(3월 2시대)은 EST · 겹치는 시각(11월 1시대)은 EDT).
 pub fn et_to_utc(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
-    let local = days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s;
+    let local = rtbase::days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s;
     let (a, b) = (nth_sunday(y, 3, 2) * 86_400 + 3 * 3600, nth_sunday(y, 11, 1) * 86_400 + 2 * 3600);
     let off = if local >= a && local < b { 4 } else { 5 };
     local + off * 3600
@@ -56,7 +42,7 @@ pub fn et_to_utc(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
 
 /// UTC 초 → 미 동부 지역 (일 번호, 그날 초).
 pub fn utc_to_et(t: i64) -> (i64, i64) {
-    let y = civil(t.div_euclid(86_400)).0;
+    let y = rtbase::civil_from_days(t.div_euclid(86_400)).0;
     let (a, b) = (nth_sunday(y, 3, 2) * 86_400 + 7 * 3600, nth_sunday(y, 11, 1) * 86_400 + 6 * 3600);
     let local = t - if t >= a && t < b { 4 } else { 5 } * 3600;
     (local.div_euclid(86_400), local.rem_euclid(86_400))
@@ -630,7 +616,7 @@ fn volume_vs_normal(sym_dir: &Path, now_day: i64, now_sec: i64, today_n: f64) ->
             if !(1..=12).contains(&mo) || !(1..=31).contains(&da) || h > 23 || mi > 59 || se > 59 {
                 continue;
             }
-            let t = days_from_civil(y, mo, da) * 86_400 + h * 3600 + mi * 60 + se;
+            let t = rtbase::days_from_civil(y, mo, da) * 86_400 + h * 3600 + mi * 60 + se;
             let (day, sec) = utc_to_et(t);
             if day >= now_day || sec / 60 > clock {
                 continue;
@@ -682,7 +668,7 @@ pub fn realized_vol_7d(sym: &str, cache: &Path, now: f64, klines: &mut dyn FnMut
             if let Some(x) = v {
                 let mut cur: Map<String, Value> = std::fs::read_to_string(cache).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
                 cur.insert(sym.into(), json!([now, x]));
-                let _ = std::fs::write(cache, crate::py_dumps_default(&Value::Object(cur)));
+                let _ = std::fs::write(cache, rtbase::dumps_default(&Value::Object(cur)));
             }
             v
         }
@@ -719,7 +705,7 @@ pub fn write_state(snapshot: &Path, state: &Path, now: f64, rv7: &mut dyn FnMut(
             return None;
         }
         let (y, mo, d, h, mi, s) = (n(&dn[..4])?, n(&dn[4..6])?, n(&dn[6..8])?, n(&fname[..2])?, n(&fname[2..4])?, n(&fname[4..6])?);
-        ((1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && s < 60).then(|| days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s)
+        ((1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && s < 60).then(|| rtbase::days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s)
     })();
     let last = parse_et(data["last_trade_time"].as_str().unwrap_or("")).ok_or("ValueError: strptime")?;
     let (cday, csec) = utc_to_et(parsed.unwrap_or(last));
@@ -749,5 +735,5 @@ pub fn write_state(snapshot: &Path, state: &Path, now: f64, rv7: &mut dyn FnMut(
     if let Some(d) = state.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    std::fs::write(&tmp, crate::py_dumps_default_utf8(&body)).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| format!("OSError: {e}"))
+    std::fs::write(&tmp, rtbase::dumps_default_utf8(&body)).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| format!("OSError: {e}"))
 }

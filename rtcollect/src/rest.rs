@@ -8,7 +8,7 @@
 //! 원본에 없는 것 하나: 418·429 를 받으면 scripts/binance_ban_guard.py 의 공용 파일에 해제 시각을 적고 그때까지 요청을 **보내지 않는다**
 //!   (원본 테이프 수집기는 aiohttp 라 requests 를 감싸는 그 가드를 안 탄다 -- 2026-09-26 IP 밴 사고: 차단 중 두드리면 해제가 늦어진다).
 use crate::tape::{bucket, Cell, TapeBuffer};
-use crate::{py_float, py_int, py_truthy};
+use crate::{py_float, py_int};
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -51,7 +51,7 @@ impl Clock {
         self.0.as_ref().map_or_else(crate::net::mono_s, |m| m.lock().unwrap().0)
     }
     pub fn wall(&self) -> f64 {
-        self.0.as_ref().map_or_else(wall_s, |m| m.lock().unwrap().1)
+        self.0.as_ref().map_or_else(rtbase::wall_s, |m| m.lock().unwrap().1)
     }
     pub fn sleep(&self, s: f64) {
         match &self.0 {
@@ -63,10 +63,6 @@ impl Clock {
             None => std::thread::sleep(Duration::from_secs_f64(s.max(0.0))),
         }
     }
-}
-
-pub fn wall_s() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// REST 연결(요청마다 시한 · 상태 코드는 오류로 안 바꾼다 · 프록시 안 씀). 수집기 REST 전부 공용.
@@ -118,36 +114,6 @@ pub(crate) fn int(v: &Value) -> Result<i64, Fail> {
 
 pub(crate) fn float(v: &Value) -> Result<f64, Fail> {
     py_float(v).map_err(|e| Fail::Other(e.0))
-}
-
-/// 밴 해제까지 남은 초(binance_ban_guard.ban_remaining).
-pub fn ban_left(file: &Path, now: f64) -> f64 {
-    std::fs::read_to_string(file).ok().and_then(|s| s.trim().parse::<f64>().ok()).map_or(0.0, |u| (u - now).max(0.0))
-}
-
-/// binance_ban_guard.note: 418 = 본문 «banned until <13자리 ms>», 429 = Retry-After(없으면 30초 · 418 은 120초). 더 긴 기록은 안 덮는다.
-pub fn ban_note(file: &Path, status: u16, body: &str, retry_after: Option<&str>, now: f64) {
-    if status != 418 && status != 429 {
-        return;
-    }
-    let banned = body.find("banned until ").and_then(|i| {
-        let d = &body[i + 13..];
-        (d.len() >= 13 && d[..13].bytes().all(|b| b.is_ascii_digit())).then(|| d[..13].parse::<f64>().unwrap() / 1000.0)
-    });
-    let until = banned.unwrap_or_else(|| match retry_after.filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit())) {
-        Some(r) => now + r.parse::<f64>().unwrap(),
-        None => now + if status == 418 { 120.0 } else { 30.0 },
-    });
-    if until <= now + ban_left(file, now) {
-        return;
-    }
-    if let Some(d) = file.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, format!("{until:.3}\n")).and_then(|_| std::fs::rename(&tmp, file)).is_err() {
-        eprintln!("⚠️밴 기록 실패: {}", file.display());
-    }
 }
 
 /// 한 심볼의 REST 검증·복구.
@@ -228,7 +194,7 @@ impl Rest {
     pub(crate) fn get(&mut self, url: &str, q: &str) -> Result<Resp, Fail> {
         let (mono, wall) = (self.clock.mono(), self.clock.wall());
         let binance = self.venue == Venue::Binance;
-        let left = if binance { ban_left(&self.ban_file, wall) } else { 0.0 };
+        let left = if binance { rtbase::ban_left(&self.ban_file, wall) } else { 0.0 };
         if left > 0.0 {
             return Err(Fail::Other(format!("binance IP ban: {left:.0}s left -- request not sent")));
         }
@@ -249,7 +215,7 @@ impl Rest {
         let (status, weight, retry_after, ctype) = (r.status().as_u16(), h("x-mbx-used-weight-1m"), h("retry-after"), h("content-type").unwrap_or_default());
         let body = r.body_mut().read_to_string().map_err(|e| Fail::Other(format!("ClientPayloadError: {e}")))?;
         if binance {
-            ban_note(&self.ban_file, status, &body, retry_after.as_deref(), self.clock.wall());
+            rtbase::ban_note(&self.ban_file, status, &body, retry_after.as_deref(), self.clock.wall());
         }
         Ok(Resp { status, weight, ctype, body })
     }
@@ -298,7 +264,7 @@ impl Rest {
         let r = self.get(&ku, &format!("symbol={sym}&interval=1m&startTime={start}&limit=1"))?;
         let k = self.checked(r)?;
         // if not k or int(k[0][0]) != start or int(k[0][6]) >= time.time() * 1000
-        if !py_truthy(&k) || int(at(at(&k, 0)?, 0)?)? != start || int(at(at(&k, 0)?, 6)?)? as f64 >= self.clock.wall() * 1000.0 {
+        if !rtbase::truthy(&k) || int(at(at(&k, 0)?, 0)?)? != start || int(at(at(&k, 0)?, 6)?)? as f64 >= self.clock.wall() * 1000.0 {
             return Ok(None);
         }
         let mut buf = TapeBuffer::new(self.bucket, &self.symbol);
@@ -311,7 +277,7 @@ impl Rest {
             for a in batch {
                 let (ts, price, qty) = (int(key(a, "T")?)?, float(key(a, "p")?)?, float(key(a, "q")?)?);
                 if start <= ts && ts <= end && price > 0.0 && qty > 0.0 {
-                    let sell = py_truthy(key(a, "m")?);
+                    let sell = rtbase::truthy(key(a, "m")?);
                     let fills = int(key(a, "l")?)? - int(key(a, "f")?)? + 1;
                     buf.add_agg(ts, price, qty, sell, fills);
                 }

@@ -28,10 +28,6 @@ fn die(code: i32, msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(code)
 }
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
 /// 원본 _get: requests.get(FAPI + path, params, timeout=20) · raise_for_status · json. 밴 중이면 보내지 않는다.
 fn get(gate: &mut Gate, base: &str, path: &str, params: &[(&'static str, String)]) -> Result<Value, String> {
     let q: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -81,14 +77,14 @@ fn main() {
     let (mut r4, mut rs, mut rec) = (Rest::default(), Rest::default(), Record::default()); // 서버의 두 모듈 캐시
     loop {
         if fixed.is_none() {
-            std::thread::sleep(Duration::from_secs_f64(300.0 - wall() % 300.0 + 20.0));
+            std::thread::sleep(Duration::from_secs_f64(300.0 - rtbase::wall_s() % 300.0 + 20.0));
         }
         for c in COINS {
             if fixed.is_none() {
                 std::thread::sleep(Duration::from_secs(3)); // 재기동 직후 첫 호출은 코인마다 31일치 REST -- 한꺼번에 몰리지 않게
             }
             for kind in ["dir_short", "dir4h"] {
-                let now = fixed.unwrap_or_else(|| (wall() * 1000.0) as i64);
+                let now = fixed.unwrap_or_else(|| (rtbase::wall_s() * 1000.0) as i64);
                 let res: Result<(), String> = (|| {
                     let mj = models.join(if kind == "dir_short" { format!("ds_{}.json", c.to_lowercase()) } else { format!("dir4h_{}.json", c.to_lowercase()) });
                     if let (Some(d), Ok(v)) = (&src_dir, read_json::<Value>(&mj)) {
@@ -124,7 +120,7 @@ fn main() {
             }
         }
         // 상대 강도(server.py:2856-2862): 9코인 5분봉 60개 → pred_record/xsec.jsonl · 실패면 이번 회차만 건너뜀
-        let now = fixed.unwrap_or_else(|| (wall() * 1000.0) as i64);
+        let now = fixed.unwrap_or_else(|| (rtbase::wall_s() * 1000.0) as i64);
         match xsec_px(&mut g, now).and_then(|px| rec.xsec(&out.join("pred_record"), &px).map_err(|e| e.to_string())) {
             Ok((_, Some(latest))) => write_atomic(&out.join("xsec_latest.json"), &latest),
             Ok(_) => {}

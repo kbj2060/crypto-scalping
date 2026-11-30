@@ -126,18 +126,11 @@ fn iso(us: i64, off_s: i64) -> String {
     let t = us + off_s * 1_000_000;
     let (s, frac) = (t.div_euclid(1_000_000), t.rem_euclid(1_000_000));
     let d = s.div_euclid(86_400);
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dd = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let (y, m, dd) = rtbase::civil_from_days(d);
     let sec = s.rem_euclid(86_400);
     let f = if frac != 0 { format!(".{frac:06}") } else { String::new() };
     let o = if off_s == 0 { "+00:00".to_string() } else { format!("{}{:02}:{:02}", if off_s < 0 { '-' } else { '+' }, off_s.abs() / 3600, off_s.abs() / 60 % 60) };
-    format!("{:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}{f}{o}", yoe + era * 400 + i64::from(m <= 2), sec / 3600, sec / 60 % 60, sec % 60)
+    format!("{:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}{f}{o}", y, sec / 3600, sec / 60 % 60, sec % 60)
 }
 
 pub fn iso_utc(us: i64) -> String {
@@ -382,7 +375,7 @@ fn parse_other(okx: bool, name: &str) -> Option<(bool, f64, i64)> {
     if !(1..=12).contains(&m) || d < 1 || d > 31 {
         return None;
     }
-    let days = crate::deribit::days_from_civil(y, m, d);
+    let days = rtbase::days_from_civil(y, m, d);
     Some((cp == "C", k, (days * 86_400 + 8 * 3600) * 1_000_000))
 }
 
@@ -397,7 +390,7 @@ fn fetch_other(cur: &str, now_us: i64, get: Get, log: &mut dyn FnMut(String)) ->
         let iv = getj(get, "https://www.okx.com/api/v5/public/opt-summary", &[("instFamily", format!("{cur}-USD"))], 20, true)?;
         let mut ivm: HashMap<String, f64> = HashMap::new();
         for x in iv.get("data").and_then(Value::as_array).ok_or("KeyError: 'data'")? {
-            if x.get("markVol").is_some_and(|v| truthy(v)) {
+            if x.get("markVol").is_some_and(|v| rtbase::truthy(v)) {
                 ivm.insert(x["instId"].as_str().unwrap_or("").into(), fnum(&x["markVol"])? * 100.0);
             }
         }
@@ -425,8 +418,8 @@ fn fetch_other(cur: &str, now_us: i64, get: Get, log: &mut dyn FnMut(String)) ->
             let o = fnum(&x["openInterest"])?;
             if let Some((call, k, exp)) = parse_other(false, s) {
                 if o > 0.0 {
-                    let iv = x.get("markIv").filter(|v| truthy(v)).map(fnum).transpose()?.map(|v| v * 100.0);
-                    let vol = x.get("volume24h").filter(|v| truthy(v)).map(fnum).transpose()?.unwrap_or(0.0);
+                    let iv = x.get("markIv").filter(|v| rtbase::truthy(v)).map(fnum).transpose()?.map(|v| v * 100.0);
+                    let vol = x.get("volume24h").filter(|v| rtbase::truthy(v)).map(fnum).transpose()?.unwrap_or(0.0);
                     v.push(("Bybit".into(), cur.into(), s.into(), call, k, exp, o, iv, Some(vol)));
                 }
             }
@@ -438,17 +431,6 @@ fn fetch_other(cur: &str, now_us: i64, get: Get, log: &mut dyn FnMut(String)) ->
         Err(e) => log(format!("{cur}: Bybit 옵션 실패 {e}")),
     }
     out
-}
-
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
 }
 
 fn fnum(v: &Value) -> Result<f64, String> {
@@ -502,7 +484,7 @@ pub fn poll_once(con: &Connection, state: &Path, now_us: i64, db_now_us: i64, tz
                 let fv = |k: &str| f0.get(k).and_then(Value::as_f64);
                 con.execute("INSERT INTO option_summary VALUES (make_timestamp(?)::TIMESTAMPTZ, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     duckdb::params![now_us, cur, opt["index"].as_f64(), opt["dvol"].as_f64(), opt["rv7"].as_f64(), fv("atm_iv"), fv("rr25"), fv("bf25"), Option::<f64>::None,
-                                    rtcollect::py_dumps_default(&Value::Object(opt.clone()))]).map_err(|e| e.to_string())?;
+                                    rtbase::dumps_default(&Value::Object(opt.clone()))]).map_err(|e| e.to_string())?;
                 lg(format!("{cur}: index={} n={}", opt["index"], chain.len()));
             }
             Err(e) => lg(format!("{cur}: options_summary 실패 {e}")),
@@ -576,5 +558,5 @@ pub fn write_state(con: &Connection, state: &Path, db_now_us: i64, gen_us: i64, 
     }
     let out = json!({"generated_at": iso_utc(gen_us), "currencies": cur_m});
     let tmp = state.with_extension("json.tmp");
-    std::fs::write(&tmp, rtcollect::py_dumps_default_utf8(&out)).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| e.to_string())
+    std::fs::write(&tmp, rtbase::dumps_default_utf8(&out)).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| e.to_string())
 }

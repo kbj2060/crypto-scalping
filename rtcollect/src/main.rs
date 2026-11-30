@@ -23,7 +23,7 @@
 //!   설정 오류 2 · SIGTERM/SIGINT 0(원본이 연결 끝에 하던 쓰기를 하고 끝낸다 -- 원본은 안 쓰고 죽는다).
 //!   맥락: OKX 맥락은 바이낸스처럼 정지 감시 70 · 바이낸스 맥락·xyz·HL 맥락은 정지 감시 없음(원본 그대로) · 종료 때 남은 행을 쓴다.
 use rtcollect::net::{self, EXIT_STALL};
-use rtcollect::rest::{wall_s, Clock, Rest, TIMEOUT};
+use rtcollect::rest::{Clock, Rest, TIMEOUT};
 use rtcollect::store::open_db;
 use rtcollect::{binance, binance_ctx, bybit_liq, bybit_tape, depth, hl_ctx, okx, okx_ctx, raster, rest_venue, xyz};
 use std::cell::RefCell;
@@ -199,7 +199,7 @@ async fn run_okx_ctx() {
     let mut cs = vec![];
     let mut tasks = JoinSet::new();
     for i in &insts {
-        let Some(c) = okx_ctx::CtxCollector::new(con.clone(), i, net::mono_s(), wall_s()).expect("meta") else {
+        let Some(c) = okx_ctx::CtxCollector::new(con.clone(), i, net::mono_s(), rtbase::wall_s()).expect("meta") else {
             die(1, &format!("🔴{i} 의 ctVal 을 모른다 -- CT_VALS 에 실측값을 적고 다시 돌릴 것")) // 원본 SystemExit
         };
         if rest {
@@ -270,7 +270,7 @@ async fn run_xyz() {
     let agent = rtcollect::rest::agent(Duration::from_secs(20)); // urlopen(timeout=20)
     let cb = c.clone();
     // ponytail: 메움(최대 종목 수 × 20초)이 이 스레드를 막는다 -- 원본도 메움을 기다린 뒤에 접속한다(그동안 수신 없음).
-    let before = move || if rest { cb.borrow().backfill(&agent, &info, wall_s()); };
+    let before = move || if rest { cb.borrow().backfill(&agent, &info, rtbase::wall_s()); };
     println!("xyz100 {coins:?} → {} (REST 메움 {})", db.display(), if rest { "켬" } else { "꺼짐" });
     let mut tasks = JoinSet::new();
     let cx = c.clone();
@@ -341,14 +341,14 @@ async fn run_depth() {
     let agent = rtcollect::rest::agent(Duration::from_secs(10)); // urlopen(timeout=10)
     // 새 시 파일마다 REST 스냅숏 1회(가중치 20). 끄면 null(원본이 실패 때 쓰는 줄). 🔧밴 중이면 안 보내고 418·429 는 공용 밴 파일에(원본은 모른다).
     let snap = move || -> Option<serde_json::Value> {
-        if !rest || rtcollect::rest::ban_left(&ban, wall_s()) > 0.0 {
+        if !rest || rtbase::ban_left(&ban, rtbase::wall_s()) > 0.0 {
             return None;
         }
         let mut r = agent.get(&rest_url).call().map_err(|e| eprintln!("스냅샷 실패: {e} -- diff 만 적는다")).ok()?;
         let st = r.status().as_u16();
         let ra = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
         let body = r.body_mut().read_to_string().ok()?;
-        rtcollect::rest::ban_note(&ban, st, &body, ra.as_deref(), wall_s());
+        rtbase::ban_note(&ban, st, &body, ra.as_deref(), rtbase::wall_s());
         if !(200..300).contains(&st) {
             eprintln!("스냅샷 실패: HTTP {st} -- diff 만 적는다");
             return None;
@@ -382,14 +382,14 @@ async fn run_raster() {
         if !rest {
             return Err("REST 꺼짐(RTCOLLECT_REST=1)".into());
         }
-        if rtcollect::rest::ban_left(&ban, wall_s()) > 0.0 {
+        if rtbase::ban_left(&ban, rtbase::wall_s()) > 0.0 {
             return Err("binance IP ban -- 안 보냄".into());
         }
         let mut r = agent.get(&snap_url).call().map_err(|e| e.to_string())?;
         let st = r.status().as_u16();
         let ra = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
         let body = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
-        rtcollect::rest::ban_note(&ban, st, &body, ra.as_deref(), wall_s());
+        rtbase::ban_note(&ban, st, &body, ra.as_deref(), rtbase::wall_s());
         if st >= 400 {
             return Err(format!("ClientResponseError: {st}"));
         }
@@ -428,7 +428,7 @@ fn run_book_worker(kind: &str) {
     if fake.is_some() && db.ends_with(format!("data/live/{kind}/{file}")) {
         die(2, "🔴RTCOLLECT_FAKE_NOW 는 대조용 -- 진짜 DB 에 쓰지 않는다");
     }
-    let now = move || fake.unwrap_or_else(wall_s);
+    let now = move || fake.unwrap_or_else(rtbase::wall_s);
     let sleep = move |s: f64| {
         if fake.is_some() {
             return false;
@@ -460,7 +460,7 @@ async fn run_bybit_liq() {
     tasks.spawn_local(net::run_bybit(c.clone(), url, sub));
     wait_term(&mut tasks, || println!("rtcollect bybit_liq 60s · 재연결 {} (누적)", net::RECONNECTS.load(Relaxed))).await;
     // 원본이 연결이 끊길 때 하는 쓰기(남은 행) -- 끊긴 시각은 프로세스와 함께 사라진다(다음 판은 공백을 모른다 -- 원본도 같다).
-    c.borrow_mut().on_error(wall_s(), "SIGTERM");
+    c.borrow_mut().on_error(rtbase::wall_s(), "SIGTERM");
     println!("종료 신호 -- 남은 행 쓰고 끝낸다");
 }
 
@@ -487,7 +487,7 @@ async fn run_bybit_tape() {
     tasks.spawn_local(net::run_bybit(c.clone(), url, sub));
     wait_term(&mut tasks, || println!("rtcollect bybit_tape 60s · 재연결 {} (누적)", net::RECONNECTS.load(Relaxed))).await;
     // 원본이 연결이 끊길 때 하는 쓰기(flush(True): 열린 묶음·진행 중인 초까지) -- 다음 판은 last_ts_ms 부터 공백을 적는다.
-    c.borrow_mut().on_error(net::mono_s(), wall_s(), "SIGTERM");
+    c.borrow_mut().on_error(net::mono_s(), rtbase::wall_s(), "SIGTERM");
     println!("종료 신호 -- 남은 행 쓰고 끝낸다");
 }
 
@@ -512,7 +512,7 @@ fn run_iceberg() {
         f2.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     while !term {
-        ic.step(rtcollect::rest::wall_s());
+        ic.step(rtbase::wall_s());
         std::thread::sleep(Duration::from_secs(2));
         term = flag.load(std::sync::atomic::Ordering::Relaxed);
     }
@@ -532,7 +532,7 @@ fn run_cron(kind: &str) -> ! {
         std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut body).map_err(|e| format!("OSError({e})"))?;
         Ok((st.as_u16(), st.canonical_reason().unwrap_or("").to_string(), body))
     };
-    let mut now = rtcollect::rest::wall_s;
+    let mut now = rtbase::wall_s;
     let code = match kind {
         "treasury_futures" => {
             let rng = args.iter().position(|a| a == "--range").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "5d".into());
@@ -564,10 +564,10 @@ fn run_cron(kind: &str) -> ! {
             let cache = PathBuf::from(env_s("CBOE_RV_CACHE", "data/live/rtcollect/cboe_rv7_cache.json"));
             let mut klines = binance_rest("crypto-scalping-collector/1.0", 20);
             let mut after = |p: &std::path::Path| {
-                let now = rtcollect::rest::wall_s();
+                let now = rtbase::wall_s();
                 rtcollect::cboe_summary::write_state(p, &state, now, &mut |sym: &str| rtcollect::cboe_summary::realized_vol_7d(sym, &cache, now, &mut klines))
             };
-            rtcollect::cron::cboe(&args, &out, &b, &mut get, rtcollect::rest::wall_s(), &mut after).0
+            rtcollect::cron::cboe(&args, &out, &b, &mut get, rtbase::wall_s(), &mut after).0
         }
     };
     std::process::exit(code)
@@ -583,15 +583,15 @@ fn binance_rest(ua: &'static str, timeout_s: u64) -> impl FnMut(&str) -> Result<
         if !rest {
             return Err("REST 꺼짐".into());
         }
-        let now = rtcollect::rest::wall_s();
-        if rtcollect::rest::ban_left(&ban, now) > 0.0 {
+        let now = rtbase::wall_s();
+        if rtbase::ban_left(&ban, now) > 0.0 {
             return Err("binance IP ban".into());
         }
         let u = u.replacen(rtcollect::cboe_summary::BINANCE, &kbase, 1);
         let mut r = kagent.get(&u).header("User-Agent", ua).call().map_err(|e| e.to_string())?;
         let st = r.status().as_u16();
         let body = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
-        rtcollect::rest::ban_note(&ban, st, &body, None, now);
+        rtbase::ban_note(&ban, st, &body, None, now);
         if st >= 400 { Err(format!("HTTP {st}")) } else { Ok(body.into_bytes()) }
     }
 }
@@ -620,7 +620,7 @@ fn run_macro(kind: &str) -> ! {
         .into_iter().map(|(d, v)| (d, rtcollect::cron::base(v, d))).collect();
     let agent = rtcollect::rest::agent(Duration::from_secs(60));
     let mut get = |u: &str, ua: &str| -> Result<(u16, String, Vec<u8>), String> {
-        if u.starts_with(mb::BINANCE_SPOT) && (!rest || rtcollect::rest::ban_left(&ban, wall_s()) > 0.0) {
+        if u.starts_with(mb::BINANCE_SPOT) && (!rest || rtbase::ban_left(&ban, rtbase::wall_s()) > 0.0) {
             return Err("바이낸스 REST 꺼짐 또는 IP 밴".into());
         }
         let u = bases.iter().find_map(|(d, b)| u.strip_prefix(d).map(|r| format!("{b}{r}"))).unwrap_or_else(|| u.to_string());
@@ -633,7 +633,7 @@ fn run_macro(kind: &str) -> ! {
     let mut sleep = |s: f64| std::thread::sleep(Duration::from_secs_f64(s));
     let code = if kind == "macro_daily" {
         let db = db_path("MACRO_DAILY_DB", "macro_daily.sqlite");
-        md::run(&db, key.as_deref(), &mut get, &mut wall_s, &mut sleep).unwrap_or_else(|e| die(1, &format!("DB: {e}")))
+        md::run(&db, key.as_deref(), &mut get, &mut rtbase::wall_s, &mut sleep).unwrap_or_else(|e| die(1, &format!("DB: {e}")))
     } else {
         let out = PathBuf::from(env_s("MACRO_BIAS_OUT", "data/live/rtcollect/macro_bias_forward.jsonl"));
         if out.ends_with("data/live/macro_bias_forward.jsonl") && env_s("RTCOLLECT_TAKEOVER", "") != "1" {
@@ -644,7 +644,7 @@ fn run_macro(kind: &str) -> ! {
             std::process::exit(0)
         }
         let frozen = PathBuf::from(env_s("MACRO_BIAS_FROZEN", "docs/prereg/macro_regime_bias_4w_frozen_20261028.json"));
-        let now = if env_s("RTCOLLECT_TEST", "") == "1" { env_f("RTCOLLECT_NOW", wall_s()) } else { wall_s() }; // 시험만 시계를 박는다
+        let now = if env_s("RTCOLLECT_TEST", "") == "1" { env_f("RTCOLLECT_NOW", rtbase::wall_s()) } else { rtbase::wall_s() }; // 시험만 시계를 박는다
         mb::record(&out, &frozen, key.as_deref(), now, &mut get, &mut sleep)
     };
     std::process::exit(code)
@@ -664,7 +664,7 @@ fn run_liqmap() -> ! {
         std::process::exit(0)
     }
     let hot = PathBuf::from(env_s("LIQMAP_HOT", "data/hot"));
-    match rtcollect::liqmap_scorer::run(&out, &status, &hot, wall_s(), &mut binance_rest("liqmap-scorer", 20)) {
+    match rtcollect::liqmap_scorer::run(&out, &status, &hot, rtbase::wall_s(), &mut binance_rest("liqmap-scorer", 20)) {
         Ok(m) => {
             println!("{m}");
             std::process::exit(0)
@@ -696,7 +696,7 @@ fn run_soxl_weekend() -> ! {
         println!("RTCOLLECT_REST 꺼짐 -- klines 없이는 할 일이 없다");
         std::process::exit(0)
     }
-    match rtcollect::soxl_weekend::record(&out, wall_s(), &mut binance_rest("soxl-weekend-forward", 15)) {
+    match rtcollect::soxl_weekend::record(&out, rtbase::wall_s(), &mut binance_rest("soxl-weekend-forward", 15)) {
         Ok(w) => {
             for x in w {
                 println!("기록 {x}");
@@ -731,7 +731,7 @@ fn run_news() -> ! {
         std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut body).map_err(|e| format!("OSError({e})"))?;
         Ok((st, body, hs))
     };
-    let mut clock = wall_s;
+    let mut clock = rtbase::wall_s;
     let mut sleep = |s: f64| {
         std::thread::sleep(Duration::from_secs_f64(s));
         true

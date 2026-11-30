@@ -19,18 +19,6 @@ fn q(p: &Path) -> String {
     p.to_string_lossy().replace('\'', "''")
 }
 
-fn date(d: i64) -> String {
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dd = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{:04}-{m:02}-{dd:02}", yoe + era * 400 + i64::from(m <= 2))
-}
-
 /// data_store.lake_path
 pub fn lake_path(lake: &Path, venue: &str, stream: &str, coin: &str, day: &str) -> PathBuf {
     lake.join(venue).join(stream).join(format!("coin={coin}")).join(format!("date={day}")).join("part.parquet")
@@ -134,7 +122,7 @@ pub fn seal(specs: &[Spec], root: &Path, lake: &Path, now_s: f64, dry_run: bool,
             con.execute_batch(&format!("create or replace temp view v as {}", parts.join(" union all by name "))).map_err(|e| e.to_string())?;
             let cols: Vec<String> = con.prepare("describe select * exclude (__coin, __day) from v").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect()).map_err(|e| e.to_string())?;
             let row = format!("hash(row({}))", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "));
-            let ld = date(last_day);
+            let ld = rtbase::date_ymd(last_day);
             let todo: Result<Vec<(String, i64, i64, u64)>, _> = con.prepare(&format!("select __coin, (__day - date '1970-01-01')::BIGINT, count(*), bit_xor({row}) from v \
                 where __coin is not null and __day <= DATE '{ld}' group by all order by all"))
                 .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect());
@@ -147,7 +135,7 @@ pub fn seal(specs: &[Spec], root: &Path, lake: &Path, now_s: f64, dry_run: bool,
                 }
             };
             for (coin, day, n, h) in todo {
-                let ds = date(day);
+                let ds = rtbase::date_ymd(day);
                 let out = lake_path(lake, venue, stream, &coin, &ds);
                 if out.exists() {
                     if day <= last_day - RESEAL_DAYS {
@@ -367,7 +355,7 @@ pub fn prune_hot(hot: &Path, table: &str, ts_sql: &str, coin_col: &str, venue: &
     drop(ro);
     let mut need: std::collections::BTreeMap<(String, String), i64> = Default::default();
     for (c, d, n) in held {
-        *need.entry((coin_of.of(&c), date(d))).or_default() += n;
+        *need.entry((coin_of.of(&c), rtbase::date_ymd(d))).or_default() += n;
     }
     let unsealed: Vec<&(String, String)> = need.keys().filter(|(c, d)| !lake_path(lake, venue, stream, c, d).exists()).collect();
     if !unsealed.is_empty() {
@@ -412,7 +400,7 @@ pub fn main_once(root: &Path, lake: &Path, status: Option<&Path>, now_s: f64, dr
         m.extend(st.clone());
         std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         let tmp = p.with_extension("tmp");
-        std::fs::write(&tmp, rtcollect::py_dumps_default_utf8(&Value::Object(m))).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, rtbase::dumps_default_utf8(&Value::Object(m))).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| e.to_string())?;
     }
     Ok((st, log, i32::from(failed > 0)))
 }

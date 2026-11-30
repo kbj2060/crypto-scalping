@@ -1,7 +1,7 @@
 //! 일봉·4시간 풋프린트(src/fpd.rs) ↔ 원본 footprint_daily.DailyFootprint 걸음별 본문 글자 일치.
 //! 정답지: rtserve/tools/gen_fpd_fixture.py(서버 판 venv 로 · 커밋 안 함 · tests/fixtures/gen/fpd/).
 //! 같은 합성 원천(소급본 · lake · hot)에서 hot 은 처음 사본으로 시작해 걸음마다 원본과 같은 행을 더하고, 같은 시각으로 부른다.
-//! 비교 = 원본 json.dumps(값)(aiohttp json_response 와 같은 기본 구분자) 글자 == rtserve::py::dumps(코어 값).
+//! 비교 = 원본 json.dumps(값)(aiohttp json_response 와 같은 기본 구분자) 글자 == rtbase::dumps(코어 값).
 //! fpd.rs 는 아직 lib.rs 에 안 붙였다(라우팅은 나중) -- 그 파일만 끌어다 돌린다.
 #[path = "../src/fpd.rs"]
 #[allow(dead_code)]
@@ -99,7 +99,7 @@ fn one(asset: &str) {
                     errs += 1;
                 }
                 (Ok(v), None) => {
-                    let mine = rtserve::py::dumps(&v, (", ", ": "), true, None);
+                    let mine = rtbase::dumps(&v, (", ", ": "), true, None);
                     let want = c["body"].as_str().unwrap();
                     if mine != want {
                         let i = mine.bytes().zip(want.bytes()).position(|(x, y)| x != y).unwrap_or(mine.len().min(want.len()));
@@ -147,10 +147,10 @@ fn handles_match_server() {
     // rebin 하한 = 파이썬 round(lo × row × CELL, 6): XRP 2627 × 0.0005 = 1.3135000000000001(실수) → 1.3135 (원본 python3 -c 로 확인)
     let x = fpd::Spec::of("xrp").unwrap();
     let v = fpd::rebin(&x, &(vec![2627], vec![1.0], vec![0.0]), 1).unwrap();
-    assert_eq!(rtserve::py::dumps(&v, (", ", ": "), true, None), "[1.3135, [1.0], [0.0]]");
+    assert_eq!(rtbase::dumps(&v, (", ", ": "), true, None), "[1.3135, [1.0], [0.0]]");
     let e = fpd::rebin(&x, &(vec![], vec![], vec![]), 5).unwrap();
     // 🔴엉뚱한 가격 칸(±20억 칸 폭) = 할당 전에 오류(원본 np.zeros MemoryError → 그 요청만 500) -- 죽지 않는다
     assert!(fpd::rebin(&x, &(vec![-2_000_000_000, 2_000_000_000], vec![1.0, 1.0], vec![0.0, 0.0]), 1).unwrap_err().starts_with("MemoryError"));
-    assert_eq!(rtserve::py::dumps(&e, (", ", ": "), true, None), "[0, [], []]", "빈 칸 = 정수 0");
+    assert_eq!(rtbase::dumps(&e, (", ", ": "), true, None), "[0, [], []]", "빈 칸 = 정수 0");
     assert_eq!(fpd::h4_key(1795255200 + 2 * 3600), "2026-11-21T12");
 }

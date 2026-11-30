@@ -75,9 +75,9 @@ async fn serve(script: Vec<Conn>) -> (u16, Arc<Mutex<Seen>>) {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let s2 = seen.clone();
     let t0 = Instant::now();
-    let w0 = rtcollect::rest::wall_s();
+    let w0 = rtbase::wall_s();
     // 🔴두 시계를 같이 잰다: 이 개발기(WSL)는 벽시계가 약 32초마다 2.4초씩 뒤로 뛴다(실측) -- 청산 수집기는 원본처럼 벽시계로 잰다.
-    let now2 = move || [t0.elapsed().as_secs_f64(), rtcollect::rest::wall_s() - w0];
+    let now2 = move || [t0.elapsed().as_secs_f64(), rtbase::wall_s() - w0];
     tokio::spawn(async move {
         for (k, c) in script.into_iter().enumerate() {
             let (s, _) = l.accept().await.unwrap();

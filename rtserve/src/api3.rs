@@ -88,7 +88,7 @@ const BAR_MIN: i64 = 30;
 fn iso_utc(us: i64) -> String {
     let secs = us.div_euclid(1_000_000);
     let frac = us.rem_euclid(1_000_000);
-    let (y, m, d) = crate::api2::civil(secs.div_euclid(86400));
+    let (y, m, d) = rtbase::civil_from_days(secs.div_euclid(86400));
     let s = secs.rem_euclid(86400);
     let base = format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
     if frac == 0 { format!("{base}+00:00") } else { format!("{base}.{frac:06}+00:00") }
@@ -329,7 +329,7 @@ fn fp_xcvd(cfg: &Config, req: &Req) -> Resp {
 
 /// UTC 날짜(ms)
 fn xday(ms: i64) -> String {
-    crate::fpd::ds(ms.div_euclid(86_400_000))
+    rtbase::date_ymd(ms.div_euclid(86_400_000))
 }
 
 type Rows = Result<Value, String>;
@@ -361,17 +361,17 @@ fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
         // (x or {}).get(k, [])
         match v {
             Value::Object(m) => Ok(m.get(k).cloned().unwrap_or(json!([]))),
-            v if !py::truthy(v) => Ok(json!([])),
+            v if !rtbase::truthy(v) => Ok(json!([])),
             _ => Err("AttributeError: get".into()),
         }
     };
     let at = |r: &V, j: usize| r.get(j).cloned().ok_or_else(|| "IndexError".to_string());
     let key = |r: &V, k: &str| r.get(k).cloned().ok_or_else(|| format!("KeyError: {k}"));
     // 바이낸스 현물 일봉: 테이커 매수 2배 − 거래대금(USDT) · 종가
-    let banned = rtmodel::ban::ban_left(&cfg.live_dir().join("binance_ban_until"), (cfg.now)()) > 0.0;
+    let banned = rtbase::ban_left(&cfg.live_dir().join("binance_ban_until"), (cfg.now)()) > 0.0;
     let _ = (|| -> Result<(), String> {
         let v = if banned { V::Null } else { ext(format!("https://api.binance.com/api/v3/klines?symbol={ccy}USDT&interval=1d&limit=1000")).unwrap_or(V::Null) };
-        for r in if py::truthy(&v) { arr(&v)? } else { vec![] } {
+        for r in if rtbase::truthy(&v) { arr(&v)? } else { vec![] } {
             let d = xday(pi(&at(&r, 0)?)?);
             let x = 2.0 * pf(&at(&r, 10)?)? - pf(&at(&r, 7)?)?;
             new[ix("bn_spot")].insert(d.clone(), json!(x));
@@ -408,8 +408,8 @@ fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
     let _ = (|| -> Result<(), String> {
         let v = ext(format!("https://api.bybit.com/v5/market/open-interest?category=linear&symbol={ccy}USDT&intervalTime=1d&limit=200")).unwrap_or(V::Null);
         let res = match v {
-            Value::Object(m) => m.get("result").cloned().filter(py::truthy).unwrap_or(json!({})),
-            v if !py::truthy(&v) => json!({}),
+            Value::Object(m) => m.get("result").cloned().filter(rtbase::truthy).unwrap_or(json!({})),
+            v if !rtbase::truthy(&v) => json!({}),
             _ => return Err("AttributeError: get".into()),
         };
         for r in arr(&obj_get(&res, "list")?)? {
@@ -430,13 +430,13 @@ fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
     for (k, got, path_, tk) in srcs {
         let r = (|| -> Result<Map<String, V>, String> {
             let mut rows = got?;
-            if !py::truthy(&rows) {
+            if !rtbase::truthy(&rows) {
                 rows = json!([]);
             }
             for p in path_ {
                 rows = match rows {
-                    Value::Object(m) => m.get(*p).cloned().filter(py::truthy).unwrap_or(json!([])),
-                    v if !py::truthy(&v) => json!([]),
+                    Value::Object(m) => m.get(*p).cloned().filter(rtbase::truthy).unwrap_or(json!([])),
+                    v if !rtbase::truthy(&v) => json!([]),
                     _ => return Err("AttributeError: get".into()),
                 };
             }
@@ -496,7 +496,7 @@ fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
         let w = || -> std::io::Result<()> {
             std::fs::create_dir_all(path.parent().unwrap())?;
             let tmp = path.with_file_name(format!("{a}.json.{}.tmp", std::process::id()));
-            std::fs::write(&tmp, rtcollect::py_dumps_default(&out))?;
+            std::fs::write(&tmp, rtbase::dumps_default(&out))?;
             std::fs::rename(&tmp, &path)
         };
         w().map_err(|e| PyErr(format!("OSError: {e}")))?;

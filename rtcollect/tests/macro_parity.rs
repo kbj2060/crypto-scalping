@@ -33,7 +33,7 @@ fn dump(db: &std::path::Path) -> Value {
         st.query_map([], |r| Ok(Value::Array((0..n).map(|j| match r.get_ref(j).unwrap() {
             ValueRef::Null => Value::Null,
             ValueRef::Integer(i) => Value::from(i),
-            ValueRef::Real(f) => Value::from(rtcollect::py_float_repr(f)),
+            ValueRef::Real(f) => Value::from(rtbase::float_repr(f)),
             ValueRef::Text(t) => Value::from(String::from_utf8_lossy(t).to_string()),
             ValueRef::Blob(_) => Value::Null,
         }).collect()))).unwrap().map(Result::unwrap).collect()
@@ -98,10 +98,6 @@ fn qs(u: &str) -> std::collections::HashMap<String, String> {
     u.split_once('?').map_or("", |x| x.1).split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-fn iso(d: i64) -> String {
-    rtcollect::macro_daily::iso(d)
-}
-
 /// gen_macro_fixture.bias_route 그대로: FRED(series_id · observation_start 뒤 · 빠진 장면이면 short_sid 를 short_end 까지) · Yahoo ^KS11 · 바이낸스 klines(startTime·limit).
 fn bias_route(inp: &Value, short: bool, u: &str) -> (u16, String) {
     let q = qs(u);
@@ -112,7 +108,7 @@ fn bias_route(inp: &Value, short: bool, u: &str) -> (u16, String) {
         let obs: Vec<Value> = b["fred"][sid].as_array().unwrap().iter().filter(|x| {
             let d = x[0].as_i64().unwrap();
             d >= lo && !(short && sid == b["short_sid"].as_str().unwrap() && d > b["short_end"].as_i64().unwrap())
-        }).map(|x| json!({"date": iso(x[0].as_i64().unwrap()), "value": x[1]})).collect();
+        }).map(|x| json!({"date": rtbase::date_ymd(x[0].as_i64().unwrap()), "value": x[1]})).collect();
         return (200, json!({"observations": obs}).to_string());
     }
     if u.contains("/v8/finance/chart/") {
@@ -176,13 +172,13 @@ fn macro_bias_matches_python() {
     let mut get = |u: &str, _ua: &str| -> Result<(u16, String, Vec<u8>), String> { let (st, b) = bias_route(&inp, false, u); Ok((st, "OK".into(), b.into_bytes())) };
     let p = rtcollect::macro_bias::fetch_panel(&mut get, &mut |_| {}, Some(key), &fz, now).unwrap();
     let z = rtcollect::macro_bias::z_rows(&p, &fz, rtcollect::macro_bias::decision_tau(now)).unwrap();
-    let got: Vec<Value> = z.iter().map(|r| json!([iso(r.week), r.asset, hex(r.z_b4), r.n_b4, hex(r.z_a), r.n_a, hex(r.z91), hex(r.price)])).collect();
+    let got: Vec<Value> = z.iter().map(|r| json!([rtbase::date_ymd(r.week), r.asset, hex(r.z_b4), r.n_b4, hex(r.z_a), r.n_a, hex(r.z91), hex(r.price)])).collect();
     let want = gold["bias"]["z_all"].as_array().unwrap();
     assert_eq!(got.len(), want.len(), "주 수");
     let bad_rows: Vec<String> = got.iter().zip(want).filter(|(a, b)| a != b).take(5).map(|(a, b)| format!("Rust {a}\n파이썬 {b}")).collect();
     assert!(bad_rows.is_empty(), "Z 비트 다름(처음 5줄):\n{}", bad_rows.join("\n"));
     let nl = &p.cols.iter().find(|c| c.0 == "NETLIQ").unwrap().1;
-    let got_nl: Vec<Value> = p.idx.iter().zip(nl).filter(|x| !x.1.is_nan()).map(|(&d, &v)| json!([iso(d), hex(v)])).collect();
+    let got_nl: Vec<Value> = p.idx.iter().zip(nl).filter(|x| !x.1.is_nan()).map(|(&d, &v)| json!([rtbase::date_ymd(d), hex(v)])).collect();
     assert_eq!(Value::from(got_nl), gold["bias"]["netliq"], "NETLIQ 비트");
     let nz = want.iter().filter(|r| !r[2].is_null()).count();
     eprintln!("macro_bias 일치: 장면 {} · 주×자산 {}줄(z_b4 값 있는 {nz}) · NETLIQ {}", gold["bias"]["scenarios"].as_array().unwrap().len(), want.len(),
@@ -273,7 +269,7 @@ fn macro_binaries_against_fake_http() {
     assert_eq!(on.status.code(), Some(0), "{log}");
     assert!(!log.contains(secret));
     assert_eq!(std::fs::read_to_string(d.join("mb.jsonl")).unwrap(), s0["ledger"].as_str().unwrap(), "실행 파일 장부 = 정답지");
-    std::fs::write(d.join("ban"), format!("{}", rtcollect::rest::wall_s() + 600.0)).unwrap();
+    std::fs::write(d.join("ban"), format!("{}", rtbase::wall_s() + 600.0)).unwrap();
     let banned = run("macro_bias", &[("RTCOLLECT_NOW", s0["now"].to_string()), ("RTCOLLECT_REST", "1".into())]);
     assert_eq!(banned.status.code(), Some(1), "밴 파일이 살아 있으면 바이낸스를 안 부르고 실패");
     let py = run("macro_bias", &[("MACRO_BIAS_OUT", "data/live/macro_bias_forward.jsonl".into())]);

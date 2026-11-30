@@ -11,7 +11,6 @@
 //! 파이썬이 예외를 내는 입력은 `None`.
 use serde::{Deserialize, Deserializer};
 
-pub mod ban;
 pub mod box_hold;
 pub mod card30;
 pub mod dir4h;

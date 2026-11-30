@@ -36,30 +36,6 @@ pub const H4_GAP_TTL: f64 = 600.0;
 const DAY: i64 = 86400;
 
 // ── 날짜(UTC 일 번호 = 1970-01-01 부터 일 수) ──
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-fn civil(z: i64) -> (i64, i64, i64) {
-    let z = z + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
-}
-pub(crate) fn ds(day: i64) -> String {
-    let (y, m, d) = civil(day);
-    format!("{y:04}-{m:02}-{d:02}")
-}
 fn day_of_sec(s: i64) -> i64 {
     s.div_euclid(DAY)
 }
@@ -70,12 +46,12 @@ fn parse_day(s: &str) -> Option<i64> {
     }
     let (y, m, d): (i64, i64, i64) = (s[..4].parse().ok()?, s[5..7].parse().ok()?, s[8..].parse().ok()?);
     let dim = [31, if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    ((1..=12).contains(&m) && d >= 1 && d <= dim[(m - 1) as usize] && y >= 1).then(|| days_from_civil(y, m, d))
+    ((1..=12).contains(&m) && d >= 1 && d <= dim[(m - 1) as usize] && y >= 1).then(|| rtbase::days_from_civil(y, m, d))
 }
 /// footprint_daily.h4_key: 칸 시작 초 → 'YYYY-MM-DDTHH'.
 pub fn h4_key(ts: i64) -> String {
     let t = ts.div_euclid(H4_SEC) * H4_SEC;
-    format!("{}T{:02}", ds(day_of_sec(t)), t.rem_euclid(DAY) / 3600)
+    format!("{}T{:02}", rtbase::date_ymd(day_of_sec(t)), t.rem_euclid(DAY) / 3600)
 }
 /// footprint_daily._h4_sec(strptime 은 자리 수가 짧아도 받지만 그런 키는 h4_key 로 되돌리면 달라 _iso_h4 가 막는다 -- 여기는 정확한 꼴만).
 pub fn h4_sec(key: &str) -> Option<i64> {
@@ -275,7 +251,7 @@ fn build_days(hist: Option<&[(String, Summ)]>, recent: &BTreeMap<String, Summ>, 
     for (d, s) in recent {
         rows.entry(d.clone()).or_insert_with(|| Row { s: Summ { oi: None, ..s.clone() }, src: "t" });
     }
-    let liq_day0 = liq_from.filter(|&v| v != 0).map(|v| ds(day_of_sec(v.div_euclid(1000))));
+    let liq_day0 = liq_from.filter(|&v| v != 0).map(|v| rtbase::date_ymd(day_of_sec(v.div_euclid(1000))));
     let mut cols: Vec<Vec<V>> = vec![vec![]; COLS.len()];
     let r4 = |x: f64| V::from(py_round(x, 4));
     let opt = |x: Option<f64>| x.map_or(V::Null, r4);
@@ -357,10 +333,10 @@ impl Fpd {
         let pat = self.src.lake.join("binance").join(stream).join(format!("coin={}", self.sp.coin)).join("date=*").join("part.parquet");
         let mut w = vec![];
         if let Some(s) = start {
-            w.push(format!("date >= DATE '{}'", ds(s)));
+            w.push(format!("date >= DATE '{}'", rtbase::date_ymd(s)));
         }
         if let Some(e) = end {
-            w.push(format!("date < DATE '{}'", ds(e)));
+            w.push(format!("date < DATE '{}'", rtbase::date_ymd(e)));
         }
         let q = format!(
             "select {cols} from read_parquet('{}', hive_partitioning = true, union_by_name = true){}",
@@ -430,11 +406,11 @@ impl Fpd {
         let lk = self.lake_rows("tape", Some(start), Some(today + 1), "ts_sec, price_bin, buy_qty, sell_qty", |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?)));
         let mut by: BTreeMap<String, Tape> = BTreeMap::new();
         for (s, p, b, q) in lk.unwrap_or_default() {
-            by.entry(ds(day_of_sec(s))).or_default().push(s, p, b, q);
+            by.entry(rtbase::date_ymd(day_of_sec(s))).or_default().push(s, p, b, q);
         }
         out.extend(by);
         let have: BTreeSet<String> = out.iter().map(|x| x.0.clone()).collect();
-        let missing: Vec<String> = (start..=today).map(ds).filter(|d| !have.contains(d)).collect();
+        let missing: Vec<String> = (start..=today).map(rtbase::date_ymd).filter(|d| !have.contains(d)).collect();
         if let Some(m0) = missing.first() {
             let t0 = since.max(parse_day(m0).unwrap() * DAY);
             let rows = self.hot(&self.src.hot_tape, "SELECT ts_sec, price_bin, buy_qty, sell_qty FROM trade_tape_1s WHERE symbol = ? AND ts_sec >= ?", &[&self.sp.hot_sym, &t0], |r| {
@@ -443,7 +419,7 @@ impl Fpd {
             let want: BTreeSet<&String> = missing.iter().collect();
             let mut hb: BTreeMap<String, Tape> = BTreeMap::new();
             for (s, p, b, q) in rows {
-                let d = ds(day_of_sec(s));
+                let d = rtbase::date_ymd(day_of_sec(s));
                 if want.contains(&d) {
                     hb.entry(d).or_default().push(s, p, b, q);
                 }
@@ -458,15 +434,15 @@ impl Fpd {
         self.load_hist(st)?;
         let today = day_of_sec(now.floor() as i64);
         let start = Self::hist_max(st).map_or(today - 30, |d| d + 1);
-        let closed: Vec<i64> = (start..today).filter(|&d| !st.recent_days.contains_key(&ds(d))).collect();
-        let stale = !st.today.as_ref().is_some_and(|t| t.1 == ds(today) && now - t.0 < TODAY_TTL);
+        let closed: Vec<i64> = (start..today).filter(|&d| !st.recent_days.contains_key(&rtbase::date_ymd(d))).collect();
+        let stale = !st.today.as_ref().is_some_and(|t| t.1 == rtbase::date_ymd(today) && now - t.0 < TODAY_TTL);
         if !closed.is_empty() || stale {
             let got = self.tape_rows_by_day(closed.first().copied().unwrap_or(today), today, 0)?;
             for (d, g) in got {
                 let (s, c) = day_from_tape(&self.sp, &g);
-                if d == ds(today) {
+                if d == rtbase::date_ymd(today) {
                     st.today = Some((now, d, s, c));
-                } else if d < ds(today) {
+                } else if d < rtbase::date_ymd(today) {
                     st.recent_days.insert(d.clone(), s);
                     st.recent_cells.insert(d, c);
                 }
@@ -474,7 +450,7 @@ impl Fpd {
         }
         let (mut days, mut cells) = (st.recent_days.clone(), st.recent_cells.clone());
         if let Some((_, d, s, c)) = &st.today {
-            if *d == ds(today) {
+            if *d == rtbase::date_ymd(today) {
                 days.insert(d.clone(), s.clone());
                 cells.insert(d.clone(), c.clone());
             }
@@ -493,7 +469,7 @@ impl Fpd {
         if let Some(mut o) = self.lake_rows("oi_1s", Some(start), Some(today + 1), "ts_ms, open_interest", |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))) {
             o.sort_by_key(|x| x.0); // ponytail: 원본 sort_values 는 안정 정렬이 아니다 -- 같은 ms 두 행이면 갈릴 수 있다(1초 OI 는 ms 가 겹치지 않는다)
             for (t, v) in o {
-                oi.insert(ds(day_of_sec(t.div_euclid(1000))), v); // groupby.last()
+                oi.insert(rtbase::date_ymd(day_of_sec(t.div_euclid(1000))), v); // groupby.last()
             }
         }
         let mut liq: BTreeMap<String, [f64; 2]> = BTreeMap::new();
@@ -502,7 +478,7 @@ impl Fpd {
         let mut g: BTreeMap<(String, String), Kahan> = BTreeMap::new();
         for (t, sd, usd) in &lq {
             if let Some(u) = usd {
-                g.entry((ds(day_of_sec(t.div_euclid(1000))), sd.clone().unwrap_or_default())).or_default().add(*u);
+                g.entry((rtbase::date_ymd(day_of_sec(t.div_euclid(1000))), sd.clone().unwrap_or_default())).or_default().add(*u);
             }
         }
         for ((d, sd), k) in g {
@@ -521,13 +497,13 @@ impl Fpd {
         let first_hot = loi.keys().filter_map(|d| parse_day(d)).map(|d| d + 1).fold(start, i64::max);
         let since = first_hot * DAY * 1000;
         for (t, v) in self.hot(&self.src.hot_ctx, "SELECT ts_ms, open_interest FROM oi_1s WHERE symbol = ? AND ts_ms >= ? ORDER BY ts_ms", &[&self.sp.hot_sym, &since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))? {
-            let d = ds(day_of_sec(t.div_euclid(1000)));
+            let d = rtbase::date_ymd(day_of_sec(t.div_euclid(1000)));
             if !loi.contains_key(&d) {
                 oi.insert(d, v);
             }
         }
         for (t, sd, usd) in self.hot(&self.src.hot_ctx, "SELECT ts_ms, side, usd FROM liquidations WHERE symbol = ? AND ts_ms >= ?", &[&self.sp.symbol, &since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<f64>>(2)?)))? {
-            let d = ds(day_of_sec(t.div_euclid(1000)));
+            let d = rtbase::date_ymd(day_of_sec(t.div_euclid(1000)));
             if !lliq.contains_key(&d) {
                 liq.entry(d).or_insert([0.0, 0.0])[if sd.as_deref() == Some("long") { 0 } else { 1 }] += usd.unwrap_or(0.0);
                 liq_from = Some(liq_from.map_or(t, |x| x.min(t)));
@@ -548,8 +524,8 @@ impl Fpd {
         }
         let (oi, liq, liq_from) = self.oi_liq_by_day(&mut st, start, today, now)?;
         let hist = st.hist.as_ref().map(|h| h.1.clone());
-        let cols = build_days(hist.as_deref(), &recent, &oi, &liq, liq_from, &ds(today));
-        let until = Self::hist_max(&st).map(ds);
+        let cols = build_days(hist.as_deref(), &recent, &oi, &liq, liq_from, &rtbase::date_ymd(today));
+        let until = Self::hist_max(&st).map(rtbase::date_ymd);
         Ok(json!({"symbol": self.sp.symbol, "tz": "UTC", "cols": cols, "liq_from_ms": liq_from, "hist_until": until, "at": now}))
     }
 
@@ -563,7 +539,7 @@ impl Fpd {
             return Err("range".into());
         }
         let hist_cells = st.hist.as_ref().map(|h| &h.2);
-        let have: Vec<String> = (d0..=d1).map(ds).filter(|k| hist_cells.is_some_and(|h| h.contains_key(k)) || recent_cells.contains_key(k)).collect();
+        let have: Vec<String> = (d0..=d1).map(rtbase::date_ymd).filter(|k| hist_cells.is_some_and(|h| h.contains_key(k)) || recent_cells.contains_key(k)).collect();
         if have.len() > MAX_CELL_DAYS {
             return Err("range".into());
         }
@@ -723,9 +699,9 @@ pub fn parse_row(v: Option<&str>, cell: f64) -> i64 {
 /// _iso_day: 'YYYY-MM-DD' 만(원본 date.fromisoformat -- 3.11 은 'YYYYMMDD' 도 받는다: 그것도 받아 isoformat 으로 돌려준다).
 pub fn iso_day(v: &str) -> Option<String> {
     if v.len() == 8 && v.bytes().all(|b| b.is_ascii_digit()) {
-        return parse_day(&format!("{}-{}-{}", &v[..4], &v[4..6], &v[6..])).map(ds);
+        return parse_day(&format!("{}-{}-{}", &v[..4], &v[4..6], &v[6..])).map(rtbase::date_ymd);
     }
-    parse_day(v).map(ds)
+    parse_day(v).map(rtbase::date_ymd)
 }
 /// _iso_h4: 'YYYY-MM-DDTHH'(HH = 00·04·…·20) -- h4_key(_h4_sec(v)) == v 인 것만.
 pub fn iso_h4(v: &str) -> bool {
@@ -752,7 +728,7 @@ type Kl = crate::ctx_rest::Kline;
 
 /// klines_1h(455~463): 1시간봉 원시 행 → 마감봉(close_ms < now×1000)만 · 비었으면 None.
 fn klines_1h(raw: Option<&V>, now: f64) -> Res<Option<Vec<Kl>>> {
-    let Some(raw) = raw.filter(|r| crate::py::truthy(r)) else { return Ok(None) };
+    let Some(raw) = raw.filter(|r| rtbase::truthy(r)) else { return Ok(None) };
     let k = crate::ctx_rest::parse_klines(raw)?;
     Ok(Some(k.into_iter().filter(|x| (x.close_ms as f64) < now * 1000.0).collect()))
 }
@@ -868,7 +844,7 @@ impl Fpd {
         let mut k: Option<Vec<Kl>> = None;
         let mut out = Map::new();
         for d in d0..=d1.min(today) {
-            let key = ds(d);
+            let key = rtbase::date_ymd(d);
             let mut c = hist.as_ref().and_then(|h| h.0.get(&key).cloned());
             if c.is_none() && until.as_ref().is_none_or(|u| key > *u) {
                 c = if d < today { st.heat_recent.get(&key).cloned() } else { None };

@@ -14,7 +14,7 @@ fn dump(db: &std::path::Path) -> Value {
         st.query_map([], |r| Ok(Value::Array((0..n).map(|j| match r.get_ref(j).unwrap() {
             ValueRef::Null => Value::Null,
             ValueRef::Integer(i) => Value::from(i),
-            ValueRef::Real(f) => Value::from(rtcollect::py_float_repr(f)),
+            ValueRef::Real(f) => Value::from(rtbase::float_repr(f)),
             ValueRef::Text(t) => Value::from(String::from_utf8_lossy(t).to_string()),
             ValueRef::Blob(_) => Value::Null,
         }).collect()))).unwrap().map(Result::unwrap).collect()

@@ -647,18 +647,6 @@ fn elasticity(e: &[Ev], k: &K, now_ms: i64) -> Value {
     json!({"up": median(&up), "dn": median(&dn), "n_up": up.len(), "n_dn": dn.len()})
 }
 
-fn date(d: i64) -> String {
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dd = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{:04}-{m:02}-{dd:02}", yoe + era * 400 + i64::from(m <= 2))
-}
-
 pub struct Ctx<'a> {
     pub lake: &'a Path,
     pub live: &'a Path,
@@ -694,7 +682,7 @@ pub fn build(cx: &Ctx, coin: &str, symbol: &str, now_ms: i64, get: Get, sleep: &
             let m = made.get(&(d, short)).copied().unwrap_or(0.0);
             if m > 0.0 { pyround_n(left.get(&(d, short)).copied().unwrap_or(0.0) / m, 3) } else { 0.0 }
         };
-        json!([date(d), o, h, l, c, pct(false), pct(true)])
+        json!([rtbase::date_ymd(d), o, h, l, c, pct(false), pct(true)])
     }).collect();
     let mut remain = Map::new();
     for (win, view) in WINDOWS {
@@ -740,7 +728,7 @@ pub fn run(cx: &Ctx, coin: Option<&str>, now_ms: i64, get: Get, sleep: &mut dyn 
             m.extend(p.clone());
             pains.insert(coin.into(), Value::Object(m));
         }
-        let s = rtcollect::py_dumps_compact(&out);
+        let s = rtbase::dumps_compact(&out);
         write_atomic(&cx.live.join(format!("liq_tab_{coin}.json")), &s)?;
         log.push(format!("{coin}: {}KB", s.len() / 1024));
     }
@@ -751,7 +739,7 @@ pub fn run(cx: &Ctx, coin: Option<&str>, now_ms: i64, get: Get, sleep: &mut dyn 
         for (k, v) in pains {
             old.insert(k, v);
         }
-        write_atomic(&p, &rtcollect::py_dumps_compact(&json!({"ok": true, "coins": old})))?;
+        write_atomic(&p, &rtbase::dumps_compact(&json!({"ok": true, "coins": old})))?;
     }
     Ok(log)
 }

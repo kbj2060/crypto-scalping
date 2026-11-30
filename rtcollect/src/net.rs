@@ -215,7 +215,7 @@ pub async fn run_okx<C: Okx>(c: Rc<RefCell<C>>, url: String) {
                 if let Err(e) = tx.send(Message::text(sub)).await {
                     eprintln!("[{inst}] 연결 실패, 3초 뒤 재시도: 구독 {e}");
                 } else {
-                    c.borrow_mut().connected(mono_s(), crate::rest::wall_s());
+                    c.borrow_mut().connected(mono_s(), rtbase::wall_s());
                     let mut last = tokio::time::Instant::now();
                     let mut pinged = false;
                     loop {
@@ -237,7 +237,7 @@ pub async fn run_okx<C: Okx>(c: Rc<RefCell<C>>, url: String) {
                             }
                             Ok(Some(Ok(Message::Text(t)))) => {
                                 (last, pinged) = (tokio::time::Instant::now(), false);
-                                if c.borrow_mut().text(mono_s(), crate::rest::wall_s(), t.as_str()).is_err() {
+                                if c.borrow_mut().text(mono_s(), rtbase::wall_s(), t.as_str()).is_err() {
                                     break; // 구독 거부(on_text 가 로그) · 파싱 예외 = 재연결
                                 }
                             }
@@ -255,7 +255,7 @@ pub async fn run_okx<C: Okx>(c: Rc<RefCell<C>>, url: String) {
             Err(_) => eprintln!("[{inst}] 연결 실패, 3초 뒤 재시도: 접속 {}초 초과", CONNECT_TIMEOUT.as_secs()),
         }
         RECONNECTS.fetch_add(1, Relaxed);
-        c.borrow_mut().ended(mono_s(), crate::rest::wall_s());
+        c.borrow_mut().ended(mono_s(), rtbase::wall_s());
         sleep(RECONNECT_WAIT).await;
     }
 }
@@ -328,7 +328,7 @@ pub async fn run_bybit<C: Bybit>(c: Rc<RefCell<C>>, url: String, sub: String) {
             Err(_) => "TimeoutError: ".to_string(),
         };
         RECONNECTS.fetch_add(1, Relaxed);
-        let wait = c.borrow_mut().fail(mono_s(), crate::rest::wall_s(), &why);
+        let wait = c.borrow_mut().fail(mono_s(), rtbase::wall_s(), &why);
         eprintln!("끊김 {why} -- {wait:.0}초 뒤 재접속");
         sleep(Duration::from_secs_f64(wait)).await;
     }
@@ -351,7 +351,7 @@ where
     if let Err(e) = tx.send(Message::text(sub)).await {
         return send_err(e);
     }
-    if let Err(e) = c.borrow_mut().open(mono_s(), crate::rest::wall_s()) {
+    if let Err(e) = c.borrow_mut().open(mono_s(), rtbase::wall_s()) {
         return e.0;
     }
     loop {
@@ -366,7 +366,7 @@ where
                 r => break r,
             }
         };
-        let (now, wall) = (mono_s(), crate::rest::wall_s());
+        let (now, wall) = (mono_s(), rtbase::wall_s());
         let step = match r {
             Err(_) => c.borrow_mut().idle(now, wall),
             Ok(Some(Ok(Message::Text(t)))) => c.borrow_mut().text(now, wall, t.as_str()),
@@ -417,7 +417,7 @@ pub async fn run_aio(url: String, name: String, mut s: crate::binance_ctx::Strea
         match timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
             Ok(Ok((ws, _))) => {
                 eprintln!("{name} ws connected");
-                s.connected(mono_s(), crate::rest::wall_s());
+                s.connected(mono_s(), rtbase::wall_s());
                 let (mut tx, mut rx) = ws.split();
                 let mut last = tokio::time::Instant::now();
                 let mut pinged: Option<tokio::time::Instant> = None;
@@ -440,7 +440,7 @@ pub async fn run_aio(url: String, name: String, mut s: crate::binance_ctx::Strea
                     match r {
                         Some(Ok(Message::Text(t))) => {
                             (last, pinged) = (tokio::time::Instant::now(), None);
-                            if let Err(e) = s.text(crate::rest::wall_s(), t.as_str()) {
+                            if let Err(e) = s.text(rtbase::wall_s(), t.as_str()) {
                                 eprintln!("{name} ws: {}", e.0);
                                 break;
                             }
@@ -458,7 +458,7 @@ pub async fn run_aio(url: String, name: String, mut s: crate::binance_ctx::Strea
             Err(_) => eprintln!("{name} ws: 접속 {}초 초과", CONNECT_TIMEOUT.as_secs()),
         }
         RECONNECTS.fetch_add(1, Relaxed);
-        s.ended(mono_s(), crate::rest::wall_s());
+        s.ended(mono_s(), rtbase::wall_s());
         sleep(RECONNECT_WAIT).await;
     }
 }
@@ -540,8 +540,8 @@ pub async fn run_hl<C: Hl>(c: Rc<RefCell<C>>, url: String, mut before: impl FnMu
         };
         RECONNECTS.fetch_add(1, Relaxed);
         let wait = c.borrow_mut().fail();
-        let since = last.map(|t: f64| format!(" · 마지막 수신 {} ({:.1}초 전)", utc(crate::ms(t)), crate::rest::wall_s() - t)).unwrap_or_default();
-        eprintln!("[hl] {} 끊김 {why}{since} -- {wait:.0}초 뒤 재접속", utc(crate::ms(crate::rest::wall_s())));
+        let since = last.map(|t: f64| format!(" · 마지막 수신 {} ({:.1}초 전)", utc(crate::ms(t)), rtbase::wall_s() - t)).unwrap_or_default();
+        eprintln!("[hl] {} 끊김 {why}{since} -- {wait:.0}초 뒤 재접속", utc(crate::ms(rtbase::wall_s())));
         sleep(Duration::from_secs_f64(wait)).await;
     }
 }
@@ -589,7 +589,7 @@ where
             }
             Ok(Some(Ok(Message::Text(t)))) => {
                 (last, pinged) = (tokio::time::Instant::now(), None);
-                let wall = crate::rest::wall_s();
+                let wall = rtbase::wall_s();
                 if let (true, Some(p)) = (log_gap, last_text) {
                     if wall - p >= GAP_LOG_S {
                         eprintln!("[hl] {} 수신 공백 {:.1}초({} 부터)", utc(crate::ms(wall)), wall - p, utc(crate::ms(p)));
@@ -646,14 +646,14 @@ pub async fn run_depth(c: Rc<RefCell<crate::depth::DepthCollector>>, url: String
                     };
                     match r {
                         Some(Ok(Message::Text(t))) => {
-                            if let Err(e) = c.borrow_mut().on_text(t.as_str(), crate::rest::wall_s(), &mut snap) {
+                            if let Err(e) = c.borrow_mut().on_text(t.as_str(), rtbase::wall_s(), &mut snap) {
                                 eprintln!("depth ws 끊김 {}", e.0);
                                 break false;
                             }
                         }
                         Some(Ok(Message::Binary(b))) => {
                             let t = String::from_utf8_lossy(&b).to_string(); // 원본 raw.decode()
-                            if let Err(e) = c.borrow_mut().on_text(&t, crate::rest::wall_s(), &mut snap) {
+                            if let Err(e) = c.borrow_mut().on_text(&t, rtbase::wall_s(), &mut snap) {
                                 eprintln!("depth ws 끊김 {}", e.0);
                                 break false;
                             }
@@ -732,7 +732,7 @@ pub async fn run_raster(r: Rc<RefCell<crate::raster::Raster>>, url: String, fetc
                         None
                     };
                     let mut snap = || pre.clone().unwrap_or_else(|| Err("스냅숏 없음".into()));
-                    if let Err(e) = r.borrow_mut().on_text(&raw, crate::rest::wall_s(), &mut snap) {
+                    if let Err(e) = r.borrow_mut().on_text(&raw, rtbase::wall_s(), &mut snap) {
                         break e;
                     }
                 }
@@ -749,16 +749,16 @@ pub async fn run_raster(r: Rc<RefCell<crate::raster::Raster>>, url: String, fetc
 
 /// `_raster_loop`(:654-702): 목표 초를 세며 매초 한 행. 늦으면 `next_tick` 이 따라잡는다(건너뛴 초는 writer 가 무효행으로).
 pub async fn raster_ticks(r: Rc<RefCell<crate::raster::Raster>>) {
-    let mut target = crate::rest::wall_s() as i64 + 1;
+    let mut target = rtbase::wall_s() as i64 + 1;
     loop {
-        let d = target as f64 - crate::rest::wall_s();
+        let d = target as f64 - rtbase::wall_s();
         if d > 0.0 {
             sleep(Duration::from_secs_f64(d)).await;
         }
-        if let Err(e) = r.borrow_mut().tick(target, crate::rest::wall_s()) {
+        if let Err(e) = r.borrow_mut().tick(target, rtbase::wall_s()) {
             eprintln!("래스터 쓰기 실패: {e}");
         }
-        let nxt = crate::raster::next_tick(target, crate::rest::wall_s());
+        let nxt = crate::raster::next_tick(target, rtbase::wall_s());
         if nxt > target + 1 {
             eprintln!("틱 건너뜀 {target}→{nxt}");
         }

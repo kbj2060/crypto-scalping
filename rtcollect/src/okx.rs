@@ -5,7 +5,7 @@
 //! 🔴`sz` 는 계약 수다(ctVal 곱해야 기초자산) · `side` 는 테이커 측면 그대로(뒤집지 않는다).
 //! ⚠️`buy_max`/`sell_max` = «가장 큰 테이커 주문»(바이낸스 표는 «가장 큰 개별 체결») -- meta `max_unit` 에 박는다.
 use crate::store::TapeStore;
-use crate::{py_float, py_int, py_iter, py_repr, py_truthy, Reconnect};
+use crate::{py_float, py_int, py_iter, Reconnect};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -53,7 +53,7 @@ pub fn parse_trade(t: &Value, ct: f64) -> Option<(i64, f64, f64, bool, i64)> {
         return None;
     }
     // int(t.get("count") or 1) -- 못 읽으면 1
-    let fills = match t.get("count").filter(|v| py_truthy(v)) {
+    let fills = match t.get("count").filter(|v| rtbase::truthy(v)) {
         Some(v) => py_int(v).unwrap_or(1),
         None => 1,
     };
@@ -81,7 +81,7 @@ impl Collector {
         let b = bucket(inst);
         let store = TapeStore::new(con, inst, b)?;
         // 단위를 데이터와 함께 남긴다(:324-331)
-        store.put_meta(&format!("ct_val:{inst}"), &py_repr(ct))?;
+        store.put_meta(&format!("ct_val:{inst}"), &rtbase::float_repr(ct))?;
         store.put_meta(&format!("max_unit:{inst}"), "taker_order")?;
         store.put_meta(&format!("source:{inst}"), "okx ws v5 public trades (already order-aggregated)")?;
         let last_ms = store.last_ts_ms()?;
@@ -115,7 +115,7 @@ impl Collector {
             eprintln!("[{}] 🔴구독 거부: {:?} (code {:?})", self.inst, p.get("msg"), p.get("code"));
             return Err(Reconnect("구독 거부".into()));
         }
-        if event.is_some_and(py_truthy) {
+        if event.is_some_and(rtbase::truthy) {
             return Ok(None); // subscribe ack 등
         }
         if channel(p)? != Some("trades") {
@@ -144,7 +144,7 @@ impl Collector {
 
 /// (payload.get("arg") or {}).get("channel") -- 참인데 사전이 아니면 AttributeError.
 fn channel(p: &Map<String, Value>) -> Result<Option<&str>, Reconnect> {
-    match p.get("arg").filter(|v| py_truthy(v)) {
+    match p.get("arg").filter(|v| rtbase::truthy(v)) {
         None => Ok(None),
         Some(Value::Object(a)) => Ok(a.get("channel").and_then(Value::as_str)),
         Some(_) => Err(Reconnect("AttributeError".into())),

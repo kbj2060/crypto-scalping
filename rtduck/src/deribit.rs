@@ -64,15 +64,7 @@ pub fn parse_instrument(name: &str) -> Option<(f64, f64, bool)> {
         return None;
     }
     let strike: f64 = s.replace('d', ".").parse().ok()?;
-    Some((strike, (days_from_civil(y, mon, day) * 86_400 + 8 * 3600) as f64, t == "C"))
-}
-
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+    Some((strike, (rtbase::days_from_civil(y, mon, day) * 86_400 + 8 * 3600) as f64, t == "C"))
 }
 
 /// GEX `_bs_delta`
@@ -124,7 +116,7 @@ pub fn row(t: &Value) -> Result<Vec<duckdb::types::Value>, String> {
     let s = |v: &Value| match v {
         Value::String(s) => s.clone(),
         Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
-        Value::Number(n) => rtcollect::py_float_repr(n.as_f64().unwrap()),
+        Value::Number(n) => rtbase::float_repr(n.as_f64().unwrap()),
         o => o.to_string(),
     };
     let ts = match need("timestamp")? {
@@ -530,7 +522,7 @@ pub fn write_with(db: &Path, state: &Path, rows: &[Vec<duckdb::types::Value>], g
     out.insert("n_blocks_by_coin".into(), Value::Object(by_coin.iter().map(|(c, v)| ((*c).to_string(), json!(v.len()))).collect()));
     out.insert("flow_by_coin".into(), flow);
     let tmp = state.with_extension("json.tmp");
-    std::fs::write(&tmp, rtcollect::py_dumps_default_utf8(&Value::Object(out))).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, rtbase::dumps_default_utf8(&Value::Object(out))).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| e.to_string())?;
     Ok(added)
 }
 
@@ -582,20 +574,7 @@ fn rtcollect_truthy(v: &Value) -> bool {
 
 /// 파이썬 datetime.now(timezone.utc).isoformat()
 pub fn iso_utc(t: f64) -> String {
-    let us = (t * 1e6).round() as i64;
-    let (s, frac) = (us.div_euclid(1_000_000), us.rem_euclid(1_000_000));
-    let d = s.div_euclid(86_400);
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dd = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let sec = s.rem_euclid(86_400);
-    let f = if frac != 0 { format!(".{frac:06}") } else { String::new() };
-    format!("{:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}{f}+00:00", yoe + era * 400 + i64::from(m <= 2), sec / 3600, sec / 60 % 60, sec % 60)
+    crate::deribit_gex::iso_utc((t * 1e6).round() as i64)
 }
 
 pub const HIST: &str = "https://history.deribit.com/api/v2/public/";
@@ -704,9 +683,9 @@ pub fn reconcile(db: &Path, now_ms: i64, get: &mut dyn FnMut(&str) -> Result<Vec
                     let truthy = |v: Option<&Value>| v.is_some_and(rtcollect_truthy);
                     rfq.push(vec![D::Text(s(&b["id"])), D::BigInt(b["timestamp"].as_i64().ok_or("ValueError: int")?), D::Text(api.into()), txt(b.get("direction")), dbl(b.get("amount"))?,
                                   dbl(tr0.get("price"))?, dbl(b.get("mark_price"))?, txt(b.get("combo_id")),
-                                  D::Text(rtcollect::py_dumps_default(if truthy(b.get("legs")) { &b["legs"] } else { &empty_a })),
-                                  if truthy(b.get("hedge")) { D::Text(rtcollect::py_dumps_default(&b["hedge"])) } else { D::Null },
-                                  D::Text(rtcollect::py_dumps_default(if truthy(b.get("index_prices")) { &b["index_prices"] } else { &empty_o }))]);
+                                  D::Text(rtbase::dumps_default(if truthy(b.get("legs")) { &b["legs"] } else { &empty_a })),
+                                  if truthy(b.get("hedge")) { D::Text(rtbase::dumps_default(&b["hedge"])) } else { D::Null },
+                                  D::Text(rtbase::dumps_default(if truthy(b.get("index_prices")) { &b["index_prices"] } else { &empty_o }))]);
                 }
                 cont = r.get("continuation").and_then(|c| match c { Value::String(s) if !s.is_empty() => Some(s.clone()), Value::Number(n) => Some(n.to_string()), _ => None });
                 let mn = got.iter().filter_map(|b| b["timestamp"].as_i64()).min();

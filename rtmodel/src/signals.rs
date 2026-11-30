@@ -5,7 +5,7 @@
 //! HTTP 는 모른다: 부르는 쪽이 `fetch(전체 URL)` 을 넘긴다(URL 글자 = 원본이 만드는 글자).
 //! 순서 규칙: np.std(ddof=1) = 짝 합 평균 → (x−평균)² 짝 합 ÷ (n−1) · np.mean(시드, axis=0) = 시드 차례 합 ÷ 8 · Python sum = 차례 합(3.11).
 use crate::box_hold::{npsum, py_round};
-use crate::risk_radar::{days_from_civil, iso};
+use crate::risk_radar::iso;
 use crate::sr_lean::{jf, roll_std};
 use crate::{predict_proba, Model};
 use serde_json::Value;
@@ -370,7 +370,7 @@ fn fred(fetch: &mut Fetch, sid: &str, key: &str) -> Result<Ser, String> {
 
 fn ts_day(d: &str) -> Option<i64> {
     let n = |a: usize, b: usize| d.get(a..b).and_then(|x| x.parse::<i64>().ok());
-    Some(days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86_400)
+    Some(rtbase::days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86_400)
 }
 
 /// dir_signals_payload(fred_key, now) → JSON 글자. 원천 하나가 실패하면 그 칸만 {"ok": false, "reason"}(원본 예외 문구와 글자가 다를 수 있다 -- 키 없음만 같은 글자).

@@ -36,10 +36,6 @@ fn die(code: i32, msg: &str) -> ! {
     std::process::exit(code)
 }
 
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
 /// REST 한 번(동기 -- 원본도 그 호출을 기다리는 동안 수신을 안 한다). 밴 중이면 보내지 않고 실패.
 fn rest_get(gate: &mut Gate, base: &str, pq: &str) -> Result<Value, String> {
     let (status, body) = gate.send(&format!("{base}{pq}"), true).map_err(|e| match e {
@@ -80,7 +76,7 @@ fn main() {
     run.kl_gap = env("RT_SR_KL_GAP_S", "60").parse().unwrap_or_else(|_| die(2, "RT_SR_KL_GAP_S"));
     println!("시작 · 모델 {} · 문턱 {:?} · 재료 {}개 · 기록 {}", model.display(), art.thr, art.cols.len(), out.display());
     let mut rest = |pq: &str| rest_get(&mut gate, &base, pq);
-    let mut clock = wall;
+    let mut clock = rtbase::wall_s;
     let mut nap = |s: f64| std::thread::sleep(Duration::from_secs_f64(s));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {

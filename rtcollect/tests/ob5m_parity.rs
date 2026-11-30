@@ -119,11 +119,11 @@ fn ob5m_replay_empty_book_matches_python() {
             let st = rtcollect::ob5m::replay(&mut lines, tick, ks, idx_max,
                 &mut |t, b, a, bb, ba| {
                     let r = rtcollect::ob5m::sec_row(t, b, a, bb, ba);
-                    let f = rtcollect::py_float_repr;
+                    let f = rtbase::float_repr;
                     secs.push(vec![r.0.to_string(), r.1.to_string(), r.2.to_string(), f(r.3), f(r.4), f(r.5), f(r.6), r.7.to_string(), f(r.8), r.9.to_string(), f(r.10)]);
                 },
-                &mut |e| evs.push(vec![e.t.to_string(), e.side.to_string(), rtcollect::py_float_repr(e.px), rtcollect::py_float_repr(e.qref),
-                                       rtcollect::py_float_repr(e.q), rtcollect::py_float_repr(e.share), rtcollect::py_float_repr(e.dist_bp), e.age20.to_string()]));
+                &mut |e| evs.push(vec![e.t.to_string(), e.side.to_string(), rtbase::float_repr(e.px), rtbase::float_repr(e.qref),
+                                       rtbase::float_repr(e.q), rtbase::float_repr(e.share), rtbase::float_repr(e.dist_bp), e.age20.to_string()]));
             let want = ch["status"].as_str().unwrap();
             assert_eq!(st, if want == "IndexError" { "empty_book" } else { want }, "{name} 상태");
             let ws: Vec<Vec<String>> = ch["secs"].as_array().unwrap().iter().map(|r| r.as_array().unwrap().iter().map(v).collect()).collect();

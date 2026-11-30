@@ -3,7 +3,7 @@
 //!   계산 = scripts/research_macro_regime_bias_20261028.py(sample_week · feats_for · z_combo · z91) + 판정표 표본기(research_macro_crypto_correlation.sample W)
 //!   + research_trend_mid_long_20261015(_asof · liq_score) 를 pandas 비트까지(굴림 sd = pandas roll_var Welford+Kahan · 행 평균 = numpy 짝 합).
 //!   원천: FRED(키 = 부르는 쪽) · KOSPI = Yahoo ^KS11 5년 일봉 · 코인 = 바이낸스 현물 1d. 🔴`--parity`(진단 CSV)·`--selftest` 는 안 옮겼다.
-use crate::macro_daily::{day_of, fetch_fred, get_json, iso, py_f, stamp, Series, Sleep};
+use crate::macro_daily::{day_of, fetch_fred, get_json, py_f, stamp, Series, Sleep};
 use crate::cron::Get;
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};
@@ -401,7 +401,7 @@ fn append(rows: &[Value], ledger: &Path) -> Result<usize, String> {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(ledger).map_err(|e| e.to_string())?;
-        let s: String = new.iter().map(|r| crate::py_dumps_default_utf8(r) + "\n").collect();
+        let s: String = new.iter().map(|r| rtbase::dumps_default_utf8(r) + "\n").collect();
         std::io::Write::write_all(&mut f, s.as_bytes()).map_err(|e| e.to_string())?;
     }
     Ok(new.len())
@@ -428,7 +428,7 @@ pub fn record(ledger: &Path, frozen: &Path, key: Option<&str>, now: f64, get: Ge
         return 2;
     }
     if too_late(now, tau) {
-        eprintln!("{st} τ {} 는 {LATE_DAYS}일 넘게 지났다 -- 사후 메움 금지, 기록 안 함", iso(tau));
+        eprintln!("{st} τ {} 는 {LATE_DAYS}일 넘게 지났다 -- 사후 메움 금지, 기록 안 함", rtbase::date_ymd(tau));
         return 1;
     }
     let mut run = || -> Result<i32, String> {
@@ -437,7 +437,7 @@ pub fn record(ledger: &Path, frozen: &Path, key: Option<&str>, now: f64, get: Ge
         let z = z_rows(&p, &fz, tau)?;
         let at: Vec<&ZRow> = z.iter().filter(|r| r.week == tau).collect();
         if at.is_empty() {
-            eprintln!("{st} τ {} 행 없음 -- 기록 안 함", iso(tau));
+            eprintln!("{st} τ {} 행 없음 -- 기록 안 함", rtbase::date_ymd(tau));
             return Ok(1);
         }
         let mut short = vec![];
@@ -451,22 +451,22 @@ pub fn record(ledger: &Path, frozen: &Path, key: Option<&str>, now: f64, get: Ge
             }
         }
         if !short.is_empty() { // 지표가 빠진 채 평균하면 구성이 바뀐다
-            eprintln!("{st} τ {} 지표 빠짐 [{}] -- 기록 안 함", iso(tau), short.join(", "));
+            eprintln!("{st} τ {} 지표 빠짐 [{}] -- 기록 안 함", rtbase::date_ymd(tau), short.join(", "));
             return Ok(2);
         }
         let mut last = Map::new();
         for (k, _) in &p.cols {
             if let Some(d) = p.last_valid(k)? {
-                last.insert(k.clone(), Value::from(iso(d)));
+                last.insert(k.clone(), Value::from(rtbase::date_ymd(d)));
             }
         }
         let secs = now.floor() as i64;
-        let recorded = format!("{}T{}+00:00", iso(secs.div_euclid(86_400)), &stamp(now)[11..]);
+        let recorded = format!("{}T{}+00:00", rtbase::date_ymd(secs.div_euclid(86_400)), &stamp(now)[11..]);
         let mut at = at;
         at.sort_by_key(|r| r.asset); // groupby("asset") = BTC → ETH
         let rows: Vec<Value> = at.iter().map(|r| {
             let mut o = Map::new();
-            o.insert("tau".into(), iso(tau).into());
+            o.insert("tau".into(), rtbase::date_ymd(tau).into());
             o.insert("recorded_utc".into(), recorded.clone().into());
             o.insert("asset".into(), r.asset.into());
             o.insert("z_b4".into(), opt(r.z_b4));
@@ -481,7 +481,7 @@ pub fn record(ledger: &Path, frozen: &Path, key: Option<&str>, now: f64, get: Ge
         }).collect();
         let n = append(&rows, ledger)?;
         let ns = |k: &str| rows.iter().map(|r| r[k].to_string()).collect::<Vec<_>>().join(", ");
-        println!("{st} τ {} 새 기록 {n}줄 (n_b4 [{}] · n_a [{}])", iso(tau), ns("n_b4"), ns("n_a")); // 값은 판정 전 안 찍는다
+        println!("{st} τ {} 새 기록 {n}줄 (n_b4 [{}] · n_a [{}])", rtbase::date_ymd(tau), ns("n_b4"), ns("n_a")); // 값은 판정 전 안 찍는다
         Ok(0)
     };
     run().unwrap_or_else(|e| {
@@ -496,8 +496,8 @@ mod tests {
 
     #[test]
     fn tau_and_late() {
-        let t = |y: i64, m: i64, d: i64, h: i64| (crate::cboe_summary::days_from_civil(y, m, d) * 86_400 + h * 3600) as f64 + 0.5 * 3600.0;
-        let fri = crate::cboe_summary::days_from_civil(2026, 10, 30);
+        let t = |y: i64, m: i64, d: i64, h: i64| (rtbase::days_from_civil(y, m, d) * 86_400 + h * 3600) as f64 + 0.5 * 3600.0;
+        let fri = rtbase::days_from_civil(2026, 10, 30);
         assert_eq!(decision_tau(t(2026, 10, 31, 1)), fri); // 토 → 그 전날 금
         assert_eq!(decision_tau(t(2026, 11, 1, 1)), fri); // 일 재시도 → 같은 금
         assert_eq!(decision_tau(t(2026, 10, 30, 23)), fri - 7); // 금 종가 전 → 지난주
@@ -509,7 +509,7 @@ mod tests {
         let n = NAN;
         let f = ffill(&[n, 1.0, n, n, n, 2.0, n], 2);
         assert!(f[0].is_nan() && f[2] == 1.0 && f[3] == 1.0 && f[4].is_nan() && f[6] == 2.0);
-        let fr = crate::cboe_summary::days_from_civil(2026, 11, 27);
+        let fr = rtbase::days_from_civil(2026, 11, 27);
         assert_eq!((fri(fr - 6), fri(fr), fri(fr + 1)), (fr, fr, fr + 7)); // 토~금 = 그 금요일 칸
     }
 }

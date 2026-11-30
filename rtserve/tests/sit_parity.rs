@@ -189,7 +189,7 @@ fn situation_bars_day5_match_python() {
         if n_day5 != s["fetched"].as_bool().unwrap() as usize {
             bad.push(format!("#{k} klines 보냄 {n_day5} / 원본 흉내 {}", s["fetched"]));
         }
-        let x = rtserve::py::dumps(&Value::Object(cfg.live.sit.lock().unwrap().x.clone()), (", ", ": "), true, None);
+        let x = rtbase::dumps(&Value::Object(cfg.live.sit.lock().unwrap().x.clone()), (", ", ": "), true, None);
         if x != s["x"].as_str().unwrap() {
             bad.push(format!("#{k} x\n  rust {x}\n  py   {}", s["x"].as_str().unwrap()));
         }

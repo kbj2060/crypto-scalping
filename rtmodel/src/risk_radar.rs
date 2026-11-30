@@ -123,16 +123,7 @@ fn fin(x: f64) -> J {
 /// 초 → "%Y-%m-%dT%H:%M:%SZ"(UTC).
 pub fn iso(ms: i64) -> String {
     let (d, s) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000) / 1000);
-    // civil_from_days(Howard Hinnant)
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let mon = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (mon <= 2) as i64;
+    let (y, mon, day) = rtbase::civil_from_days(d);
     format!("{y:04}-{mon:02}-{day:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
@@ -366,19 +357,11 @@ const HOLIDAYS: [&str; 16] = ["2026-05-25", "2026-06-19", "2026-07-03", "2026-09
 pub const SESS: [&str; 6] = ["정규장", "프리장", "애프터", "야간", "주말", "휴장"];
 const SWIN: [(&str, usize); 4] = [("lrv15", 15), ("lrv60", 60), ("lrv1d", 1440), ("lrv7d", 10080)];
 
-pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
-
 /// 미국 동부 시각의 UTC 오프셋(초): 2007 이후 규칙 -- 3월 둘째 일요일 02:00 ~ 11월 첫 일요일 02:00(현지) 서머타임.
 fn ny_offset(utc_s: i64) -> i64 {
     let y = iso(utc_s * 1000)[..4].parse::<i64>().unwrap();
     let sunday = |m: i64, nth: i64| {
-        let d1 = days_from_civil(y, m, 1);
+        let d1 = rtbase::days_from_civil(y, m, 1);
         let dow = (d1 + 4).rem_euclid(7); // 일=0
         d1 + (7 - dow) % 7 + 7 * (nth - 1)
     };

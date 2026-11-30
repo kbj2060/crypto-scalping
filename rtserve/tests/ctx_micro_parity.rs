@@ -6,7 +6,7 @@ mod ctx_micro;
 
 use ctx_micro::MicroRef;
 use rtserve::raster_read; // ctx_micro.rs 가 crate::raster_read 로 부른다
-use rtserve::py::dumps;
+use rtbase::dumps;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
