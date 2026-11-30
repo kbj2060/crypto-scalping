@@ -93,7 +93,7 @@ pub(crate) fn ticks(mx: f64, n: f64) -> Vec<f64> {
     o
 }
 /// toFixed(1) 을 숫자로(svg 속성 글자 그대로)
-pub(crate) fn f1(x: f64) -> f64 { to_fixed(x, 1).parse().unwrap_or(x) }
+pub(crate) fn f1(x: f64) -> f64 { crate::data::fixed_num(x, 1) }
 
 /// ladRange: 가로 = 고른 기간 일봉 저가~고가(±1% 여유 · 최소 ±6% · 끝 ±100%) -- days = /api/liq-tab days([날, 시, 고, 저, 종, …])
 fn lad_range(days: &[Value], nd: usize, p: f64) -> (f64, f64) {

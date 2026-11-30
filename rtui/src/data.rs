@@ -67,9 +67,9 @@ pub struct LiqBar {
     pub short_usd: f64,
     #[serde(default, deserialize_with = "num")]
     pub events: f64,
-    #[serde(default, deserialize_with = "truthy")]
+    #[serde(default, deserialize_with = "de_truthy")]
     pub partial: bool,
-    #[serde(default, deserialize_with = "truthy")]
+    #[serde(default, deserialize_with = "de_truthy")]
     pub okx: bool,
     #[serde(default)]
     pub okx_detail: Option<LiqVenue>,
@@ -95,10 +95,23 @@ fn num<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
     Ok(match v { serde_json::Value::Number(n) => n.as_f64().unwrap_or(0.0), serde_json::Value::String(s) => s.trim().parse().unwrap_or(0.0), serde_json::Value::Bool(b) => b as u8 as f64, _ => 0.0 })
 }
 /// JS `!!x`
-fn truthy<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    let v = serde_json::Value::deserialize(d)?;
-    Ok(match v { serde_json::Value::Null => false, serde_json::Value::Bool(b) => b, serde_json::Value::Number(n) => n.as_f64() != Some(0.0), serde_json::Value::String(s) => !s.is_empty(), _ => true })
+fn de_truthy<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> { Ok(truthy(&serde_json::Value::deserialize(d)?)) }
+
+// ── JS 값 흉내(카드 모듈 공용) ──
+/// JS 참·거짓 `!!v`(0·NaN·null·빈 글 = 거짓 · 빈 배열·객체 = 참 -- 자바스크립트 규칙, 파이썬과 다르다)
+pub fn truthy(v: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match v { Value::Null => false, Value::Bool(b) => *b, Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()), Value::String(s) => !s.is_empty(), _ => true }
 }
+/// JS Number(v) -- 없음·null = 0 · 빈 글 = 0 · 못 읽는 글·배열·객체 = NaN
+pub fn js_number(v: &serde_json::Value) -> f64 {
+    use serde_json::Value;
+    match v { Value::Number(n) => n.as_f64().unwrap_or(f64::NAN), Value::String(s) => { let s = s.trim(); if s.is_empty() { 0.0 } else { s.parse().unwrap_or(f64::NAN) } } Value::Bool(b) => *b as u8 as f64, Value::Null => 0.0, _ => f64::NAN }
+}
+/// 수면 그 값 · 아니면 NaN(글자 수도 NaN -- js_number 와 다르다)
+pub fn num_or_nan(v: &serde_json::Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
+/// 수면 그 값 · 아니면 0(JS `x || 0` 중 수만 읽는 쪽)
+pub fn num_or_0(v: &serde_json::Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 
 /// Date.parse(ISO 글자) → 초(내림). 받는 꼴: YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM] · 시간대 없으면 UTC 로 본다
 // ponytail: JS 는 시간대 없는 날짜+시각을 지역 시각으로 읽는다 -- 서버 ts 는 늘 +00:00/Z 를 단다(fixture 도). 아니면 여기서 tz 를 받는다
@@ -122,14 +135,14 @@ pub fn iso_of(sec: i64) -> String {
     format!("{y:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}.000Z", t / 3600, t % 3600 / 60, t % 60)
 }
 // Howard Hinnant 날짜 식
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -181,6 +194,7 @@ impl Candle {
 
 /// JS Number.prototype.toFixed: 정확히 반인 값은 0 에서 먼 쪽으로(Rust `{:.N}` 은 짝수 쪽 -- 42.25 → "42.2" 대 JS "42.3")
 pub fn to_fixed(v: f64, d: usize) -> String {
+    if !maybe_tie(v, d) { return format!("{v:.d$}"); } // 1100 자리 전개는 동점일 수 있을 때만(매 장 수천 번 -- 11-30 풋프린트 겹침 선 1ms+)
     let exact = format!("{:.1100}", v.abs());
     let frac = &exact[exact.find('.').unwrap() + 1..];
     if frac[d..].starts_with('5') && frac[d + 1..].bytes().all(|b| b == b'0') {
@@ -188,6 +202,17 @@ pub fn to_fixed(v: f64, d: usize) -> String {
         return format!("{}{:.*}", if v < 0.0 { "-" } else { "" }, d, ((v.abs() * m).floor() + 1.0) / m);
     }
     format!("{v:.d$}")
+}
+/// |v|·10^d 가 정확히 «정수 + 0.5» 일 수 있나 -- 그런 수는 2^52 아래에서 곱해도 그대로 나오므로 소수 부분이 0.5 가 아니면 동점이 아니다
+pub(crate) fn maybe_tie(v: f64, d: usize) -> bool {
+    let y = v.abs() * 10f64.powi(d as i32);
+    !(y < 1e15) || y - y.floor() == 0.5
+}
+/// Number(v.toFixed(d)) -- 동점이 아니면 글자를 거치지 않는다(반올림 방향은 동점 아닐 때 곱의 반올림과 같다 · k/10^d = 글 «k/10^d» 를 읽은 값)
+pub fn fixed_num(v: f64, d: usize) -> f64 {
+    if maybe_tie(v, d) { return to_fixed(v, d).parse().unwrap(); }
+    let m = 10f64.powi(d as i32);
+    (v * m).round() / m
 }
 
 /// `Number(l[i]) || 0` -- 칸 배열이 짧거나 NaN 이면 0
@@ -206,6 +231,35 @@ pub fn fmt_qty(v: f64) -> String {
 
 #[cfg(test)]
 mod t {
+    /// 빠른 길(maybe_tie · fixed_num) = 옛 1100 자리 전개 그대로
+    #[test]
+    fn to_fixed_fast_path() {
+        fn slow(v: f64, d: usize) -> String {
+            let exact = format!("{:.1100}", v.abs());
+            let frac = &exact[exact.find('.').unwrap() + 1..];
+            if frac[d..].starts_with('5') && frac[d + 1..].bytes().all(|b| b == b'0') {
+                let m = 10f64.powi(d as i32);
+                return format!("{}{:.*}", if v < 0.0 { "-" } else { "" }, d, ((v.abs() * m).floor() + 1.0) / m);
+            }
+            format!("{v:.d$}")
+        }
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut vs = vec![42.25, -42.25, 0.05, -0.05, 0.15, 1.005, -0.04, -0.0, 0.0, 0.25, 2.5, -2.5, 1e14 + 0.5, 3e15, 1642.45, 1642.55, 0.125];
+        for _ in 0..200_000 {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            let r = (x >> 11) as f64 / (1u64 << 53) as f64;
+            vs.push((r - 0.5) * [1.0, 100.0, 5000.0, 1e7][(x % 4) as usize]);
+            vs.push(((r * 20000.0).round() + 0.5) / [10.0, 100.0, 1000.0][(x % 3) as usize]); // 동점 근처
+        }
+        for &v in &vs {
+            for d in 0..4 {
+                assert_eq!(super::to_fixed(v, d), slow(v, d), "{v} {d}");
+                let (a, b) = (super::fixed_num(v, d), slow(v, d).parse::<f64>().unwrap());
+                assert!(a.to_bits() == b.to_bits(), "{v} {d}: {a} vs {b}");
+                if v.is_sign_positive() { assert_eq!((crate::mt::fixed(v, d), crate::dirs::fixed(v, d)), (slow(v, d), slow(v, d)), "{v} {d}"); } // 같은 빠른 길을 쓰는 다른 toFixed 둘(음수·−0 처리는 서로 달라 안 합침)
+            }
+        }
+    }
     use super::*;
     #[test]
     fn iso() {

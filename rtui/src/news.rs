@@ -9,6 +9,7 @@
 use crate::fp::{Anchor, Clip, Col, Prim};
 use crate::mt::{asc, brk, cont, fixed, hm, parse_iso, rr_pts, us_local, Measure};
 use crate::srl::truthy;
+use crate::data::{num_or_0 as nz, num_or_nan as f};
 use serde_json::Value;
 use std::cell::RefCell;
 
@@ -19,11 +20,9 @@ fn src_short(s: &str) -> &str { match s { "theblock" => "Block", "cointelegraph"
 fn news_asset(a: &str) -> &str { match a { "macro" => "매크로", "other" => "기타", _ => a } }
 
 // ── JS 수·글 ──
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
 /// Number(v) || 0
 fn n0(v: &Value) -> f64 { v.as_f64().filter(|x| x.is_finite() && *x != 0.0).unwrap_or(0.0) }
 /// v ?? 0
-fn nz(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn s<'a>(v: &'a Value) -> &'a str { v.as_str().unwrap_or("") }
 fn jround(x: f64) -> f64 { (x + 0.5).floor() }
 fn fx(x: f64, d: usize) -> f64 { fixed(x, d).parse().unwrap_or(f64::NAN) }

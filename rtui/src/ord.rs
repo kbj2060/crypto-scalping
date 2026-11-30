@@ -22,7 +22,7 @@ pub fn nz(v: &Value) -> f64 {
     let x = match v { Value::Number(n) => n.as_f64().unwrap_or(0.0), Value::String(s) => { let t = s.trim(); if t.is_empty() { 0.0 } else { t.parse().unwrap_or(f64::NAN) } } Value::Bool(b) => *b as u8 as f64, _ => 0.0 };
     if x.is_nan() { 0.0 } else { x }
 }
-pub fn truthy(v: &Value) -> bool { match v { Value::Null => false, Value::Bool(b) => *b, Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()), Value::String(s) => !s.is_empty(), _ => true } }
+pub use crate::data::truthy;
 /// `${v}` (JS 글자 바꿈)
 pub fn js_str(v: &Value) -> String { match v { Value::String(s) => s.clone(), Value::Number(n) => num_str(n.as_f64().unwrap_or(0.0)), Value::Bool(b) => b.to_string(), Value::Null => "null".into(), Value::Array(a) => a.iter().map(|x| if x.is_null() { String::new() } else { js_str(x) }).collect::<Vec<_>>().join(","), Value::Object(_) => "[object Object]".into() } }
 /// JS 숫자 → 글자(정수면 소수점 없이 · 아니면 가장 짧은 표현 -- 보통 범위에서 Rust {} 와 같다)

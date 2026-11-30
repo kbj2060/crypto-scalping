@@ -23,7 +23,7 @@ fn sg(v: Option<f64>, dp: usize, u: &str) -> String { v.map_or("-".into(), |v| f
 fn tone(v: Option<f64>, thr: f64) -> Option<Col> { v.filter(|v| v.abs() >= thr).map(|v| if v > 0.0 { Col::Good } else { Col::Bad }) }
 /// JS Math.round(x) = floor(x + .5)
 fn round(x: f64) -> f64 { (x + 0.5).floor() }
-fn r1(x: f64) -> f64 { to_fixed(x, 1).parse().unwrap_or(x) }
+fn r1(x: f64) -> f64 { crate::data::fixed_num(x, 1) }
 
 fn rect(x: f64, y: f64, w: f64, h: f64, c: Col, a: f64, rx: f64) -> Prim { Prim::Rect { x, y, w, h, c, a, rx, clip: Clip::No } }
 fn vline(x: f64, y0: f64, y1: f64, c: Col, dash: Option<f64>) -> Prim { Prim::Line { pts: vec![[x, y0], [x, y1]], c, a: 1.0, lw: 1.0, dash, clip: Clip::No } }

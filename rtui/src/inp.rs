@@ -7,6 +7,7 @@
 //! 안 옮김: 코인 검색 칸·[ ] 이전·다음(전체화면) · 선 굵기·모양·색 설정(톱니 mcLine.st -- 저장값은 그대로 둔다) · 알림 센터 «전진 검증 중»(?card=ice 몫)·진단 줄·기기 목록·해지 ·
 //!   툴팁 · 호버 밝기 · 초점 테 · 탭 기억(acctTab) · 좁은 화면. 그림이 없는 스위치(EMA·VWMA·SMMA·볼린저·주간 VWAP·세션 시작부터)는 켜고 끄기·저장만(칩 흐림).
 //! ponytail: 상태는 이 파일의 thread_local(웹어셈블리 = 한 스레드 · acc.rs 와 같은 꼴) -- 공용 Feed 를 안 건드리려고.
+use crate::data::{civil_from_days, days_from_civil, truthy};
 use crate::fp::Col;
 use crate::mt::It;
 use serde_json::{json, Map, Value};
@@ -398,28 +399,9 @@ impl St {
 }
 
 // ── 작은 도우미 ──
-fn truthy(v: &Value) -> bool { match v { Value::Null => false, Value::Bool(b) => *b, Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()), Value::String(s) => !s.is_empty(), _ => true } }
 fn js_str(v: &Value) -> String { match v { Value::String(s) => s.clone(), Value::Null => String::new(), o => o.to_string() } }
 fn js_num(v: &Value) -> String { match v.as_f64() { Some(x) if x.fract() == 0.0 => format!("{}", x as i64), Some(x) => x.to_string(), None => js_str(v) } }
 fn tail12(s: &str) -> String { let c: Vec<char> = s.chars().collect(); c[c.len().saturating_sub(12)..].iter().collect() }
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
-fn civil(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
 /// "YYYY-MM-DD" → 그날 00:00 UTC(ms)
 fn date_ms(s: &str) -> f64 {
     let p = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i64>().ok());
@@ -427,7 +409,7 @@ fn date_ms(s: &str) -> f64 {
 }
 /// 보는 사람 시계(getTimezoneOffset = tz 분) 의 날짜 번호
 fn local_day(ms: f64, tz: f64) -> i64 { ((ms - tz * 60_000.0) / 86_400_000.0).floor() as i64 }
-fn local_ymd(ms: f64, tz: f64) -> (i64, i64, i64) { civil(local_day(ms, tz)) }
+fn local_ymd(ms: f64, tz: f64) -> (i64, i64, i64) { civil_from_days(local_day(ms, tz)) }
 fn local_dow(ms: f64, tz: f64) -> usize { (local_day(ms, tz) + 4).rem_euclid(7) as usize }
 fn civil_y(ms: f64, tz: f64) -> i64 { local_ymd(ms, tz).0 }
 /// 12251 ncDaysUntil -- ponytail: 서머타임 없는 시계(고정 tz)로 본다

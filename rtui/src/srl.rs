@@ -61,10 +61,7 @@ pub fn cell(r: Option<&Value>, now_s: f64) -> Cell {
 /// (11-29 고침: 글만(«쌓는 중») 줄도 30 으로 잡았다 -- 원본은 27 · fc::t::js_parity 실측)
 pub fn height(c: &Cell) -> f64 { if c.gauge.is_some() { 42.0 } else if matches!(c.right, Right::Rec { .. }) { 30.0 } else { 27.0 } }
 
-/// JS 참·거짓(0·NaN·null·빈 글 = 거짓)
-pub(crate) fn truthy(v: &Value) -> bool {
-    match v { Value::Null => false, Value::Bool(b) => *b, Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0), Value::String(s) => !s.is_empty(), _ => true }
-}
+pub(crate) use crate::data::truthy;
 
 /// 한 장(w = 칸 폭) -- 자리 = 넓은 화면 오른쪽 칸(#mcBody.mc-cmp) 안 칸을 헤드리스 크로미움에서 잰 값(styles.css 2832 gap 2 · 2848 .fc-t > .d4g 가로 여백 0):
 ///   [4][이름 56][2][게이지 칸 cw][2][적중 칸 cw][4] · 게이지 = 칸 안쪽 여백 6 안 · 점 8 · 빈 점 7(테 1px -- 1.5px 가 1 로 그려진다)

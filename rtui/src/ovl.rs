@@ -10,7 +10,7 @@
 //!   자료 = 1일 지도(Feed::fpl_maps[0]) · /api/liq-tab?asset=all(10분 · S.all) · /api/trend. ponytail: 진입선(«진입» -- 계좌 진입가)·옵션 max pain(fpNotes)은 안 옮김.
 //! 안 옮김(ponytail: 기본 끔 = 원본 화면에 안 보임): FVG(mcLine.fvg 끔 · 빗금 칠) · 시장 세션 VWAP(vsess 끔) · EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림(rdiv 사건 계산은 한다) ·
 //!   툴팁(fpTipOn) · 스위치·선 모양 설정(mcLine.st) · 체결 수량으로 키우는 형성 봉 거래량(lvol -- rtui 는 0 으로 본다).
-use crate::data::{to_fixed, Candle};
+use crate::data::{fixed_num, to_fixed, Candle};
 use crate::dirb::{Cond, Row};
 use crate::feed::{Kind, Req};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
@@ -191,7 +191,6 @@ fn meas_idx(b: &[Candle], t: f64) -> f64 {
     while hi - lo > 1 { let mid = (lo + hi) >> 1; if b[mid].time as f64 <= t { lo = mid } else { hi = mid } }
     lo as f64 + (t - b[lo].time as f64) / (b[hi].time - b[lo].time) as f64
 }
-fn num(s: String) -> f64 { s.parse().unwrap() }
 fn dcol(d: i8) -> Col { if d > 0 { Col::Good } else if d < 0 { Col::Bad } else { Col::Muted } }
 /// dirTri 점(바닥 왼 · 바닥 오른 · 꼭지)
 fn tri(cx: f64, cy: f64, d: i8, r: f64) -> [[f64; 2]; 3] { crate::dirb::tri_pts(cx, cy, d, r) }
@@ -232,8 +231,8 @@ pub fn build(i: &In, m: Measure) -> Out {
     if bars.is_empty() { return o; }
     let (ml, mt, cw, pb) = (g.ml, g.mt, g.cw, g.plot_bottom);
     let x_at = |k: usize| g.x_at(k);
-    let cx = |k: usize| num(to_fixed(x_at(k) + g.bw / 2.0, 1));
-    let f1 = |v: f64| num(to_fixed(v, 1));
+    let cx = |k: usize| fixed_num(x_at(k) + g.bw / 2.0, 1);
+    let f1 = |v: f64| fixed_num(v, 1);
     let last = &bars[bars.len() - 1];
     if crate::inp::line_on("vwap") { vwap(i, &mut o); } // 지표 팝업 스위치(inp.rs mcLine)
     // ── 일봉 SMA50 (/api/trend sma50 = [{t ms, v, c}] · 날 바뀐 곳은 수직) ──
@@ -415,7 +414,7 @@ pub fn live_bars(c5: &[Candle], bars: &[Candle], k: i64) -> Vec<Candle> {
 }
 fn vwap(i: &In, o: &mut Out) {
     let (g, bars) = (i.g, i.bars);
-    let f1 = |v: f64| num(to_fixed(v, 1));
+    let f1 = |v: f64| fixed_num(v, 1);
     let cx = |k: usize| f1(g.x_at(k) + g.bw / 2.0);
     let vws: Vec<Option<(f64, f64, i64)>> = bars.iter().map(|c| tru(c.vwap).map(|v| (v, tru(c.vsd).unwrap_or(0.0), c.time.div_euclid(86_400)))).collect();
     for (k, c, a, dash, w) in [(0.0, Col::Ink, 0.9, None, 2.0), (1.0, Col::Muted, 0.45, Some([1.0, 4.0]), 1.0), (-1.0, Col::Muted, 0.45, Some([1.0, 4.0]), 1.0),
@@ -517,7 +516,7 @@ pub struct Tags { pub v: Vec<E>, pub band: Vec<E>, pub cur_y: Option<f64>, pub e
 ///   겹침 회피(declutterTagY -- 선 이름이 있으면 19 · 없으면 22) → 차례대로 그리기 · 위 범례 두 줄. ponytail: CODE(앵커·HL 줄임)는 이 이름들엔 안 걸려 뺐다
 #[allow(clippy::too_many_arguments)]
 pub fn tags(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, lv: &[Lv], board: [f64; 4], dp: usize, m: Measure) -> Tags {
-    let (mt, pb, f1) = (g.mt, g.plot_bottom, |v: f64| num(to_fixed(v, 1)));
+    let (mt, pb, f1) = (g.mt, g.plot_bottom, |v: f64| fixed_num(v, 1));
     let clampy = |r: f64| if r < mt { mt + 2.0 } else if r > pb { pb - 2.0 } else { r };
     enum K { Cur(f64), Lv(usize), Note(usize) }
     let mut t = Tags::default();
@@ -627,7 +626,7 @@ fn veto(i: &In, o: &mut Out) {
         }
     }
     if vp.len() < 2 { return; }
-    let f1 = |v: f64| num(to_fixed(v, 1));
+    let f1 = |v: f64| fixed_num(v, 1);
     let cx = |k: usize| g.x_at(k) + g.bw / 2.0;
     let pt = |p: &(usize, f64, f64, f64), v: f64| [f1(cx(p.0)), f1(g.y_at(v))];
     let mut band: Vec<[f64; 2]> = vp.iter().map(|p| pt(p, p.1 + bk * p.2)).collect();

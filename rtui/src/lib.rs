@@ -405,32 +405,7 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
-        { // 오른쪽 기둥: 맨 왼쪽 = 지난 5분 호가 띠(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞
-            let f = &mut self.feed;
-            let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
-            let mc = f.mc.as_ref().filter(|m| m["asset"].as_str() == Some(f.asset.as_str()));
-            let p = liqcol::price(live, mc, f.liq_tab.as_ref());
-            let tps: Vec<Option<liq::Tp>> = (0..3).map(|ix| f.fpl_maps[ix].as_ref().and_then(|m| liq::live_tp(m, &mut f.fpl_sw[ix], live, &f.candles))).collect();
-            let maps: Vec<Option<liq::Map>> = tps.iter().map(|t| t.as_ref().and_then(|t| liq::map_of(t, p))).collect();
-            let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
-            let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
-            let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
-            let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
-            sc.liqi = info;
-            let (bv, bi) = book::draw_now(&sc.g);
-            sc.booki = bi;
-            if self.cfg.split == 0.0 { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
-                if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(&sc.g, &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
-            }
-            sc.insert_before("profile", "book", bv);
-            sc.insert_before("profile", "liqcol", lv);
-            // 청산 밀도 층(bg 맨 아래 · 격자 앞) + 가격축 자(svg · 체결 기둥 왼쪽) -- 1일 지도 heatmap_history(app.js liquidationDensityHistory)
-            if let Some(d) = f.fpl_maps[0].as_ref().and_then(liqcol::dens) {
-                let (bg, ruler) = liqcol::dens_draw(&sc.g, &sc.candles, &d, k as i64, sc.g.current, sc.dp);
-                sc.insert_before("bg", "dens", bg);
-                sc.insert_before("lane_text", "ruler", ruler);
-            }
-        }
+        self.add_side_columns(&mut sc, k);
         let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
@@ -458,6 +433,33 @@ impl Chart {
         draw::paint_prims(p, &sc.prims[k..], &sc, self.origin);
         if let Some(t) = hv.as_mut().and_then(|h| h.tip.as_mut()) { let sr = ui.ctx().content_rect(); draw::tip(p, t, sr.width(), sr.height()); }
         Some((sc, hv))
+    }
+    /// 오른쪽 기둥: 맨 왼쪽 = 지난 5분 호가 띠(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞
+    fn add_side_columns(&mut self, sc: &mut fp::Scene, k: i64) {
+        let f = &mut self.feed;
+        let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
+        let mc = f.mc.as_ref().filter(|m| m["asset"].as_str() == Some(f.asset.as_str()));
+        let p = liqcol::price(live, mc, f.liq_tab.as_ref());
+        let tps: Vec<Option<liq::Tp>> = (0..3).map(|ix| f.fpl_maps[ix].as_ref().and_then(|m| liq::live_tp(m, &mut f.fpl_sw[ix], live, &f.candles))).collect();
+        let maps: Vec<Option<liq::Map>> = tps.iter().map(|t| t.as_ref().and_then(|t| liq::map_of(t, p))).collect();
+        let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
+        let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
+        let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
+        let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
+        sc.liqi = info;
+        let (bv, bi) = book::draw_now(&sc.g);
+        sc.booki = bi;
+        if self.cfg.split == 0.0 { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
+            if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(&sc.g, &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
+        }
+        sc.insert_before("profile", "book", bv);
+        sc.insert_before("profile", "liqcol", lv);
+        // 청산 밀도 층(bg 맨 아래 · 격자 앞) + 가격축 자(svg · 체결 기둥 왼쪽) -- 1일 지도 heatmap_history(app.js liquidationDensityHistory)
+        if let Some(d) = f.fpl_maps[0].as_ref().and_then(liqcol::dens) {
+            let (bg, ruler) = liqcol::dens_draw(&sc.g, &sc.candles, &d, k, sc.g.current, sc.dp);
+            sc.insert_before("bg", "dens", bg);
+            sc.insert_before("lane_text", "ruler", ruler);
+        }
     }
     /// 형성 봉 칸에 체결이 들어온 것처럼 값을 바꾼다(측정용 -- rtui_proto/bench_js.py 의 자바스크립트 측정과 같은 식)
     pub fn nudge(&mut self, f: usize) {

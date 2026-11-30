@@ -11,9 +11,12 @@ pub const ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
 /// JS toFixed(d)(정확한 동점은 큰 쪽 -- Rust 는 짝수 쪽 · 음수 = "-" + 절댓값)
 pub(crate) fn fixed(x: f64, d: usize) -> String {
     let a = x.abs();
-    let e = format!("{a:.80}"); // 정확한 십진 전개 -- 동점 = 소수 d+1 째 자리 5 뒤가 전부 0
-    let f = &e[e.find('.').unwrap() + 1..];
-    let s = if f[d..].starts_with('5') && f[d + 1..].bytes().all(|b| b == b'0') { let p = 10f64.powi(d as i32); format!("{:.d$}", ((a * p).floor() + 1.0) / p) } else { format!("{a:.d$}") };
+    let tie = crate::data::maybe_tie(a, d) && { // 정확한 십진 전개 -- 동점 = 소수 d+1 째 자리 5 뒤가 전부 0(동점일 수 없으면 안 편다)
+        let e = format!("{a:.80}");
+        let f = &e[e.find('.').unwrap() + 1..];
+        f[d..].starts_with('5') && f[d + 1..].bytes().all(|b| b == b'0')
+    };
+    let s = if tie { let p = 10f64.powi(d as i32); format!("{:.d$}", ((a * p).floor() + 1.0) / p) } else { format!("{a:.d$}") };
     if x < 0.0 { format!("-{s}") } else { s }
 }
 /// 0~100 자르기 → toFixed(1) 의 수

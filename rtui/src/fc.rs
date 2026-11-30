@@ -8,6 +8,7 @@
 use crate::dirs;
 use crate::fp::{Anchor, Clip, Col, Prim};
 use crate::srl::{self, Cell, Right, truthy};
+use crate::data::num_or_nan as f;
 use serde_json::Value;
 
 /// 5687 DIR4H_ASSETS
@@ -23,7 +24,6 @@ pub struct In<'a> {
 }
 
 fn ok(v: Option<&Value>) -> Option<&Value> { v.filter(|v| v["ok"] == true) }
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
 fn sgn_col(s: f64) -> Col { if s > 0.0 { Col::Good } else if s < 0.0 { Col::Bad } else { Col::Muted } }
 fn word(s: f64) -> &'static str { if s > 0.0 { "▲ 상승" } else if s < 0.0 { "▼ 하락" } else { "보류" } }
 fn text(x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, mono: bool) -> Prim {

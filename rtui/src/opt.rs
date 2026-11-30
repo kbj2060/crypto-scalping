@@ -9,6 +9,7 @@
 //!   fitLayout 의 사다리 높이·그림 배율 되먹임(사다리 높이 = 입력 lad · 배율 = ck).
 //! ponytail: ::before 이름표(«지금» 등) 글자 사이 .08em 은 안 벌린다(왼쪽 끝·높이만 같다) · 흐름 머리 범례는 한 줄로만(넘쳐 꺾이는 폭이면 고친다) -- 칩 줄 닿음 범례는 칸 폭에 안 들어가면 아래 줄로(chip_extra · 1단 카드 폭 < 1270).
 use crate::fp::{Anchor, Clip, Col, Prim};
+use crate::data::num_or_nan as f;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -58,7 +59,6 @@ pub struct In<'a> {
 pub struct Out { pub html: Vec<Prim>, pub svgs: Vec<(f64, f64, Vec<Prim>)>, pub h: f64 }
 
 // ── 숫자 글(JS 와 같게) ──
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }
 fn num(v: &Value) -> Option<f64> { v.as_f64() }
 fn fx(x: f64, d: usize) -> String { crate::dirs::fixed(x, d) }
 fn r1(x: f64) -> f64 { fx(x, 1).parse().unwrap() }

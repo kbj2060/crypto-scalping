@@ -2,7 +2,7 @@
 //! 자료 = rtcore 허브 /rt 의 snapshot.supply · supply1s(proto.rs Supply1s) 만. 줄 번호 = dashboard/live/app.js(이 작업 시점).
 //! 안 옮긴 것: 청산 급증 배지(7349 · 시장 맥락 응답이 필요) · 휴대폰(compact) 분기 · 마우스 툴팁(<title>).
 //! 바이낸스 OI = 허브 supply 의 `oi`(2026-11-28 · rtcore bnoi.rs · 원본 /api/supply-1s 의 oi 와 같은 칸) -- 293 oiSum 은 두 거래소가 다 있어야.
-use crate::data::{fmt_qty, to_fixed};
+use crate::data::{fmt_qty, num_or_0 as num}; // num = JS `c[i] || 0`
 use crate::fp::{Anchor, Clip, Col, Prim};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -25,7 +25,6 @@ pub struct State {
     pub okx_trade_age: Option<f64>, pub spot_trade_age: Option<f64>,
 }
 
-fn num(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) } // JS `c[i] || 0`
 fn rows<const N: usize>(v: &Value, m: &mut BTreeMap<i64, [f64; N]>) {
     for r in v.as_array().into_iter().flatten() {
         let Some(a) = r.as_array() else { continue };
@@ -125,7 +124,7 @@ pub fn scene(st: &State, w: f64, h: f64, tz_off_min: i64, measure: &dyn Fn(&str,
     if secs.len() < 2 { return None; }
     let mut v: Vec<Prim> = vec![];
     let x_at = |s: i64| ml + (s - first) as f64 / SEG as f64 * cw;
-    let r1 = |x: f64| to_fixed(x, 1).parse::<f64>().unwrap_or(x); // toFixed(1)
+    let r1 = |x: f64| crate::data::fixed_num(x, 1); // toFixed(1)
     let text = |v: &mut Vec<Prim>, x: f64, y: f64, s: String, c: Col, anchor: Anchor, size: f64, wt: u16| v.push(Prim::Text { x, y, s, size, wt, c, a: 1.0, anchor, halo: false, clip: Clip::No });
     let seg = |l: [f64; 4], c: Col, a: f64, lw: f64, dash: Option<[f64; 2]>| match dash {
         Some([on, off]) => Prim::Dashed { pts: vec![[l[0], l[1]], [l[2], l[3]]], c, a, lw, on, off, clip: Clip::No },
