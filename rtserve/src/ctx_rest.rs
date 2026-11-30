@@ -52,6 +52,14 @@ fn i(v: &V) -> Result<i64, String> {
     }
 }
 
+/// 파이썬 float()·int() 자리(xcvd 등 다른 원천 행)
+pub(crate) fn py_float(v: &V) -> Result<f64, String> {
+    f(v)
+}
+pub(crate) fn py_int(v: &V) -> Result<i64, String> {
+    i(v)
+}
+
 /// 바이낸스 klines 본문 → 행. 모양이 틀리면 Err(원본은 그 회차 예외).
 pub fn parse_klines(raw: &V) -> Result<Vec<Kline>, String> {
     let a = raw.as_array().ok_or("TypeError: klines")?;
