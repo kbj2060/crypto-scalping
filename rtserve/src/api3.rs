@@ -337,10 +337,37 @@ type Rows = Result<Value, String>;
 /// _xcvd_refresh: 원천 8개(바이낸스 현물 일봉 · OKX 테이커 현물·계약 · OKX OI · Bybit OI · 펀딩 셋)를 날짜별로 받아 data/live/xcvd/<코인>.json 에 쌓은 것과 합친다.
 /// 원천 하나가 죽어도(예외 · 200 아님 · 빈 응답) 나머지·쌓인 값은 그대로 · 전부 비면 RuntimeError(swr 가 옛 응답).
 /// 바깥 받기: 바이낸스 선물 fundingRate = model::fetch_binance(한 문) · 현물·OKX·Bybit = ext_get(문 밖 · 현물은 밴 파일이 밴 중이면 안 보냄 -- 원본 가드).
+/// 받는 차례(원본 그대로): 바이낸스 현물 → OKX 현물·계약 테이커 → OKX OI → Bybit OI → 펀딩 바이낸스·OKX·Bybit.
 fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
-    use crate::ctx_rest::{py_float as pf, py_int as pi};
     let path = cfg.live_dir().join("xcvd").join(format!("{a}.json"));
-    let mut cur = match std::fs::read_to_string(&path).ok().and_then(|s| py::loads(&s).ok()) {
+    let cur = xcvd_stash(&path)?;
+    let mut new: Vec<Map<String, V>> = vec![Map::new(); XCVD_KEYS.len()];
+    // 원천마다 오류가 나도 그 행 앞까지 넣은 값은 남긴다(원본 try 안에서 바로 넣음)
+    let (mut spot, mut bn_px) = (Map::new(), Map::new());
+    let _ = xcvd_bn_spot(cfg, ccy, &mut spot, &mut bn_px);
+    (new[xcvd_ix("bn_spot")], new[xcvd_ix("px")]) = (spot, bn_px);
+    let mut px = cur.get("px").and_then(V::as_object).cloned().unwrap_or_default();
+    px.extend(new[xcvd_ix("px")].clone());
+    for (it, k) in [("SPOT", "okx_spot"), ("CONTRACTS", "okx_fut")] {
+        let _ = xcvd_okx_taker(cfg, ccy, it, &px, &mut new[xcvd_ix(k)]);
+    }
+    let _ = xcvd_okx_oi(cfg, ccy, &mut new[xcvd_ix("okx_oi")]);
+    let _ = xcvd_bybit_oi(cfg, ccy, &px, &mut new[xcvd_ix("bybit_oi")]);
+    for (k, m) in xcvd_funding(cfg, a, ccy) {
+        if let Some(m) = m {
+            new[xcvd_ix(k)] = m;
+        }
+    }
+    xcvd_merge_write(cfg, a, &path, &cur, &new)
+}
+
+fn xcvd_ix(k: &str) -> usize {
+    XCVD_KEYS.iter().position(|x| *x == k).unwrap()
+}
+
+/// 쌓기 파일(없거나 못 읽으면 빈 것) · 옛 판(v < 2 = OI · v < 3 = 펀딩)의 칸은 버린다.
+fn xcvd_stash(path: &std::path::Path) -> R<Map<String, V>> {
+    let mut cur = match std::fs::read_to_string(path).ok().and_then(|s| py::loads(&s).ok()) {
         Some(Value::Object(m)) => m,
         Some(v) => return err("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(&v))),
         None => Map::new(),
@@ -352,129 +379,165 @@ fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
     if ver < 3.0 {
         cur.retain(|k, _| !["bn_fund", "okx_fund", "bybit_fund"].contains(&k.as_str()));
     }
-    let mut new: Vec<Map<String, V>> = vec![Map::new(); XCVD_KEYS.len()];
-    let ix = |k: &str| XCVD_KEYS.iter().position(|x| *x == k).unwrap();
-    let ext = |u: String| -> Rows { crate::model::ext_get(cfg, &u) };
-    let okx_day = |v: &V| pi(v).map(|ms| xday(ms + 8 * 3_600_000));
-    let arr = |v: &V| v.as_array().cloned().ok_or_else(|| "TypeError: not iterable".to_string());
-    let obj_get = |v: &V, k: &str| -> Result<V, String> {
-        // (x or {}).get(k, [])
-        match v {
-            Value::Object(m) => Ok(m.get(k).cloned().unwrap_or(json!([]))),
-            v if !rtbase::truthy(v) => Ok(json!([])),
-            _ => Err("AttributeError: get".into()),
-        }
-    };
-    let at = |r: &V, j: usize| r.get(j).cloned().ok_or_else(|| "IndexError".to_string());
-    let key = |r: &V, k: &str| r.get(k).cloned().ok_or_else(|| format!("KeyError: {k}"));
-    // 바이낸스 현물 일봉: 테이커 매수 2배 − 거래대금(USDT) · 종가
-    let banned = rtbase::ban_left(&cfg.live_dir().join("binance_ban_until"), (cfg.now)()) > 0.0;
-    let _ = (|| -> Result<(), String> {
-        let v = if banned { V::Null } else { ext(format!("https://api.binance.com/api/v3/klines?symbol={ccy}USDT&interval=1d&limit=1000")).unwrap_or(V::Null) };
-        for r in if rtbase::truthy(&v) { arr(&v)? } else { vec![] } {
-            let d = xday(pi(&at(&r, 0)?)?);
-            let x = 2.0 * pf(&at(&r, 10)?)? - pf(&at(&r, 7)?)?;
-            new[ix("bn_spot")].insert(d.clone(), json!(x));
-            new[ix("px")].insert(d, json!(pf(&at(&r, 4)?)?));
-        }
-        Ok(())
-    })();
-    let mut px = cur.get("px").and_then(V::as_object).cloned().unwrap_or_default();
-    px.extend(new[ix("px")].clone());
-    let pxd = |d: &str| px.get(d).and_then(py::num);
-    let okx = "https://www.okx.com/api/v5/rubik/stat";
-    for (it, k) in [("SPOT", "okx_spot"), ("CONTRACTS", "okx_fut")] {
-        let _ = (|| -> Result<(), String> {
-            let v = ext(format!("{okx}/taker-volume?ccy={ccy}&instType={it}&period=1D")).unwrap_or(V::Null);
-            for r in arr(&obj_get(&v, "data")?)? {
-                let (d, x) = (okx_day(&at(&r, 0)?)?, pf(&at(&r, 2)?)? - pf(&at(&r, 1)?)?); // [ts, 매도, 매수]
-                if it == "CONTRACTS" {
-                    new[ix(k)].insert(d, json!(x));
-                } else if let Some(p) = pxd(&d) {
-                    new[ix(k)].insert(d, json!(x * p));
-                }
-            }
-            Ok(())
-        })();
+    Ok(cur)
+}
+
+fn ext(cfg: &Config, u: String) -> Rows {
+    crate::model::ext_get(cfg, &u)
+}
+
+fn arr(v: &V) -> Result<Vec<V>, String> {
+    v.as_array().cloned().ok_or_else(|| "TypeError: not iterable".to_string())
+}
+
+/// 파이썬 `(x or {}).get(k, [])`
+fn obj_get(v: &V, k: &str) -> Rows {
+    match v {
+        Value::Object(m) => Ok(m.get(k).cloned().unwrap_or(json!([]))),
+        v if !rtbase::truthy(v) => Ok(json!([])),
+        _ => Err("AttributeError: get".into()),
     }
-    let _ = (|| -> Result<(), String> {
-        let v = ext(format!("{okx}/contracts/open-interest-volume?ccy={ccy}&period=1D")).unwrap_or(V::Null);
-        for r in arr(&obj_get(&v, "data")?)? {
-            let x = pf(&at(&r, 1)?)?;
-            new[ix("okx_oi")].insert(xday(pi(&at(&r, 0)?)?), json!(x)); // 1D 값 = 그 ts(UTC 16시) 스냅숏 -- 그 UTC 날짜
-        }
-        Ok(())
-    })();
-    let _ = (|| -> Result<(), String> {
-        let v = ext(format!("https://api.bybit.com/v5/market/open-interest?category=linear&symbol={ccy}USDT&intervalTime=1d&limit=200")).unwrap_or(V::Null);
-        let res = match v {
-            Value::Object(m) => m.get("result").cloned().filter(rtbase::truthy).unwrap_or(json!({})),
-            v if !rtbase::truthy(&v) => json!({}),
+}
+
+/// 파이썬 `((x or {}).get(p) or [])` 를 path 따라
+fn dig_or_empty(mut v: V, path: &[&str]) -> Rows {
+    for p in path {
+        v = match v {
+            Value::Object(m) => m.get(*p).cloned().filter(rtbase::truthy).unwrap_or(json!([])),
+            v if !rtbase::truthy(&v) => json!([]),
             _ => return Err("AttributeError: get".into()),
         };
-        for r in arr(&obj_get(&res, "list")?)? {
-            let d = xday(pi(&key(&r, "timestamp")?)? - 1); // 1d 값 = 그날 00:00 스냅숏 = 전날 마감
-            if let Some(p) = pxd(&d) {
-                let x = pf(&key(&r, "openInterest")?)? * p;
-                new[ix("bybit_oi")].insert(d, json!(x));
-            }
+    }
+    Ok(v)
+}
+
+fn at(r: &V, j: usize) -> Rows {
+    r.get(j).cloned().ok_or_else(|| "IndexError".to_string())
+}
+
+fn key(r: &V, k: &str) -> Rows {
+    r.get(k).cloned().ok_or_else(|| format!("KeyError: {k}"))
+}
+
+fn xpf(v: &V) -> Result<f64, String> {
+    crate::ctx_rest::py_float(v)
+}
+
+fn xpi(v: &V) -> Result<i64, String> {
+    crate::ctx_rest::py_int(v)
+}
+
+/// 바이낸스 현물 일봉: (테이커 매수 2배 − 거래대금(USDT), 종가) 날짜별 · 밴 중이면 안 보냄.
+fn xcvd_bn_spot(cfg: &Config, ccy: &str, spot: &mut Map<String, V>, px: &mut Map<String, V>) -> Result<(), String> {
+    let banned = rtbase::ban_left(&cfg.live_dir().join("binance_ban_until"), (cfg.now)()) > 0.0;
+    let v = if banned { V::Null } else { ext(cfg, format!("https://api.binance.com/api/v3/klines?symbol={ccy}USDT&interval=1d&limit=1000")).unwrap_or(V::Null) };
+    for r in if rtbase::truthy(&v) { arr(&v)? } else { vec![] } {
+        let d = xday(xpi(&at(&r, 0)?)?);
+        let x = 2.0 * xpf(&at(&r, 10)?)? - xpf(&at(&r, 7)?)?;
+        spot.insert(d.clone(), json!(x));
+        px.insert(d, json!(xpf(&at(&r, 4)?)?));
+    }
+    Ok(())
+}
+
+const OKX_STAT: &str = "https://www.okx.com/api/v5/rubik/stat";
+
+/// OKX 테이커 순매수(매수 − 매도) 날짜별 · 현물(SPOT)은 그날 종가를 곱해 USD 로(종가 없는 날 뺌) · 날짜 = ts + 8시간(UTC+8 일봉).
+fn xcvd_okx_taker(cfg: &Config, ccy: &str, inst: &str, px: &Map<String, V>, m: &mut Map<String, V>) -> Result<(), String> {
+    let v = ext(cfg, format!("{OKX_STAT}/taker-volume?ccy={ccy}&instType={inst}&period=1D")).unwrap_or(V::Null);
+    for r in arr(&obj_get(&v, "data")?)? {
+        let (d, x) = (xday(xpi(&at(&r, 0)?)? + 8 * 3_600_000), xpf(&at(&r, 2)?)? - xpf(&at(&r, 1)?)?); // [ts, 매도, 매수]
+        if inst == "CONTRACTS" {
+            m.insert(d, json!(x));
+        } else if let Some(p) = px.get(&d).and_then(py::num) {
+            m.insert(d, json!(x * p));
         }
-        Ok(())
-    })();
-    // 펀딩: 그날 평균(정산 수를 다 가진 날 + 마지막 날만)
-    let srcs: [(&str, Rows, &[&str], &str); 3] = [
+    }
+    Ok(())
+}
+
+/// OKX 계약 OI 날짜별(1D 값 = 그 ts(UTC 16시) 스냅숏 -- 그 UTC 날짜)
+fn xcvd_okx_oi(cfg: &Config, ccy: &str, m: &mut Map<String, V>) -> Result<(), String> {
+    let v = ext(cfg, format!("{OKX_STAT}/contracts/open-interest-volume?ccy={ccy}&period=1D")).unwrap_or(V::Null);
+    for r in arr(&obj_get(&v, "data")?)? {
+        let x = xpf(&at(&r, 1)?)?;
+        m.insert(xday(xpi(&at(&r, 0)?)?), json!(x));
+    }
+    Ok(())
+}
+
+/// Bybit OI × 그날 종가 날짜별(1d 값 = 그날 00:00 스냅숏 = 전날 마감 · 종가 없는 날 뺌)
+fn xcvd_bybit_oi(cfg: &Config, ccy: &str, px: &Map<String, V>, m: &mut Map<String, V>) -> Result<(), String> {
+    let v = ext(cfg, format!("https://api.bybit.com/v5/market/open-interest?category=linear&symbol={ccy}USDT&intervalTime=1d&limit=200")).unwrap_or(V::Null);
+    let res = match v {
+        Value::Object(o) => o.get("result").cloned().filter(rtbase::truthy).unwrap_or(json!({})),
+        v if !rtbase::truthy(&v) => json!({}),
+        _ => return Err("AttributeError: get".into()),
+    };
+    for r in arr(&obj_get(&res, "list")?)? {
+        let d = xday(xpi(&key(&r, "timestamp")?)? - 1);
+        if let Some(p) = px.get(&d).and_then(py::num) {
+            let x = xpf(&key(&r, "openInterest")?)? * p;
+            m.insert(d, json!(x));
+        }
+    }
+    Ok(())
+}
+
+/// 펀딩 셋(바이낸스·OKX·Bybit): 셋 다 먼저 받고(원본 차례) 그날 평균으로. 실패한 원천 = None(로그 한 줄).
+fn xcvd_funding(cfg: &Config, a: &str, ccy: &str) -> [(&'static str, Option<Map<String, V>>); 3] {
+    let srcs: [(&'static str, Rows, &[&str], &str); 3] = [
         ("bn_fund", crate::model::fetch_binance(cfg, &format!("{}/fapi/v1/fundingRate?symbol={ccy}USDT&limit=1000", cfg.rest), None).map(|v| v.unwrap_or(V::Null)), &[], "fundingTime"),
-        ("okx_fund", ext(format!("https://www.okx.com/api/v5/public/funding-rate-history?instId={ccy}-USDT-SWAP&limit=400")), &["data"], "fundingTime"),
-        ("bybit_fund", ext(format!("https://api.bybit.com/v5/market/funding/history?category=linear&symbol={ccy}USDT&limit=200")), &["result", "list"], "fundingRateTimestamp"),
+        ("okx_fund", ext(cfg, format!("https://www.okx.com/api/v5/public/funding-rate-history?instId={ccy}-USDT-SWAP&limit=400")), &["data"], "fundingTime"),
+        ("bybit_fund", ext(cfg, format!("https://api.bybit.com/v5/market/funding/history?category=linear&symbol={ccy}USDT&limit=200")), &["result", "list"], "fundingRateTimestamp"),
     ];
-    for (k, got, path_, tk) in srcs {
-        let r = (|| -> Result<Map<String, V>, String> {
-            let mut rows = got?;
-            if !rtbase::truthy(&rows) {
-                rows = json!([]);
-            }
-            for p in path_ {
-                rows = match rows {
-                    Value::Object(m) => m.get(*p).cloned().filter(rtbase::truthy).unwrap_or(json!([])),
-                    v if !rtbase::truthy(&v) => json!([]),
-                    _ => return Err("AttributeError: get".into()),
-                };
-            }
-            let mut acc: Vec<(String, Vec<f64>)> = vec![];
-            for r in arr(&rows)? {
-                let d = xday(pi(&key(&r, tk)?)?);
-                let j = match acc.iter().position(|x| x.0 == d) {
-                    Some(j) => j,
-                    None => {
-                        acc.push((d, vec![]));
-                        acc.len() - 1
-                    }
-                };
-                acc[j].1.push(pf(&key(&r, "fundingRate")?)?);
-            }
-            let full = acc.iter().map(|x| x.1.len()).max().unwrap_or(0);
-            let last = acc.iter().map(|x| x.0.clone()).max();
-            let mut m = Map::new();
-            for (d, v) in &acc {
-                if v.len() == full || Some(d) == last.as_ref() {
-                    if v.is_empty() {
-                        return Err("ZeroDivisionError: division by zero".into());
-                    }
-                    m.insert(d.clone(), json!(v.iter().fold(0.0, |a, x| a + x) / v.len() as f64));
-                }
-            }
-            Ok(m)
-        })();
+    srcs.map(|(k, got, path, tk)| {
+        let r = got.and_then(|rows| dig_or_empty(if rtbase::truthy(&rows) { rows } else { json!([]) }, path)).and_then(|rows| daily_mean_funding(&rows, tk));
         match r {
             Ok(m) => {
                 if m.is_empty() {
                     (cfg.log)(&format!("[xcvd] {a}: {k} 원천 빈 응답(오류 코드일 수 있음) -- 쌓인 값만 씀"));
                 }
-                new[ix(k)] = m;
+                (k, Some(m))
             }
-            Err(e) => (cfg.log)(&format!("[xcvd] {a}: {k} 실패 {e}").chars().take(200).collect::<String>()),
+            Err(e) => {
+                (cfg.log)(&format!("[xcvd] {a}: {k} 실패 {e}").chars().take(200).collect::<String>());
+                (k, None)
+            }
+        }
+    })
+}
+
+/// 펀딩 행 → 날짜별 평균(정산 수가 가장 많은 날과 같은 수를 가진 날 + 마지막 날만)
+fn daily_mean_funding(rows: &V, tk: &str) -> Result<Map<String, V>, String> {
+    let mut acc: Vec<(String, Vec<f64>)> = vec![];
+    for r in arr(rows)? {
+        let d = xday(xpi(&key(&r, tk)?)?);
+        let j = match acc.iter().position(|x| x.0 == d) {
+            Some(j) => j,
+            None => {
+                acc.push((d, vec![]));
+                acc.len() - 1
+            }
+        };
+        acc[j].1.push(xpf(&key(&r, "fundingRate")?)?);
+    }
+    let full = acc.iter().map(|x| x.1.len()).max().unwrap_or(0);
+    let last = acc.iter().map(|x| x.0.clone()).max();
+    let mut m = Map::new();
+    for (d, v) in &acc {
+        if v.len() == full || Some(d) == last.as_ref() {
+            if v.is_empty() {
+                return Err("ZeroDivisionError: division by zero".into());
+            }
+            m.insert(d.clone(), json!(v.iter().fold(0.0, |a, x| a + x) / v.len() as f64));
         }
     }
+    Ok(m)
+}
+
+/// 쌓인 값 + 새 값(새 값이 이김) · 전부 비면 RuntimeError · readonly 가 아니면 쌓기 파일을 원자적으로 바꿔 씀.
+fn xcvd_merge_write(cfg: &Config, a: &str, path: &std::path::Path, cur: &Map<String, V>, new: &[Map<String, V>]) -> R<V> {
     let mut out = Map::new();
     for (j, k) in XCVD_KEYS.iter().enumerate() {
         let mut m = match cur.get(*k) {
@@ -497,7 +560,7 @@ fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
             std::fs::create_dir_all(path.parent().unwrap())?;
             let tmp = path.with_file_name(format!("{a}.json.{}.tmp", std::process::id()));
             std::fs::write(&tmp, rtbase::dumps_default(&out))?;
-            std::fs::rename(&tmp, &path)
+            std::fs::rename(&tmp, path)
         };
         w().map_err(|e| PyErr(format!("OSError: {e}")))?;
     }
