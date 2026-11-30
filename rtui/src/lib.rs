@@ -549,5 +549,12 @@ pub fn asset_cfg(a: &str) -> Option<(&'static str, usize, &'static str)> {
     })
 }
 
+/// 측정용 시계(ms · performance.now) -- 네이티브 시험은 0
+#[cfg(target_arch = "wasm32")]
+pub fn clock() -> f64 { web::perf_now() }
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clock() -> f64 { 0.0 }
+thread_local! { /** 한 화면 프레임 나눠 재기(카드 11 + 앞 + 뒤 · 합 ms · 장 수) -- web.rs prof() 가 비우며 돌려준다 */ pub static PROF: std::cell::RefCell<([f64; 13], u32)> = const { std::cell::RefCell::new(([0.0; 13], 0)) }; }
+pub fn prof_add(k: usize, ms: f64) { PROF.with(|p| p.borrow_mut().0[k] += ms); }
 #[cfg(target_arch = "wasm32")]
 mod web;

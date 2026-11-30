@@ -213,6 +213,15 @@ pub fn ord_state() -> String {
 }
 #[wasm_bindgen]
 pub fn inp_act(name: &str) { with(|c| { let api = c.feed.urls.api.clone(); crate::inp::act(name, &api); c.feed.dirty = true; }); }
+pub fn perf_now() -> f64 { now() }
+/// 측정: 한 화면 프레임을 나눈 평균 ms(이름 → ms) 를 비우며 돌려준다
+#[wasm_bindgen]
+pub fn prof() -> String {
+    let names = ["main", "head", "ticker", "mth", "s1", "mc", "fc", "mt", "news", "opt", "acc", "pre", "post"];
+    crate::PROF.with(|p| { let mut p = p.borrow_mut(); let n = p.1.max(1) as f64;
+        let v: serde_json::Map<String, serde_json::Value> = names.iter().zip(p.0.iter()).map(|(k, s)| (k.to_string(), serde_json::json!((s / n * 100.0).round() / 100.0))).collect();
+        let out = serde_json::json!({"frames": p.1, "ms": v}).to_string(); *p = ([0.0; 13], 0); out })
+}
 /// 측정: [ui() 끝 시각..] NaN [ui() 시간 ms..] 를 비우며 돌려준다
 #[wasm_bindgen]
 pub fn take_lat() -> Vec<f64> { LAT.with(|l| { let mut l = l.borrow_mut(); let mut v = std::mem::take(&mut l.0); v.push(f64::NAN); v.extend(std::mem::take(&mut l.1)); v }) }
