@@ -6,6 +6,13 @@
 #[path = "../src/fpd.rs"]
 #[allow(dead_code)]
 mod fpd;
+// fpd.rs 의 청산 히트맵(11-30)이 부르는 crate::ctx_rest·crate::py 자리
+mod ctx_rest {
+    pub use rtserve::ctx_rest::*;
+}
+mod py {
+    pub use rtserve::py::*;
+}
 
 use serde_json::Value;
 use std::path::PathBuf;

@@ -525,8 +525,8 @@ requests 경로(macro_trend)는 server.py:171 의 binance_ban_guard 가 Session.
 | `/api/liquidation-map/tiers` (4847 → 3359) | 1h limit days×24+2 · 1500 넘으면 endTime 으로 앞쪽(1d 1회 … 365d 6회) | 1~60 | `liquidation_tiers:{a}:{d}` 60(365d 300)/600 | 502 JSON · days 밖 = 조용히 1 | compute_tier_profile | **옮김**(src/liqmap.rs · 11-28) |
 | `/api/position-profile` (4785 → 3418·3388) | 첫 적재: openInterestHist 5m limit 500 ×18 + klines 5m limit 1500 ×6 · 증분: 각 1(5분봉 닫힌 뒤 · 60초 간격) | ≥60 + oiHist(모름) | `position_profile:{a}:{wins}:{rng}` 1/600 · pos_books(코인 장부) · 실패 백오프 60초 | 502 JSON position_profile_upstream_error · 404 flow_off · 400 bad_range | position_profile.py 204줄(numpy exp·pairwise 합) · **흐름 메모리(oi_1s·footprint sec·bars)** | 다음 |
 | `/api/sr-watch` (2060) | 직접 없음 -- sr_break_loop(2063~2105) 이 10초마다 load_liquidation_map 을 불러 채운 메모리 | (청산맵 몫) | 메모리 | — | sr_breaks·sr_watch_view + footprint sec | **막힘**: 청산맵 먼저 |
-| `/api/footprint-daily/heat` · `/api/footprint-4h/heat` (3928·3914 → 3753) | klines 1h limit 500 ×1(둘이 공유) | 5 | `fp_daily_k1h_{a}` 600/3600 · 바깥 `fp_*_heat_{a}_{from}_{to}_{row}` 300/1800 | 받기 실패 = 빈 heat 를 300초 캐시 | footprint_daily heat_at → 청산맵 내부 함수 · 소급 parquet | 다음 |
-| `/api/footprint-daily/xcvd` (3853) | 현물 klines·OKX 3·Bybit 2·fapi fundingRate·OKX funding = 8 | 현물 2(?)·fundingRate(모름) | `fp_xcvd_{a}` 3600/21600 + 디스크 누적 data/live/xcvd/{a}.json | 전부 실패 = RuntimeError(차가우면 500) | dict 합치기 75줄 · 🔴파일 쓰기(병행 중 READONLY 와 부딪힘) | 다음 |
+| `/api/footprint-daily/heat` · `/api/footprint-4h/heat` (3928·3914 → 3753) | klines 1h limit 500 ×1(둘이 공유) | 5 | `fp_daily_k1h_{a}` 600/3600 · 바깥 `fp_*_heat_{a}_{from}_{to}_{row}` 300/1800 | 받기 실패 = 빈 heat 를 300초 캐시 | footprint_daily heat_at → 청산맵 내부 함수 · 소급 parquet | **옮김**(fpd.rs heat · 11-30) |
+| `/api/footprint-daily/xcvd` (3853) | 현물 klines·OKX 3·Bybit 2·fapi fundingRate·OKX funding = 8 | 현물 2(?)·fundingRate(모름) | `fp_xcvd_{a}` 3600/21600 + 디스크 누적 data/live/xcvd/{a}.json | 전부 실패 = RuntimeError(차가우면 500) | dict 합치기 75줄 · 🔴파일 쓰기(병행 중 READONLY 와 부딪힘) | **옮김**(api3.rs · 11-30) |
 | `/api/footprint-week` (4183 → 4161) | klines 5m limit 1000 · 4000행까지 쪽(보통 4회) | 20 | `fp_week_k5_{a}` 600/3600 · `fp_week_{a}` 300/1800 | 받기 실패 = candles [] 를 300초 캐시 | hot SQLite·duckdb 테이프 재구성이 본체 | 다음 |
 | `/api/macro-trend` (2125 → macro_trend.payload) | FRED 20계열(3번 시도) + DefiLlama 1 + fapi 1d limit 1200 ×2 | 20 | `macro_trend` 3600/21600 · 실패 payload 도 캐시 | 200 ok false | macro_trend.py 434줄(pandas) · 키 필요 | 제안: 파이썬 워커가 파일로 |
 | `/api/push/test` POST (4923) | 구독마다 웹푸시 POST(새 세션 · 가드 밖) | — | — | VAPID 키 없음 503 | RFC8291 암호화 | 알림 묶음과 함께 |
@@ -555,6 +555,15 @@ requests 경로(macro_trend)는 server.py:171 의 binance_ban_guard 가 Session.
 - 정답지 `tools/gen_liqmap_fixture.py`(원본 모듈 import + 적재 함수 옮겨 적음) → `tests/liqmap_parity.rs` 22요청 본문·상태·보낸 요청 열 같음 · 양성 대조(사본 변이) 6/6 잡음(memo 마지막 경계 변이는 한 번 호출 시나리오라 같은 값 -- 등가).
 - 알려진 차이: RTSERVE_REST 없음 = 503 `rest_off`(원본에 없는 갈래) · 밴·가중치 = 503 글자(원본 미포착 HTTPServiceUnavailable 과 같음).
 - 남음: heat 둘(FPD h4_heat_payload·소급 parquet) · `/api/sr-watch`(sr_break_loop = 텔레그램 보냄 + 코인별 1초 체결가 -- 병행 중 중복 알림 결정 필요).
+
+### 10-3d. 풋프린트 청산 히트맵 2 · 거래소별 CVD·OI(2026-11-30)
+- `/api/footprint-daily/heat` · `/api/footprint-4h/heat`(server.py _fp_k1h 3684~3695 · 3845·3859 · footprint_daily.py heat_at·rebin_heat·load_heat·klines_1h·heat_payload·h4_heat_payload 385~517 → `src/fpd.rs` 끝 · 손잡이 `src/api3.rs`):
+  1시간봉 500 = `model::fetch_binance`(한 문) · swr `fp_daily_k1h_{a}` 600/3600(실패 = None · 캐시 안 됨) → 바깥 `fp_{daily|4h}_heat_{a}_{from}_{to}_{row}` 300/1800 · 계산 = rtmodel::regime_band prepare·bins(5분봉 없음) ·
+  소급본 `data/footprint_daily/<SYM>_liqheat.parquet`(DuckDB · s 열 없으면 두 칸 꼴) · 굳힘 캐시(닫힌 날 · 닫힌 4시간 칸 · 9일 지난 칸 버림) = 원본과 같다.
+- `/api/footprint-daily/xcvd`(_xcvd_refresh 3705~3782 · 3784): 바이낸스 선물 fundingRate = `fetch_binance` · 현물 klines·OKX 3·Bybit 2·OKX·Bybit 펀딩 = `ext_get`(문 밖 -- ext 시험 뿌리에 okx·bybit 더함 · 현물은 밴 파일이 밴 중이면 안 보냄) ·
+  swr `fp_xcvd_{a}` 3600/21600 · 쌓기 파일 `data/live/xcvd/<코인>.json`(같은 tmp 이름·json.dumps 바이트).
+- 정답지 `tools/gen_fpdheat_fixture.py`(원본 footprint_daily 모듈 + 손잡이 옮겨 적음 · 지어낸 입력) → `tests/fpdheat_parity.rs` 30요청 본문·상태·보낸 요청 열 + 쌓기 파일 바이트.
+- 원본과 다른 것: readonly(병행)면 xcvd 쌓기 파일을 안 쓴다 · 현물 418/429 는 밴 파일에 안 적는다(ext_get) · 받기 시간 제한(OKX·Bybit·현물 10 → 30초) · 1시간봉 행은 10칸 이상이어야(parse_klines).
 
 ### 10-3c. 전환 준비(2026-11-28)
 - `/api/market-context` 붙임(`src/mc_live.rs` · rtserve/CTX.md §D «붙임»). REST 몫(fundingRate·Deribit DVOL)은 `RTSERVE_REST` 있을 때만 · 바이낸스는 `binance_get` 한 문.

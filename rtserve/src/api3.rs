@@ -19,6 +19,9 @@ pub fn routes(p: &str) -> Vec<(&'static str, Handler)> {
         "/api/footprint-daily/cells" => vec![("GET", fp_daily_cells)],
         "/api/footprint-4h" => vec![("GET", fp_4h)],
         "/api/footprint-4h/cells" => vec![("GET", fp_4h_cells)],
+        "/api/footprint-daily/heat" => vec![("GET", fp_daily_heat)],
+        "/api/footprint-4h/heat" => vec![("GET", fp_4h_heat)],
+        "/api/footprint-daily/xcvd" => vec![("GET", fp_xcvd)],
         _ => Vec::new(),
     }
 }
@@ -255,6 +258,250 @@ fn fp_4h_cells(cfg: &Config, req: &Req) -> Resp {
         Ok(v) => Resp::json(&v),
         Err(_) => crate::server_error(),
     }
+}
+
+// ───────────────── 청산 히트맵 2 · 거래소별 CVD·OI(2026-11-30 · server.py _fp_k1h 3684~3695 · api_footprint_4h_heat 3845 · api_footprint_daily_heat 3859 ·
+//                   _xcvd_refresh 3705~3782 · api_footprint_daily_xcvd 3784 · 계산은 fpd.rs heat_payload·h4_heat_payload) ─────────────────
+
+/// _fp_k1h: 코인 1시간봉 500개(받은 시각 기준 마감봉만 · swr 600/3600) -- 못 받으면 None(배경 없이 그린다 · 실패는 캐시 안 됨)
+fn fp_k1h(cfg: &Config, a: &str, sym: &str) -> Option<V> {
+    let (c, sym) = (cfg.clone(), sym.to_string());
+    cfg.swr.get(&format!("fp_daily_k1h_{a}"), 600.0, 3600.0, Arc::new(move || {
+        let raw = crate::model::fetch_binance(&c, &format!("{}/fapi/v1/klines?symbol={sym}&interval=1h&limit=500", c.rest), Some("fp_daily_heat_klines")).map_err(PyErr)?;
+        let now_ms = (c.now)() * 1000.0;
+        Ok(match raw {
+            Some(Value::Array(rows)) => {
+                let mut keep = vec![];
+                for r in rows {
+                    if (crate::ctx_rest::py_int(r.get(6).ok_or_else(|| PyErr("IndexError".into()))?).map_err(PyErr)? as f64) < now_ms {
+                        keep.push(r);
+                    }
+                }
+                Value::Array(keep)
+            }
+            x => x.unwrap_or(Value::Null),
+        })
+    })).ok()
+}
+
+/// 두 heat: 칸 키 검사 → row → 1시간봉(바깥 캐시보다 먼저 -- 원본 차례) → swr(300 · 낡은 값 1800) · ValueError = 400 range
+fn fp_heat(cfg: &Config, req: &Req, h4: bool) -> Resp {
+    let (a, f) = tri!(fpd_asset(cfg, req));
+    let (frm, to) = if h4 { (tri!(iso_h4_q(req, "from")), tri!(iso_h4_q(req, "to"))) } else { (tri!(iso_day_q(req, "from")), tri!(iso_day_q(req, "to"))) };
+    let (Some(frm), Some(to)) = (frm, to) else { return crate::http_exc(400, Some("from_to"), &[]) };
+    let row = crate::fpd::parse_row(req.q("row"), f.sp.cell);
+    let raw = fp_k1h(cfg, &a, &f.sp.symbol);
+    let key = format!("fp_{}_heat_{a}_{frm}_{to}_{row}", if h4 { "4h" } else { "daily" });
+    let c = cfg.clone();
+    match cfg.swr.get(&key, 300.0, 1800.0, Arc::new(move || {
+        let f = fpd_of(&c, &a).unwrap();
+        let r = if h4 { f.h4_heat_payload((c.now)(), &frm, &to, row, raw.as_ref()) } else { f.heat_payload((c.now)(), &frm, &to, row, raw.as_ref()) };
+        r.map_err(PyErr)
+    })) {
+        Ok(v) => Resp::json(&v),
+        Err(PyErr(m)) if m == "range" => crate::http_exc(400, Some("range"), &[]),
+        Err(_) => crate::server_error(),
+    }
+}
+
+fn fp_daily_heat(cfg: &Config, req: &Req) -> Resp {
+    fp_heat(cfg, req, false)
+}
+
+fn fp_4h_heat(cfg: &Config, req: &Req) -> Resp {
+    fp_heat(cfg, req, true)
+}
+
+const XCVD_CCY: [(&str, &str); 3] = [("eth", "ETH"), ("btc", "BTC"), ("xrp", "XRP")]; // 주식은 현물·다른 거래소가 없다
+const XCVD_KEYS: [&str; 9] = ["bn_spot", "okx_spot", "okx_fut", "okx_oi", "bybit_oi", "px", "bn_fund", "okx_fund", "bybit_fund"];
+const XCVD_VER: i64 = 3;
+
+/// api_footprint_daily_xcvd: FPD 밖 = 400 asset · 주식 = {} · swr 3600/21600
+fn fp_xcvd(cfg: &Config, req: &Req) -> Resp {
+    let (a, _) = tri!(fpd_asset(cfg, req));
+    let Some(&(_, ccy)) = XCVD_CCY.iter().find(|x| x.0 == a) else { return Resp::json(&json!({})) };
+    let c = cfg.clone();
+    match cfg.swr.get(&format!("fp_xcvd_{a}"), 3600.0, 6.0 * 3600.0, Arc::new(move || xcvd_refresh(&c, &a, ccy))) {
+        Ok(v) => Resp::json(&v),
+        Err(_) => crate::server_error(),
+    }
+}
+
+/// UTC 날짜(ms)
+fn xday(ms: i64) -> String {
+    crate::fpd::ds(ms.div_euclid(86_400_000))
+}
+
+type Rows = Result<Value, String>;
+
+/// _xcvd_refresh: 원천 8개(바이낸스 현물 일봉 · OKX 테이커 현물·계약 · OKX OI · Bybit OI · 펀딩 셋)를 날짜별로 받아 data/live/xcvd/<코인>.json 에 쌓은 것과 합친다.
+/// 원천 하나가 죽어도(예외 · 200 아님 · 빈 응답) 나머지·쌓인 값은 그대로 · 전부 비면 RuntimeError(swr 가 옛 응답).
+/// 바깥 받기: 바이낸스 선물 fundingRate = model::fetch_binance(한 문) · 현물·OKX·Bybit = ext_get(문 밖 · 현물은 밴 파일이 밴 중이면 안 보냄 -- 원본 가드).
+fn xcvd_refresh(cfg: &Config, a: &str, ccy: &str) -> R<V> {
+    use crate::ctx_rest::{py_float as pf, py_int as pi};
+    let path = cfg.live_dir().join("xcvd").join(format!("{a}.json"));
+    let mut cur = match std::fs::read_to_string(&path).ok().and_then(|s| py::loads(&s).ok()) {
+        Some(Value::Object(m)) => m,
+        Some(v) => return err("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(&v))),
+        None => Map::new(),
+    };
+    let ver = cur.get("v").and_then(py::num).unwrap_or(0.0);
+    if ver < 2.0 {
+        cur.retain(|k, _| k != "okx_oi" && k != "bybit_oi");
+    }
+    if ver < 3.0 {
+        cur.retain(|k, _| !["bn_fund", "okx_fund", "bybit_fund"].contains(&k.as_str()));
+    }
+    let mut new: Vec<Map<String, V>> = vec![Map::new(); XCVD_KEYS.len()];
+    let ix = |k: &str| XCVD_KEYS.iter().position(|x| *x == k).unwrap();
+    let ext = |u: String| -> Rows { crate::model::ext_get(cfg, &u) };
+    let okx_day = |v: &V| pi(v).map(|ms| xday(ms + 8 * 3_600_000));
+    let arr = |v: &V| v.as_array().cloned().ok_or_else(|| "TypeError: not iterable".to_string());
+    let obj_get = |v: &V, k: &str| -> Result<V, String> {
+        // (x or {}).get(k, [])
+        match v {
+            Value::Object(m) => Ok(m.get(k).cloned().unwrap_or(json!([]))),
+            v if !py::truthy(v) => Ok(json!([])),
+            _ => Err("AttributeError: get".into()),
+        }
+    };
+    let at = |r: &V, j: usize| r.get(j).cloned().ok_or_else(|| "IndexError".to_string());
+    let key = |r: &V, k: &str| r.get(k).cloned().ok_or_else(|| format!("KeyError: {k}"));
+    // 바이낸스 현물 일봉: 테이커 매수 2배 − 거래대금(USDT) · 종가
+    let banned = rtmodel::ban::ban_left(&cfg.live_dir().join("binance_ban_until"), (cfg.now)()) > 0.0;
+    let _ = (|| -> Result<(), String> {
+        let v = if banned { V::Null } else { ext(format!("https://api.binance.com/api/v3/klines?symbol={ccy}USDT&interval=1d&limit=1000")).unwrap_or(V::Null) };
+        for r in if py::truthy(&v) { arr(&v)? } else { vec![] } {
+            let d = xday(pi(&at(&r, 0)?)?);
+            let x = 2.0 * pf(&at(&r, 10)?)? - pf(&at(&r, 7)?)?;
+            new[ix("bn_spot")].insert(d.clone(), json!(x));
+            new[ix("px")].insert(d, json!(pf(&at(&r, 4)?)?));
+        }
+        Ok(())
+    })();
+    let mut px = cur.get("px").and_then(V::as_object).cloned().unwrap_or_default();
+    px.extend(new[ix("px")].clone());
+    let pxd = |d: &str| px.get(d).and_then(py::num);
+    let okx = "https://www.okx.com/api/v5/rubik/stat";
+    for (it, k) in [("SPOT", "okx_spot"), ("CONTRACTS", "okx_fut")] {
+        let _ = (|| -> Result<(), String> {
+            let v = ext(format!("{okx}/taker-volume?ccy={ccy}&instType={it}&period=1D")).unwrap_or(V::Null);
+            for r in arr(&obj_get(&v, "data")?)? {
+                let (d, x) = (okx_day(&at(&r, 0)?)?, pf(&at(&r, 2)?)? - pf(&at(&r, 1)?)?); // [ts, 매도, 매수]
+                if it == "CONTRACTS" {
+                    new[ix(k)].insert(d, json!(x));
+                } else if let Some(p) = pxd(&d) {
+                    new[ix(k)].insert(d, json!(x * p));
+                }
+            }
+            Ok(())
+        })();
+    }
+    let _ = (|| -> Result<(), String> {
+        let v = ext(format!("{okx}/contracts/open-interest-volume?ccy={ccy}&period=1D")).unwrap_or(V::Null);
+        for r in arr(&obj_get(&v, "data")?)? {
+            let x = pf(&at(&r, 1)?)?;
+            new[ix("okx_oi")].insert(xday(pi(&at(&r, 0)?)?), json!(x)); // 1D 값 = 그 ts(UTC 16시) 스냅숏 -- 그 UTC 날짜
+        }
+        Ok(())
+    })();
+    let _ = (|| -> Result<(), String> {
+        let v = ext(format!("https://api.bybit.com/v5/market/open-interest?category=linear&symbol={ccy}USDT&intervalTime=1d&limit=200")).unwrap_or(V::Null);
+        let res = match v {
+            Value::Object(m) => m.get("result").cloned().filter(py::truthy).unwrap_or(json!({})),
+            v if !py::truthy(&v) => json!({}),
+            _ => return Err("AttributeError: get".into()),
+        };
+        for r in arr(&obj_get(&res, "list")?)? {
+            let d = xday(pi(&key(&r, "timestamp")?)? - 1); // 1d 값 = 그날 00:00 스냅숏 = 전날 마감
+            if let Some(p) = pxd(&d) {
+                let x = pf(&key(&r, "openInterest")?)? * p;
+                new[ix("bybit_oi")].insert(d, json!(x));
+            }
+        }
+        Ok(())
+    })();
+    // 펀딩: 그날 평균(정산 수를 다 가진 날 + 마지막 날만)
+    let srcs: [(&str, Rows, &[&str], &str); 3] = [
+        ("bn_fund", crate::model::fetch_binance(cfg, &format!("{}/fapi/v1/fundingRate?symbol={ccy}USDT&limit=1000", cfg.rest), None).map(|v| v.unwrap_or(V::Null)), &[], "fundingTime"),
+        ("okx_fund", ext(format!("https://www.okx.com/api/v5/public/funding-rate-history?instId={ccy}-USDT-SWAP&limit=400")), &["data"], "fundingTime"),
+        ("bybit_fund", ext(format!("https://api.bybit.com/v5/market/funding/history?category=linear&symbol={ccy}USDT&limit=200")), &["result", "list"], "fundingRateTimestamp"),
+    ];
+    for (k, got, path_, tk) in srcs {
+        let r = (|| -> Result<Map<String, V>, String> {
+            let mut rows = got?;
+            if !py::truthy(&rows) {
+                rows = json!([]);
+            }
+            for p in path_ {
+                rows = match rows {
+                    Value::Object(m) => m.get(*p).cloned().filter(py::truthy).unwrap_or(json!([])),
+                    v if !py::truthy(&v) => json!([]),
+                    _ => return Err("AttributeError: get".into()),
+                };
+            }
+            let mut acc: Vec<(String, Vec<f64>)> = vec![];
+            for r in arr(&rows)? {
+                let d = xday(pi(&key(&r, tk)?)?);
+                let j = match acc.iter().position(|x| x.0 == d) {
+                    Some(j) => j,
+                    None => {
+                        acc.push((d, vec![]));
+                        acc.len() - 1
+                    }
+                };
+                acc[j].1.push(pf(&key(&r, "fundingRate")?)?);
+            }
+            let full = acc.iter().map(|x| x.1.len()).max().unwrap_or(0);
+            let last = acc.iter().map(|x| x.0.clone()).max();
+            let mut m = Map::new();
+            for (d, v) in &acc {
+                if v.len() == full || Some(d) == last.as_ref() {
+                    if v.is_empty() {
+                        return Err("ZeroDivisionError: division by zero".into());
+                    }
+                    m.insert(d.clone(), json!(v.iter().fold(0.0, |a, x| a + x) / v.len() as f64));
+                }
+            }
+            Ok(m)
+        })();
+        match r {
+            Ok(m) => {
+                if m.is_empty() {
+                    (cfg.log)(&format!("[xcvd] {a}: {k} 원천 빈 응답(오류 코드일 수 있음) -- 쌓인 값만 씀"));
+                }
+                new[ix(k)] = m;
+            }
+            Err(e) => (cfg.log)(&format!("[xcvd] {a}: {k} 실패 {e}").chars().take(200).collect::<String>()),
+        }
+    }
+    let mut out = Map::new();
+    for (j, k) in XCVD_KEYS.iter().enumerate() {
+        let mut m = match cur.get(*k) {
+            None => Map::new(),
+            Some(Value::Object(m)) => m.clone(),
+            Some(_) => return err("TypeError", "'dict' required"),
+        };
+        m.extend(new[j].clone());
+        out.insert(k.to_string(), V::Object(m));
+    }
+    out.insert("v".into(), json!(XCVD_VER));
+    if new.iter().all(Map::is_empty) {
+        (cfg.log)(&format!("[xcvd] {a}: 모든 원천 실패 -- 쌓인 값만 있음"));
+        return err("RuntimeError", "xcvd_all_sources_failed");
+    }
+    let out = V::Object(out);
+    // ponytail: 병행 가동(readonly)이면 쌓기 파일을 쓰지 않는다(파이썬 8787 이 같은 파일을 쓴다) -- 응답만
+    if !cfg.readonly {
+        let w = || -> std::io::Result<()> {
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            let tmp = path.with_file_name(format!("{a}.json.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, rtcollect::py_dumps_default(&out))?;
+            std::fs::rename(&tmp, &path)
+        };
+        w().map_err(|e| PyErr(format!("OSError: {e}")))?;
+    }
+    Ok(out)
 }
 
 // ───────────────── /api/flow/heatmap(server.py api_flow_heatmap 4692~4732 · 계산 heatmap.rs · 읽기 raster_read.rs) ─────────────────

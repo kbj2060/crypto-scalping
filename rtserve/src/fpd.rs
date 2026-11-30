@@ -56,7 +56,7 @@ fn civil(z: i64) -> (i64, i64, i64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
 }
-fn ds(day: i64) -> String {
+pub(crate) fn ds(day: i64) -> String {
     let (y, m, d) = civil(day);
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -322,7 +322,13 @@ struct St {
     h4_live: Vec<(String, Bucket)>,
     h4_at: f64,
     h4_gap_at: f64,
+    /// 청산 히트맵(footprint_daily.py 437 `_heat` · 211 `_h4_heat`): 소급본(mtime, 날짜 → 칸, 마지막 날) · 굳힌 최근 날 · 닫힌 4시간 칸
+    heat_hist: Option<(f64, HashMap<String, Heat>, Option<String>)>,
+    heat_recent: HashMap<String, Heat>,
+    h4_heat: BTreeMap<String, Heat>,
 }
+/// (칸 가격[], w[], s[] -- 옛 소급본은 s 없음)
+type Heat = (Vec<f64>, Vec<f64>, Option<Vec<f64>>);
 type CtxLake = (HashMap<String, f64>, BTreeMap<String, [f64; 2]>, Option<i64>);
 
 pub type Res<T> = Result<T, String>;
@@ -737,4 +743,187 @@ pub fn cols_since(full: &V, since: Option<&str>) -> V {
     let mut out = full.as_object().cloned().unwrap_or_default();
     out.insert("cols".into(), V::Object(m));
     V::Object(out)
+}
+
+// ── 청산 히트맵(2026-11-30 옮김 · footprint_daily.py 385~517: heat_for_day·heat_at·rebin_heat·load_heat·klines_1h·heat_payload·h4_heat_payload) ──
+//   계산 = 라이브 청산맵과 같은 rtmodel::regime_band(prepare = _prepare_common(5분봉 없음 · 반감 240h) · bins = _bins_from_common).
+pub const HEAT_LOOKBACK_H: i64 = 168;
+type Kl = crate::ctx_rest::Kline;
+
+/// klines_1h(455~463): 1시간봉 원시 행 → 마감봉(close_ms < now×1000)만 · 비었으면 None.
+fn klines_1h(raw: Option<&V>, now: f64) -> Res<Option<Vec<Kl>>> {
+    let Some(raw) = raw.filter(|r| crate::py::truthy(r)) else { return Ok(None) };
+    let k = crate::ctx_rest::parse_klines(raw)?;
+    Ok(Some(k.into_iter().filter(|x| (x.close_ms as f64) < now * 1000.0).collect()))
+}
+
+/// float(f"{v:.4g}")
+fn g4(v: f64) -> f64 {
+    format!("{v:.3e}").parse().unwrap()
+}
+
+impl Fpd {
+    /// heat_at(393~418): end(초) 시점의 추정 청산 밀도 (가격, w 0~1, s) -- 가격 차례 · 창(7일)이 모자라면 빈 칸.
+    fn heat_at(&self, k: &[Kl], end: i64) -> Heat {
+        use rtmodel::regime_band as rb;
+        let empty = (vec![], vec![], Some(vec![]));
+        let (e, lb) = (end * 1000, HEAT_LOOKBACK_H * 3_600_000);
+        let win: Vec<&Kl> = k.iter().filter(|x| x.open_ms < e && x.open_ms >= e - lb).collect();
+        if win.len() < 20 || win[0].open_ms > e - lb + 2 * 3_600_000 {
+            return empty; // 500봉 밖으로 밀린 날 = 짧은 창으로 그리지 않는다
+        }
+        let w = rb::Win { t: win.iter().map(|x| x.open_ms.div_euclid(1000)).collect(), h: win.iter().map(|x| x.high).collect(), l: win.iter().map(|x| x.low).collect(),
+                          c: win.iter().map(|x| x.close).collect(), v: win.iter().map(|x| x.volume).collect() };
+        let cp = *w.c.last().unwrap();
+        let none = rb::Win { t: vec![], h: vec![], l: vec![], c: vec![], v: vec![] };
+        let Some(cm) = rb::prepare(&w, cp, &none) else { return empty };
+        let mid: Vec<f64> = (0..w.t.len()).map(|i| (w.h[i] + w.l[i]) / 2.0).collect();
+        let (Some(bm), Some(bc)) = (rb::bins(&cm, &mid), rb::bins(&cm, &cm.close)) else { return empty };
+        let bw = cm.bw;
+        let sides: [Vec<(i64, f64)>; 2] = [bm.into_iter().filter(|x| (x.0 as f64) * bw < cp).collect(), bc.into_iter().filter(|x| (x.0 as f64) * bw >= cp).collect()];
+        let tot = sides.iter().fold(0.0, |a, s| a + s.iter().fold(0.0, |b, x| b + x.1)); // 파이썬 3.11 sum(왼쪽부터)
+        let mut out: Vec<(f64, f64, f64)> = vec![];
+        for s in &sides {
+            let mx = s.iter().map(|x| x.1).reduce(f64::max).unwrap_or(0.0);
+            if mx > 0.0 {
+                out.extend(s.iter().filter(|x| x.1 > 0.0).map(|&(b, wv)| (crate::py::round_nd(b as f64 * bw, self.sp.dp), crate::py::round_nd(wv / mx, 4), wv / tot)));
+            }
+        }
+        out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        (out.iter().map(|x| x.0).collect(), out.iter().map(|x| x.1).collect(), Some(out.iter().map(|x| x.2).collect()))
+    }
+
+    /// rebin_heat(421~434): 칸 → row 칸. [첫 칸 하한, [칸 안 최대 w(np.round 3)], [칸 안 몫 합(.4g)]](s 없으면 둘째까지).
+    fn rebin_heat(&self, c: &Heat, row: i64) -> V {
+        let (p, w, s) = c;
+        let rc = row as f64 * self.sp.cell;
+        let k: Vec<i64> = p.iter().map(|x| (x / rc + 1e-9).floor() as i64).collect();
+        let lo = *k.iter().min().unwrap();
+        let n = (*k.iter().max().unwrap() - lo + 1) as usize;
+        let mut out = vec![0.0f64; n];
+        for (i, &j) in k.iter().enumerate() {
+            out[(j - lo) as usize] = out[(j - lo) as usize].max(w[i]);
+        }
+        let lo_px = py_round((lo * row) as f64 * self.sp.cell, self.sp.dp);
+        let o: Vec<f64> = out.into_iter().map(np_round3).collect();
+        match s {
+            None => json!([lo_px, o]),
+            Some(s) => {
+                let mut sm = vec![0.0f64; n];
+                for (i, &j) in k.iter().enumerate() {
+                    sm[(j - lo) as usize] += s[i];
+                }
+                json!([lo_px, o, sm.into_iter().map(g4).collect::<Vec<f64>>()])
+            }
+        }
+    }
+
+    /// load_heat(440~452): 소급본 `<hist>/<SYM>_liqheat.parquet`(day·price·w·[s]) -- mtime 이 바뀌면 다시 읽는다 · 없으면 ({}, None).
+    fn load_heat(&self, st: &mut St) -> Res<()> {
+        let f = self.src.hist.join(format!("{}_liqheat.parquet", self.sp.symbol));
+        let Some(mt) = mtime(&f) else { return Ok(()) }; // 원본: 파일이 없으면 ({}, None) -- 캐시는 그대로 둔다
+        if st.heat_hist.as_ref().is_some_and(|h| h.0 == mt) {
+            return Ok(());
+        }
+        let con = duckdb::Connection::open_in_memory().map_err(|e| e.to_string())?;
+        let src = format!("read_parquet('{}')", f.to_string_lossy());
+        let cols: Vec<String> = {
+            let mut q = con.prepare(&format!("select name from parquet_schema('{}')", f.to_string_lossy())).map_err(|e| e.to_string())?;
+            let r = q.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+            r.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        };
+        let has_s = cols.iter().any(|c| c == "s");
+        let q = format!("select substr(cast(day as varchar), 1, 10), cast(price as double), cast(w as double), {} from {src}", if has_s { "cast(s as double)" } else { "null::double" });
+        let mut s = con.prepare(&q).map_err(|e| e.to_string())?;
+        let mut by: HashMap<String, Heat> = HashMap::new();
+        let mut until: Option<String> = None;
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, Option<f64>>(3)?))).map_err(|e| e.to_string())? {
+            let (d, p, w, sv) = r.map_err(|e| e.to_string())?;
+            if until.as_ref().is_none_or(|u| d > *u) {
+                until = Some(d.clone());
+            }
+            let e = by.entry(d).or_insert_with(|| (vec![], vec![], has_s.then(Vec::new)));
+            e.0.push(p);
+            e.1.push(w);
+            if let Some(v) = e.2.as_mut() {
+                v.push(sv.unwrap_or(f64::NAN));
+            }
+        }
+        st.heat_hist = Some((mt, by, until));
+        Ok(())
+    }
+
+    /// heat_payload(466~490) -- /api/footprint-daily/heat 본문. 소급본 뒤 날(오늘 포함)은 raw_1h 로 · 그날 마지막 봉까지 있는 닫힌 날은 굳힌다.
+    pub fn heat_payload(&self, now: f64, frm: &str, to: &str, row: i64, raw_1h: Option<&V>) -> Res<V> {
+        let mut st = self.st.lock().unwrap();
+        let exists = self.src.hist.join(format!("{}_liqheat.parquet", self.sp.symbol)).exists();
+        self.load_heat(&mut st)?;
+        let (d0, d1) = (parse_day(frm).ok_or("range")?, parse_day(to).ok_or("range")?);
+        if d1 < d0 || d1 - d0 > 4000 {
+            return Err("range".into());
+        }
+        let today = day_of_sec(now.floor() as i64);
+        let hist = st.heat_hist.as_ref().filter(|_| exists).map(|h| (h.1.clone(), h.2.clone()));
+        let until = hist.as_ref().and_then(|h| h.1.clone());
+        let mut k: Option<Vec<Kl>> = None;
+        let mut out = Map::new();
+        for d in d0..=d1.min(today) {
+            let key = ds(d);
+            let mut c = hist.as_ref().and_then(|h| h.0.get(&key).cloned());
+            if c.is_none() && until.as_ref().is_none_or(|u| key > *u) {
+                c = if d < today { st.heat_recent.get(&key).cloned() } else { None };
+                if c.is_none() {
+                    if k.is_none() {
+                        k = klines_1h(raw_1h, now)?;
+                    }
+                    if let Some(k) = k.as_ref().filter(|k| !k.is_empty()) {
+                        let h = self.heat_at(k, (d + 1) * DAY);
+                        if d < today && k.last().unwrap().open_ms >= (d * DAY + 23 * 3600) * 1000 {
+                            st.heat_recent.insert(key.clone(), h.clone());
+                        }
+                        c = Some(h);
+                    }
+                }
+            }
+            if let Some(c) = c.filter(|c| !c.0.is_empty()) {
+                out.insert(key, self.rebin_heat(&c, row));
+            }
+        }
+        Ok(json!({"row": py_round(row as f64 * self.sp.cell, self.sp.dp), "heat": out, "lookback_h": HEAT_LOOKBACK_H, "until": until}))
+    }
+
+    /// h4_heat_payload(493~517) -- /api/footprint-4h/heat 본문. 칸 마감(형성 중이면 마지막 닫힌 1시간봉) 시점 · 닫힌 칸은 굳힘 · 60칸까지.
+    pub fn h4_heat_payload(&self, now: f64, frm: &str, to: &str, row: i64, raw_1h: Option<&V>) -> Res<V> {
+        let (t0, t1) = (h4_sec(frm).ok_or("range")?, h4_sec(to).ok_or("range")?);
+        if t1 < t0 || t1 - t0 > 60 * H4_SEC {
+            return Err("range".into());
+        }
+        let rowv = py_round(row as f64 * self.sp.cell, self.sp.dp);
+        let mut out = Map::new();
+        let Some(k) = klines_1h(raw_1h, now)?.filter(|k| !k.is_empty()) else {
+            return Ok(json!({"row": rowv, "heat": out, "lookback_h": HEAT_LOOKBACK_H}));
+        };
+        let mut st = self.st.lock().unwrap();
+        let last_end = k.last().unwrap().open_ms.div_euclid(1000) + 3600;
+        for t in (t0..=t1).step_by(H4_SEC as usize) {
+            let (key, bend) = (h4_key(t), t + H4_SEC);
+            let closed = bend <= last_end;
+            let c = match st.h4_heat.get(&key).filter(|_| closed) {
+                Some(c) => c.clone(),
+                None => {
+                    let c = self.heat_at(&k, bend.min(last_end));
+                    if closed {
+                        st.h4_heat.insert(key.clone(), c.clone());
+                    }
+                    c
+                }
+            };
+            if !c.0.is_empty() {
+                out.insert(key, self.rebin_heat(&c, row));
+            }
+        }
+        let floor = h4_key((now - ((H4_DAYS + 2) * DAY) as f64) as i64);
+        st.h4_heat.retain(|k, _| *k >= floor);
+        Ok(json!({"row": rowv, "heat": out, "lookback_h": HEAT_LOOKBACK_H}))
+    }
 }

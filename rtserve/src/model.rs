@@ -408,7 +408,7 @@ fn api_open_rev(cfg: &Config, _: &Req) -> Resp {
 pub(crate) fn ext_get(cfg: &Config, url: &str) -> Result<Value, String> {
     rest_on(cfg)?;
     let u = match &cfg.ext {
-        Some(b) => ["https://api.exchange.coinbase.com", "https://api.binance.com", "https://api.stlouisfed.org", "https://www.deribit.com"].iter()
+        Some(b) => ["https://api.exchange.coinbase.com", "https://api.binance.com", "https://api.stlouisfed.org", "https://www.deribit.com", "https://www.okx.com", "https://api.bybit.com"].iter()
             .find_map(|h| url.strip_prefix(h).map(|r| format!("{b}{r}"))).unwrap_or_else(|| url.into()),
         None => url.into(),
     };
