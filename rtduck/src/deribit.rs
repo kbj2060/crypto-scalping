@@ -7,6 +7,11 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use duckdb::types::Value as D;
+
+/// URL → 본문(Err = 접속 실패·raise_for_status).
+type Get<'a> = &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>;
+
 pub const WS: &str = "wss://www.deribit.com/ws/api/v2";
 pub const REST: &str = "https://www.deribit.com/api/v2/public/get_last_trades_by_currency_and_time";
 pub const API_CURRENCIES: [&str; 3] = ["ETH", "BTC", "USDC"];
@@ -64,15 +69,7 @@ pub fn parse_instrument(name: &str) -> Option<(f64, f64, bool)> {
         return None;
     }
     let strike: f64 = s.replace('d', ".").parse().ok()?;
-    Some((strike, (days_from_civil(y, mon, day) * 86_400 + 8 * 3600) as f64, t == "C"))
-}
-
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+    Some((strike, (rtbase::days_from_civil(y, mon, day) * 86_400 + 8 * 3600) as f64, t == "C"))
 }
 
 /// GEX `_bs_delta`
@@ -102,7 +99,6 @@ fn fnum(v: &Value) -> Result<f64, String> {
 
 /// `row(t)` -- DuckDB 에 넣을 값(파이썬 값 → DuckDB 형 변환은 원본 executemany 와 같게).
 pub fn row(t: &Value) -> Result<Vec<duckdb::types::Value>, String> {
-    use duckdb::types::Value as D;
     let g = |k: &str| t.get(k).filter(|v| !v.is_null());
     let need = |k: &str| t.get(k).ok_or_else(|| format!("KeyError: '{k}'"));
     let int = |v: Option<&Value>| -> Result<D, String> {
@@ -124,7 +120,7 @@ pub fn row(t: &Value) -> Result<Vec<duckdb::types::Value>, String> {
     let s = |v: &Value| match v {
         Value::String(s) => s.clone(),
         Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
-        Value::Number(n) => rtcollect::py_float_repr(n.as_f64().unwrap()),
+        Value::Number(n) => rtbase::float_repr(n.as_f64().unwrap()),
         o => o.to_string(),
     };
     let ts = match need("timestamp")? {
@@ -530,7 +526,7 @@ pub fn write_with(db: &Path, state: &Path, rows: &[Vec<duckdb::types::Value>], g
     out.insert("n_blocks_by_coin".into(), Value::Object(by_coin.iter().map(|(c, v)| ((*c).to_string(), json!(v.len()))).collect()));
     out.insert("flow_by_coin".into(), flow);
     let tmp = state.with_extension("json.tmp");
-    std::fs::write(&tmp, rtcollect::py_dumps_default_utf8(&Value::Object(out))).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, rtbase::dumps_default_utf8(&Value::Object(out))).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| e.to_string())?;
     Ok(added)
 }
 
@@ -544,58 +540,39 @@ pub fn last_ts(db: &Path) -> Result<Vec<Option<i64>>, String> {
     }).collect()
 }
 
+/// 옵션 체결 쪽 넘김(method_url = …/get_last_trades_by_currency_and_time · 오름차순 1000건씩 · has_more 이고 마지막 시각이 앞으로 갈 때까지) → 코인 종목 행을 out 에.
+fn page_option_trades(get: Get, method_url: &str, api: &str, start: i64, until_ms: i64, out: &mut Vec<Vec<D>>) -> Result<(), String> {
+    let mut start = start;
+    loop {
+        let u = format!("{method_url}?currency={api}&kind=option&start_timestamp={start}&end_timestamp={until_ms}&count=1000&sorting=asc&include_old=true");
+        let v: Value = serde_json::from_slice(&get(&u)?).map_err(|e| format!("JSONDecodeError: {e}"))?;
+        let res = v.get("result").ok_or("KeyError: 'result'")?;
+        let trades = res.get("trades").and_then(Value::as_array).cloned().unwrap_or_default();
+        for t in &trades {
+            if coin_of(t["instrument_name"].as_str().ok_or("TypeError")?).is_some() {
+                out.push(row(t)?);
+            }
+        }
+        let nxt = trades.iter().filter_map(|t| t["timestamp"].as_i64()).max().unwrap_or(start);
+        if !res.get("has_more").is_some_and(rtbase::truthy) || nxt <= start {
+            return Ok(());
+        }
+        start = nxt;
+    }
+}
+
 /// `backfill(since, until)` -- REST 쪽 넘김(get = URL → 본문 · Err = raise_for_status·접속 실패)
-pub fn backfill(since: &[i64], until_ms: i64, get: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> Result<Vec<Vec<duckdb::types::Value>>, String> {
+pub fn backfill(since: &[i64], until_ms: i64, get: Get) -> Result<Vec<Vec<D>>, String> {
     let mut out = vec![];
     for (api, s0) in API_CURRENCIES.iter().zip(since) {
-        let mut start = *s0;
-        loop {
-            let u = format!("{REST}?currency={api}&kind=option&start_timestamp={start}&end_timestamp={until_ms}&count=1000&sorting=asc&include_old=true");
-            let v: Value = serde_json::from_slice(&get(&u)?).map_err(|e| format!("JSONDecodeError: {e}"))?;
-            let res = v.get("result").ok_or("KeyError: 'result'")?;
-            let trades = res.get("trades").and_then(Value::as_array).cloned().unwrap_or_default();
-            for t in &trades {
-                if coin_of(t["instrument_name"].as_str().ok_or("TypeError")?).is_some() {
-                    out.push(row(t)?);
-                }
-            }
-            let nxt = trades.iter().filter_map(|t| t["timestamp"].as_i64()).max().unwrap_or(start);
-            if !res.get("has_more").is_some_and(rtcollect_truthy) || nxt <= start {
-                break;
-            }
-            start = nxt;
-        }
+        page_option_trades(get, REST, api, *s0, until_ms, &mut out)?;
     }
     Ok(out)
 }
 
-fn rtcollect_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 /// 파이썬 datetime.now(timezone.utc).isoformat()
 pub fn iso_utc(t: f64) -> String {
-    let us = (t * 1e6).round() as i64;
-    let (s, frac) = (us.div_euclid(1_000_000), us.rem_euclid(1_000_000));
-    let d = s.div_euclid(86_400);
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dd = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let sec = s.rem_euclid(86_400);
-    let f = if frac != 0 { format!(".{frac:06}") } else { String::new() };
-    format!("{:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}{f}+00:00", yoe + era * 400 + i64::from(m <= 2), sec / 3600, sec / 60 % 60, sec % 60)
+    crate::deribit_gex::iso_utc((t * 1e6).round() as i64)
 }
 
 pub const HIST: &str = "https://history.deribit.com/api/v2/public/";
@@ -611,127 +588,145 @@ fn fut_api(coin: &str) -> &'static str {
 }
 
 /// `_get(base, method, **params)` → result(timeout 30)
-fn get_r(get: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>, base: &str, method: &str, params: &[(&str, String)]) -> Result<Value, String> {
+fn get_r(get: Get, base: &str, method: &str, params: &[(&str, String)]) -> Result<Value, String> {
     let u = format!("{base}{method}?{}", params.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&"));
     let v: Value = serde_json::from_slice(&get(&u)?).map_err(|e| format!("JSONDecodeError: {e}"))?;
     v.get("result").cloned().ok_or_else(|| "KeyError: 'result'".into())
 }
 
-/// `reconcile()`(매시) -- 지난 3시간 history 체결(빠진 행·강제청산 표시) · 다리 수가 모자란 블록의 선물 헤지 다리 · 블록 RFQ. 반환 = 원본 사전.
-pub fn reconcile(db: &Path, now_ms: i64, get: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>, log: &mut dyn FnMut(String)) -> Result<Map<String, Value>, String> {
-    use duckdb::types::Value as D;
-    let since = now_ms - RECON_LOOKBACK_MS;
-    let mut rows: Vec<Vec<D>> = vec![];
+/// 파이썬 str(x): 글자는 그대로 · 그 밖은 JSON 글자.
+fn py_str(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        o => o.to_string(),
+    }
+}
+
+/// 원본 history 체결 쪽 넘김(지난 3시간 · 통화별) → option_trades 행.
+fn history_rows(get: Get, since: i64, now_ms: i64) -> Result<Vec<Vec<D>>, String> {
+    let mut rows = vec![];
     for api in API_CURRENCIES {
-        let mut t = since;
-        loop {
-            let res = get_r(get, HIST, "get_last_trades_by_currency_and_time", &[("currency", api.into()), ("kind", "option".into()), ("start_timestamp", t.to_string()),
-                ("end_timestamp", now_ms.to_string()), ("count", "1000".into()), ("sorting", "asc".into()), ("include_old", "true".into())])?;
-            let tr = res.get("trades").and_then(Value::as_array).cloned().unwrap_or_default();
-            for x in &tr {
-                if coin_of(x["instrument_name"].as_str().ok_or("TypeError")?).is_some() {
-                    rows.push(row(x)?);
-                }
-            }
-            let nxt = tr.iter().filter_map(|x| x["timestamp"].as_i64()).max().unwrap_or(t);
-            if !res.get("has_more").is_some_and(rtcollect_truthy) || nxt <= t {
-                break;
-            }
-            t = nxt;
+        page_option_trades(get, &format!("{HIST}get_last_trades_by_currency_and_time"), api, since, now_ms, &mut rows)?;
+    }
+    Ok(rows)
+}
+
+/// 빠진 체결 넣기 · 강제청산 표시 채우기(한 거래) → (선물 헤지 다리가 모자란 블록 (id, 첫 시각, 종목), RFQ 통화별 마지막 시각).
+fn store_history(db: &Path, rows: &[Vec<D>], liq: &[(String, String)], since: i64) -> Result<(Vec<(Option<String>, i64, String)>, HashMap<String, i64>), String> {
+    let _g = DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut con = connect(db)?;
+    let tx = con.transaction().map_err(|e| e.to_string())?;
+    {
+        let mut st = tx.prepare(&format!("INSERT OR IGNORE INTO option_trades VALUES ({})", vec!["?"; COLS.len()].join(","))).map_err(|e| e.to_string())?;
+        for r in rows {
+            st.execute(duckdb::params_from_iter(r.iter())).map_err(|e| e.to_string())?;
+        }
+        for (l, id) in liq {
+            tx.execute("UPDATE option_trades SET liquidation = ? WHERE trade_id = ? AND liquidation IS NULL", params![l, id]).map_err(|e| e.to_string())?;
         }
     }
-    let liq: Vec<(String, String)> = rows.iter().filter_map(|r| match (&r[11], &r[1]) {
-        (D::Text(l), D::Text(id)) if !l.is_empty() => Some((l.clone(), id.clone())),
-        _ => None,
-    }).collect();
-    let (need, last_rfq): (Vec<(Option<String>, i64, String)>, HashMap<String, i64>) = {
-        let _g = DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut con = connect(db)?;
-        let tx = con.transaction().map_err(|e| e.to_string())?;
-        {
-            let mut st = tx.prepare(&format!("INSERT OR IGNORE INTO option_trades VALUES ({})", vec!["?"; COLS.len()].join(","))).map_err(|e| e.to_string())?;
-            for r in &rows {
-                st.execute(duckdb::params_from_iter(r.iter())).map_err(|e| e.to_string())?;
-            }
-            for (l, id) in &liq {
-                tx.execute("UPDATE option_trades SET liquidation = ? WHERE trade_id = ? AND liquidation IS NULL", params![l, id]).map_err(|e| e.to_string())?;
-            }
-        }
-        tx.commit().map_err(|e| e.to_string())?;
-        let need = con.prepare("SELECT block_trade_id, min(ts_ms), any_value(instrument_name) FROM option_trades
-                                  WHERE is_block AND ts_ms >= ? GROUP BY 1
-                                  HAVING max(block_trade_leg_count) > count(*)
-                                     AND block_trade_id NOT IN (SELECT block_trade_id FROM block_future_legs)")
-            .and_then(|mut s| s.query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()).map_err(|e| e.to_string())?;
-        let last: Vec<(String, Option<i64>)> = con.prepare("SELECT api, max(ts_ms) FROM block_rfq_trades GROUP BY 1").and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()).map_err(|e| e.to_string())?;
-        (need, last.into_iter().filter_map(|(a, t)| t.map(|t| (a, t))).collect())
-    };
-    let mut fut: Vec<Vec<D>> = vec![];
-    for (bid, ts, inst) in &need {
+    tx.commit().map_err(|e| e.to_string())?;
+    let need = con.prepare("SELECT block_trade_id, min(ts_ms), any_value(instrument_name) FROM option_trades
+                              WHERE is_block AND ts_ms >= ? GROUP BY 1
+                              HAVING max(block_trade_leg_count) > count(*)
+                                 AND block_trade_id NOT IN (SELECT block_trade_id FROM block_future_legs)")
+        .and_then(|mut s| s.query_map([since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()).map_err(|e| e.to_string())?;
+    let last: Vec<(String, Option<i64>)> = con.prepare("SELECT api, max(ts_ms) FROM block_rfq_trades GROUP BY 1").and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()).map_err(|e| e.to_string())?;
+    Ok((need, last.into_iter().filter_map(|(a, t)| t.map(|t| (a, t))).collect()))
+}
+
+/// 블록의 선물 헤지 다리: 블록 첫 시각의 선물 체결 중 같은 block_trade_id(20시간 안이면 www · 넘으면 history).
+fn hedge_legs(get: Get, need: &[(Option<String>, i64, String)], now_ms: i64) -> Result<Vec<Vec<D>>, String> {
+    let mut fut = vec![];
+    for (bid, ts, inst) in need {
         let base = if now_ms - ts < 20 * 3600 * 1000 { API_PUB } else { HIST };
         let coin = coin_of(inst).ok_or("KeyError: None")?;
         let res = get_r(get, base, "get_last_trades_by_currency_and_time", &[("currency", fut_api(coin).into()), ("kind", "future".into()), ("start_timestamp", ts.to_string()),
             ("end_timestamp", ts.to_string()), ("count", "100".into())])?;
         for x in res.get("trades").and_then(Value::as_array).cloned().unwrap_or_default() {
             if x.get("block_trade_id").and_then(Value::as_str) == bid.as_deref() && bid.is_some() {
-                let s = |v: &Value| match v { Value::String(s) => s.clone(), o => o.to_string() };
-                fut.push(vec![D::Text(s(&x["trade_id"])), D::BigInt(x["timestamp"].as_i64().ok_or("ValueError: int")?), D::Text(x["instrument_name"].as_str().ok_or("TypeError")?.into()),
+                fut.push(vec![D::Text(py_str(&x["trade_id"])), D::BigInt(x["timestamp"].as_i64().ok_or("ValueError: int")?), D::Text(x["instrument_name"].as_str().ok_or("TypeError")?.into()),
                               D::Text(x["direction"].as_str().ok_or("TypeError")?.into()), D::Double(fnum(&x["amount"])?), D::Double(fnum(&x["price"])?),
                               x.get("index_price").and_then(Value::as_f64).map_or(D::Null, D::Double), D::Text(bid.clone().unwrap())]);
             }
         }
     }
+    Ok(fut)
+}
+
+/// block_rfq_trades 한 줄.
+fn rfq_row(b: &Value, api: &str) -> Result<Vec<D>, String> {
+    let (empty_a, empty_o) = (json!([]), json!({}));
+    fn nul(v: Option<&Value>) -> Option<&Value> {
+        v.filter(|x| !x.is_null())
+    }
+    let dbl = |v: Option<&Value>| nul(v).map_or(Ok(D::Null), |x| fnum(x).map(D::Double));
+    let txt = |v: Option<&Value>| nul(v).map_or(D::Null, |x| D::Text(py_str(x)));
+    let tr0 = b.get("trades").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(json!({}));
+    let truthy = |v: Option<&Value>| v.is_some_and(rtbase::truthy);
+    Ok(vec![D::Text(py_str(&b["id"])), D::BigInt(b["timestamp"].as_i64().ok_or("ValueError: int")?), D::Text(api.into()), txt(b.get("direction")), dbl(b.get("amount"))?,
+            dbl(tr0.get("price"))?, dbl(b.get("mark_price"))?, txt(b.get("combo_id")),
+            D::Text(rtbase::dumps_default(if truthy(b.get("legs")) { &b["legs"] } else { &empty_a })),
+            if truthy(b.get("hedge")) { D::Text(rtbase::dumps_default(&b["hedge"])) } else { D::Null },
+            D::Text(rtbase::dumps_default(if truthy(b.get("index_prices")) { &b["index_prices"] } else { &empty_o }))])
+}
+
+/// 블록 RFQ 한 통화: 50건씩 최대 20쪽 · 이어짐이 없거나 이미 저장한 시각(last)까지 내려오면 멈춘다. 실패해도 그때까지 모은 줄은 out 에 남는다.
+fn rfq_pages(get: Get, api: &str, last: i64, out: &mut Vec<Vec<D>>) -> Result<(), String> {
+    let mut cont: Option<String> = None;
+    for _ in 0..20 {
+        let mut p = vec![("currency", api.to_string()), ("count", "50".to_string())];
+        if let Some(c) = &cont {
+            p.push(("continuation", c.clone()));
+        }
+        let r = get_r(get, API_PUB, "get_block_rfq_trades", &p)?;
+        let got = r.get("block_rfqs").and_then(Value::as_array).cloned().unwrap_or_default();
+        for b in &got {
+            out.push(rfq_row(b, api)?);
+        }
+        cont = r.get("continuation").and_then(|c| match c { Value::String(s) if !s.is_empty() => Some(s.clone()), Value::Number(n) => Some(n.to_string()), _ => None });
+        let mn = got.iter().filter_map(|b| b["timestamp"].as_i64()).min();
+        if cont.is_none() || got.is_empty() || mn.is_some_and(|m| m <= last) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// 헤지 다리·RFQ 넣기(한 거래 · 둘 다 없으면 DB 를 안 연다).
+fn store_legs_rfq(db: &Path, fut: &[Vec<D>], rfq: &[Vec<D>]) -> Result<(), String> {
+    if fut.is_empty() && rfq.is_empty() {
+        return Ok(());
+    }
+    let _g = DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut con = connect(db)?;
+    let tx = con.transaction().map_err(|e| e.to_string())?;
+    for f in fut {
+        tx.execute("INSERT OR IGNORE INTO block_future_legs VALUES (?,?,?,?,?,?,?,?)", duckdb::params_from_iter(f.iter())).map_err(|e| e.to_string())?;
+    }
+    for r in rfq {
+        tx.execute("INSERT OR IGNORE INTO block_rfq_trades VALUES (?,?,?,?,?,?,?,?,?,?,?)", duckdb::params_from_iter(r.iter())).map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// `reconcile()`(매시) -- 지난 3시간 history 체결(빠진 행·강제청산 표시) · 다리 수가 모자란 블록의 선물 헤지 다리 · 블록 RFQ. 반환 = 원본 사전.
+pub fn reconcile(db: &Path, now_ms: i64, get: Get, log: &mut dyn FnMut(String)) -> Result<Map<String, Value>, String> {
+    let since = now_ms - RECON_LOOKBACK_MS;
+    let rows = history_rows(get, since, now_ms)?;
+    let liq: Vec<(String, String)> = rows.iter().filter_map(|r| match (&r[11], &r[1]) {
+        (D::Text(l), D::Text(id)) if !l.is_empty() => Some((l.clone(), id.clone())),
+        _ => None,
+    }).collect();
+    let (need, last_rfq) = store_history(db, &rows, &liq, since)?;
+    let fut = hedge_legs(get, &need, now_ms)?;
     let mut rfq: Vec<Vec<D>> = vec![];
     for api in API_CURRENCIES {
-        let mut cont: Option<String> = None;
-        let r = (|| -> Result<(), String> {
-            for _ in 0..20 {
-                let mut p = vec![("currency", api.to_string()), ("count", "50".to_string())];
-                if let Some(c) = &cont {
-                    p.push(("continuation", c.clone()));
-                }
-                let r = get_r(get, API_PUB, "get_block_rfq_trades", &p)?;
-                let (empty_a, empty_o) = (json!([]), json!({}));
-                let got = r.get("block_rfqs").and_then(Value::as_array).cloned().unwrap_or_default();
-                for b in &got {
-                    let s = |v: &Value| match v { Value::String(s) => s.clone(), o => o.to_string() };
-                    fn nul(v: Option<&Value>) -> Option<&Value> {
-                        v.filter(|x| !x.is_null())
-                    }
-                    let dbl = |v: Option<&Value>| nul(v).map_or(Ok(D::Null), |x| fnum(x).map(D::Double));
-                    let txt = |v: Option<&Value>| nul(v).map_or(D::Null, |x| D::Text(s(x)));
-                    let tr0 = b.get("trades").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(json!({}));
-                    let truthy = |v: Option<&Value>| v.is_some_and(rtcollect_truthy);
-                    rfq.push(vec![D::Text(s(&b["id"])), D::BigInt(b["timestamp"].as_i64().ok_or("ValueError: int")?), D::Text(api.into()), txt(b.get("direction")), dbl(b.get("amount"))?,
-                                  dbl(tr0.get("price"))?, dbl(b.get("mark_price"))?, txt(b.get("combo_id")),
-                                  D::Text(rtcollect::py_dumps_default(if truthy(b.get("legs")) { &b["legs"] } else { &empty_a })),
-                                  if truthy(b.get("hedge")) { D::Text(rtcollect::py_dumps_default(&b["hedge"])) } else { D::Null },
-                                  D::Text(rtcollect::py_dumps_default(if truthy(b.get("index_prices")) { &b["index_prices"] } else { &empty_o }))]);
-                }
-                cont = r.get("continuation").and_then(|c| match c { Value::String(s) if !s.is_empty() => Some(s.clone()), Value::Number(n) => Some(n.to_string()), _ => None });
-                let mn = got.iter().filter_map(|b| b["timestamp"].as_i64()).min();
-                if cont.is_none() || got.is_empty() || mn.is_some_and(|m| m <= last_rfq.get(api).copied().unwrap_or(0)) {
-                    break;
-                }
-            }
-            Ok(())
-        })();
-        if let Err(e) = r {
+        if let Err(e) = rfq_pages(get, api, last_rfq.get(api).copied().unwrap_or(0), &mut rfq) {
             log(format!("  RFQ {api} 건너뜀: {e}"));
         }
     }
-    if !fut.is_empty() || !rfq.is_empty() {
-        let _g = DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut con = connect(db)?;
-        let tx = con.transaction().map_err(|e| e.to_string())?;
-        for f in &fut {
-            tx.execute("INSERT OR IGNORE INTO block_future_legs VALUES (?,?,?,?,?,?,?,?)", duckdb::params_from_iter(f.iter())).map_err(|e| e.to_string())?;
-        }
-        for r in &rfq {
-            tx.execute("INSERT OR IGNORE INTO block_rfq_trades VALUES (?,?,?,?,?,?,?,?,?,?,?)", duckdb::params_from_iter(r.iter())).map_err(|e| e.to_string())?;
-        }
-        tx.commit().map_err(|e| e.to_string())?;
-    }
+    store_legs_rfq(db, &fut, &rfq)?;
     let mut m = Map::new();
     m.insert("체결".into(), json!(rows.len()));
     m.insert("강제청산".into(), json!(liq.len()));

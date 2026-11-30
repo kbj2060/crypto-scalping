@@ -46,7 +46,7 @@ fn candles_and_day5_match_python() {
             .map(|x| json!({"time": x.time, "high": x.high, "low": x.low, "close": x.close, "volume": x.volume, "taker": x.taker})).collect();
         assert_eq!(Value::Array(d5), c["day5"], "#{k} day5");
     }
-    let _ = py::dumps;
+    let _ = rtbase::dumps;
 }
 
 #[test]
@@ -84,6 +84,6 @@ fn liq_levels_match_compute_spliced_levels() {
     let d = load();
     for (k, c) in d["liq"].as_array().unwrap().iter().enumerate() {
         let got = ctx_rest::liq_levels(&c["raw_1h"], &c["raw_5m"], c["now_ms"].as_i64().unwrap()).unwrap();
-        assert_eq!(py::dumps(&got, (", ", ": "), true, None), c["out"].as_str().unwrap(), "#{k}");
+        assert_eq!(rtbase::dumps(&got, (", ", ": "), true, None), c["out"].as_str().unwrap(), "#{k}");
     }
 }

@@ -9,43 +9,16 @@
 //!   RT_SR_BAN_FILE    data/live/binance_ban_until   (밴 중이면 보내지 않고 실패)
 //!   RT_REGIME_NOW_MS  (시험만) 고정 시각
 //! 종료코드: 0 정상(출력 JSON 한 줄) · 1 실패(원본처럼 아무것도 안 쓰고 "FAIL …") · 2 설정 거부.
-use rtmodel::gate::{Fail, Gate};
+use rtmodel::cli::{die, env, fixed_now_ms, get_json, query_url, shadow_out};
+use rtmodel::gate::Gate;
 use rtmodel::read_json;
 use rtmodel::regime_band::{cron, Bundle};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-fn env(k: &str, d: &str) -> String {
-    std::env::var(k).unwrap_or_else(|_| d.into())
-}
-fn die(code: i32, msg: &str) -> ! {
-    eprintln!("{msg}");
-    std::process::exit(code)
-}
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
-/// 원본 rest_klines: urlopen(timeout 20) · json. 밴 중이면 보내지 않는다.
-fn get(gate: &mut Gate, base: &str, path: &str, params: &[(&'static str, String)]) -> Result<Value, String> {
-    let q: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let (status, body) = gate.send(&format!("{base}{path}?{}", q.join("&")), true).map_err(|e| match e {
-        Fail::Banned(left) => format!("binance IP ban: {left:.0}s left -- request not sent"),
-        Fail::Conn(e) | Fail::Body(e) => e,
-    })?;
-    if status >= 400 {
-        return Err(format!("HTTPError {status}"));
-    }
-    serde_json::from_str(&body).map_err(|e| format!("JSONDecodeError {e}"))
-}
-
 fn main() {
-    let out = PathBuf::from(env("RT_REGIME_OUT", "data/live/rt_regime_band"));
-    let python = out.file_name() == Some("live".as_ref()) && out.parent().and_then(|d| d.file_name()) == Some("data".as_ref());
-    if python && env("RT_REGIME_TAKEOVER", "") != "1" {
-        die(2, &format!("🔴{} 는 파이썬 크론의 기록 자리다(regime_band_forward*) -- 그림자는 다른 경로에(기본 data/live/rt_regime_band). 전환이면 RT_REGIME_TAKEOVER=1", out.display()));
-    }
+    let out = shadow_out("RT_REGIME", "data/live/rt_regime_band", ("data", "live"), "파이썬 크론의 기록 자리다(regime_band_forward*)");
     let model = PathBuf::from(env("RT_REGIME_MODEL", &out.join("regime_band.json").to_string_lossy()));
     let mj = read_json::<Value>(&model).unwrap_or_else(|e| die(2, &format!("모델: {e} -- python rtmodel/tools/export_regime.py")));
     if let Ok(d) = std::env::var("RT_REGIME_SRC_DIR") {
@@ -54,10 +27,10 @@ fn main() {
         }
     }
     let b = Bundle::from_json(&mj).unwrap_or_else(|e| die(2, &format!("모델: {e}")));
-    let now: i64 = std::env::var("RT_REGIME_NOW_MS").ok().map_or_else(|| (wall() * 1000.0) as i64, |v| v.parse().unwrap_or_else(|_| die(2, "RT_REGIME_NOW_MS")));
+    let now = fixed_now_ms("RT_REGIME_NOW_MS").unwrap_or_else(|| (rtbase::wall_s() * 1000.0) as i64);
     let (base, ban) = (env("RT_REGIME_REST", "https://fapi.binance.com"), PathBuf::from(env("RT_SR_BAN_FILE", "data/live/binance_ban_until")));
     let mut gate = Gate::new(Duration::from_secs(20), ban); // 모든 바깥 요청의 한 문(가중치 문턱·간격·밴 파일 -- rtmodel::gate)
-    let mut g = |path: &str, params: &[(&'static str, String)]| get(&mut gate, &base, path, params);
+    let mut g = |path: &str, params: &[(&'static str, String)]| get_json(&mut gate, &query_url(&base, path, params));
     let f = |n: &str| out.join(n);
     match cron(&mut g, now, &b, &f("regime_band_forward.jsonl"), &f("regime_band_forward_scored.jsonl"), &f("regime_band_forward_summary.json")) {
         Ok(s) => println!("{s}"),

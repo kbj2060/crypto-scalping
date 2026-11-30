@@ -5,7 +5,7 @@
 mod ctx_mc;
 
 use rtserve::py; // ctx_mc.rs 가 crate::py 로 부른다
-use rtserve::py::dumps;
+use rtbase::dumps;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -71,7 +71,7 @@ fn fetch(cfg: &Config, sym: &str) -> Result<Option<Vec<Bar>>, String> {
             },
             _ => return Ok(None),
         };
-        if !crate::py::truthy(&d) {
+        if !rtbase::truthy(&d) {
             break;
         }
         let rows = d.as_array().ok_or("KeyError: 0")?.clone();

@@ -60,20 +60,9 @@ fn f(v: Option<&Value>) -> Option<f64> {
     }
 }
 
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 /// `x.get(k) or {}` 다음에 `.get` 을 부르는 모양 -- 참인 비사전이면 AttributeError.
 fn sub<'a>(m: &'a Map<String, Value>, k: &str, empty: &'a Map<String, Value>) -> Result<&'a Map<String, Value>, String> {
-    match m.get(k).filter(|v| truthy(v)) {
+    match m.get(k).filter(|v| rtbase::truthy(v)) {
         None => Ok(empty),
         Some(Value::Object(o)) => Ok(o),
         Some(_) => Err("AttributeError".into()),
@@ -86,7 +75,7 @@ fn py_str(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => "None".into(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Value::Number(n) => n.as_i64().map_or_else(|| rtcollect::py_float_repr(n.as_f64().unwrap_or(f64::NAN)), |i| i.to_string()),
+        Value::Number(n) => n.as_i64().map_or_else(|| rtbase::float_repr(n.as_f64().unwrap_or(f64::NAN)), |i| i.to_string()),
         v => v.to_string(),
     }
 }
@@ -104,7 +93,7 @@ pub fn parse_state(state: &Value, user: &str, coins: &[String], ts_ms: i64) -> R
     let t = st.get("time").map(py_str).unwrap_or_default();
     let ex_ms = (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse::<i64>().ok()).flatten();
     let mut out = vec![];
-    let aps: &[Value] = match st.get("assetPositions").filter(|v| truthy(v)) {
+    let aps: &[Value] = match st.get("assetPositions").filter(|v| rtbase::truthy(v)) {
         None => &[],
         Some(Value::Array(a)) => a,
         Some(_) => return Err("AttributeError".into()), // 사전·글자를 돌며 .get
@@ -118,7 +107,7 @@ pub fn parse_state(state: &Value, user: &str, coins: &[String], ts_ms: i64) -> R
         }
         let Some(szi) = f(p.get("szi")).filter(|x| *x != 0.0) else { continue };
         let lev = sub(p, "leverage", &empty)?;
-        let lt = lev.get("type").filter(|v| truthy(v)).map(py_str).unwrap_or_default();
+        let lt = lev.get("type").filter(|v| rtbase::truthy(v)).map(py_str).unwrap_or_default();
         out.push((ts_ms, ex_ms, user.to_string(), coin.clone(), szi, f(p.get("entryPx")), f(p.get("liquidationPx")), f(lev.get("value")), lt,
                   f(p.get("marginUsed")), f(p.get("positionValue")), f(p.get("unrealizedPnl")), f(sub(p, "cumFunding", &empty)?.get("sinceOpen")), acct));
     }
@@ -143,7 +132,7 @@ pub fn liquidation_candidates(prev: &[(String, f64, Option<f64>)], cur: &HashMap
 }
 
 fn pyint0(v: Option<&Value>) -> Result<i64, String> {
-    match v.filter(|v| truthy(v)) {
+    match v.filter(|v| rtbase::truthy(v)) {
         None => Ok(0),
         Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|x| x.trunc() as i64)).ok_or_else(|| "ValueError".into()),
         Some(Value::String(s)) => s.trim().parse::<i64>().map_err(|_| "ValueError".into()),
@@ -157,7 +146,7 @@ pub fn parse_liq_fills(fills: &Value, user: &str, coin: &str, detected_ms: i64) 
     let empty = Map::new();
     let list: &[Value] = match fills {
         Value::Array(a) => a,
-        v if !truthy(v) => &[],
+        v if !rtbase::truthy(v) => &[],
         _ => return Err("AttributeError".into()),
     };
     let mut rows = vec![];
@@ -167,10 +156,10 @@ pub fn parse_liq_fills(fills: &Value, user: &str, coin: &str, detected_ms: i64) 
         if x.get("coin").and_then(Value::as_str) != Some(coin) || py_str(lq.get("liquidatedUser").unwrap_or(&Value::from(""))).to_lowercase() != user.to_lowercase() {
             continue;
         }
-        let s = |k: &str| x.get(k).filter(|v| truthy(v)).map(py_str).unwrap_or_default();
+        let s = |k: &str| x.get(k).filter(|v| rtbase::truthy(v)).map(py_str).unwrap_or_default();
         rows.push((detected_ms, pyint0(x.get("tid"))?, user.to_string(), coin.to_string(), pyint0(x.get("time"))?, f(x.get("px")), f(x.get("sz")),
                    s("side"), s("dir"), f(x.get("startPosition")), f(x.get("closedPnl")), f(lq.get("markPx")),
-                   lq.get("method").filter(|v| truthy(v)).map(py_str).unwrap_or_default()));
+                   lq.get("method").filter(|v| rtbase::truthy(v)).map(py_str).unwrap_or_default()));
     }
     Ok(rows)
 }
@@ -312,7 +301,7 @@ impl Collector {
             }
             let cs: &[Value] = match &candles {
                 Value::Array(a) if !a.is_empty() => a,
-                v if !truthy(v) => continue,
+                v if !rtbase::truthy(v) => continue,
                 _ => return Err("TypeError".into()),
             };
             let hl = |k: &str| cs.iter().map(|c| f(c.get(k)).ok_or_else(|| "KeyError/ValueError".to_string())).collect::<Result<Vec<f64>, String>>();

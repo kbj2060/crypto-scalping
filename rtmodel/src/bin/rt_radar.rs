@@ -10,6 +10,7 @@
 //!   RT_SR_BAN_FILE        data/live/binance_ban_until  (바이낸스만 -- 원본 binance_ban_guard 도 바이낸스 주소만 막는다)
 //!   RT_RADAR_NOW_MS       (시험만) 고정 시각 · 백필 쪽 사이 0.5초 쉼을 건너뜀
 //! 종료코드: 0 = 모든 코인 정상 · 1 = 한 코인이라도 오류(원본과 같음) · 2 = 설정 거부.
+use rtmodel::cli::{die, env, fixed_now_ms, shadow_out};
 use rtmodel::gate::{Fail, Gate};
 use rtmodel::risk_radar::{coin_out, iso, session_out, Bars, CoinP, Dvol, Params, J, STALE_DATA_S};
 use serde_json::Value;
@@ -23,13 +24,6 @@ const HOUR: i64 = 3_600_000;
 const KEEP: usize = 31 * 1440 + 60; // «평소»(720 완결 시간 중 600 이상) + 7일 RV
 const IV_KEEP_H: i64 = 900;
 
-fn env(k: &str, d: &str) -> String {
-    std::env::var(k).unwrap_or_else(|_| d.into())
-}
-fn die(code: i32, msg: &str) -> ! {
-    eprintln!("{msg}");
-    std::process::exit(code)
-}
 fn wall_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -167,11 +161,7 @@ fn dvol(df: &[(i64, Vec<f64>)]) -> Dvol {
 }
 
 fn main() {
-    let out = PathBuf::from(env("RT_RADAR_OUT", "data/live/rt_risk_radar"));
-    let python = out.file_name() == Some("live".as_ref()) && out.parent().and_then(|d| d.file_name()) == Some("data".as_ref());
-    if python && env("RT_RADAR_TAKEOVER", "") != "1" {
-        die(2, &format!("🔴{} 는 파이썬 워커의 자리다(risk_radar_latest.json·forward.jsonl) -- 그림자는 다른 경로에(기본 data/live/rt_risk_radar). 전환이면 RT_RADAR_TAKEOVER=1", out.display()));
-    }
+    let out = shadow_out("RT_RADAR", "data/live/rt_risk_radar", ("data", "live"), "파이썬 워커의 자리다(risk_radar_latest.json·forward.jsonl)");
     let pfile = PathBuf::from(env("RT_RADAR_PARAMS", "dashboard/risk_radar_params_20261116.json"));
     let ptxt = std::fs::read_to_string(&pfile).unwrap_or_else(|e| die(2, &format!("{}: {e}", pfile.display())));
     let pp: Params = serde_json::from_str(&ptxt).unwrap_or_else(|e| die(2, &format!("계수: {e}")));
@@ -182,7 +172,7 @@ fn main() {
     let sess: Vec<(String, CoinP)> = std::fs::read_to_string(env("RT_RADAR_PARAMS_SESS", "dashboard/risk_radar_params_soxl_20261117.json")).ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["coins"].as_object().cloned())
         .map(|m| m.into_iter().filter_map(|(k, v)| serde_json::from_value::<CoinP>(v).ok().map(|p| (k, p))).collect()).unwrap_or_default();
-    let fixed: Option<i64> = std::env::var("RT_RADAR_NOW_MS").ok().map(|v| v.parse().unwrap_or_else(|_| die(2, "RT_RADAR_NOW_MS")));
+    let fixed = fixed_now_ms("RT_RADAR_NOW_MS");
     let now = fixed.unwrap_or_else(wall_ms);
     let (fapi, deribit) = (env("RT_RADAR_FAPI", "https://fapi.binance.com"), env("RT_RADAR_DERIBIT", "https://www.deribit.com"));
     let http = Http { gate: std::cell::RefCell::new(Gate::new(Duration::from_secs(20), PathBuf::from(env("RT_SR_BAN_FILE", "data/live/binance_ban_until")))) };

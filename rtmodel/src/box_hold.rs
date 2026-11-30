@@ -144,13 +144,6 @@ fn dhm(ms: i64) -> (i64, i64, i64) {
     let s = ms.rem_euclid(86_400_000) / 1000;
     ((d + 3).rem_euclid(7), s / 3600, s / 60 % 60)
 }
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
 /// ISO 시각 → (UTC ns, 시간대 표기 있음). 받는 꼴 = `YYYY-MM-DD[(T| )HH:MM[:SS[.f]]][Z|±HH:MM|±HHMM]`.
 // ponytail: pd.Timestamp 는 이 밖의 꼴도 읽는다 -- 일정 워커·Platt90 적합 스크립트는 isoformat() 만 쓴다(소스 확인). 다른 꼴이 오면 «못 읽음 = 건너뜀»이라 그때 꼴을 더한다.
 pub fn parse_iso_ns(s: &str) -> Option<(i64, bool)> {
@@ -208,7 +201,7 @@ pub fn parse_iso_ns(s: &str) -> Option<(i64, bool)> {
         }
         _ => return None,
     };
-    let secs = days_from_civil(y, mo, d) * 86_400 + hh * 3600 + mm * 60 + ss - off * 60;
+    let secs = rtbase::days_from_civil(y, mo, d) * 86_400 + hh * 3600 + mm * 60 + ss - off * 60;
     Some((secs * 1_000_000_000 + ns, tz))
 }
 

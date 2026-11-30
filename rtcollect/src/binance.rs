@@ -2,7 +2,7 @@
 //! (`collect()` :923-1000)에서 소켓·REST 를 뺀 것. 시계(`now`)는 부르는 쪽이 준다(단조 초 -- 원본 time.monotonic).
 use crate::store::{open_db, TapeStore};
 use crate::tape::{bucket, TakerOrderAggregator, TapeBuffer};
-use crate::{need, py_float, py_int, py_truthy, Reconnect};
+use crate::{need, py_float, py_int, Reconnect};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -23,7 +23,7 @@ pub struct Collector {
 /// 파이썬 int(trade.get(k) or 0)
 fn py_int_or0(o: &Map<String, Value>, k: &str) -> Result<i64, Reconnect> {
     match o.get(k) {
-        Some(v) if py_truthy(v) => py_int(v),
+        Some(v) if rtbase::truthy(v) => py_int(v),
         _ => Ok(0),
     }
 }
@@ -80,7 +80,7 @@ impl Collector {
                 if self.last_ms != 0 { (self.last_ms, "ws_reconnect") } else { (ts_ms.div_euclid(60_000) * 60_000, "startup") };
             self.store.record_gap(from, ts_ms, why);
         }
-        let sell = py_truthy(need(o, "m")?);
+        let sell = rtbase::truthy(need(o, "m")?);
         if self.spot {
             // aggTrade = 이미 테이커 주문 하나(대시보드 현물 레인과 같은 규칙). 체결 수 = l-f+1
             let fills = (py_int_or0(o, "l")? - py_int_or0(o, "f")? + 1).max(1);

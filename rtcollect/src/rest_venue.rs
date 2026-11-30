@@ -10,7 +10,7 @@
 //!   바이낸스는 시간초과까지) 그 WS 연결이 끊기고 재연결 공백이 적힌다. 여기는 대조가 따로 스레드라 로그만 남는다(앞 조각 rest.rs 와 같다).
 use crate::rest::{agent, aio_json, at, float, int, Clock, Fail, Pace, Rest, Row, Venue};
 use crate::tape::TapeBuffer;
-use crate::{py_str, py_truthy};
+use crate::py_str;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ impl Rest {
         if py_str(b.get("code"), "None") != "0" {
             return Err(Fail::Other(format!("RuntimeError: okx {} {}", py_str(b.get("code"), "None"), py_str(b.get("msg"), "None"))));
         }
-        match b.get("data").filter(|v| py_truthy(v)) {
+        match b.get("data").filter(|v| rtbase::truthy(v)) {
             None => Ok(vec![]),
             Some(Value::Array(a)) => Ok(a.clone()),
             Some(_) => Err(Fail::Other("TypeError: data 가 목록이 아님".into())), // ponytail: 원본은 사전·글자도 일단 받는다(다음 색인에서 죽는다) -- 결과는 같다(예외)

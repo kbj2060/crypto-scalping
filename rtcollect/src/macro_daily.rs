@@ -3,7 +3,6 @@
 //!   FRED 계열 목록·호출(재시도 3번)·netliq 식 = dashboard/macro_trend.py(SOURCES · fetch_fred · netliq) -- macro_bias 도 fetch_fred 를 같이 쓴다.
 //!   🔴키 = FRED_API_KEY(부르는 쪽이 준다 -- main.rs fred_key) · 오류 글의 `api_key=` 는 `***` 로 지운다(원본 run_source 와 같은 식).
 //!   ponytail: 원본 `dt.date.today()`·찍는 시각은 서버 지역 시각 -- 여기는 UTC(400일·30일 창 시작이 자정 근처 몇 시간 하루 어긋날 수 있다).
-use crate::cboe_summary::civil;
 use crate::cron::Get;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -33,11 +32,6 @@ pub type Sleep<'a> = &'a mut dyn FnMut(f64);
 /// (일 번호 = 1970-01-01 부터 날 수, 값) -- 날짜 차례.
 pub type Series = Vec<(i64, f64)>;
 
-pub fn iso(day: i64) -> String {
-    let (y, m, d) = civil(day);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// 'YYYY-MM-DD' → 일 번호(그 밖 꼴은 None -- 원본 pd.to_datetime 의 ValueError).
 pub fn day_of(s: &str) -> Option<i64> {
     let b = s.as_bytes();
@@ -46,14 +40,14 @@ pub fn day_of(s: &str) -> Option<i64> {
     }
     let (y, m, d) = (s[..4].parse().ok()?, s[5..7].parse().ok()?, s[8..].parse().ok()?);
     (1..=12).contains(&m).then_some(())?;
-    (1..=31).contains(&d).then(|| crate::cboe_summary::days_from_civil(y, m, d))
+    (1..=31).contains(&d).then(|| rtbase::days_from_civil(y, m, d))
 }
 
 /// time.strftime('%F %T') 꼴(UTC).
 pub fn stamp(t: f64) -> String {
     let s = t.floor() as i64;
     let r = s.rem_euclid(86_400);
-    format!("{} {:02}:{:02}:{:02}", iso(s.div_euclid(86_400)), r / 3600, r / 60 % 60, r % 60)
+    format!("{} {:02}:{:02}:{:02}", rtbase::date_ymd(s.div_euclid(86_400)), r / 3600, r / 60 % 60, r % 60)
 }
 
 /// 오류 글에서 키를 지운다(원본 `re.sub(r"api_key=[^&\s]+", "api_key=***", …)`).
@@ -190,30 +184,18 @@ fn fetch_tga(get: Get, start: Option<&str>) -> Result<Series, String> {
     }
 }
 
-/// 파이썬 참·거짓(bool(x)).
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 /// macro_trend.fetch_stables: (totalCirculatingUSD or totalCirculating or {}).peggedUSD 가 참인 날만 · 날짜 = 그날 0시.
 pub fn fetch_stables(get: Get) -> Result<Series, String> {
     let js = get_json(get, LLAMA_URL, UA, true)?;
     let mut out = vec![];
     for x in js.as_array().ok_or("TypeError: list")? {
-        let o = ["totalCirculatingUSD", "totalCirculating"].iter().find_map(|k| x.get(*k).filter(|v| truthy(v)));
+        let o = ["totalCirculatingUSD", "totalCirculating"].iter().find_map(|k| x.get(*k).filter(|v| rtbase::truthy(v)));
         let tot = match o {
             None => None,
             Some(Value::Object(m)) => m.get("peggedUSD"),
             Some(_) => return Err("AttributeError: 'get'".into()),
         };
-        let Some(tot) = tot.filter(|v| truthy(v)) else { continue };
+        let Some(tot) = tot.filter(|v| rtbase::truthy(v)) else { continue };
         let d = match x.get("date").ok_or_else(|| key_err("date"))? {
             Value::String(s) => s.trim().parse::<i64>().map_err(|_| format!("ValueError: int {s:?}"))?,
             Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).ok_or("ValueError: int")?,
@@ -259,7 +241,7 @@ pub fn merge(con: &Connection, series: &str, s: &[(i64, f64)], now: i64) -> rusq
     let mut st = con.prepare_cached("INSERT OR IGNORE INTO obs VALUES(?,?,?,?,?)")?;
     let mut n = 0;
     for &(d, v) in s {
-        let d = iso(d);
+        let d = rtbase::date_ymd(d);
         if v.is_finite() && prev.get(&d).is_none_or(|&p| !isclose(p, v)) {
             st.execute(params![series, d, v, now, bf])?;
             n += 1;
@@ -305,12 +287,12 @@ pub fn run(db_path: &Path, key: Option<&str>, get: Get, now: &mut dyn FnMut() ->
     let mut ok = 0;
     for sid in FRED_IDS {
         ok += run_source(&con, "fred", now, |t0| {
-            let start = (!latest(&con, sid).map_err(db)?.is_empty()).then(|| iso(today - FRED_WINDOW_D));
+            let start = (!latest(&con, sid).map_err(db)?.is_empty()).then(|| rtbase::date_ymd(today - FRED_WINDOW_D));
             merge(&con, sid, &fetch_fred(get, sleep, key, sid, start.as_deref())?, t0).map_err(db)
         })? as i32;
     }
     ok += run_source(&con, "dts", now, |t0| {
-        let start = (!latest(&con, "DTS_TGA").map_err(db)?.is_empty()).then(|| iso(today - DTS_WINDOW_D));
+        let start = (!latest(&con, "DTS_TGA").map_err(db)?.is_empty()).then(|| rtbase::date_ymd(today - DTS_WINDOW_D));
         merge(&con, "DTS_TGA", &fetch_tga(get, start.as_deref())?, t0).map_err(db)
     })? as i32;
     ok += run_source(&con, "llama", now, |t0| merge(&con, "STABLES_LLAMA", &fetch_stables(get)?, t0).map_err(db))? as i32;

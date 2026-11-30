@@ -25,30 +25,16 @@ pub const BINANCE: &str = "https://fapi.binance.com";
 
 // ── 시각(미 동부) ─────────────────────────────────────────────────────────────
 
-pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-pub(crate) fn civil(days: i64) -> (i64, i64, i64) {
-    let k = crate::depth::hour_key(days * 86_400_000).unwrap();
-    (k[..4].parse().unwrap(), k[5..7].parse().unwrap(), k[8..10].parse().unwrap())
-}
-
 /// 그 해 m 월 n 번째 일요일(일 번호).
 fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
-    let d1 = days_from_civil(y, m, 1);
+    let d1 = rtbase::days_from_civil(y, m, 1);
     let wd = (d1 + 4).rem_euclid(7); // 1970-01-01 = 목(4) · 0 = 일
     d1 + (7 - wd) % 7 + 7 * (n - 1)
 }
 
 /// 미 동부 지역 시각 → UTC 초(zoneinfo fold=0: 없는 시각(3월 2시대)은 EST · 겹치는 시각(11월 1시대)은 EDT).
 pub fn et_to_utc(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
-    let local = days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s;
+    let local = rtbase::days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s;
     let (a, b) = (nth_sunday(y, 3, 2) * 86_400 + 3 * 3600, nth_sunday(y, 11, 1) * 86_400 + 2 * 3600);
     let off = if local >= a && local < b { 4 } else { 5 };
     local + off * 3600
@@ -56,7 +42,7 @@ pub fn et_to_utc(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
 
 /// UTC 초 → 미 동부 지역 (일 번호, 그날 초).
 pub fn utc_to_et(t: i64) -> (i64, i64) {
-    let y = civil(t.div_euclid(86_400)).0;
+    let y = rtbase::civil_from_days(t.div_euclid(86_400)).0;
     let (a, b) = (nth_sunday(y, 3, 2) * 86_400 + 7 * 3600, nth_sunday(y, 11, 1) * 86_400 + 6 * 3600);
     let local = t - if t >= a && t < b { 4 } else { 5 } * 3600;
     (local.div_euclid(86_400), local.rem_euclid(86_400))
@@ -487,6 +473,125 @@ pub fn ladder(rows: &[(f64, f64, f64)]) -> Vec<Value> {
     }).collect()
 }
 
+/// numpy 짝 더하기 합(값을 모아 np_sum).
+fn sum_it(it: impl Iterator<Item = f64>) -> f64 {
+    np_sum(&it.collect::<Vec<_>>())
+}
+
+/// 만기 하나의 요약 줄(m) + 그 만기 iv>0 행(gi) + 남은 햇수(yrs).
+struct Expiry<'a> {
+    m: Map<String, Value>,
+    gi: Vec<&'a Row>,
+    yrs: f64,
+}
+
+impl Expiry<'_> {
+    fn hours(&self) -> f64 {
+        self.m["hours"].as_f64().unwrap()
+    }
+    fn oi_usd(&self) -> f64 {
+        self.m["call_oi_usd"].as_f64().unwrap() + self.m["put_oi_usd"].as_f64().unwrap()
+    }
+}
+
+/// 최대 고통: 행사가 중 콜·풋 내재가치 × 미결제 합이 가장 작은 것(같으면 낮은 행사가).
+fn max_pain(g: &[&Row], calls: &[&Row], puts: &[&Row]) -> f64 {
+    let mut uk: Vec<f64> = g.iter().map(|r| r.strike).collect();
+    uk.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    uk.dedup();
+    let pain_of = |p: f64| sum_it(calls.iter().map(|r| (p - r.strike).max(0.0) * r.oi)) + sum_it(puts.iter().map(|r| (r.strike - p).max(0.0) * r.oi));
+    let mut pain = uk[0];
+    for p in &uk {
+        if pain_of(*p) < pain_of(pain) {
+            pain = *p;
+        }
+    }
+    pain
+}
+
+/// 만기 e 의 행 g 요약. iv>0 행에 콜·풋이 둘 다 없으면 None(원본 continue).
+fn expiry_of<'a>(e: i64, g: &[&'a Row], s: f64) -> Option<Expiry<'a>> {
+    let gi: Vec<&Row> = g.iter().copied().filter(|r| r.iv > 0.0).collect();
+    if !gi.iter().any(|r| r.call) || !gi.iter().any(|r| !r.call) {
+        return None;
+    }
+    let usd = MULT * s;
+    let yrs = g[0].days / 365.0;
+    let calls: Vec<&Row> = g.iter().copied().filter(|r| r.call).collect();
+    let puts: Vec<&Row> = g.iter().copied().filter(|r| !r.call).collect();
+    // gi.iloc[(strike - S).abs().argsort()[:1]] -- 가장 가까운 행사가(같은 거리면 앞 줄 -- 같은 행사가 콜·풋이면 값이 같다)
+    let mut best = gi[0];
+    for r in &gi {
+        if (r.strike - s).abs() < (best.strike - s).abs() {
+            best = r;
+        }
+    }
+    let atm_rows: Vec<f64> = gi.iter().filter(|r| r.strike == best.strike).map(|r| r.iv).collect();
+    let coi = sum_it(calls.iter().map(|r| r.oi));
+    let poi = sum_it(puts.iter().map(|r| r.oi));
+    let mut m = Map::new();
+    m.insert("exp_ms".into(), json!(e * 1000));
+    m.insert("atm_iv".into(), json!(np_sum(&atm_rows) / atm_rows.len() as f64));
+    m.insert("call_oi_usd".into(), json!(coi * usd));
+    m.insert("put_oi_usd".into(), json!(poi * usd));
+    m.insert("pc".into(), if coi != 0.0 { json!(poi / coi) } else { Value::Null });
+    m.insert("pain".into(), json!(max_pain(g, &calls, &puts)));
+    m.extend(skew_interp(&gi, s, yrs));
+    m.insert("fwd".into(), json!(s));
+    m.insert("atm_oi_usd".into(), json!(sum_it(g.iter().filter(|r| (r.strike / s - 1.0).abs() <= 0.02).map(|r| r.oi)) * usd));
+    Some(Expiry { m, gi, yrs })
+}
+
+/// 표면 칸에 쓸 만기: 3시간 넘게 남은 것 중 맨 앞 · 7일 · 30일에 가장 가까운 것(같은 거리면 앞 만기).
+fn pick_expiries(exps: &[Expiry]) -> [(&'static str, Option<usize>); 3] {
+    let live: Vec<usize> = (0..exps.len()).filter(|i| exps[*i].hours() >= 3.0).collect();
+    let near = |d: f64| -> Option<usize> {
+        let mut b: Option<usize> = None;
+        for i in &live {
+            if b.is_none_or(|x| (exps[*i].hours() - d * 24.0).abs() < (exps[x].hours() - d * 24.0).abs()) {
+                b = Some(*i);
+            }
+        }
+        b
+    };
+    [("front", live.first().copied()), ("7", near(7.0)), ("30", near(30.0))]
+}
+
+fn surface(exps: &[Expiry], pick: &[(&'static str, Option<usize>); 3], s: f64) -> Value {
+    let mut surf = Map::new();
+    for (k, e) in pick {
+        surf.insert((*k).into(), match e {
+            Some(i) => {
+                let x = &exps[*i];
+                let mut m = Map::new();
+                m.insert("exp_ms".into(), x.m["exp_ms"].clone());
+                m.insert("hours".into(), json!(pyround_n(x.hours(), 2)));
+                m.insert("fwd".into(), json!(s));
+                m.extend(surface_stats(&x.gi, s, x.yrs));
+                Value::Object(m)
+            }
+            None => Value::Null,
+        });
+    }
+    Value::Object(surf)
+}
+
+/// 행사가 사다리: 현재가 ±8% 행사가의 콜·풋 미결제 USD -- 맨 앞 만기 · 7일 안 · 전체.
+fn strikes(ch: &[Row], s: f64) -> Value {
+    let band: Vec<&Row> = ch.iter().filter(|r| r.strike >= s * 0.92 && r.strike <= s * 1.08).collect();
+    let first = ch.iter().map(|r| r.exp).min();
+    let lad = |f: &dyn Fn(&Row) -> bool| ladder(&band.iter().filter(|r| f(r)).map(|r| {
+        let u = r.oi * MULT * s;
+        (r.strike, if r.call { u } else { 0.0 }, if r.call { 0.0 } else { u })
+    }).collect::<Vec<_>>());
+    let mut st = Map::new();
+    st.insert("front".into(), Value::from(first.map_or(vec![], |f| lad(&|r: &Row| r.exp == f))));
+    st.insert("week".into(), Value::from(lad(&|r: &Row| r.days <= 7.0)));
+    st.insert("all".into(), Value::from(lad(&|r: &Row| r.days > 0.0)));
+    st.insert("front_exp_ms".into(), first.map_or(Value::Null, |f| json!(f * 1000)));
+    Value::Object(st)
+}
+
 /// `summarize`(:187-238). Err = 원본 예외(빈 체인 등).
 pub fn summarize(data: &Value, now: f64) -> Result<Map<String, Value>, String> {
     let s = freq(&data["current_price"])?;
@@ -509,86 +614,18 @@ pub fn summarize(data: &Value, now: f64) -> Result<Map<String, Value>, String> {
     let mut expiries: Vec<i64> = ch.iter().map(|r| r.exp).collect();
     expiries.sort();
     expiries.dedup();
-    let mut exps: Vec<(Map<String, Value>, Vec<&Row>, f64)> = vec![];
-    let usd = MULT * s;
-    for e in &expiries {
-        let g: Vec<&Row> = ch.iter().filter(|r| r.exp == *e).collect();
-        let gi: Vec<&Row> = g.iter().copied().filter(|r| r.iv > 0.0).collect();
-        if !gi.iter().any(|r| r.call) || !gi.iter().any(|r| !r.call) {
-            continue;
-        }
-        let yrs = g[0].days / 365.0;
-        let calls: Vec<&Row> = g.iter().copied().filter(|r| r.call).collect();
-        let puts: Vec<&Row> = g.iter().copied().filter(|r| !r.call).collect();
-        // gi.iloc[(strike - S).abs().argsort()[:1]] -- 가장 가까운 행사가(같은 거리면 앞 줄 -- 같은 행사가 콜·풋이면 값이 같다)
-        let mut best = gi[0];
-        for r in &gi {
-            if (r.strike - s).abs() < (best.strike - s).abs() {
-                best = r;
-            }
-        }
-        let atm_k = best.strike;
-        let atm_rows: Vec<f64> = gi.iter().filter(|r| r.strike == atm_k).map(|r| r.iv).collect();
-        let coi = np_sum(&calls.iter().map(|r| r.oi).collect::<Vec<_>>());
-        let poi = np_sum(&puts.iter().map(|r| r.oi).collect::<Vec<_>>());
-        let mut uk: Vec<f64> = g.iter().map(|r| r.strike).collect();
-        uk.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        uk.dedup();
-        let pain_of = |p: f64| np_sum(&calls.iter().map(|r| (p - r.strike).max(0.0) * r.oi).collect::<Vec<_>>()) + np_sum(&puts.iter().map(|r| (r.strike - p).max(0.0) * r.oi).collect::<Vec<_>>());
-        let mut pain = uk[0];
-        for p in &uk {
-            if pain_of(*p) < pain_of(pain) {
-                pain = *p;
-            }
-        }
-        let mut m = Map::new();
-        m.insert("exp_ms".into(), json!(e * 1000));
-        m.insert("atm_iv".into(), json!(np_sum(&atm_rows) / atm_rows.len() as f64));
-        m.insert("call_oi_usd".into(), json!(coi * usd));
-        m.insert("put_oi_usd".into(), json!(poi * usd));
-        m.insert("pc".into(), if coi != 0.0 { json!(poi / coi) } else { Value::Null });
-        m.insert("pain".into(), json!(pain));
-        m.extend(skew_interp(&gi, s, yrs));
-        m.insert("fwd".into(), json!(s));
-        m.insert("atm_oi_usd".into(), json!(np_sum(&g.iter().filter(|r| (r.strike / s - 1.0).abs() <= 0.02).map(|r| r.oi).collect::<Vec<_>>()) * usd));
-        exps.push((m, gi, yrs));
-    }
-    let tot = exps.iter().fold(0.0, |a, e| a + (e.0["call_oi_usd"].as_f64().unwrap() + e.0["put_oi_usd"].as_f64().unwrap()));
+    let mut exps: Vec<Expiry> = expiries.iter().filter_map(|e| expiry_of(*e, &ch.iter().filter(|r| r.exp == *e).collect::<Vec<_>>(), s)).collect();
+    let tot = exps.iter().fold(0.0, |a, e| a + e.oi_usd());
     for e in exps.iter_mut() {
-        let v = e.0["call_oi_usd"].as_f64().unwrap() + e.0["put_oi_usd"].as_f64().unwrap();
-        e.0.insert("oi_share".into(), if tot != 0.0 { json!(v / tot) } else { Value::Null });
+        let v = e.oi_usd();
+        e.m.insert("oi_share".into(), if tot != 0.0 { json!(v / tot) } else { Value::Null });
     }
-    let hours = |e: &(Map<String, Value>, Vec<&Row>, f64)| e.0["hours"].as_f64().unwrap();
-    let live: Vec<usize> = (0..exps.len()).filter(|i| hours(&exps[*i]) >= 3.0).collect();
-    let near = |d: f64| -> Option<usize> {
-        let mut b: Option<usize> = None;
-        for i in &live {
-            if b.is_none_or(|x| (hours(&exps[*i]) - d * 24.0).abs() < (hours(&exps[x]) - d * 24.0).abs()) {
-                b = Some(*i);
-            }
-        }
-        b
-    };
-    let pick = [("front", live.first().copied()), ("7", near(7.0)), ("30", near(30.0))];
-    let mut surf = Map::new();
-    for (k, e) in pick {
-        surf.insert(k.into(), match e {
-            Some(i) => {
-                let mut m = Map::new();
-                m.insert("exp_ms".into(), exps[i].0["exp_ms"].clone());
-                m.insert("hours".into(), json!(pyround_n(hours(&exps[i]), 2)));
-                m.insert("fwd".into(), json!(s));
-                m.extend(surface_stats(&exps[i].1, s, exps[i].2));
-                Value::Object(m)
-            }
-            None => Value::Null,
-        });
-    }
-    out.insert("surface".into(), Value::Object(surf));
-    out.insert("atm_spread_iv".into(), pick[1].1.map_or(Value::Null, |i| atm_spread_iv(&exps[i].1, s, exps[i].2, true)));
-    out.insert("front_atm_oi_usd".into(), exps.first().map_or(Value::Null, |e| e.0["atm_oi_usd"].clone()));
-    let em: Vec<Map<String, Value>> = exps.iter().map(|e| e.0.clone()).collect();
-    out.insert("expiries".into(), Value::from(em.iter().take(8).map(|m| Value::Object(m.clone())).collect::<Vec<_>>()));
+    let pick = pick_expiries(&exps);
+    out.insert("surface".into(), surface(&exps, &pick, s));
+    out.insert("atm_spread_iv".into(), pick[1].1.map_or(Value::Null, |i| atm_spread_iv(&exps[i].gi, s, exps[i].yrs, true)));
+    out.insert("front_atm_oi_usd".into(), exps.first().map_or(Value::Null, |e| e.m["atm_oi_usd"].clone()));
+    let em: Vec<Map<String, Value>> = exps.into_iter().map(|e| e.m).collect();
+    out.insert("expiries".into(), Value::from(em.iter().take(8).cloned().map(Value::Object).collect::<Vec<_>>()));
     out.insert("flow_today".into(), flow_today(&options, s));
     out.insert("gex".into(), gex_levels(&options, s, now));
     out.insert("gamma".into(), gamma_flip(&options, s, now));
@@ -597,18 +634,7 @@ pub fn summarize(data: &Value, now: f64) -> Result<Map<String, Value>, String> {
         cm.insert(format!("{}", d as i64), const_maturity(&em, d));
     }
     out.insert("cm".into(), Value::Object(cm));
-    let band: Vec<&Row> = ch.iter().filter(|r| r.strike >= s * 0.92 && r.strike <= s * 1.08).collect();
-    let first = ch.iter().map(|r| r.exp).min();
-    let lad = |f: &dyn Fn(&Row) -> bool| ladder(&band.iter().filter(|r| f(r)).map(|r| {
-        let u = r.oi * MULT * s;
-        (r.strike, if r.call { u } else { 0.0 }, if r.call { 0.0 } else { u })
-    }).collect::<Vec<_>>());
-    let mut st = Map::new();
-    st.insert("front".into(), Value::from(first.map_or(vec![], |f| lad(&|r: &Row| r.exp == f))));
-    st.insert("week".into(), Value::from(lad(&|r: &Row| r.days <= 7.0)));
-    st.insert("all".into(), Value::from(lad(&|r: &Row| r.days > 0.0)));
-    st.insert("front_exp_ms".into(), first.map_or(Value::Null, |f| json!(f * 1000)));
-    out.insert("strikes".into(), Value::Object(st));
+    out.insert("strikes".into(), strikes(&ch, s));
     Ok(out)
 }
 
@@ -630,7 +656,7 @@ fn volume_vs_normal(sym_dir: &Path, now_day: i64, now_sec: i64, today_n: f64) ->
             if !(1..=12).contains(&mo) || !(1..=31).contains(&da) || h > 23 || mi > 59 || se > 59 {
                 continue;
             }
-            let t = days_from_civil(y, mo, da) * 86_400 + h * 3600 + mi * 60 + se;
+            let t = rtbase::days_from_civil(y, mo, da) * 86_400 + h * 3600 + mi * 60 + se;
             let (day, sec) = utc_to_et(t);
             if day >= now_day || sec / 60 > clock {
                 continue;
@@ -682,7 +708,7 @@ pub fn realized_vol_7d(sym: &str, cache: &Path, now: f64, klines: &mut dyn FnMut
             if let Some(x) = v {
                 let mut cur: Map<String, Value> = std::fs::read_to_string(cache).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
                 cur.insert(sym.into(), json!([now, x]));
-                let _ = std::fs::write(cache, crate::py_dumps_default(&Value::Object(cur)));
+                let _ = std::fs::write(cache, rtbase::dumps_default(&Value::Object(cur)));
             }
             v
         }
@@ -719,7 +745,7 @@ pub fn write_state(snapshot: &Path, state: &Path, now: f64, rv7: &mut dyn FnMut(
             return None;
         }
         let (y, mo, d, h, mi, s) = (n(&dn[..4])?, n(&dn[4..6])?, n(&dn[6..8])?, n(&fname[..2])?, n(&fname[2..4])?, n(&fname[4..6])?);
-        ((1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && s < 60).then(|| days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s)
+        ((1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && s < 60).then(|| rtbase::days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s)
     })();
     let last = parse_et(data["last_trade_time"].as_str().unwrap_or("")).ok_or("ValueError: strptime")?;
     let (cday, csec) = utc_to_et(parsed.unwrap_or(last));
@@ -749,5 +775,5 @@ pub fn write_state(snapshot: &Path, state: &Path, now: f64, rv7: &mut dyn FnMut(
     if let Some(d) = state.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    std::fs::write(&tmp, crate::py_dumps_default_utf8(&body)).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| format!("OSError: {e}"))
+    std::fs::write(&tmp, rtbase::dumps_default_utf8(&body)).and_then(|_| std::fs::rename(&tmp, state)).map_err(|e| format!("OSError: {e}"))
 }

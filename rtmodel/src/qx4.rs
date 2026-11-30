@@ -412,14 +412,7 @@ fn parse_inst(s: &str, coin: &str) -> Option<(i64, f64, char)> {
     if nd > 2 || !(1..=31).contains(&day) {
         return None; // ponytail: strptime 은 없는 날(2월 30일)을 예외로 낸다 -- 원본은 그 체결 하나에서 죽는다(여기선 건너뜀)
     }
-    let dfc = |y: i64, m: i64, d: i64| {
-        let y = if m <= 2 { y - 1 } else { y };
-        let era = y.div_euclid(400);
-        let yoe = y - era * 400;
-        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-        era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-    };
-    Some((dfc(y, mon, day) * 86400, k.parse().ok()?, cp.chars().next()?))
+    Some((rtbase::days_from_civil(y, mon, day) * 86400, k.parse().ok()?, cp.chars().next()?))
 }
 
 /// qx4i_log + 서버 qx4_payload 의 덧붙이기: ŷ + a + b·(ln(IV²·4/8766) − ŷ) → iv_atm·iv_hour_ms·sig4h_iv_pct·sig4h_iv_usd·log_rv_iv.

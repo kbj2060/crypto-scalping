@@ -144,3 +144,4 @@ rtui/fonts/*.ttf
 rtcollect/target/
 rtmodel/target/
 rtresearch/target/
+rtbase/target/

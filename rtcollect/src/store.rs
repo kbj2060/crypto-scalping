@@ -1,6 +1,5 @@
 //! 체결 테이프 hot SQLite(바이낸스·Bybit·OKX 공용) = `TapeStore`·`_init_sqlite`·`sqlite_shared`
 //! (scripts/live_trade_tape_collector_20260916.py :405-688, 줄 번호는 그 파일). 표·인덱스·뷰·PRAGMA 글자 그대로 · INSERT OR REPLACE.
-use crate::py_repr;
 use crate::tape::{size_bands, Cell};
 use rusqlite::{params, Connection};
 use std::path::Path;
@@ -130,15 +129,15 @@ impl TapeStore {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
                 con.execute(
                     "INSERT INTO meta VALUES (?, ?)",
-                    params![format!("size_bands_changed:{symbol}"), format!("{now:.0} whale {old} -> {}", py_repr(hi))],
+                    params![format!("size_bands_changed:{symbol}"), format!("{now:.0} whale {old} -> {}", rtbase::float_repr(hi))],
                 )?;
             }
         }
         let s = Self { con, symbol: symbol.to_string(), pending: Vec::new() };
         s.put_meta("schema_version", &SCHEMA_VERSION.to_string())?;
-        s.put_meta(&format!("bucket:{symbol}"), &py_repr(bucket))?;
-        s.put_meta(&k("retail_max_usd"), &py_repr(lo))?;
-        s.put_meta(&k("whale_min_usd"), &py_repr(hi))?;
+        s.put_meta(&format!("bucket:{symbol}"), &rtbase::float_repr(bucket))?;
+        s.put_meta(&k("retail_max_usd"), &rtbase::float_repr(lo))?;
+        s.put_meta(&k("whale_min_usd"), &rtbase::float_repr(hi))?;
         Ok(s)
     }
 

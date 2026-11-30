@@ -176,10 +176,6 @@ fn env_num(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d)
 }
 
-fn wall() -> f64 {
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
 /// 🔴바이낸스 선물 REST 는 전부 여기 하나를 지난다(이 서버 IP 로 실주문이 나간다 · 한도 2,400/분 공유):
 ///   ① 밴 파일(data/live/binance_ban_until · cfg 시계)이 밴 중이면 안 보냄 · 418/429 는 그 파일에 적음 ② 앞 응답의 `x-mbx-used-weight-1m` 이
 ///   문턱(RT_REST_WEIGHT_LIMIT · 기본 1,200)을 넘었으면 그 분 끝(+0.5초)까지 안 보냄 ③ 요청 사이 최소 간격(RT_REST_GAP_MS · 기본 200ms).
@@ -191,12 +187,12 @@ pub fn binance_get(cfg: &Config, url: &str) -> Result<(u16, String), Refused> {
     use rtmodel::gate::{Fail, Gate};
     thread_local!(static G: std::cell::RefCell<Option<(PathBuf, Gate)>> = const { std::cell::RefCell::new(None) });
     let ban = ban_file(cfg);
-    let left = rtmodel::ban::ban_left(&ban, (cfg.now)());
+    let left = rtbase::ban_left(&ban, (cfg.now)());
     if left > 0.0 {
         return Err(Refused::Ban(left));
     }
     let mut st = cfg.models_state.gate.lock().unwrap();
-    let t = wall();
+    let t = rtbase::wall_s();
     if st.1 > t {
         return Err(Refused::Hold(st.1 - t));
     }
@@ -214,7 +210,7 @@ pub fn binance_get(cfg: &Config, url: &str) -> Result<(u16, String), Refused> {
         let r = gate.send(url, true);
         (r, gate.weight)
     });
-    st.0 = wall();
+    st.0 = rtbase::wall_s();
     meter(cfg, url, st.0, r.1);
     let limit = env_num("RT_REST_WEIGHT_LIMIT", 1200.0); // Gate 와 같은 이름·기본값
     if let Some(w) = r.1.filter(|w| *w > limit) {

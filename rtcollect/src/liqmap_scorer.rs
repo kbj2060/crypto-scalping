@@ -56,7 +56,7 @@ pub fn parse_klines(body: &[u8], now: f64) -> Result<K, String> {
 /// pandas Timestamp(ms, UTC).isoformat()
 pub fn iso(t: i64) -> String {
     let (d, ms) = (t.div_euclid(86_400_000), t.rem_euclid(86_400_000));
-    let (y, m, dd) = crate::cboe_summary::civil(d);
+    let (y, m, dd) = rtbase::civil_from_days(d);
     let s = ms / 1000;
     let frac = if ms % 1000 != 0 { format!(".{:06}", ms % 1000 * 1000) } else { String::new() };
     format!("{y:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}{frac}+00:00", s / 3600, s / 60 % 60, s % 60)
@@ -227,7 +227,7 @@ fn write_status(out: &Path, status: &Path, now: f64) -> Result<(), String> {
     let days: BTreeSet<&str> = fwd.iter().map(|x| &x[..10]).collect();
     let up = iso(now.floor() as i64 * 1000).replace("+00:00", "Z");
     let v = json!({"n_fwd": fwd.len(), "days_fwd": days.len(), "last_origin": o.iter().next_back(), "updated": up});
-    std::fs::write(status, crate::py_dumps_default(&v)).map_err(|e| format!("OSError: {e}"))
+    std::fs::write(status, rtbase::dumps_default(&v)).map_err(|e| format!("OSError: {e}"))
 }
 
 /// `main()` 한 번. klines = 가져오기(URL → 본문). 반환 = 로그 한 줄.
@@ -245,7 +245,7 @@ pub fn run(out: &Path, status: &Path, hot: &Path, now: f64, klines: &mut dyn FnM
     }
     let mut txt = String::new();
     for &i in &todo {
-        txt += &crate::py_dumps_default_utf8(&row_for(&k, i, &liq));
+        txt += &rtbase::dumps_default_utf8(&row_for(&k, i, &liq));
         txt.push('\n');
     }
     use std::io::Write;

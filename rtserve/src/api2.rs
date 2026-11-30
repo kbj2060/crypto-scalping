@@ -61,7 +61,7 @@ fn json_plain(status: u16, v: &V) -> Resp {
     Resp {
         status,
         headers: vec![("Content-Type".into(), "application/json; charset=utf-8".into())],
-        body: Some(rtcollect::py_dumps_default(v).into_bytes()),
+        body: Some(rtbase::dumps_default(v).into_bytes()),
         ..Default::default()
     }
 }
@@ -97,11 +97,11 @@ pub fn worker_payload(path: &Path, max_age_min: f64, ts_field: &str, o: Wp, now:
         m = merge(m, &o.extra);
         Value::Object(m)
     };
-    if !py::truthy(&st) {
+    if !rtbase::truthy(&st) {
         return Ok(missing());
     }
     let Value::Object(stm) = &st else { return err("TypeError", format!("'{}' object is not a mapping", py::type_name(&st))) };
-    if o.require_ok && !py::truthy(stm.get("ok").unwrap_or(&Value::Null)) {
+    if o.require_ok && !rtbase::truthy(stm.get("ok").unwrap_or(&Value::Null)) {
         if o.bare_missing {
             return Ok(missing());
         }
@@ -166,7 +166,7 @@ fn gex_payload(cfg: &Config) -> R<V> {
         Wp { stamp_available: true, bare_missing: true, extra: vec![("blocks", json!([]))], ..Default::default() }, now)?;
     let g = |k: &str| blk.get(k).cloned().unwrap_or(Value::Null);
     let mut by_coin: Map<String, V> = ["ETH", "BTC", "SOL", "XRP"].iter().map(|c| (c.to_string(), json!([]))).collect();
-    let upd = if py::truthy(&g("blocks_by_coin")) { g("blocks_by_coin") } else { json!({"ETH": if py::truthy(&g("blocks")) { g("blocks") } else { json!([]) }}) };
+    let upd = if rtbase::truthy(&g("blocks_by_coin")) { g("blocks_by_coin") } else { json!({"ETH": if rtbase::truthy(&g("blocks")) { g("blocks") } else { json!([]) }}) };
     let Value::Object(upd) = upd else { return err("TypeError", "'list' object is not a mapping") };
     for (k, v) in upd {
         by_coin.insert(k, v);
@@ -174,7 +174,7 @@ fn gex_payload(cfg: &Config) -> R<V> {
     let list = |v: &V| -> R<Vec<V>> {
         match v {
             Value::Array(a) => Ok(a.clone()),
-            v if !py::truthy(v) => Ok(Vec::new()),
+            v if !rtbase::truthy(v) => Ok(Vec::new()),
             _ => err("TypeError", "not a list"),
         }
     };
@@ -182,7 +182,7 @@ fn gex_payload(cfg: &Config) -> R<V> {
     for (c, v) in &by_coin {
         let a = list(v)?;
         first8.insert(c.clone(), Value::Array(a.iter().take(8).cloned().collect()));
-        let usd = |b: &V| -> R<V> { Ok(py::get(b, "notional_usd")?.filter(|x| py::truthy(x)).cloned().unwrap_or(json!(0))) };
+        let usd = |b: &V| -> R<V> { Ok(py::get(b, "notional_usd")?.filter(|x| rtbase::truthy(x)).cloned().unwrap_or(json!(0))) };
         let mut s = json!(0);
         for b in &a {
             s = py::add(&s, &usd(b)?)?;
@@ -198,9 +198,9 @@ fn gex_payload(cfg: &Config) -> R<V> {
         maxes.insert(c.clone(), best.map_or(Value::Null, |(b, _)| b.clone()));
         ns.insert(c.clone(), json!(a.len()));
     }
-    let n_by = if py::truthy(&g("n_blocks_by_coin")) { g("n_blocks_by_coin") } else { Value::Object(ns) };
-    let flow = if py::truthy(&g("flow_by_coin")) { g("flow_by_coin") } else { json!({}) };
-    out.insert("block_trades".into(), obj(vec![("available", json!(py::truthy(&g("available")))), ("error", g("error")), ("by_coin", Value::Object(first8)),
+    let n_by = if rtbase::truthy(&g("n_blocks_by_coin")) { g("n_blocks_by_coin") } else { Value::Object(ns) };
+    let flow = if rtbase::truthy(&g("flow_by_coin")) { g("flow_by_coin") } else { json!({}) };
+    out.insert("block_trades".into(), obj(vec![("available", json!(rtbase::truthy(&g("available")))), ("error", g("error")), ("by_coin", Value::Object(first8)),
         ("sum_by_coin", Value::Object(sums)), ("max_by_coin", Value::Object(maxes)), ("n_by_coin", n_by), ("flow_by_coin", flow)]));
     Ok(Value::Object(out))
 }
@@ -232,7 +232,7 @@ fn state(cfg: &Config, req: &Req) -> Resp {
         return Resp { status: 304, headers, ..Default::default() };
     }
     let Ok(st) = load_json(&p) else { return server_error() };
-    let body = py::dumps(&json!({"state": st}), (",", ":"), false, None);
+    let body = rtbase::dumps(&json!({"state": st}), (",", ":"), false, None);
     let mut h = headers;
     h.push(("Content-Type".into(), "application/json".into()));
     Resp { status: 200, headers: h, body: Some(body.into_bytes()), compress: true, ..Default::default() }
@@ -242,21 +242,8 @@ fn state(cfg: &Config, req: &Req) -> Resp {
 
 fn ym(ts: f64) -> String {
     let days = (ts / 86400.0).floor() as i64;
-    let (y, m, _) = civil(days);
+    let (y, m, _) = rtbase::civil_from_days(days);
     format!("{y:04}{m:02}")
-}
-
-/// 1970-01-01 부터 날 수 → (연, 월, 일)
-pub fn civil(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 /// 파이썬 텍스트 모드 줄(newline=None: \r\n·\r 도 \n 으로) -- 줄 끝 \n 을 남긴 채
@@ -279,7 +266,7 @@ fn chip_score_payload(lv: &Path, now: f64, asset: &str) -> R<V> {
             if !py::get(&r, "a")?.is_some_and(|a| a == asset) {
                 continue;
             }
-            let t = py::get(&r, "t")?.filter(|x| py::truthy(x)).cloned().unwrap_or(json!(0));
+            let t = py::get(&r, "t")?.filter(|x| rtbase::truthy(x)).cloned().unwrap_or(json!(0));
             if py::to_float(&t)? >= since && py::get(&r, "k")? == Some(&json!("burst")) {
                 burst.push(r);
             }
@@ -333,11 +320,11 @@ fn notify_center_payload(cfg: &Config) -> R<V> {
             }
         }
     }
-    let items = py::get(&cal, "items")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!([]));
+    let items = py::get(&cal, "items")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!([]));
     let Value::Array(mut items) = items else { return err("TypeError", "items") };
     if let Some(st) = read_text(&cfg.live_dir().join("liqmap_score_status.json")).and_then(|s| py::loads(&s).ok()) {
         for it in items.iter_mut() {
-            if py::get(it, "id")? == Some(&json!("liqmap_fwd")) && !py::get(it, "done")?.is_some_and(py::truthy) {
+            if py::get(it, "id")? == Some(&json!("liqmap_fwd")) && !py::get(it, "done")?.is_some_and(rtbase::truthy) {
                 let what = py::get(it, "what")?.map(py::to_str).unwrap_or_default();
                 let n = py::get(&st, "n_fwd")?.map_or("0".into(), py::to_str);
                 let d = py::get(&st, "days_fwd")?.map_or("0".into(), py::to_str);
@@ -349,7 +336,7 @@ fn notify_center_payload(cfg: &Config) -> R<V> {
     }
     let mut keyed = Vec::new();
     for it in items {
-        let k = py::get(&it, "date")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!(""));
+        let k = py::get(&it, "date")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!(""));
         keyed.push((k, it));
     }
     let mut bad = None;
@@ -423,7 +410,7 @@ fn news_payload(db: &Path, now: f64) -> R<V> {
                         s.push(it["source"].clone());
                     }
                 }
-                if !py::truthy(&hit["sentiment"]) && py::truthy(&it["sentiment"]) {
+                if !rtbase::truthy(&hit["sentiment"]) && rtbase::truthy(&it["sentiment"]) {
                     for fk in ["sentiment", "p_bull", "p_bear", "p_neu", "asset", "impact", "incident", "relevant", "judged_ms", "model"] {
                         hit.insert(fk.into(), it[fk].clone());
                     }
@@ -435,15 +422,15 @@ fn news_payload(db: &Path, now: f64) -> R<V> {
     res.sort_by(|a, b| if py::lt(&b["ts_ms"], &a["ts_ms"]).unwrap_or(false) { std::cmp::Ordering::Less } else if py::lt(&a["ts_ms"], &b["ts_ms"]).unwrap_or(false) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
     let mut last = json!(0);
     for it in &res {
-        if py::truthy(&it["sentiment"]) {
-            let v = if py::truthy(&it["judged_ms"]) { it["judged_ms"].clone() } else { json!(0) };
+        if rtbase::truthy(&it["sentiment"]) {
+            let v = if rtbase::truthy(&it["judged_ms"]) { it["judged_ms"].clone() } else { json!(0) };
             if py::gt(&v, &last)? {
                 last = v;
             }
         }
     }
     Ok(obj(vec![("ok", json!(true)), ("items", Value::Array(res.into_iter().map(Value::Object).collect())), ("window_h", json!(12)),
-        ("now_ms", json!((now * 1000.0).trunc() as i64)), ("model", json!("jevk5:4b")), ("last_judged_ms", if py::truthy(&last) { last } else { Value::Null })]))
+        ("now_ms", json!((now * 1000.0).trunc() as i64)), ("model", json!("jevk5:4b")), ("last_judged_ms", if rtbase::truthy(&last) { last } else { Value::Null })]))
 }
 
 fn news(cfg: &Config, _: &Req) -> Resp {
@@ -488,9 +475,9 @@ fn spikes_5m(rs: &[(i64, f64)]) -> R<V> {
 
 /// 뉴욕 시각(미국 서머타임 2007~: 3월 둘째 일요일 02:00 ~ 11월 첫 일요일 02:00) → (요일 월=0, 시)
 fn ny(ts: i64) -> (i64, i64) {
-    let year = civil(ts.div_euclid(86400)).0;
+    let year = rtbase::civil_from_days(ts.div_euclid(86400)).0;
     let sunday = |m: i64, nth: i64| {
-        let d1 = crate::api::days_from_civil(year, m, 1);
+        let d1 = rtbase::days_from_civil(year, m, 1);
         let wd = (d1 + 3).rem_euclid(7); // 1970-01-01 = 목(3)
         d1 + (6 - wd).rem_euclid(7) + 7 * (nth - 1)
     };
@@ -574,7 +561,7 @@ fn bubble_payload(cfg: &Config, symbol: &str, sec: i64, since: Option<i64>) -> R
             let a = acc.entry(k).or_insert([0.0; 3]);
             for j in 0..3 {
                 let v = &r[2 + j];
-                a[j] += if py::truthy(v) { py::to_float(v).map_err(|_| "ValueError")? } else { 0.0 };
+                a[j] += if rtbase::truthy(v) { py::to_float(v).map_err(|_| "ValueError")? } else { 0.0 };
             }
         }
     }
@@ -658,7 +645,7 @@ fn s80(p: Option<&V>) -> R<V> {
 
 fn mmdd(ms: &V) -> R<String> {
     let x = py::num(ms).ok_or_else(|| PyErr("TypeError: ms".into()))?;
-    let (_, m, d) = civil((x / 86_400_000.0).floor() as i64);
+    let (_, m, d) = rtbase::civil_from_days((x / 86_400_000.0).floor() as i64);
     Ok(format!("{m:02}-{d:02}"))
 }
 
@@ -683,7 +670,7 @@ fn pr_score(rows: &[V], now_ms: i64) -> R<V> {
                 "1h" => s80(py::get(r, "b")?)?,
                 _ => py::get(r, "s")?.cloned().unwrap_or(Value::Null),
             };
-            if !py::truthy(&s) {
+            if !rtbase::truthy(&s) {
                 continue;
             }
             let tend = py::add(item(r, "t")?, &json!(h * BAR))?;
@@ -810,7 +797,7 @@ fn pr_xsec(d: &Path, bf: &Path) -> R<V> {
     let mut ics = Vec::new();
     for (t, now) in &sorted {
         let (a, b) = (find(&py::sub(t, &step)?), find(&py::add(t, &step)?));
-        let (Some(a), Some(b)) = (a.filter(py::truthy), b.filter(py::truthy)) else { continue };
+        let (Some(a), Some(b)) = (a.filter(rtbase::truthy), b.filter(rtbase::truthy)) else { continue };
         let has = |m: &V, c: &str| matches!(m, Value::Object(o) if o.contains_key(c));
         let cs: Vec<&str> = X_COINS.iter().copied().filter(|c| has(now, c) && has(&a, c) && has(&b, c)).collect();
         let mut past = Vec::new();
@@ -939,7 +926,7 @@ fn acct_notes_save(cfg: &Config, req: &Req) -> Resp {
         } else {
             notes.shift_remove(&date);
         }
-        write_atomic(&path, "tmp", &py::dumps(&Value::Object(notes), (", ", ": "), false, None)).map_err(|e| PyErr(format!("OSError: {e}")))?;
+        write_atomic(&path, "tmp", &rtbase::dumps(&Value::Object(notes), (", ", ": "), false, None)).map_err(|e| PyErr(format!("OSError: {e}")))?;
         Ok(json!({"ok": true, "at": if keep { json!(at) } else { Value::Null }}))
     })();
     write_result(res)
@@ -964,7 +951,7 @@ fn acct_wrong_save(cfg: &Config, req: &Req) -> Resp {
         Some(Value::Array(a)) => a,
         _ => Vec::new(),
     };
-    let write = |rows: &[V]| write_atomic(&path, "tmp", &py::dumps(&Value::Array(rows.to_vec()), (", ", ": "), false, None)).map_err(|e| PyErr(format!("OSError: {e}")));
+    let write = |rows: &[V]| write_atomic(&path, "tmp", &rtbase::dumps(&Value::Array(rows.to_vec()), (", ", ": "), false, None)).map_err(|e| PyErr(format!("OSError: {e}")));
     let res = (|| -> R<V> {
         let body = body_json(req)?;
         let Value::Object(b) = &body else { return err("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(&body))) };
@@ -1036,7 +1023,7 @@ fn load_subs(cfg: &Config) -> R<Map<String, V>> {
 
 /// save_subscriptions: json.dump(indent=2, ensure_ascii=False) → .json.tmp → replace
 fn save_subs(cfg: &Config, subs: Map<String, V>) -> R<()> {
-    write_atomic(&subs_path(cfg), "json.tmp", &py::dumps(&Value::Object(subs), (", ", ": "), false, Some(2))).map_err(|e| PyErr(format!("OSError: {e}")))
+    write_atomic(&subs_path(cfg), "json.tmp", &rtbase::dumps(&Value::Object(subs), (", ", ": "), false, Some(2))).map_err(|e| PyErr(format!("OSError: {e}")))
 }
 
 fn sub_id(endpoint: &V) -> R<String> {
@@ -1079,9 +1066,9 @@ fn push_subscribe(cfg: &Config, req: &Req) -> Resp {
     let _g = cfg.write_lock.lock().unwrap();
     let Ok(body) = body_json(req) else { return exc_text(400, "invalid json") };
     let res = (|| -> R<Result<V, &'static str>> {
-        let sub = py::get(&body, "subscription")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!({}));
-        let keys = py::get(&sub, "keys")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!({}));
-        if !py::get(&sub, "endpoint")?.is_some_and(py::truthy) || !py::get(&keys, "p256dh")?.is_some_and(py::truthy) {
+        let sub = py::get(&body, "subscription")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!({}));
+        let keys = py::get(&sub, "keys")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!({}));
+        if !py::get(&sub, "endpoint")?.is_some_and(rtbase::truthy) || !py::get(&keys, "p256dh")?.is_some_and(rtbase::truthy) {
             return Ok(Err("subscription must carry endpoint and keys.p256dh"));
         }
         let label: String = py::to_str(py::get(&body, "label")?.unwrap_or(&json!(""))).chars().take(80).collect();
@@ -1089,9 +1076,9 @@ fn push_subscribe(cfg: &Config, req: &Req) -> Resp {
         let sid = sub_id(&sub["endpoint"])?;
         let old = subs.get(&sid).cloned().unwrap_or(json!({}));
         let old_label = py::get(&old, "label")?.cloned().unwrap_or(json!(""));
-        let old_at = py::get(&old, "subscribed_utc")?.filter(|v| py::truthy(v)).cloned();
+        let old_at = py::get(&old, "subscribed_utc")?.filter(|v| rtbase::truthy(v)).cloned();
         let now = (cfg.now)().trunc() as i64;
-        let (y, m, d) = civil(now.div_euclid(86400));
+        let (y, m, d) = rtbase::civil_from_days(now.div_euclid(86400));
         let s = now.rem_euclid(86400);
         let stamp = format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60);
         subs.insert(sid.clone(), obj(vec![("endpoint", sub["endpoint"].clone()), ("keys", keys), ("label", if label.is_empty() { old_label } else { json!(label) }),
@@ -1111,13 +1098,13 @@ fn push_unsubscribe(cfg: &Config, req: &Req) -> Resp {
     let _g = cfg.write_lock.lock().unwrap();
     let Ok(body) = body_json(req) else { return exc_text(400, "invalid json") };
     let res = (|| -> R<Result<V, &'static str>> {
-        let sub = py::get(&body, "subscription")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!({}));
-        let sid = match py::get(&body, "id")?.filter(|v| py::truthy(v)) {
+        let sub = py::get(&body, "subscription")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!({}));
+        let sid = match py::get(&body, "id")?.filter(|v| rtbase::truthy(v)) {
             Some(v) => v.clone(),
-            None if py::get(&sub, "endpoint")?.is_some_and(py::truthy) => json!(sub_id(&sub["endpoint"])?),
+            None if py::get(&sub, "endpoint")?.is_some_and(rtbase::truthy) => json!(sub_id(&sub["endpoint"])?),
             None => Value::Null,
         };
-        if !py::truthy(&sid) {
+        if !rtbase::truthy(&sid) {
             return Ok(Err("id or subscription.endpoint required"));
         }
         if matches!(sid, Value::Array(_) | Value::Object(_)) {
@@ -1148,12 +1135,12 @@ fn push_devices(cfg: &Config, _: &Req) -> Resp {
         for (sid, sub) in load_subs(cfg)? {
             let ep = py::to_str(py::get(&sub, "endpoint")?.unwrap_or(&json!("")));
             let tail: String = ep.chars().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
-            rows.push(obj(vec![("id", json!(sid)), ("label", py::get(&sub, "label")?.filter(|v| py::truthy(v)).cloned().unwrap_or(json!(""))),
+            rows.push(obj(vec![("id", json!(sid)), ("label", py::get(&sub, "label")?.filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!(""))),
                 ("subscribed_utc", py::get(&sub, "subscribed_utc")?.cloned().unwrap_or(Value::Null)), ("endpoint_tail", json!(tail))]));
         }
         let key = |r: &V| r["subscribed_utc"].clone();
         rows.sort_by(|a, b| {
-            let (x, y) = (if py::truthy(&key(a)) { key(a) } else { json!("") }, if py::truthy(&key(b)) { key(b) } else { json!("") });
+            let (x, y) = (if rtbase::truthy(&key(a)) { key(a) } else { json!("") }, if rtbase::truthy(&key(b)) { key(b) } else { json!("") });
             if py::lt(&x, &y).unwrap_or(false) { std::cmp::Ordering::Less } else if py::lt(&y, &x).unwrap_or(false) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal }
         });
         Ok(json!({"devices": rows}))
@@ -1221,8 +1208,8 @@ pub fn order_request_log(cfg: &Config, req: &Req, r: &Resp, t0: f64) {
         if let Some(b) = r.body.as_ref().filter(|b| b.len() < 20000) {
             if let Ok(j) = std::str::from_utf8(b).map_err(|_| ()).and_then(|s| py::loads(s).map_err(|_| ())) {
                 if let Value::Object(o) = &j {
-                    if !py::truthy(o.get("ok").unwrap_or(&json!(true))) {
-                        err_v = o.get("error").filter(|v| py::truthy(v)).cloned().unwrap_or(json!(""));
+                    if !rtbase::truthy(o.get("ok").unwrap_or(&json!(true))) {
+                        err_v = o.get("error").filter(|v| rtbase::truthy(v)).cloned().unwrap_or(json!(""));
                     }
                 }
             }
@@ -1239,7 +1226,7 @@ pub fn order_request_log(cfg: &Config, req: &Req, r: &Resp, t0: f64) {
     let ms = py::round0(1000.0 * ((cfg.now)() - t0)).unwrap_or(0);
     let row = obj(vec![("at", json!(kst_iso_ms(t0))), ("path", json!(req.path)), ("query", Value::Object(q)), ("status", json!(r.status)), ("error", err_v),
         ("ms", json!(ms)), ("ua", json!(ua)), ("ip", json!(ip))]);
-    let line = py::dumps(&row, (", ", ": "), false, None) + "\n";
+    let line = rtbase::dumps(&row, (", ", ": "), false, None) + "\n";
     let p = cfg.live_dir().join("order_requests.jsonl");
     let res = fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut fh| fh.write_all(line.as_bytes()));
     if let Err(e) = res {
@@ -1252,7 +1239,7 @@ fn kst_iso_ms(t: f64) -> String {
     let us = now_us(t) + 9 * 3600 * 1_000_000;
     let secs = us.div_euclid(1_000_000);
     let ms = us.rem_euclid(1_000_000) / 1000;
-    let (y, m, d) = civil(secs.div_euclid(86400));
+    let (y, m, d) = rtbase::civil_from_days(secs.div_euclid(86400));
     let s = secs.rem_euclid(86400);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{ms:03}+09:00", s / 3600, s / 60 % 60, s % 60)
 }
@@ -1263,8 +1250,8 @@ mod tests {
 
     #[test]
     fn civil_and_ny() {
-        assert_eq!(civil(0), (1970, 1, 1));
-        assert_eq!(civil(20_773), (2026, 11, 16));
+        assert_eq!(rtbase::civil_from_days(0), (1970, 1, 1));
+        assert_eq!(rtbase::civil_from_days(20_773), (2026, 11, 16));
         // 2026-11-01 은 일요일 · 06:00 UTC 에 EDT → EST
         assert_eq!(ny(1_793_512_800 - 1), (6, 1)); // 05:59:59 UTC = 01:59 EDT
         assert_eq!(ny(1_793_512_800), (6, 1)); // 06:00 UTC = 01:00 EST

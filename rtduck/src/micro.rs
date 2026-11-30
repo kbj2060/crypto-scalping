@@ -49,22 +49,41 @@ fn sign(x: f64) -> i64 {
     if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 }
 }
 
+/// 최댓값·최솟값(NaN 은 건너뛴다 · 빈 조각 = ∓inf).
+fn max_of(a: &[f64]) -> f64 {
+    a.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+}
+
+fn min_of(a: &[f64]) -> f64 {
+    a.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+/// 최근 5분 체결 요약(compute_signal 안에서만).
+struct Taker5m {
+    n: i64,
+    wn: i64,
+    tot: f64,
+    nif_whale: f64,
+    nif_retail: f64,
+    tbr_raw: f64,
+}
+
+/// 분 기록 끝 30개 요약(compute_signal 안에서만).
+struct Hist30 {
+    nif_sum: f64,
+    nif_avg: f64,
+    nif_std: f64,
+    abs_avg: f64,
+    bias_avg: f64,
+    tox_avg: f64,
+    eai_d15: f64,
+}
+
 fn push<T>(d: &mut VecDeque<T>, cap: usize, v: T) {
     if d.len() == cap {
         d.pop_front();
     }
     d.push_back(v);
-}
-
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
 }
 
 fn pf(v: Option<&Value>, d: f64) -> Result<f64, ()> {
@@ -261,7 +280,7 @@ impl Scanner {
     pub fn on_trade(&mut self, now: f64, raw: &str) {
         let Ok(Value::Object(m)) = serde_json::from_str::<Value>(raw) else { return };
         self.trade_last = now;
-        let bm = m.get("m").is_some_and(truthy);
+        let bm = m.get("m").is_some_and(rtbase::truthy);
         let (Ok(q), Ok(p), Ok(ts)) = (pf(m.get("q"), 0.0), pf(m.get("p"), 0.0), pi(m.get("T"))) else { return };
         let usd = q * p;
         if usd > 0.0 {
@@ -339,7 +358,7 @@ impl Scanner {
                 continue;
             }
             let (Ok(p), Ok(q), Ok(ts)) = (pf(r.get("p"), 0.0), pf(r.get("q"), 0.0), pi(r.get("T"))) else { continue };
-            let bm = r.get("m").is_some_and(truthy);
+            let bm = r.get("m").is_some_and(rtbase::truthy);
             let usd = p * q;
             if usd <= 0.0 || ts <= 0 {
                 continue;
@@ -365,28 +384,21 @@ impl Scanner {
         self.asks.iter().take(10).fold(0.0, |s, x| s + x.1)
     }
 
-    /// `compute_signal`(:550-818) -- 원본 dict 와 같은 열쇠·순서의 JSON(DB 칸은 여기서 뽑는다).
-    pub fn compute_signal(&mut self, now: f64) -> Map<String, Value> {
-        let age = |l: f64| (l > 0.0).then(|| now - l);
-        let (da, ta, pa) = (age(self.depth_last), age(self.trade_last), age(self.poll_last));
-        let depth_stale = da.is_none_or(|a| a > 10.0) || !self.depth_connected;
-        let trade_stale = ta.is_none_or(|a| a > 30.0) || !self.trade_connected;
-        let poll_stale = pa.is_none_or(|a| a > 130.0) || !self.poll_connected;
-        // _compute_obi(:449-454)
-        let obi = if self.bids.is_empty() || self.asks.is_empty() { 0.0 } else { let (b, a) = (self.bid10(), self.ask10()); (b - a) / (b + a + 1e-8) };
-        // _compute_nif_and_taker(:456-479)
+    /// _compute_nif_and_taker(:456-479): 최근 5분 체결 -- 고래(whale_usd_th 이상)·개미 순매수 비율 · 테이커 매수 몫.
+    fn taker_5m(&self, now: f64) -> Taker5m {
         let cut = (now * 1000.0) as i64 - 300_000;
-        let (mut wb, mut ws, mut rb, mut rs, mut tb, mut tsum, mut n, mut wn, mut tot) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0i64, 0i64, 0.0);
+        let (mut wb, mut ws, mut rb, mut rs, mut tb, mut tsum) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut o = Taker5m { n: 0, wn: 0, tot: 0.0, nif_whale: 0.0, nif_retail: 0.0, tbr_raw: 0.0 };
         for (t, bm, usd) in &self.trades {
             if *t < cut {
                 continue;
             }
-            n += 1;
-            tot += usd;
+            o.n += 1;
+            o.tot += usd;
             let buy = !bm;
             if buy { tb += usd } else { tsum += usd }
             if *usd >= self.whale_usd_th {
-                wn += 1;
+                o.wn += 1;
                 if buy { wb += usd } else { ws += usd }
             } else if buy {
                 rb += usd
@@ -394,29 +406,38 @@ impl Scanner {
                 rs += usd
             }
         }
-        let nif_whale = (wb - ws) / (wb + ws + 1e-8);
-        let nif_retail = (rb - rs) / (rb + rs + 1e-8);
-        let tbr_raw = tb / (tb + tsum + 1e-8);
-        let valid_taker = !trade_stale && n > 0;
-        let valid_nif = !trade_stale && wn > 0;
-        let tbr = if valid_taker { tbr_raw } else { 0.5 };
-        // _compute_eai(:497-507)
+        o.nif_whale = (wb - ws) / (wb + ws + 1e-8);
+        o.nif_retail = (rb - rs) / (rb + rs + 1e-8);
+        o.tbr_raw = tb / (tb + tsum + 1e-8);
+        o
+    }
+
+    /// _compute_eai(:497-507): 5분 OI 변화 / 가격 폭(0~20). ois = 5분 안 OI 관측.
+    fn eai(&self, now: f64, ois: &[f64]) -> f64 {
         let c5 = (now * 1000.0) as i64 - 300_000;
         let prices: Vec<f64> = self.price_obs.iter().filter(|x| x.0 >= c5).map(|x| x.1).collect();
-        let ois: Vec<f64> = self.oi_obs.iter().filter(|x| x.0 >= c5).map(|x| x.1).collect();
-        let eai = if prices.len() < 2 || ois.len() < 2 { 0.0 } else {
-            let (mx, mn) = (prices.iter().copied().fold(f64::NEG_INFINITY, f64::max), prices.iter().copied().fold(f64::INFINITY, f64::min));
-            let pr = (mx - mn) / (np_mean(&prices) + 1e-8);
-            let od = (ois[ois.len() - 1] - ois[0]).abs() / (ois[0].abs() + 1e-8);
-            clip(od / (pr + 1e-6), 0.0, 20.0)
-        };
-        // _detect_spoofing(:542-548)
+        if prices.len() < 2 || ois.len() < 2 {
+            return 0.0;
+        }
+        let pr = (max_of(&prices) - min_of(&prices)) / (np_mean(&prices) + 1e-8);
+        let od = (ois[ois.len() - 1] - ois[0]).abs() / (ois[0].abs() + 1e-8);
+        clip(od / (pr + 1e-6), 0.0, 20.0)
+    }
+
+    /// _detect_spoofing(:542-548): 호가 벽 반대로 테이커가 미는 정도 → (점수 0~1, 방향).
+    fn spoofing(&self, obi: f64, tbr: f64) -> (f64, i64) {
         let (wall, buy_th, sell_th) = (self.obi_wall_th.abs(), self.taker_buy_th, 1.0 - self.taker_buy_th);
-        let (spoof, spoof_bias) = if obi <= -wall && tbr >= buy_th { (clip((obi.abs() - wall) * (tbr - buy_th) * 10.0, 0.0, 1.0), 1) }
-            else if obi >= wall && tbr <= sell_th { (clip((obi - wall) * (sell_th - tbr) * 10.0, 0.0, 1.0), -1) } else { (0.0, 0) };
-        let valid_ois: Vec<f64> = self.oi_obs.iter().filter(|x| x.0 >= c5).map(|x| x.1).collect();
-        let oi_delta = if valid_ois.len() >= 2 { (valid_ois[valid_ois.len() - 1] - valid_ois[0]) / (valid_ois[0].abs() + 1e-8) } else { self.c_oi.unwrap_or(0.0) };
-        // _compute_whale_flow_window(10)
+        if obi <= -wall && tbr >= buy_th {
+            (clip((obi.abs() - wall) * (tbr - buy_th) * 10.0, 0.0, 1.0), 1)
+        } else if obi >= wall && tbr <= sell_th {
+            (clip((obi - wall) * (sell_th - tbr) * 10.0, 0.0, 1.0), -1)
+        } else {
+            (0.0, 0)
+        }
+    }
+
+    /// _compute_whale_flow_window(10) + 5분 누적(버킷이 바뀌면 0 부터) → (10초 매수, 10초 매도, 5분 버킷 번호).
+    fn whale_flow(&mut self, now: f64) -> (f64, f64, i64) {
         let c10 = (now * 1000.0) as i64 - 10_000;
         let (mut wb10, mut ws10) = (0.0, 0.0);
         for (t, bm, usd) in &self.trades {
@@ -425,59 +446,77 @@ impl Scanner {
             }
             if !bm { wb10 += usd } else { ws10 += usd }
         }
-        let wf10 = (wb10 - ws10) / (wb10 + ws10 + 1e-8);
         let b5 = (now / 300.0).floor() as i64;
         if b5 != self.whale_5m_bucket {
             (self.whale_5m_bucket, self.whale_buy_5m, self.whale_sell_5m) = (b5, 0.0, 0.0);
         }
         self.whale_buy_5m += wb10;
         self.whale_sell_5m += ws10;
-        let wf5 = (self.whale_buy_5m - self.whale_sell_5m) / (self.whale_buy_5m + self.whale_sell_5m + 1e-8);
-        // MFT(:598-645)
-        let ph: Vec<f64> = self.price_hist.iter().copied().collect();
+        (wb10, ws10, b5)
+    }
+
+    /// MFT(:598-645) 가격 쪽: 분 가격 기록(ph)으로 30분 변화·폭 · 60분 돌파·이탈(마지막 5분 뺀 과거 대비).
+    fn price_30m(ph: &[f64]) -> (f64, f64, bool, bool) {
         let (mut pc30, mut pv30, mut bo, mut bd) = (0.0, 0.0, false, false);
         if ph.len() >= 30 {
             let (pn, p30) = (ph[ph.len() - 1], ph[ph.len() - 30]);
             pc30 = (pn - p30) / (p30 + 1e-8);
             let w = &ph[ph.len() - 30..];
-            pv30 = (w.iter().copied().fold(f64::NEG_INFINITY, f64::max) - w.iter().copied().fold(f64::INFINITY, f64::min)) / (pn + 1e-8);
+            pv30 = (max_of(w) - min_of(w)) / (pn + 1e-8);
         }
         if ph.len() >= 15 {
             let pn = ph[ph.len() - 1];
             let past = &ph[..ph.len() - 5];
             if !past.is_empty() {
-                bo = pn > past.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                bd = pn < past.iter().copied().fold(f64::INFINITY, f64::min);
+                bo = pn > max_of(past);
+                bd = pn < min_of(past);
             }
         }
-        let mut vwap_gap = 0.0;
-        if !self.trade_nq.is_empty() && !ph.is_empty() {
-            let c15 = (now * 1000.0) as i64 - 15 * 60 * 1000;
-            let (mut nt, mut qs) = (0.0, 0.0);
-            for (t, ntl, q) in self.trade_nq.iter().rev() {
-                if *t < c15 {
-                    break;
-                }
-                nt += ntl;
-                qs += q;
-            }
-            if qs > 0.0 {
-                let v = nt / qs;
-                vwap_gap = (ph[ph.len() - 1] - v) / (v + 1e-8);
-            }
+        (pc30, pv30, bo, bd)
+    }
+
+    /// MFT: 마지막 분 가격과 15분 체결 VWAP 의 차이(비율).
+    fn vwap_gap_15m(&self, now: f64, ph: &[f64]) -> f64 {
+        if self.trade_nq.is_empty() || ph.is_empty() {
+            return 0.0;
         }
+        let c15 = (now * 1000.0) as i64 - 15 * 60 * 1000;
+        let (mut nt, mut qs) = (0.0, 0.0);
+        for (t, ntl, q) in self.trade_nq.iter().rev() {
+            if *t < c15 {
+                break;
+            }
+            nt += ntl;
+            qs += q;
+        }
+        if qs > 0.0 {
+            let v = nt / qs;
+            (ph[ph.len() - 1] - v) / (v + 1e-8)
+        } else {
+            0.0
+        }
+    }
+
+    /// MFT: 분 기록 끝 30개 요약.
+    fn hist_30m(&self) -> Hist30 {
         let last30 = |d: &VecDeque<f64>| d.iter().skip(d.len().saturating_sub(30)).copied().collect::<Vec<f64>>();
-        let nif30 = last30(&self.nif_hist);
-        let nif_sum = nif30.iter().fold(0.0, |s, x| s + x);
-        let (nif_avg, nif_std) = if nif30.is_empty() { (0.0, 0.0) } else { (np_mean(&nif30), np_std(&nif30)) };
         let m30 = |v: Vec<f64>| if v.is_empty() { 0.0 } else { np_mean(&v) };
-        let abs_avg = m30(last30(&self.abs_hist));
-        let bias_avg = m30(self.bias_hist.iter().skip(self.bias_hist.len().saturating_sub(30)).map(|x| *x as f64).collect());
-        let tox_avg = m30(last30(&self.tox_hist));
-        let eai_d15 = if self.eai_hist.len() >= 15 { self.eai_hist[self.eai_hist.len() - 1] - self.eai_hist[self.eai_hist.len() - 15] } else { 0.0 };
-        // 고래 의도(:649-718)
-        let flow = nif_whale;
-        let flow_th = 0.05f64.max(self.nif_th);
+        let nif30 = last30(&self.nif_hist);
+        let (nif_avg, nif_std) = if nif30.is_empty() { (0.0, 0.0) } else { (np_mean(&nif30), np_std(&nif30)) };
+        let e = &self.eai_hist;
+        Hist30 {
+            nif_sum: nif30.iter().fold(0.0, |s, x| s + x),
+            nif_avg,
+            nif_std,
+            abs_avg: m30(last30(&self.abs_hist)),
+            bias_avg: m30(self.bias_hist.iter().skip(self.bias_hist.len().saturating_sub(30)).map(|x| *x as f64).collect()),
+            tox_avg: m30(last30(&self.tox_hist)),
+            eai_d15: if e.len() >= 15 { e[e.len() - 1] - e[e.len() - 15] } else { 0.0 },
+        }
+    }
+
+    /// 고래 의도(:649-718) 상태: 고래 흐름이 entry 를 넘으면 ±1 로, exit 안으로 돌아오면 0 으로(이력 띠).
+    fn step_whale_state(&mut self, flow: f64) {
         let entry = self.entry_th.max(self.exit_th + 1e-6);
         let exit = self.exit_th.min(entry - 1e-6);
         match self.whale_state {
@@ -499,10 +538,13 @@ impl Scanner {
                 }
             }
         }
+    }
+
+    /// 고래 의도 글자 + 8칸(short_build, long_close, sell_presence, sell_effective, long_build, short_cover, buy_presence, buy_effective).
+    fn whale_intent(&self, oi5: f64) -> (&'static str, [f64; 8]) {
+        let mut r = [0.0f64; 8];
         let fs = self.whale_state;
-        let oi5 = oi_delta;
-        let mut r = [0.0f64; 8]; // short_build, long_close, sell_presence, sell_effective, long_build, short_cover, buy_presence, buy_effective
-        let bias_txt = if fs > 0 {
+        let txt = if fs > 0 {
             r[6] = 1.0;
             if oi5 > self.oi_th { r[4] = 1.0; r[7] = 1.0; "🟢 신규 롱 구축 우세" } else if oi5 < -self.oi_th { r[5] = 1.0; r[7] = 1.0; "🔵 숏 커버링(항복) 우세" } else { "🟣 매수 우세(의도 불명)" }
         } else if fs < 0 {
@@ -511,15 +553,21 @@ impl Scanner {
         } else {
             "관망/중립"
         };
+        (txt, r)
+    }
+
+    /// 고래 포지션 점수(−1~1): 흐름 70% + OI 방향 30%(감소는 −0.35).
+    fn position_score(&self, flow: f64, oi5: f64) -> f64 {
+        let flow_th = 0.05f64.max(self.nif_th);
         let flow_str = clip(flow.abs() / (flow_th + 1e-8), 0.0, 1.5);
         let oi_str = clip(oi5.abs() / (self.oi_th + 1e-8), 0.0, 1.5);
         let sf = if flow >= 0.0 { 1.0 } else { -1.0 };
         let oiw = if oi5 > self.oi_th { 1.0 } else if oi5 < -self.oi_th { -0.35 } else { 0.0 };
-        let pos = clip((0.7 * sf * flow_str.min(1.0)) + (0.3 * sf * oiw * oi_str.min(1.0)), -1.0, 1.0);
-        let est = if pos >= self.pos_th { "LONG" } else if pos <= -self.pos_th { "SHORT" } else { "NEUTRAL" };
-        let conf = clip(pos.abs() * 100.0, 0.0, 99.0) as i64;
-        let nif_bias = if nif_whale < -0.30 && nif_retail > 0.10 { -1 } else if nif_whale > 0.30 && nif_retail < -0.10 { 1 } else { 0 };
-        let eai_bias = if eai > self.eai_threshold && self.fund_rate > 0.0010 { -1 } else if eai > self.eai_threshold && self.fund_rate < -0.0010 { 1 } else { 0 };
+        clip((0.7 * sf * flow_str.min(1.0)) + (0.3 * sf * oiw * oi_str.min(1.0)), -1.0, 1.0)
+    }
+
+    /// 켈리 배수(0.3~2): 고래 매도·개미 매수면 ×0.4 · 스푸핑이 다른 근거와 같은 쪽이면 ×1.2 아니면 ×0.7 · EAI 높으면 ×1.3.
+    fn kelly(&self, spoof: f64, spoof_bias: i64, nif_bias: i64, eai_bias: i64, eai: f64) -> f64 {
         let mut kelly = 1.0;
         if nif_bias == -1 {
             kelly *= 0.40;
@@ -531,37 +579,83 @@ impl Scanner {
         if eai > self.eai_threshold {
             kelly *= 1.30;
         }
-        let kelly = clip(kelly, 0.30, 2.0);
-        let raw = spoof_bias + nif_bias + eai_bias;
-        let signal_bias = if raw != 0 { sign(raw as f64) } else { 0 };
-        // 그림자(:509-540)
+        clip(kelly, 0.30, 2.0)
+    }
+
+    /// 그림자(:509-540) 독성: 호가 기울기와 테이커 기울기 어긋남 70% + 최근 120체결 크기 폭발(p95/평균) 30%.
+    fn toxicity(&self, obi: f64, tbr: f64) -> (f64, &'static str) {
         let mismatch = (obi - (2.0 * tbr - 1.0)).abs();
-        let mut burst = 0.0;
-        if !self.trades.is_empty() {
-            let rec: Vec<f64> = self.trades.iter().skip(self.trades.len().saturating_sub(120)).map(|x| x.2).collect();
-            if !rec.is_empty() {
-                burst = clip(np_percentile(&rec, 95.0) / (np_mean(&rec) + 1e-8), 0.0, 5.0);
-            }
-        }
+        let rec: Vec<f64> = self.trades.iter().skip(self.trades.len().saturating_sub(120)).map(|x| x.2).collect();
+        let burst = if rec.is_empty() { 0.0 } else { clip(np_percentile(&rec, 95.0) / (np_mean(&rec) + 1e-8), 0.0, 5.0) };
         let tox = clip(0.7 * mismatch + 0.3 * (burst / 5.0), 0.0, 1.0);
-        let tox_reg = if tox >= 0.75 { "toxic" } else if tox >= 0.50 { "watch" } else { "normal" };
-        let (bv, av) = (if self.bids.is_empty() { 0.0 } else { self.bid10() }, if self.asks.is_empty() { 0.0 } else { self.ask10() });
+        (tox, if tox >= 0.75 { "toxic" } else if tox >= 0.50 { "watch" } else { "normal" })
+    }
+
+    /// 그림자 큐: 직전 계산 대비 10호가 잔량 붕괴(0~1) · 흡수(테이커 vs 호가 기울기 차) · 테이커 방향. 이번 잔량을 다음 번 기준으로 남긴다.
+    fn queue(&mut self, tbr: f64) -> (f64, f64, i64) {
+        let (bv, av) = (self.bid10(), self.ask10());
         let pb = if self.prev_bid10 > 0.0 { self.prev_bid10 } else { bv };
-        let pa_ = if self.prev_ask10 > 0.0 { self.prev_ask10 } else { av };
-        let qc = clip(((pb - bv) / (pb + 1e-8)).max((pa_ - av) / (pa_ + 1e-8)).max(0.0), 0.0, 1.0);
+        let pa = if self.prev_ask10 > 0.0 { self.prev_ask10 } else { av };
+        let qc = clip(((pb - bv) / (pb + 1e-8)).max((pa - av) / (pa + 1e-8)).max(0.0), 0.0, 1.0);
         let fsg = 2.0 * tbr - 1.0;
         let bsg = (bv - av) / (bv + av + 1e-8);
         let absorb = clip((fsg - bsg).abs() / 2.0, 0.0, 1.0);
         let qbias = if fsg.abs() > 0.10 { sign(fsg) } else { 0 };
         (self.prev_bid10, self.prev_ask10) = (bv, av);
+        (qc, absorb, qbias)
+    }
+
+    /// 그림자 국면: squeeze(EAI 높고 펀딩 큼) · trend(OI 1% 넘게 움직이고 EAI 낮음) · normal + 확신(0~1).
+    fn regime_tag(&self, eai: f64, oi_delta: f64) -> (&'static str, f64) {
         let f = self.fund_rate;
-        let (rtag, rconf) = if eai > self.eai_threshold && f.abs() > 0.0008 {
+        if eai > self.eai_threshold && f.abs() > 0.0008 {
             ("squeeze", clip((eai / self.eai_threshold.max(1e-6)) * (f.abs() / 0.002).min(1.0), 0.0, 1.0))
         } else if oi_delta.abs() > 0.01 && eai < 1.2 {
             ("trend", clip(oi_delta.abs() / 0.03, 0.0, 1.0))
         } else {
             ("normal", clip(1.0 - (eai / self.eai_threshold.max(1e-6)).min(1.0), 0.0, 1.0))
-        };
+        }
+    }
+
+    /// `compute_signal`(:550-818) -- 원본 dict 와 같은 열쇠·순서의 JSON(DB 칸은 여기서 뽑는다).
+    pub fn compute_signal(&mut self, now: f64) -> Map<String, Value> {
+        let age = |l: f64| (l > 0.0).then(|| now - l);
+        let (da, ta, pa) = (age(self.depth_last), age(self.trade_last), age(self.poll_last));
+        let depth_stale = da.is_none_or(|a| a > 10.0) || !self.depth_connected;
+        let trade_stale = ta.is_none_or(|a| a > 30.0) || !self.trade_connected;
+        let poll_stale = pa.is_none_or(|a| a > 130.0) || !self.poll_connected;
+        // _compute_obi(:449-454)
+        let obi = if self.bids.is_empty() || self.asks.is_empty() { 0.0 } else { let (b, a) = (self.bid10(), self.ask10()); (b - a) / (b + a + 1e-8) };
+        let tk = self.taker_5m(now);
+        let (n, wn, tot, nif_whale, nif_retail) = (tk.n, tk.wn, tk.tot, tk.nif_whale, tk.nif_retail);
+        let valid_taker = !trade_stale && n > 0;
+        let valid_nif = !trade_stale && wn > 0;
+        let tbr = if valid_taker { tk.tbr_raw } else { 0.5 };
+        let c5 = (now * 1000.0) as i64 - 300_000;
+        let ois: Vec<f64> = self.oi_obs.iter().filter(|x| x.0 >= c5).map(|x| x.1).collect();
+        let eai = self.eai(now, &ois);
+        let (spoof, spoof_bias) = self.spoofing(obi, tbr);
+        let oi_delta = if ois.len() >= 2 { (ois[ois.len() - 1] - ois[0]) / (ois[0].abs() + 1e-8) } else { self.c_oi.unwrap_or(0.0) };
+        let (wb10, ws10, b5) = self.whale_flow(now);
+        let wf10 = (wb10 - ws10) / (wb10 + ws10 + 1e-8);
+        let wf5 = (self.whale_buy_5m - self.whale_sell_5m) / (self.whale_buy_5m + self.whale_sell_5m + 1e-8);
+        let ph: Vec<f64> = self.price_hist.iter().copied().collect();
+        let (pc30, pv30, bo, bd) = Self::price_30m(&ph);
+        let vwap_gap = self.vwap_gap_15m(now, &ph);
+        let h = self.hist_30m();
+        self.step_whale_state(nif_whale);
+        let (bias_txt, r) = self.whale_intent(oi_delta);
+        let pos = self.position_score(nif_whale, oi_delta);
+        let est = if pos >= self.pos_th { "LONG" } else if pos <= -self.pos_th { "SHORT" } else { "NEUTRAL" };
+        let conf = clip(pos.abs() * 100.0, 0.0, 99.0) as i64;
+        let nif_bias = if nif_whale < -0.30 && nif_retail > 0.10 { -1 } else if nif_whale > 0.30 && nif_retail < -0.10 { 1 } else { 0 };
+        let eai_bias = if eai > self.eai_threshold && self.fund_rate > 0.0010 { -1 } else if eai > self.eai_threshold && self.fund_rate < -0.0010 { 1 } else { 0 };
+        let kelly = self.kelly(spoof, spoof_bias, nif_bias, eai_bias, eai);
+        let raw = spoof_bias + nif_bias + eai_bias;
+        let signal_bias = if raw != 0 { sign(raw as f64) } else { 0 };
+        let (tox, tox_reg) = self.toxicity(obi, tbr);
+        let (qc, absorb, qbias) = self.queue(tbr);
+        let (rtag, rconf) = self.regime_tag(eai, oi_delta);
         let mark = self.price_obs.back().map_or(0.0, |x| x.1);
         self.warmup = self.ready30();
         let mut out = json!({
@@ -571,8 +665,8 @@ impl Scanner {
             "whale_flow_10s_ratio": wf10, "whale_buy_10s_usd": wb10, "whale_sell_10s_usd": ws10, "whale_flow_cum_5m_ratio": wf5,
             "whale_buy_cum_5m_usd": self.whale_buy_5m, "whale_sell_cum_5m_usd": self.whale_sell_5m, "whale_flow_cum_5m_bucket_start_ts": b5 * 300,
             "kelly_mult": kelly, "signal_bias": signal_bias, "price_change_30m": pc30, "price_volatility_30m": pv30, "vwap_gap_15m": vwap_gap,
-            "price_breakout_60m": bo, "price_breakdown_60m": bd, "nif_whale_sum_30m": nif_sum, "nif_whale_avg_30m": nif_avg, "nif_whale_std_30m": nif_std,
-            "absorption_avg_30m": abs_avg, "bias_avg_30m": bias_avg, "toxicity_avg_30m": tox_avg, "eai_delta_15m": eai_d15,
+            "price_breakout_60m": bo, "price_breakdown_60m": bd, "nif_whale_sum_30m": h.nif_sum, "nif_whale_avg_30m": h.nif_avg, "nif_whale_std_30m": h.nif_std,
+            "absorption_avg_30m": h.abs_avg, "bias_avg_30m": h.bias_avg, "toxicity_avg_30m": h.tox_avg, "eai_delta_15m": h.eai_d15,
             "whale_short_build_ratio_30m": r[0], "whale_long_close_ratio_30m": r[1], "whale_sell_presence_ratio_30m": r[2], "whale_sell_effective_ratio_30m": r[3],
             "whale_long_build_ratio_30m": r[4], "whale_short_cover_ratio_30m": r[5], "whale_buy_presence_ratio_30m": r[6], "whale_buy_effective_ratio_30m": r[7],
             "whale_position_bias_30m": bias_txt, "whale_position_window_min": self.window_min.max(1), "whale_position_estimate": est,
@@ -678,7 +772,7 @@ pub fn replay(inp: &Value, db: &Path) -> (Vec<(String, usize)>, Vec<String>, Vec
         while nxt <= t {
             for c in sc.iter_mut() {
                 let s = c.scan(nxt);
-                sigs.push((c.symbol.clone(), rtcollect::py_dumps_default(&Value::Object(s))));
+                sigs.push((c.symbol.clone(), rtbase::dumps_default(&Value::Object(s))));
             }
             nxt = ((nxt / 10.0).floor() + 1.0) * 10.0 + 0.05;
         }

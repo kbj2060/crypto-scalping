@@ -41,7 +41,7 @@ pub fn default_root(repo: &Path) -> PathBuf {
 /// _hour_path: <root>/<SYMBOL 대문자>/<YYYY-MM-DDTHH>.f32
 pub fn hour_path(root: &Path, symbol: &str, hour_ms: i64) -> PathBuf {
     let s = hour_ms.div_euclid(1000);
-    let (y, m, d) = crate::api2::civil(s.div_euclid(86400));
+    let (y, m, d) = rtbase::civil_from_days(s.div_euclid(86400));
     root.join(symbol.to_uppercase()).join(format!("{y:04}-{m:02}-{d:02}T{:02}.f32", s.rem_euclid(86400) / 3600))
 }
 

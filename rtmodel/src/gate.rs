@@ -4,7 +4,6 @@
 //!   ② 응답 머리 `x-mbx-used-weight-1m` 이 문턱(RT_REST_WEIGHT_LIMIT · 기본 1,200)을 넘으면 다음 분 경계(+0.5초)까지 아무것도 안 보낸다.
 //!   ③ 요청 사이 최소 간격(RT_REST_GAP_MS · 기본 200ms).
 //! 원본 파이썬(rest_frames 등)은 쉬지 않고 연달아 부른다 -- 여기 ②③은 원본보다 느리게만 만든다(값은 그대로).
-use crate::ban::{ban_left, ban_note};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -32,10 +31,6 @@ pub struct Gate {
     pub held_s: f64,
 }
 
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
 impl Gate {
     pub fn new(timeout: Duration, ban: PathBuf) -> Gate {
         let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
@@ -46,7 +41,7 @@ impl Gate {
             gap: num("RT_REST_GAP_MS", 200.0) / 1000.0,
             last: f64::NEG_INFINITY,
             hold_until: 0.0,
-            now: Box::new(wall),
+            now: Box::new(rtbase::wall_s),
             nap: Box::new(|s| std::thread::sleep(Duration::from_secs_f64(s.max(0.0)))),
             sent: 0,
             weight: None,
@@ -72,7 +67,7 @@ impl Gate {
             self.held_s += s;
         }
         if binance {
-            let left = ban_left(&self.ban, (self.now)());
+            let left = rtbase::ban_left(&self.ban, (self.now)());
             if left > 0.0 {
                 return Err(Fail::Banned(left));
             }
@@ -88,7 +83,7 @@ impl Gate {
         let (status, retry, w) = (r.status().as_u16(), h("retry-after"), h("x-mbx-used-weight-1m"));
         let body = r.body_mut().read_to_string().map_err(|e| Fail::Body(e.to_string()))?;
         if binance {
-            ban_note(&self.ban, status, &body, retry.as_deref(), (self.now)());
+            rtbase::ban_note(&self.ban, status, &body, retry.as_deref(), (self.now)());
             if let Some(w) = w.and_then(|x| x.trim().parse::<f64>().ok()) {
                 self.weight = Some(w);
                 if w > self.limit {

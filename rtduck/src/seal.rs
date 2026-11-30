@@ -19,18 +19,6 @@ fn q(p: &Path) -> String {
     p.to_string_lossy().replace('\'', "''")
 }
 
-fn date(d: i64) -> String {
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dd = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{:04}-{m:02}-{dd:02}", yoe + era * 400 + i64::from(m <= 2))
-}
-
 /// data_store.lake_path
 pub fn lake_path(lake: &Path, venue: &str, stream: &str, coin: &str, day: &str) -> PathBuf {
     lake.join(venue).join(stream).join(format!("coin={coin}")).join(format!("date={day}")).join("part.parquet")
@@ -61,137 +49,177 @@ fn snapshot(src: &Path, tmp: &Path) -> Option<PathBuf> {
     None
 }
 
+/// 원천 한 표의 조각 SQL: 모든 열 + __coin + __day(UTC 날짜 = 1970-01-01 + ⌊ts_ms / 1일⌋).
+fn part_sql(coin_sql: &str, ts_sql: &str, from: &str) -> String {
+    format!("select *, ({coin_sql}) as __coin, (date '1970-01-01' + cast(floor(({ts_sql}) / 86400000.0) as integer)) as __day from {from}")
+}
+
+/// 봉인 한 번의 작업 자리: 임시 DuckDB(SQLite 원천을 싣는다) · 원천 사본 별칭(None = 찢긴 사본) · 실은 SQLite 표 · 통계 · 로그.
+struct Run<'a> {
+    con: Connection,
+    root: &'a Path,
+    lake: &'a Path,
+    tmp: &'a Path,
+    last_day: i64,
+    dry_run: bool,
+    snaps: Vec<(PathBuf, Option<String>)>,
+    loaded: Vec<String>,
+    st: Map<String, Value>,
+    log: Vec<String>,
+}
+
+impl Run<'_> {
+    fn inc(&mut self, k: &str, n: i64) {
+        let v = self.st.get(k).and_then(Value::as_i64).unwrap_or(0) + n;
+        self.st.insert(k.into(), json!(v));
+    }
+
+    /// 원천 한 표 → 조각 SQL. None = 원천 파일·표가 없다(missing_source) 또는 사본이 세 번 찢겼다(failed).
+    fn part(&mut self, rel: &str, table: &str, coin_sql: &str, ts_sql: &str) -> Result<Option<String>, String> {
+        let src = self.root.join(rel);
+        if !src.exists() {
+            self.inc("missing_source", 1);
+            return Ok(None);
+        }
+        if src.extension().is_some_and(|e| e == "sqlite") {
+            // 원본: 사본 없이 attach(read_only, TYPE sqlite) · 표가 없으면 missing_source
+            let k = match self.snaps.iter().position(|s| s.0 == src) {
+                Some(k) => k,
+                None => {
+                    self.snaps.push((src.clone(), Some(format!("s{}", self.snaps.len()))));
+                    self.snaps.len() - 1
+                }
+            };
+            let name = format!("{}__{table}", self.snaps[k].1.as_ref().unwrap());
+            if !self.loaded.contains(&name) {
+                if !load_sqlite(&self.con, &src, table, &name)? {
+                    self.inc("missing_source", 1);
+                    return Ok(None);
+                }
+                self.loaded.push(name.clone());
+            }
+            return Ok(Some(part_sql(coin_sql, ts_sql, &format!("main.\"{name}\""))));
+        }
+        if !self.snaps.iter().any(|s| s.0 == src) {
+            let h = snapshot(&src, self.tmp).map(|p| {
+                let alias = format!("s{}", self.snaps.len());
+                self.con.execute_batch(&format!("attach '{}' as {alias} (read_only)", q(&p))).map(|_| alias)
+            }).transpose().map_err(|e| e.to_string())?;
+            self.snaps.push((src.clone(), h));
+        }
+        let Some(h) = self.snaps.iter().find(|s| s.0 == src).unwrap().1.clone() else {
+            self.log.push(format!("[seal] 🔴 torn snapshot x3, skip: {rel}"));
+            self.inc("failed", 1);
+            return Ok(None);
+        };
+        let has: i64 = self.con.query_row("select count(*) from duckdb_tables() where database_name = ? and table_name = ?", [&h, table], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if has == 0 {
+            self.inc("missing_source", 1);
+            return Ok(None);
+        }
+        Ok(Some(part_sql(coin_sql, ts_sql, &format!("{h}.\"{table}\""))))
+    }
+
+    /// (venue, stream) 하나: 조각을 union 한 뷰 v → last_day 까지 (코인, 날짜)별 행 수·행 지문(bit_xor(hash(row))) → 날짜마다 봉인.
+    fn stream(&mut self, venue: &str, stream: &str, sources: &[(String, String, String)], ts_sql: &str) -> Result<(), String> {
+        let mut parts = vec![];
+        for (rel, table, coin_sql) in sources {
+            if let Some(p) = self.part(rel, table, coin_sql, ts_sql)? {
+                parts.push(p);
+            }
+        }
+        if parts.is_empty() {
+            return Ok(());
+        }
+        let con = &self.con;
+        con.execute_batch(&format!("create or replace temp view v as {}", parts.join(" union all by name "))).map_err(|e| e.to_string())?;
+        let cols: Vec<String> = con.prepare("describe select * exclude (__coin, __day) from v").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect()).map_err(|e| e.to_string())?;
+        let row = format!("hash(row({}))", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "));
+        let ld = rtbase::date_ymd(self.last_day);
+        let todo: Result<Vec<(String, i64, i64, u64)>, _> = con.prepare(&format!("select __coin, (__day - date '1970-01-01')::BIGINT, count(*), bit_xor({row}) from v \
+            where __coin is not null and __day <= DATE '{ld}' group by all order by all"))
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect());
+        let todo = match todo {
+            Ok(t) => t,
+            Err(e) => {
+                self.log.push(format!("[seal] 🔴 {venue}/{stream} read failed: {e}").chars().take(300).collect());
+                self.inc("failed", 1);
+                return Ok(());
+            }
+        };
+        for (coin, day, n, h) in todo {
+            self.day(venue, stream, &row, &coin, day, n, h)?;
+        }
+        Ok(())
+    }
+
+    /// (코인, 날짜) 하나 → lake parquet. 이미 있으면: RESEAL_DAYS 넘게 지난 날은 건너뜀 · 행 수·지문이 같으면 건너뜀 · 원천이 더 적으면 재봉인 거부.
+    /// 쓰기 = .part 로 COPY → 행 수 확인 → 이름 바꾸기(dry_run 이면 세기만).
+    fn day(&mut self, venue: &str, stream: &str, row: &str, coin: &str, day: i64, n: i64, h: u64) -> Result<(), String> {
+        let ds = rtbase::date_ymd(day);
+        let out = lake_path(self.lake, venue, stream, coin, &ds);
+        if out.exists() {
+            if day <= self.last_day - RESEAL_DAYS {
+                self.inc("skipped_existing", 1);
+                return Ok(());
+            }
+            let (on, oh): (i64, u64) = self.con.query_row(&format!("select count(*), bit_xor({row}) from read_parquet('{}', hive_partitioning = false)", q(&out)), [],
+                |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
+            if (n, h) == (on, oh) {
+                self.inc("skipped_existing", 1);
+                return Ok(());
+            }
+            if n < on {
+                self.log.push(format!("[seal] 🔴 재봉인 거부 {venue}/{stream} {coin} {ds}: 원천 {n} < lake {on}"));
+                self.inc("reseal_refused", 1);
+                return Ok(());
+            }
+            self.inc("resealed", 1);
+        }
+        if self.dry_run {
+            self.inc("written", 1);
+            self.inc("rows", n);
+            return Ok(());
+        }
+        std::fs::create_dir_all(out.parent().unwrap()).map_err(|e| e.to_string())?;
+        let part = out.with_extension("parquet.part");
+        self.con.execute_batch(&format!("copy (select * exclude (__coin, __day) from v where __coin = '{}' and __day = DATE '{ds}') to '{}' (format parquet, compression zstd)",
+            coin.replace('\'', "''"), q(&part))).map_err(|e| e.to_string())?;
+        let got: i64 = self.con.query_row(&format!("select count(*) from read_parquet('{}')", q(&part)), [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if got != n {
+            let _ = std::fs::remove_file(&part);
+            self.log.push(format!("[seal] 🔴 row mismatch {venue}/{stream} {coin} {ds}: {got} != {n}"));
+            self.inc("failed", 1);
+            return Ok(());
+        }
+        std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+        self.inc("written", 1);
+        self.inc("rows", n);
+        Ok(())
+    }
+}
+
 /// `seal(specs, root, lake, now)` → 원본과 같은 stats 사전 + 로그.
 pub fn seal(specs: &[Spec], root: &Path, lake: &Path, now_s: f64, dry_run: bool, only: Option<&str>) -> Result<(Map<String, Value>, Vec<String>), String> {
     let last_day = (now_s as i64 - LAG_HOURS * 3600).div_euclid(86_400) - 1;
-    let mut st: Map<String, Value> = ["written", "rows", "skipped_existing", "resealed", "failed", "missing_source"].iter().map(|k| (k.to_string(), json!(0))).collect();
-    let inc = |st: &mut Map<String, Value>, k: &str, n: i64| {
-        let v = st.get(k).and_then(Value::as_i64).unwrap_or(0) + n;
-        st.insert(k.into(), json!(v));
-    };
-    let mut log = vec![];
     std::fs::create_dir_all(lake).map_err(|e| e.to_string())?;
     let tmp = lake.join(format!(".snap_{}_{}", std::process::id(), (now_s * 1e3) as i64));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let r = (|| -> Result<(), String> {
+    let r = (|| -> Result<(Map<String, Value>, Vec<String>), String> {
         let con = Connection::open(tmp.join("stage.duckdb")).map_err(|e| e.to_string())?; // SQLite 원천을 실을 자리(디스크)
         con.execute_batch("set threads = 2; set memory_limit = '1GB'; SET autoinstall_known_extensions=false; SET autoload_known_extensions=false;").map_err(|e| e.to_string())?;
-        let mut snaps: Vec<(PathBuf, Option<String>)> = vec![];
-        let mut loaded: Vec<String> = vec![];
+        let st = ["written", "rows", "skipped_existing", "resealed", "failed", "missing_source"].iter().map(|k| (k.to_string(), json!(0))).collect();
+        let mut run = Run { con, root, lake, tmp: &tmp, last_day, dry_run, snaps: vec![], loaded: vec![], st, log: vec![] };
         for (venue, stream, sources, ts_sql) in specs {
             if only.is_some_and(|o| o != format!("{venue}/{stream}")) {
                 continue;
             }
-            let mut parts = vec![];
-            for (rel, table, coin_sql) in sources {
-                let src = root.join(rel);
-                if !src.exists() {
-                    inc(&mut st, "missing_source", 1);
-                    continue;
-                }
-                if src.extension().is_some_and(|e| e == "sqlite") {
-                    // 원본: 사본 없이 attach(read_only, TYPE sqlite) · 표가 없으면 missing_source
-                    let k = match snaps.iter().position(|s| s.0 == src) {
-                        Some(k) => k,
-                        None => {
-                            snaps.push((src.clone(), Some(format!("s{}", snaps.len()))));
-                            snaps.len() - 1
-                        }
-                    };
-                    let name = format!("{}__{table}", snaps[k].1.as_ref().unwrap());
-                    if !loaded.contains(&name) {
-                        if !load_sqlite(&con, &src, table, &name)? {
-                            inc(&mut st, "missing_source", 1);
-                            continue;
-                        }
-                        loaded.push(name.clone());
-                    }
-                    parts.push(format!("select *, ({coin_sql}) as __coin, (date '1970-01-01' + cast(floor(({ts_sql}) / 86400000.0) as integer)) as __day from main.\"{name}\""));
-                    continue;
-                }
-                if !snaps.iter().any(|s| s.0 == src) {
-                    let h = snapshot(&src, &tmp).map(|p| {
-                        let alias = format!("s{}", snaps.len());
-                        con.execute_batch(&format!("attach '{}' as {alias} (read_only)", q(&p))).map(|_| alias)
-                    }).transpose().map_err(|e| e.to_string())?;
-                    snaps.push((src.clone(), h));
-                }
-                let Some(h) = snaps.iter().find(|s| s.0 == src).unwrap().1.clone() else {
-                    log.push(format!("[seal] 🔴 torn snapshot x3, skip: {rel}"));
-                    inc(&mut st, "failed", 1);
-                    continue;
-                };
-                let has: i64 = con.query_row("select count(*) from duckdb_tables() where database_name = ? and table_name = ?", [&h, table], |r| r.get(0)).map_err(|e| e.to_string())?;
-                if has == 0 {
-                    inc(&mut st, "missing_source", 1);
-                    continue;
-                }
-                parts.push(format!("select *, ({coin_sql}) as __coin, (date '1970-01-01' + cast(floor(({ts_sql}) / 86400000.0) as integer)) as __day from {h}.\"{table}\""));
-            }
-            if parts.is_empty() {
-                continue;
-            }
-            con.execute_batch(&format!("create or replace temp view v as {}", parts.join(" union all by name "))).map_err(|e| e.to_string())?;
-            let cols: Vec<String> = con.prepare("describe select * exclude (__coin, __day) from v").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect()).map_err(|e| e.to_string())?;
-            let row = format!("hash(row({}))", cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "));
-            let ld = date(last_day);
-            let todo: Result<Vec<(String, i64, i64, u64)>, _> = con.prepare(&format!("select __coin, (__day - date '1970-01-01')::BIGINT, count(*), bit_xor({row}) from v \
-                where __coin is not null and __day <= DATE '{ld}' group by all order by all"))
-                .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect());
-            let todo = match todo {
-                Ok(t) => t,
-                Err(e) => {
-                    log.push(format!("[seal] 🔴 {venue}/{stream} read failed: {e}").chars().take(300).collect());
-                    inc(&mut st, "failed", 1);
-                    continue;
-                }
-            };
-            for (coin, day, n, h) in todo {
-                let ds = date(day);
-                let out = lake_path(lake, venue, stream, &coin, &ds);
-                if out.exists() {
-                    if day <= last_day - RESEAL_DAYS {
-                        inc(&mut st, "skipped_existing", 1);
-                        continue;
-                    }
-                    let (on, oh): (i64, u64) = con.query_row(&format!("select count(*), bit_xor({row}) from read_parquet('{}', hive_partitioning = false)", q(&out)), [],
-                        |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
-                    if (n, h) == (on, oh) {
-                        inc(&mut st, "skipped_existing", 1);
-                        continue;
-                    }
-                    if n < on {
-                        log.push(format!("[seal] 🔴 재봉인 거부 {venue}/{stream} {coin} {ds}: 원천 {n} < lake {on}"));
-                        inc(&mut st, "reseal_refused", 1);
-                        continue;
-                    }
-                    inc(&mut st, "resealed", 1);
-                }
-                if dry_run {
-                    inc(&mut st, "written", 1);
-                    inc(&mut st, "rows", n);
-                    continue;
-                }
-                std::fs::create_dir_all(out.parent().unwrap()).map_err(|e| e.to_string())?;
-                let part = out.with_extension("parquet.part");
-                con.execute_batch(&format!("copy (select * exclude (__coin, __day) from v where __coin = '{}' and __day = DATE '{ds}') to '{}' (format parquet, compression zstd)",
-                    coin.replace('\'', "''"), q(&part))).map_err(|e| e.to_string())?;
-                let got: i64 = con.query_row(&format!("select count(*) from read_parquet('{}')", q(&part)), [], |r| r.get(0)).map_err(|e| e.to_string())?;
-                if got != n {
-                    let _ = std::fs::remove_file(&part);
-                    log.push(format!("[seal] 🔴 row mismatch {venue}/{stream} {coin} {ds}: {got} != {n}"));
-                    inc(&mut st, "failed", 1);
-                    continue;
-                }
-                std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
-                inc(&mut st, "written", 1);
-                inc(&mut st, "rows", n);
-            }
+            run.stream(venue, stream, sources, ts_sql)?;
         }
-        Ok(())
+        Ok((run.st, run.log))
     })();
     let _ = std::fs::remove_dir_all(&tmp);
-    r.map(|_| (st, log))
+    r
 }
 
 /// sqlite_scanner 의 선언 형 → DuckDB 형(관측 2026-11-21: duckdb 1.5.5 sqlite 확장 -- 서버 1.5.1 확장과 같은지는 서버 dry-run 으로 확인할 것).
@@ -367,7 +395,7 @@ pub fn prune_hot(hot: &Path, table: &str, ts_sql: &str, coin_col: &str, venue: &
     drop(ro);
     let mut need: std::collections::BTreeMap<(String, String), i64> = Default::default();
     for (c, d, n) in held {
-        *need.entry((coin_of.of(&c), date(d))).or_default() += n;
+        *need.entry((coin_of.of(&c), rtbase::date_ymd(d))).or_default() += n;
     }
     let unsealed: Vec<&(String, String)> = need.keys().filter(|(c, d)| !lake_path(lake, venue, stream, c, d).exists()).collect();
     if !unsealed.is_empty() {
@@ -412,7 +440,7 @@ pub fn main_once(root: &Path, lake: &Path, status: Option<&Path>, now_s: f64, dr
         m.extend(st.clone());
         std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         let tmp = p.with_extension("tmp");
-        std::fs::write(&tmp, rtcollect::py_dumps_default_utf8(&Value::Object(m))).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, rtbase::dumps_default_utf8(&Value::Object(m))).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| e.to_string())?;
     }
     Ok((st, log, i32::from(failed > 0)))
 }

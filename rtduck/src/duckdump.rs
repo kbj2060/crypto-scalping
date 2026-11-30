@@ -18,7 +18,7 @@ pub fn dump(path: &std::path::Path) -> duckdb::Result<Value> {
         while let Some(r) = q.next()? {
             rows.push(Value::Array((0..cols.len()).map(|j| match r.get_ref(j).unwrap() {
                 ValueRef::Null => Value::Null,
-                ValueRef::Double(f) => Value::from(rtcollect::py_float_repr(f)),
+                ValueRef::Double(f) => Value::from(rtbase::float_repr(f)),
                 ValueRef::BigInt(i) => Value::from(i),
                 ValueRef::Int(i) => Value::from(i),
                 ValueRef::Boolean(b) => Value::from(b),

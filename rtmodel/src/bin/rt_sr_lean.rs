@@ -11,6 +11,7 @@
 //!   RT_SR_KL_GAP_S  60                           1분봉 요청 간격(시험만 줄인다)
 //! 종료코드: 2 = 설정 거부 · 1 = 원본이 잡지 않는 예외(깨진 메시지 등 -- 감시 스크립트가 다시 띄운다).
 use futures_util::{SinkExt, StreamExt};
+use rtmodel::cli::{die, env, shadow_out};
 use rtmodel::gate::{Fail, Gate};
 use rtmodel::sr_live::Runner;
 use rtmodel::{read_json, SrLean};
@@ -26,19 +27,6 @@ const RECV_TICK: Duration = Duration::from_secs(2); // asyncio.wait_for(ws.recei
 const HEARTBEAT: Duration = Duration::from_secs(20); // ws_connect(heartbeat=20): 마지막 수신 20초 뒤 PING · 10초 안에 아무 프레임도 없으면 닫힘
 const RECONNECT: Duration = Duration::from_secs(5);
 const REST_TIMEOUT: Duration = Duration::from_secs(10); // ClientTimeout(total=10)
-
-fn env(k: &str, d: &str) -> String {
-    std::env::var(k).unwrap_or_else(|_| d.into())
-}
-
-fn die(code: i32, msg: &str) -> ! {
-    eprintln!("{msg}");
-    std::process::exit(code)
-}
-
-fn wall() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
 
 /// REST 한 번(동기 -- 원본도 그 호출을 기다리는 동안 수신을 안 한다). 밴 중이면 보내지 않고 실패.
 fn rest_get(gate: &mut Gate, base: &str, pq: &str) -> Result<Value, String> {
@@ -64,11 +52,7 @@ fn append(p: &Path, lines: &mut Vec<String>) {
 }
 
 fn main() {
-    let out = PathBuf::from(env("RT_SR_OUT", "data/live/rt_sr_lean"));
-    let python = out.file_name() == Some("sr_lean".as_ref()) && out.parent().and_then(|d| d.file_name()) == Some("live".as_ref());
-    if python && env("RT_SR_TAKEOVER", "") != "1" {
-        die(2, &format!("🔴{} 는 파이썬 워커의 기록 디렉터리다 -- 그림자는 다른 경로에(기본 data/live/rt_sr_lean). 전환이면 RT_SR_TAKEOVER=1", out.display()));
-    }
+    let out = shadow_out("RT_SR", "data/live/rt_sr_lean", ("live", "sr_lean"), "파이썬 워커의 기록 디렉터리다");
     let model = PathBuf::from(env("RT_SR_MODEL", &out.join("sr_lean.json").to_string_lossy()));
     let art: SrLean = read_json(&model).unwrap_or_else(|e| die(2, &format!("모델: {e}")));
     let (ws_url, base, ban) = (env("RT_SR_WS", "wss://fstream.binance.com/market/ws/ethusdt@aggTrade"), env("RT_SR_REST", "https://fapi.binance.com/fapi/v1/"),
@@ -80,7 +64,7 @@ fn main() {
     run.kl_gap = env("RT_SR_KL_GAP_S", "60").parse().unwrap_or_else(|_| die(2, "RT_SR_KL_GAP_S"));
     println!("시작 · 모델 {} · 문턱 {:?} · 재료 {}개 · 기록 {}", model.display(), art.thr, art.cols.len(), out.display());
     let mut rest = |pq: &str| rest_get(&mut gate, &base, pq);
-    let mut clock = wall;
+    let mut clock = rtbase::wall_s;
     let mut nap = |s: f64| std::thread::sleep(Duration::from_secs_f64(s));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {

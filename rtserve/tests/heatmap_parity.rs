@@ -43,7 +43,7 @@ fn read_window_matches_python() {
 }
 
 fn dumps(v: &Value) -> String {
-    rtserve::py::dumps(v, (", ", ": "), true, None)
+    rtbase::dumps(v, (", ", ": "), true, None)
 }
 
 fn diff_at(a: &str, b: &str) -> String {

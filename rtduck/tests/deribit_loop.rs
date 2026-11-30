@@ -16,7 +16,7 @@ fn deribit_binary_loop() {
     let (wp, rp) = (wl.local_addr().unwrap().port(), rl.local_addr().unwrap().port());
     let seen: Arc<Mutex<Vec<(usize, f64, String)>>> = Arc::new(Mutex::new(vec![]));
     let t0 = Instant::now();
-    let now_ms = (rtcollect::rest::wall_s() * 1000.0) as i64;
+    let now_ms = (rtbase::wall_s() * 1000.0) as i64;
     let s2 = seen.clone();
     std::thread::spawn(move || {
         for (k, c) in wl.incoming().enumerate() {

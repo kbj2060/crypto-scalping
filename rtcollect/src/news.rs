@@ -199,7 +199,7 @@ pub fn pub_ms_of(pub_: Option<&str>) -> Option<i64> {
     if tz.is_some_and(|t| t.abs() >= 86_400) {
         return None;
     }
-    let days = crate::cboe_summary::days_from_civil(y, m, d);
+    let days = rtbase::days_from_civil(y, m, d);
     Some((days * 86_400 + h * 3600 + mi * 60 + sec - tz.unwrap_or(0)) * 1000)
 }
 
@@ -351,7 +351,7 @@ pub fn parse_tree(body: &[u8]) -> Result<Vec<Item>, String> {
     let arr = v.as_array().ok_or("TypeError: not a list")?;
     arr.iter().map(|x| {
         let o = x.as_object().ok_or("AttributeError: get")?;
-        let truthy = |k: &str| o.get(k).filter(|v| crate::py_truthy(v));
+        let truthy = |k: &str| o.get(k).filter(|v| rtbase::truthy(v));
         let link = match truthy("url") {
             Some(u) => py_str(u),
             None => format!("tree:{}", py_str(o.get("_id").ok_or("KeyError: '_id'")?)),

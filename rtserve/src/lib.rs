@@ -209,7 +209,7 @@ impl Resp {
     }
     /// aiohttp `web.json_response(payload, headers=NOCACHE)` -- `json.dumps` 기본 모양(", " · ": " · ensure_ascii)
     pub fn json(v: &serde_json::Value) -> Resp {
-        Resp::bytes("application/json; charset=utf-8", rtcollect::py_dumps_default(v).into_bytes())
+        Resp::bytes("application/json; charset=utf-8", rtbase::dumps_default(v).into_bytes())
     }
     fn mime(&self) -> String {
         self.get("Content-Type").map(|c| c.split(';').next().unwrap_or("").trim().to_lowercase()).unwrap_or_default()

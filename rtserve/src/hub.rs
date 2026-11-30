@@ -558,7 +558,7 @@ pub fn api_stream(cfg: Arc<Config>, live: Arc<Live>, req: &Req) -> Result<hyper:
                         q.insert(name.into(), cur.max(last[0].as_i64().unwrap_or(0)).to_string());
                     }
                 }
-                let line = format!("event: supply\ndata: {}\n\n", py::dumps(&sup, (",", ":"), false, None));
+                let line = format!("event: supply\ndata: {}\n\n", rtbase::dumps(&sup, (",", ":"), false, None));
                 if tx.send(Bytes::from(line)).await.is_err() {
                     return; // 끊김
                 }
@@ -591,7 +591,7 @@ pub struct Events {
 /// 원본 sse_state_view(1258): 화면이 읽는 세 블록만
 fn state_view(st: &Value) -> Value {
     match st.get("state") {
-        Some(s) if py::truthy(s) => {
+        Some(s) if rtbase::truthy(s) => {
             let mut m = Map::new();
             for k in ["session", "microstructure", "tail_risk"] {
                 m.insert(k.into(), s.get(k).cloned().unwrap_or(Value::Null));
@@ -607,7 +607,7 @@ fn iso_utc(t: f64) -> String {
     let us = crate::api::now_us(t);
     let secs = us.div_euclid(1_000_000);
     let frac = us.rem_euclid(1_000_000);
-    let (y, m, d) = crate::api2::civil(secs.div_euclid(86400));
+    let (y, m, d) = rtbase::civil_from_days(secs.div_euclid(86400));
     let s = secs.rem_euclid(86400);
     let base = format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
     if frac == 0 { format!("{base}+00:00") } else { format!("{base}.{frac:06}+00:00") }
@@ -641,7 +641,7 @@ impl Events {
         latest.1 = Value::Object(tick);
         let payload = json!({"state": if changed { latest.0.clone() } else { Value::Null }, "tickers": latest.1, "assets": cfg.assets,
                              "acct_seq": *self.acct_seq.lock().unwrap()}); // 원본 order_api.acct_seq() = rtorder /internal/acct 의 seq
-        py::dumps(&payload, (",", ":"), false, None)
+        rtbase::dumps(&payload, (",", ":"), false, None)
     }
 
     /// 발행 루프: 1초마다 tick → 클라마다 칸 1개 큐(차 있으면 옛 것을 버리고 새 것)
@@ -674,7 +674,7 @@ impl Events {
         self.clients.lock().unwrap().push(tx);
         tokio::spawn(async move {
             let mut rx = rx;
-            if otx.send(Bytes::from(format!("data: {}\n\n", py::dumps(&first, (",", ":"), false, None)))).await.is_err() {
+            if otx.send(Bytes::from(format!("data: {}\n\n", rtbase::dumps(&first, (",", ":"), false, None)))).await.is_err() {
                 return;
             }
             loop {

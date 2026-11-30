@@ -6,7 +6,7 @@
 //! 시계 둘: `now` = 단조 초(time.monotonic -- 플러시·ping·묶음 닫기) · `wall` = 벽시계 초(time.time -- 맥락 gaps 의 시각).
 use crate::store::{open_db as open_tape, TapeStore};
 use crate::tape::{bucket, TapeBuffer};
-use crate::{py_float, py_int, py_iter, py_truthy, Reconnect};
+use crate::{py_float, py_int, py_iter, Reconnect};
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -132,8 +132,8 @@ pub struct TickerState {
 
 impl TickerState {
     fn rows(&mut self, msg: &Map<String, Value>, out: &mut Rows) -> Result<(), Reconnect> {
-        let d = msg.get("data").filter(|v| py_truthy(v));
-        let ts = match msg.get("ts").filter(|v| py_truthy(v)) {
+        let d = msg.get("data").filter(|v| rtbase::truthy(v));
+        let ts = match msg.get("ts").filter(|v| rtbase::truthy(v)) {
             Some(v) => py_int(v)?,
             None => 0,
         };
@@ -143,7 +143,7 @@ impl TickerState {
             Some(_) => return Err(Reconnect("AttributeError".into())),
         };
         // `if not s or ts <= 0: return {}`
-        let Some(sym) = d.get("symbol").filter(|v| py_truthy(v)) else { return Ok(()) };
+        let Some(sym) = d.get("symbol").filter(|v| rtbase::truthy(v)) else { return Ok(()) };
         if ts <= 0 {
             return Ok(());
         }

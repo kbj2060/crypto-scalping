@@ -42,7 +42,7 @@ pub type Bbo = (i64, f64, f64, f64, f64);
 /// `parse_bbo`(:85-98): 두 쪽이 다 있고(null 이면 버린다) 숫자로 읽히고 교차하지 않을 때만.
 pub fn parse_bbo(data: &Map<String, Value>) -> Option<Bbo> {
     let Some(Value::Array(lv)) = data.get("bbo") else { return None };
-    if lv.len() != 2 || !(crate::py_truthy(&lv[0]) && crate::py_truthy(&lv[1])) {
+    if lv.len() != 2 || !(rtbase::truthy(&lv[0]) && rtbase::truthy(&lv[1])) {
         return None;
     }
     let ts = crate::py_int(data.get("time")?).ok()?;
@@ -135,7 +135,7 @@ impl HlCtx {
         let channel = p.get("channel").and_then(Value::as_str);
         if channel == Some("bbo") && self.bt.is_some() {
             let empty = Map::new();
-            let data = match p.get("data").filter(|v| crate::py_truthy(v)) {
+            let data = match p.get("data").filter(|v| rtbase::truthy(v)) {
                 None => &empty,
                 Some(Value::Object(d)) => d,
                 Some(_) => return Err(Reconnect("AttributeError: .get".into())),
@@ -155,7 +155,7 @@ impl HlCtx {
         } else if channel == Some("activeAssetCtx") {
             // payload.get("data") or {} -- 참인 비사전이면 .get 에서 AttributeError
             let empty = Map::new();
-            let data = match p.get("data").filter(|v| crate::py_truthy(v)) {
+            let data = match p.get("data").filter(|v| rtbase::truthy(v)) {
                 None => &empty,
                 Some(Value::Object(d)) => d,
                 Some(_) => return Err(Reconnect("AttributeError: .get".into())),

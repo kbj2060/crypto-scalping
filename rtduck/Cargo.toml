@@ -7,6 +7,7 @@ publish = false
 # DuckDB 로 쓰는 수집기(사용자 결정 2026-11-21 질문지 19: «DuckDB 형식 그대로 · 따로 된 실행 파일»).
 # rtcollect 와 나눈 이유 = duckdb 묶음(C++ 전체) 빌드가 무겁다 -- rtcollect 빌드를 가볍게 둔다.
 [dependencies]
+rtbase = { path = "../rtbase" }
 # =1.10501.0 = DuckDB 1.5.1(서버 파이썬 duckdb 판 -- 2026-09-26 기록 기준). bundled = 시스템 libduckdb 없이 같은 판을 묶는다.
 # parquet = 묶음에 parquet 확장을 넣는다(래스터 14일 보관 · liq_tab -- 사용자 결정 2026-11-21: 재빌드 감수).
 duckdb = { version = "=1.10501.0", features = ["bundled", "parquet"] }

@@ -7,9 +7,9 @@
 //! 보류 행은 표마다 하나(원본 `Pending`), 10초마다 한 트랜잭션. 못 쓰면 앞에 되돌려 붙이고 20만 행을 넘으면 말하고 버린다.
 //! 🔧의도한 차이(SHADOW.md §11): ① 깨진 JSON 한 프레임은 건너뛴다(원본은 그 연결을 끊는다) ② OI 는 값을 읽은 뒤에 seen 에 넣는다(원본은 먼저 넣어
 //!   못 읽은 시각이 영구히 버려진다) ③ 재연결 공백을 `gaps` 표에 적는다(원본에 없다 -- 표를 «더하기»만 해서 읽는 쪽은 그대로) ④ SIGTERM 때 보류분을 쓴다.
-use crate::rest::{ban_left, ban_note, Clock, Fail};
+use crate::rest::{Clock, Fail};
 use crate::store::{in_tx, open_hot};
-use crate::{ms, py_float, py_int, py_str, py_truthy, Reconnect};
+use crate::{ms, py_float, py_int, py_str, Reconnect};
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -123,7 +123,7 @@ fn obj(text: &str) -> Result<Map<String, Value>, Reconnect> {
     let v: Value = serde_json::from_str(text).map_err(|e| Reconnect(format!("JSONDecodeError: {e}")))?;
     match v {
         Value::Object(o) => Ok(o),
-        v if !py_truthy(&v) => Ok(Map::new()),
+        v if !rtbase::truthy(&v) => Ok(Map::new()),
         _ => Err(Reconnect("AttributeError: .get".into())),
     }
 }
@@ -138,7 +138,7 @@ pub fn parse_mark(text: &str) -> Result<Option<Mark>, Reconnect> {
     if o.get("e").and_then(Value::as_str) != Some("markPriceUpdate") {
         return Ok(None);
     }
-    let t = match o.get("T").filter(|v| py_truthy(v)) {
+    let t = match o.get("T").filter(|v| rtbase::truthy(v)) {
         Some(v) => Some(v),
         None => None,
     };
@@ -158,7 +158,7 @@ pub fn parse_mark(text: &str) -> Result<Option<Mark>, Reconnect> {
 /// `parse_force`(:86-92). 고른 종목 밖이면 None. `wall` = T 가 없을 때 쓰는 벽시계(원본 time.time()).
 pub fn parse_force(text: &str, liq_symbols: &HashSet<String>, wall: f64) -> Result<Option<Liq>, Reconnect> {
     let m = obj(text)?;
-    let o = match m.get("o").filter(|v| py_truthy(v)) {
+    let o = match m.get("o").filter(|v| rtbase::truthy(v)) {
         None => return Ok(None), // {} .get("s") = None -- 집합에 없다
         Some(Value::Object(o)) => o,
         Some(_) => return Err(Reconnect("AttributeError: .get".into())),
@@ -170,13 +170,13 @@ pub fn parse_force(text: &str, liq_symbols: &HashSet<String>, wall: f64) -> Resu
     };
     // float(a or b or 0.0) -- 참인 첫 값
     let first = |a: &str, b: &str| -> Result<f64, Reconnect> {
-        match o.get(a).filter(|v| py_truthy(v)).or_else(|| o.get(b).filter(|v| py_truthy(v))) {
+        match o.get(a).filter(|v| rtbase::truthy(v)).or_else(|| o.get(b).filter(|v| rtbase::truthy(v))) {
             Some(v) => py_float(v),
             None => Ok(0.0),
         }
     };
     let (qty, price) = (first("z", "q")?, first("ap", "p")?);
-    let ts = match o.get("T").filter(|v| py_truthy(v)) {
+    let ts = match o.get("T").filter(|v| rtbase::truthy(v)) {
         Some(v) => py_int(v)?,
         None => ms(wall),
     };
@@ -248,7 +248,7 @@ impl OiPoll {
 
     /// 한 바퀴(잠 포함).
     pub fn step(&mut self) {
-        let left = ban_left(&self.ban_file, self.clock.wall());
+        let left = rtbase::ban_left(&self.ban_file, self.clock.wall());
         if left > 0.0 {
             // 다른 프로세스가 받은 차단도 따른다
             self.clock.sleep((left + 1.0).min(300.0));
@@ -289,7 +289,7 @@ impl OiPoll {
         };
         if !has_time {
             // ponytail: 원본은 json.dumps(data) 를 넘긴다 -- «banned until <13자리>» 만 보므로 원문과 같다(이스케이프된 글자가 끼면 다를 수 있다).
-            ban_note(&self.ban_file, status, &body, retry_after.as_deref(), self.clock.wall());
+            rtbase::ban_note(&self.ban_file, status, &body, retry_after.as_deref(), self.clock.wall());
             let Value::Object(o) = &data else { return Err(Fail::Other("AttributeError: .get".into())) };
             let msg = py_str(o.get("msg"), "");
             let wait = match msg.find("banned until ").map(|i| &msg[i + 13..]).map(|d| d.bytes().take_while(u8::is_ascii_digit).count()) {

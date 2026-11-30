@@ -19,7 +19,7 @@ pub fn wall() -> f64 {
     static FAKE: std::sync::OnceLock<Option<(std::time::Instant, f64)>> = std::sync::OnceLock::new();
     match FAKE.get_or_init(|| std::env::var("RTDUCK_FAKE_START").ok().and_then(|v| v.parse::<f64>().ok()).map(|t| (std::time::Instant::now(), t))) {
         Some((i0, t)) => t + i0.elapsed().as_secs_f64(),
-        None => rtcollect::rest::wall_s(),
+        None => rtbase::wall_s(),
     }
 }
 
@@ -32,7 +32,7 @@ fn py_str(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => "None".into(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Value::Number(n) => n.as_i64().map_or_else(|| rtcollect::py_float_repr(n.as_f64().unwrap_or(f64::NAN)), |i| i.to_string()),
+        Value::Number(n) => n.as_i64().map_or_else(|| rtbase::float_repr(n.as_f64().unwrap_or(f64::NAN)), |i| i.to_string()),
         v => v.to_string(),
     }
 }
@@ -55,24 +55,13 @@ fn py_int(v: &Value) -> Result<i64, Reconnect> {
     }
 }
 
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64() != Some(0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 /// `parse`(:80-92). Err = 원본 예외(연결을 접는다 -- 이 메시지의 행은 버퍼에 못 들어간다).
 pub fn parse(msg: &Value) -> Result<Vec<Trade>, Reconnect> {
     let Value::Object(m) = msg else { return Err(Reconnect("AttributeError".into())) };
     if m.get("channel").and_then(Value::as_str) != Some("trades") {
         return Ok(vec![]);
     }
-    let data = match m.get("data").filter(|v| truthy(v)) {
+    let data = match m.get("data").filter(|v| rtbase::truthy(v)) {
         None => return Ok(vec![]),
         Some(Value::Array(a)) => a,
         Some(Value::Object(_) | Value::String(_)) => return Err(Reconnect("AttributeError".into())), // 열쇠·글자를 돌며 .get
@@ -81,7 +70,7 @@ pub fn parse(msg: &Value) -> Result<Vec<Trade>, Reconnect> {
     let mut out = vec![];
     for t in data {
         let Value::Object(t) = t else { return Err(Reconnect("AttributeError".into())) };
-        let users: Vec<Value> = match t.get("users").filter(|v| truthy(v)) {
+        let users: Vec<Value> = match t.get("users").filter(|v| rtbase::truthy(v)) {
             None => vec![],
             Some(Value::Array(a)) => a.clone(),
             Some(Value::String(s)) => s.chars().map(|c| Value::from(c.to_string())).collect(),

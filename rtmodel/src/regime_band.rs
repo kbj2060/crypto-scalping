@@ -7,7 +7,7 @@
 //!   rolling sum/mean/var = pandas(Kahan · 같은 값 연속) · np.round = 짝수 쪽 반올림 · round(x, 4) = 파이썬 round.
 use crate::box_hold::{npsum, py_round};
 use crate::qx4::roll_sum;
-use crate::risk_radar::{days_from_civil, iso};
+use crate::risk_radar::iso;
 use crate::sr_lean::{jf, roll_ext, roll_var};
 use crate::{predict_proba, Model};
 use serde_json::Value;
@@ -339,7 +339,7 @@ fn ts_str(t: i64) -> String {
 }
 fn ts_parse(s: &str) -> Option<i64> {
     let n = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i64>().ok());
-    Some(days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86_400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?)
+    Some(rtbase::days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86_400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?)
 }
 fn jstr(s: &str) -> String {
     Value::String(s.into()).to_string() // ensure_ascii=False 와 같은 꼴(한글 그대로)

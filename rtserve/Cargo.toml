@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+rtbase = { path = "../rtbase" }
 # HTTP: hyper 1 직접(+ hyper-util 의 tokio 연결 어댑터). 라우트가 정해진 글자 목록이라 라우터·미들웨어 틀(axum·tower)이 할 일이 없고,
 #   원본(aiohttp)과 헤더·상태 줄·청크 전송까지 바이트를 맞추려면 응답을 손에 쥐는 쪽이 짧다. tokio 는 형제 크레이트와 같은 판(1.54).
 hyper = { version = "1", features = ["server", "http1"] }

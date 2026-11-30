@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+rtbase = { path = "../rtbase" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }   # Platt90·일정 JSON 의 십진 실수를 파이썬과 같은 f64 로
 

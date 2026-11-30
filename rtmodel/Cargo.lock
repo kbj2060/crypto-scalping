@@ -349,10 +349,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtbase"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "rtmodel"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "rtbase",
  "rusqlite",
  "rustls",
  "serde",
