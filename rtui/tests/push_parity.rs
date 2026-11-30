@@ -59,7 +59,15 @@ async fn hub_conn(hub: &str) -> (mpsc::UnboundedReceiver<String>, tokio::task::J
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{hub}/rt")).await.unwrap();
     ws.send(Message::text(json!({"subscribe": ["ethusdt"]}).to_string())).await.unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
-    let h = tokio::spawn(async move { while let Some(Ok(m)) = ws.next().await { if let Message::Text(t) = m { if tx.send(t.to_string()).is_err() { return; } } } });
+    let (ready, ready_rx) = tokio::sync::oneshot::channel();
+    let mut ready = Some(ready);
+    let h = tokio::spawn(async move { while let Some(Ok(m)) = ws.next().await { if let Message::Text(t) = m {
+        if tx.send(t.to_string()).is_err() { return; }
+        if let Some(r) = ready.take() { let _ = r.send(()); }
+    } } });
+    // 12-01: 스냅숏(첫 메시지)이 와야 허브가 구독을 마친 것 -- 그 전에 가짜 거래소로 보낸 체결은 스냅숏에만 담기고 체결 메시지로는 안 온다
+    // (부하 때 5단계 재연결 직후 «5초 안에 마지막 체결이 안 옴» 10회 중 1회)
+    timeout(Duration::from_secs(5), ready_rx).await.expect("5초 안에 스냅숏이 안 옴").unwrap();
     (rx, h)
 }
 
