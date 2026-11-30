@@ -197,9 +197,7 @@ pub fn binance_get(cfg: &Config, url: &str) -> Result<(u16, String), Refused> {
         return Err(Refused::Hold(st.1 - t));
     }
     let gap = env_num("RT_REST_GAP_MS", 200.0) / 1000.0;
-    if t - st.0 < gap {
-        std::thread::sleep(Duration::from_secs_f64(gap - (t - st.0)));
-    }
+    std::thread::sleep(Duration::from_secs_f64(rtmodel::gate::gap_wait(gap, t, st.0))); // 벽시계가 뒤로 뛰어도 ≤ gap(잠금을 쥔 채 쉰다)
     let r = G.with(|g| {
         let mut g = g.borrow_mut();
         if g.as_ref().is_none_or(|(p, _)| *p != ban) {
