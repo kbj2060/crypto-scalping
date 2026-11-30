@@ -287,7 +287,9 @@ with sync_playwright() as pw:
             if time.time() - t0 > 20: break
             pg.wait_for_timeout(30)
         seg[0].append((len(steps) - 1, steps[-1])); seg[2] += w
-        if stp[0] == "wait": seg[1] = end; per.append(seg); seg = [[], 0, []]
+        if stp[0] == "wait":
+            seg[1] = end; per.append(seg); seg = [[], 0, []]
+            if os.environ.get("E2E_DBG"): print(f"묶음 {len(per)} · 걸음 {len(steps)} · 요청 {len(orders(srv.log))}/{len(wcum)}", file=sys.stderr, flush=True)
     if seg[0]: per.append(seg)
     pg.wait_for_timeout(1000); per[-1][1] = len(srv.log)   # 마지막 묶음 = 끝난 뒤 늦게 온 것까지
     for x in per: x[1], base = orders(srv.log[base:x[1]]), x[1]
