@@ -67,3 +67,20 @@ fn http_418_writes_ban_and_stops() {
     assert_eq!(hits.lock().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 벽시계가 뒤로 2.9초 뛰어도 요청 사이 쉼은 간격(200ms)을 넘지 않는다 -- 옛 판은 3.1초를 쉬었다(2026-11-30 개발기 WSL2 실측 꼴).
+#[test]
+fn wall_clock_step_back_keeps_gap_wait() {
+    let clock = Arc::new(Mutex::new(130.0));
+    let hits = Arc::new(Mutex::new(vec![]));
+    let port = server(vec![(200, 10), (200, 10)], clock.clone(), hits.clone());
+    let dir = std::env::temp_dir().join(format!("rt_gate_back_{}", std::process::id()));
+    let mut g = gate(&clock, dir.join("ban"));
+    let url = format!("http://127.0.0.1:{port}/fapi/v1/klines");
+    assert!(g.send(&url, true).is_ok());
+    *clock.lock().unwrap() -= 2.9;
+    assert!(g.send(&url, true).is_ok());
+    let h = hits.lock().unwrap().clone();
+    assert!(h[1] - (130.0 - 2.9) <= 0.2 + 1e-9, "뒤로 뛴 뒤 쉼 ≤ 간격 200ms: {h:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

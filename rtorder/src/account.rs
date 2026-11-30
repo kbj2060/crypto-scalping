@@ -298,6 +298,10 @@ pub fn round_trips(fills: &[Value], open_qty: &HashMap<(String, String), f64>) -
 pub trait AccountRest {
     fn has_keys(&self) -> bool;
     fn now(&self) -> f64; // time.time()
+    /// 계좌 캐시 나이(원본 swr = time.monotonic). 기본 = now(가짜·정답지는 시계 하나) · 실물 = 단조 시계(벽시계가 뒤로 뛰어도 캐시가 안 묵는다 · 2026-11-30).
+    fn mono(&self) -> f64 {
+        self.now()
+    }
     async fn clock_offset(&mut self) -> i64;
     async fn get(&mut self, path: &str, params: &[(&str, P)], offset: i64) -> Value;
     /// 여러 GET 을 한꺼번에(원본 asyncio.gather). 기본 = 차례로(가짜·정답지용 -- 요청 열이 정해진다).
@@ -321,6 +325,12 @@ impl AccountRest for crate::http::Binance {
     }
     fn now(&self) -> f64 {
         self.time()
+    }
+    fn mono(&self) -> f64 {
+        // 재생(shadow::replay)은 가상 시계 하나로 돈다 -- 그때는 그 시계(캐시 판정이 기록과 같은 순서로).
+        // 🔴프로세스 하나의 기준점: 한 SharedAccount 를 여러 Binance(app.rs mk() -- 갱신기·문·작업마다 새로)가 같이 쓴다 -- 인스턴스마다 t0 이면 나이가 어긋난다.
+        static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        if self.virtual_sleep.is_some() { self.time() } else { T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() }
     }
     async fn clock_offset(&mut self) -> i64 {
         crate::http::Binance::clock_offset(self).await
@@ -583,7 +593,7 @@ impl AccountBook {
 /// 계좌 한 곳(2026-11-21 · 원본 `binance_account_cache` + `swr_locks["binance_account"]`): 감시 틱(swr 10초)·접수(새로 읽기)·체결 뒤 갱신기·화면(/api/binance-account)이 같이 쓴다.
 /// `book` 잠금 = 원본 swr 잠금(새로 읽기가 겹치지 않는다 · 마지막 정상값 last_good 도 하나).
 pub struct SharedAccount {
-    /// (받은 시각, 계좌)
+    /// (받은 단조 시각 `AccountRest::mono`, 계좌)
     pub cache: std::sync::Mutex<Option<(f64, Value)>>,
     pub book: tokio::sync::Mutex<AccountBook>,
     pub stale_grace: f64,
@@ -616,7 +626,7 @@ impl SharedAccount {
     }
     /// swr_cached("binance_account", 10초, max_stale). ponytail: 원본은 묵은 값을 주고 뒤에서 갱신한다 -- 여기는 기다려 새로 읽는다(더 새 값 · 그만큼 늦다).
     pub async fn cached<R: AccountRest>(&self, rest: &mut R, hub: Option<&crate::userstream::Hub>) -> Result<Value, String> {
-        let now = rest.now();
+        let now = rest.mono();
         let c = self.cache.lock().unwrap().clone();
         let (ts, has) = c.as_ref().map_or((0.0, false), |c| (c.0, true));
         match swr_decide(now, ts, has, self.ttl, self.stale_grace) {
@@ -627,11 +637,11 @@ impl SharedAccount {
     /// 새로 읽어 캐시에 넣는다. `reuse_1s` = 화면 ?fresh=1(원본: 잠금 안에서 1초 안 받은 값이면 그것 -- 연타에도 거래소는 한 번 · A3) · 갱신기 = false.
     pub async fn refresh<R: AccountRest>(&self, rest: &mut R, hub: Option<&crate::userstream::Hub>, reuse_1s: bool) -> Result<Value, String> {
         let mut book = self.book.lock().await;
-        let now = rest.now();
+        let (now, mono) = (rest.now(), rest.mono());
         book.force_trades = true; // 체결 알림 뒤·화면 ?fresh=1 = userTrades 도 새로
         if reuse_1s {
             if let Some((ts, v)) = self.cache.lock().unwrap().clone() {
-                if !fresh_needs_fetch(now, ts) {
+                if !fresh_needs_fetch(mono, ts) {
                     return Ok(v);
                 }
             }
@@ -641,7 +651,7 @@ impl SharedAccount {
         if let Some(h) = hub {
             h.reconcile(&v, now);
         }
-        *self.cache.lock().unwrap() = Some((now, v.clone()));
+        *self.cache.lock().unwrap() = Some((mono, v.clone()));
         Ok(v)
     }
     async fn store<R: AccountRest>(&self, rest: &mut R, hub: Option<&crate::userstream::Hub>, now: f64) -> Result<Value, String> {

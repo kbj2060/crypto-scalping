@@ -118,3 +118,37 @@ async fn entry_at_prefers_untruncated_open_trip_then_truncated_then_updated_at()
         assert_eq!(pos("SHORT")["entry_at"], pos("SHORT")["updated_at"], "{name}: 열린 왕복 없음 = updated_at");
     }
 }
+
+/// 계좌 캐시 나이는 단조 시계로(원본 swr = time.monotonic) -- 2026-11-30 개발기 WSL2 벽시계가 30초마다 −2.9초 뛰는 것 실측.
+/// 캐시를 채운 뒤 실제로 수명(0.2초)보다 오래 지났는데 벽시계는 2.9초 뒤로 갔다: 옛 판(벽시계 나이 −2.9초)은 묵은 값을 그대로 줬다 → 새로 읽어야 한다.
+#[tokio::test]
+async fn wall_clock_step_back_keeps_account_cache_ttl() {
+    let fx: Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/desk_fixture.json")).unwrap()).unwrap();
+    let routes = fx["account"].as_array().unwrap().iter().find(|c| c["name"] == "normal_usdc").unwrap()["in"]["routes"].clone();
+    let srv = serve(Arc::new(move |g: &Got| {
+        let (path, q) = g.target.split_once('?').unwrap_or((&g.target, ""));
+        let key = match qmap(q).get("symbol").and_then(Value::as_str) {
+            Some(s) if path != "/fapi/v2/positionRisk" => format!("{path}?{s}"),
+            _ => path.to_string(),
+        };
+        let body = routes.get(&key).or(routes.get(path)).cloned().unwrap_or(json!({"__missing__": key}));
+        Act::Send { status: 200, ctype: "application/json".into(), body: body.to_string(), headers: vec![] }
+    }));
+    local_only(&srv.base);
+    let ban = std::env::temp_dir().join(format!("rtorder_acct_back_{}", std::process::id()));
+    let _ = std::fs::remove_file(&ban);
+    let wall = Arc::new(std::sync::Mutex::new(1_800_000_000.0));
+    let mut bx = Binance::new(&srv.base, "test_key", "test_secret", std::time::Duration::from_secs(5), ban.clone());
+    let w2 = wall.clone();
+    bx.clock = Arc::new(move || *w2.lock().unwrap());
+    let mut acct = rtorder::account::SharedAccount::new("ETHUSDC");
+    acct.ttl = 0.2;
+    acct.cached(&mut bx, None).await.unwrap();
+    let n1 = srv.log.lock().unwrap().len();
+    assert!(n1 > 0);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    *wall.lock().unwrap() -= 2.9;
+    acct.cached(&mut bx, None).await.unwrap();
+    let _ = std::fs::remove_file(&ban);
+    assert!(srv.log.lock().unwrap().len() > n1, "수명(0.2초)이 실제로 지났으면 벽시계가 뒤로 가도 새로 읽는다");
+}
