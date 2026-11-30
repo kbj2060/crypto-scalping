@@ -276,15 +276,16 @@ with sync_playwright() as pw:
     gs = Srv(json.loads(json.dumps(A)))
     jp, jerr = ord_js.page({"geo": G0, "now": time.time() * 1000, "scenes": []}, br, gs)
     ord_js.setup(jp, {"name": "e2e", "acct": A, "price": p, "store": {}, "resp": {}})
-    base, wcum, per, seg = len(srv.log), [], [], [[], 0, []]   # per = 묶음마다 [[(번호, 걸음)..], rtui 요청(먼저 = 끝 자리), 정답지 요청]
+    base, wcum, lost, per, seg = len(srv.log), [], [], [], [[], 0, []]   # lost = 시한 넘도록 안 온 요청(다음 걸음부터는 안 기다린다 -- 묶음 맞대기가 잡는다) · per = 묶음마다 [[(번호, 걸음)..], rtui 요청(먼저 = 끝 자리), 정답지 요청]
     for stp in plan:
         do(stp)
         w = orders(ord_js.step(jp, steps[-1])["reqs"]); wcum += w
         t0 = time.time()
         while True:
             end = len(srv.log)
-            if not multi_sub(wcum, orders(srv.log[base:end])) and json.loads(pg.evaluate("rtui.ord_state()"))["inflight"] == 0 and end == len(srv.log): break
-            if time.time() - t0 > 20: break
+            owe = multi_sub(multi_sub(wcum, lost), orders(srv.log[base:end]))
+            if not owe and json.loads(pg.evaluate("rtui.ord_state()"))["inflight"] == 0 and end == len(srv.log): break
+            if time.time() - t0 > 20: lost += owe; break
             pg.wait_for_timeout(30)
         seg[0].append((len(steps) - 1, steps[-1])); seg[2] += w
         if stp[0] == "wait":
