@@ -60,7 +60,7 @@ pub struct Out { pub html: Vec<Prim>, pub svgs: Vec<(f64, f64, Vec<Prim>)>, pub 
 
 // ── 숫자 글(JS 와 같게) ──
 fn num(v: &Value) -> Option<f64> { v.as_f64() }
-fn fx(x: f64, d: usize) -> String { crate::dirs::fixed(x, d) }
+fn fx(x: f64, d: usize) -> String { crate::data::to_fixed(x, d) }
 fn r1(x: f64) -> f64 { fx(x, 1).parse().unwrap() }
 fn jr(x: f64) -> f64 { (x + 0.5).floor() } // Math.round
 fn lu(x: f64) -> f64 { (x * 64.0).floor() / 64.0 } // 크로미움 LayoutUnit

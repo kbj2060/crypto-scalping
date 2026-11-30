@@ -7,10 +7,11 @@
 //! 오른쪽 벽 «청산 대기» 반쪽 프로파일(/api/position-profile 보이는 봉 · 60초 / 없으면 5분 · ppCalc·drawLiqWall).
 //! 안 옮김: 롱·숏 우세 리본(#fpdRibbon) · 범례 줄(#fpDailyLegend) · 도구 단추(축소·확대·30일·6개월·전체·히트맵·선 차트 크게) ·
 //!   툴팁 · 터치·키보드 · 받는 중/실패 글(#fpDailyStatus) · 좁은 화면 배치. ponytail: 상태는 이 파일의 thread_local(news.rs 와 같은 꼴 -- 공용 Feed 를 안 건드린다).
+use crate::data::to_fixed;
 use crate::data::{iso_ms, iso_of};
 use crate::feed::{Kind, Req};
 use crate::fp::{Anchor, Clip, Col, Prim};
-use crate::mt::{fixed, El, It, Measure};
+use crate::mt::{El, It, Measure};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -135,7 +136,7 @@ fn pp_top(m: &[(i64, f64)], row: f64, p: f64) -> Option<(f64, f64, f64)> {
     b.map(|(k, q)| ((k as f64 + 0.5) * row, q, ((k as f64 + 0.5) * row / p - 1.0) * 100.0))
 }
 /// 81 px
-fn pxs(v: f64, dp: usize) -> String { if v >= 1000.0 { fixed(v, 0) } else { fixed(v, dp) } }
+fn pxs(v: f64, dp: usize) -> String { if v >= 1000.0 { to_fixed(v, 0) } else { to_fixed(v, dp) } }
 const LANES: [(&str, &str, f64); 4] = [("xcvd", "CVD · 거래소별", 5.0), ("xoi", "OI · 거래소별", 3.0), ("xfund", "펀딩 · 거래소별", 2.0), ("delta", "델타", 0.0)];
 const F_BASE: f64 = 1e-4;
 /// 15 ASSET_CFG(행 단계 · 테두리 칸 · 자릿수 · 이름)
@@ -158,16 +159,16 @@ fn per(p: &str) -> (&'static str, f64, f64) { if p == "4h" { ("4h", 12.0, 3.0) }
 // ── 숫자 모양(72-82 · 448) ──
 fn usd(v: f64) -> String {
     let (a, s) = (v.abs(), if v < 0.0 { "−" } else { "" });
-    if a >= 1e9 { format!("{s}${}B", fixed(a / 1e9, 2)) } else if a >= 1e6 { format!("{s}${}M", fixed(a / 1e6, 1)) } else if a >= 1e3 { format!("{s}${}k", fixed(a / 1e3, 0)) } else { format!("{s}${}", fixed(a, 0)) }
+    if a >= 1e9 { format!("{s}${}B", to_fixed(a / 1e9, 2)) } else if a >= 1e6 { format!("{s}${}M", to_fixed(a / 1e6, 1)) } else if a >= 1e3 { format!("{s}${}k", to_fixed(a / 1e3, 0)) } else { format!("{s}${}", to_fixed(a, 0)) }
 }
 fn sgn_usd(v: f64) -> String { format!("{}{}", if v > 0.0 { "+" } else { "" }, usd(v)) }
 fn cqty(v: f64) -> String {
-    if v >= 9.95e5 { format!("{}M", fixed(v / 1e6, 1)) } else if v >= 9950.0 { format!("{}k", round(v / 1e3)) } else if v >= 1e3 { format!("{}k", fixed(v / 1e3, 1)) } else if v >= 99.95 { fixed(v, 0) } else { fixed(v, 1) }
+    if v >= 9.95e5 { format!("{}M", to_fixed(v / 1e6, 1)) } else if v >= 9950.0 { format!("{}k", round(v / 1e3)) } else if v >= 1e3 { format!("{}k", to_fixed(v / 1e3, 1)) } else if v >= 99.95 { to_fixed(v, 0) } else { to_fixed(v, 1) }
 }
-fn qty(v: f64) -> String { if v >= 1e6 { format!("{}M", fixed(v / 1e6, 2)) } else if v >= 1e3 { format!("{}k", fixed(v / 1e3, 1)) } else { fixed(v, if v >= 10.0 { 0 } else { 1 }) } }
+fn qty(v: f64) -> String { if v >= 1e6 { format!("{}M", to_fixed(v / 1e6, 2)) } else if v >= 1e3 { format!("{}k", to_fixed(v / 1e3, 1)) } else { to_fixed(v, if v >= 10.0 { 0 } else { 1 }) } }
 fn fmt_f(v: f64) -> String {
     let a = (v * 100.0).abs();
-    let t = fixed(a, if a < 0.0001 { 5 } else { 4 });
+    let t = to_fixed(a, if a < 0.0001 { 5 } else { 4 });
     if t.parse::<f64>().unwrap_or(0.0) == 0.0 { "0%".into() } else { format!("{}{t}%", if v >= 0.0 { "+" } else { "−" }) }
 }
 fn nice_step(raw: f64) -> f64 { let p = 10f64.powf(raw.log10().floor()); let m = raw / p; (if m <= 1.0 { 1.0 } else if m <= 2.0 { 2.0 } else if m <= 2.5 { 2.5 } else if m <= 5.0 { 5.0 } else { 10.0 }) * p }
@@ -305,7 +306,7 @@ impl St {
         self.rib = Some(self.ribbon(va, vb as usize));
         self.leg = self.legend(self.hover.map_or(n - 1, |h| h.0.max(0) as usize));
         let dp = acfg(&self.asset).unwrap().2;
-        let pxf = |v: f64| if v >= 1000.0 { fixed(v, 0) } else { fixed(v, dp) };
+        let pxf = |v: f64| if v >= 1000.0 { to_fixed(v, 0) } else { to_fixed(v, dp) };
         let last = d.c[n - 1];
         let last_y = if last >= lo && last <= hi { y_of(last) } else { -99.0 };
         g.font(600, 12.0); (g.s.align, g.s.base) = ("left", "middle");
@@ -378,7 +379,7 @@ impl St {
             let Some(t) = t else { continue };
             let y = y_of(t.0);
             if y < top + 8.0 || y > bot - 8.0 { continue; }
-            g.halo(&format!("{nm} {} · {}{}% · {}", pxs(t.0, dp), if t.2 >= 0.0 { "+" } else { "" }, fixed(t.2, 1), usd(t.1 * r.p)), xr - ww * t.1 / mx - 6.0, y, c);
+            g.halo(&format!("{nm} {} · {}{}% · {}", pxs(t.0, dp), if t.2 >= 0.0 { "+" } else { "" }, to_fixed(t.2, 1), usd(t.1 * r.p)), xr - ww * t.1 / mx - 6.0, y, c);
         }
         (g.s.align, g.s.base) = ("left", "top");
     }
@@ -420,8 +421,8 @@ impl St {
                         let fs = 10f64.min((yb - yt - 2.0).floor());
                         if fs >= 8.0 {
                             let txt = match oi_usd.filter(|o| *o != 0.0) {
-                                None => format!("{}%", fixed(h.2[j] * 100.0, 1)),
-                                Some(o) => { let v = h.2[j] * 2.0 * o; if v >= 1e9 { format!("{}B", fixed(v / 1e9, 1)) } else if v >= 1e6 { format!("{}M", round(v / 1e6)) } else { format!("{}k", round(v / 1e3)) } }
+                                None => format!("{}%", to_fixed(h.2[j] * 100.0, 1)),
+                                Some(o) => { let v = h.2[j] * 2.0 * o; if v >= 1e9 { format!("{}B", to_fixed(v / 1e9, 1)) } else if v >= 1e6 { format!("{}M", round(v / 1e6)) } else { format!("{}k", round(v / 1e3)) } }
                             };
                             g.font(700, fs); (g.s.align, g.s.base) = ("center", "middle");
                             if g.measure(&txt) <= bxw - 6.0 { g.halo(&txt, bx0 + bxw / 2.0, (yt + yb) / 2.0, "--text"); }
@@ -854,7 +855,7 @@ pub struct RQuad { pub daily: Vec<(String, &'static str, f64)>, pub net_l: f64, 
 #[derive(Clone, Debug)]
 pub enum RL { Full { sh: Option<(f64, i32)>, avg: String, pct: String, dn_u: f64, up_u: f64, top: String, tip: String }, Msg(&'static str) }
 fn sgq(v: f64) -> String { format!("{}{}", if v >= 0.0 { "+" } else { "−" }, qty(v.abs())) }
-fn pct2(v: f64) -> String { format!("{}{}%", if v > 0.0 { "+" } else { "" }, fixed(v * 100.0, 2)) }
+fn pct2(v: f64) -> String { format!("{}{}%", if v > 0.0 { "+" } else { "" }, to_fixed(v * 100.0, 2)) }
 fn esc(t: &str) -> String { t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
 fn tag_h(v: i32) -> &'static str { if v > 0 { r#"<b class="g">롱</b>"# } else if v < 0 { r#"<b class="r">숏</b>"# } else { r#"<b class="n">중립</b>"# } }
 fn tag_w(v: i32) -> (&'static str, Col) { if v > 0 { ("롱", Col::Good) } else if v < 0 { ("숏", Col::Bad) } else { ("중립", Col::Muted) } }
@@ -862,12 +863,12 @@ fn tag_w(v: i32) -> (&'static str, Col) { if v > 0 { ("롱", Col::Good) } else i
 fn fund_bars(f: &RFund) -> (Vec<([f64; 4], bool)>, f64) {
     let fmx = f.fh.iter().map(|v| v.abs()).fold(F_BASE * 1.2, f64::max);
     let (sw, shh, n) = (150.0, 26.0, if f.fh.is_empty() { 1.0 } else { f.fh.len() as f64 });
-    let t1 = |v: f64| fixed(v, 1).parse::<f64>().unwrap();
+    let t1 = |v: f64| to_fixed(v, 1).parse::<f64>().unwrap();
     let yb = t1(shh / 2.0 - (F_BASE / fmx) * shh / 2.0);
     (f.fh.iter().enumerate().map(|(i, &v)| { let hh = 1f64.max((v / fmx).abs() * shh / 2.0); let y = if v >= 0.0 { shh / 2.0 - hh } else { shh / 2.0 };
         ([t1(i as f64 * sw / n + 0.5), t1(y), t1(1f64.max(sw / n - 1.0)), t1(hh)], v >= 0.0) }).collect(), yb)
 }
-fn t1s(v: f64) -> String { fixed(v, 1) }
+fn t1s(v: f64) -> String { to_fixed(v, 1) }
 impl St {
     fn fund_day(&self, d: &str) -> Option<f64> {
         let x = self.x.as_ref()?;
@@ -988,7 +989,7 @@ impl Rib {
         }
         match &self.l {
             RL::Full { sh, avg, pct, dn_u, up_u, top, tip } => h += &format!(r#"<div class="rb-l" title="{}"><span class="t">남은 계약 롱 {} · 평균 진입 {avg} ({pct})</span><span class="bal"><span class="r" style="flex:{}">↓ {}</span><span class="g" style="flex:{}">{} ↑</span></span><span class="t">{top}</span></div>"#,
-                                                                             esc(tip), sh.map_or("-".into(), |(s, v)| format!("{}% {}", round(s * 100.0), tag_h(v))), fixed(*dn_u, 0), usd(*dn_u), fixed(*up_u, 0), usd(*up_u)),
+                                                                             esc(tip), sh.map_or("-".into(), |(s, v)| format!("{}% {}", round(s * 100.0), tag_h(v))), to_fixed(*dn_u, 0), usd(*dn_u), to_fixed(*up_u, 0), usd(*up_u)),
             RL::Msg(m) => h += &format!(r#"<div class="rb-l"><span class="t">{m}</span></div>"#),
         }
         h
@@ -1064,7 +1065,7 @@ impl Rib {
                         let (td, tu) = (format!("↓ {}", usd(*dn_u)), format!("{} ↑", usd(*up_u)));
                         let tw = [m(&td, 10.5, 700, true), m(&tu, 10.5, 700, true)];
                         let mins = [tw[0] + 12.0, tw[1] + 12.0];
-                        let gr = [fixed(*dn_u, 0).parse::<f64>().unwrap(), fixed(*up_u, 0).parse::<f64>().unwrap()];
+                        let gr = [to_fixed(*dn_u, 0).parse::<f64>().unwrap(), to_fixed(*up_u, 0).parse::<f64>().unwrap()];
                         let tot = gr[0] + gr[1];
                         let mut ws = [0, 1].map(|j| 12.0 + if tot > 0.0 { 196.0 * gr[j] / tot } else { 0.0 }); // 바탕 0% + 안쪽 12 · 남는 196 을 flex 비율로
                         for j in 0..2 { if ws[j] < mins[j] { ws[j] = mins[j]; ws[1 - j] = (220.0 - mins[j]).max(mins[1 - j]); } } // flex 얼리기(최소 = 글 + 안쪽 12)

@@ -6,7 +6,7 @@
 //!   시장 맥락 미니(#mcBubble) · 터치·키보드 · 좁은 화면 배치. ponytail: 상태는 이 파일의 thread_local(fpd.rs 와 같은 꼴).
 use crate::feed::{Kind, Req};
 use crate::fpd::{Op, G};
-use crate::mt::fixed;
+use crate::data::to_fixed;
 use serde_json::Value;
 use std::cell::RefCell;
 
@@ -42,8 +42,8 @@ impl Default for St {
     }
 }
 
-fn won_usd(v: f64) -> String { if v >= 1e6 { format!("${}M", fixed(v / 1e6, 1)) } else { format!("${}k", round(v / 1e3) as i64) } }
-fn fmt_px(p: f64) -> String { fixed(p, if p >= 10.0 { 2 } else { 4 }) }
+fn won_usd(v: f64) -> String { if v >= 1e6 { format!("${}M", to_fixed(v / 1e6, 1)) } else { format!("${}k", round(v / 1e3) as i64) } }
+fn fmt_px(p: f64) -> String { to_fixed(p, if p >= 10.0 { 2 } else { 4 }) }
 fn nice(raw: f64) -> f64 {
     let e = 10f64.powf((raw.ln() / std::f64::consts::LN_10).floor());
     let m = raw / e;
@@ -153,7 +153,7 @@ fn sr_lines(g: &mut G, ax: &Ax, sr: &Sr, last: f64) {
     for (res, tag, p) in edge {
         let d = (p / last - 1.0) * 100.0;
         let c = if res { "--liq-resistance" } else { "--liq-support" };
-        let txt = format!("{tag} {}{}{}{}%", fmt_px(p), if res { " ↑ " } else { " ↓ " }, if d > 0.0 { "+" } else { "" }, fixed(d, 2));
+        let txt = format!("{tag} {}{}{}{}%", fmt_px(p), if res { " ↑ " } else { " ↓ " }, if d > 0.0 { "+" } else { "" }, to_fixed(d, 2));
         sr_line(g, if res { top + 1.5 } else { top + ph - 1.5 }, c, 2.0);
         dark_halo(g, &txt, l0 + 6.0, if res { top + 13.0 } else { top + ph - 13.0 }, c);
     }
@@ -195,7 +195,7 @@ fn price_axis(g: &mut G, ax: &Ax, last: f64, r0: f64) {
     let dec = 0f64.max(-((ps.ln() / std::f64::consts::LN_10) + 1e-9).floor()) as usize;
     g.font(600, 12.0); (g.s.base, g.s.align) = ("middle", "left");
     let mut p = (ax.lo / ps).ceil() * ps;
-    while p <= ax.hi { let y = ax.y_of(p); if !(y < top + 6.0 || y > top + ph - 6.0 || (y - ly).abs() < 14.0) { halo(g, &fixed(p, dec), l0 + pw + 6.0, y, "--muted"); } p += ps; }
+    while p <= ax.hi { let y = ax.y_of(p); if !(y < top + 6.0 || y > top + ph - 6.0 || (y - ly).abs() < 14.0) { halo(g, &to_fixed(p, dec), l0 + pw + 6.0, y, "--muted"); } p += ps; }
     if ly >= top && ly <= top + ph {
         let lab = fmt_px(last); g.font(800, 13.0);
         let bw = (r0 - 4.0).min(g.measure(&lab) + 12.0);

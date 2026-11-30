@@ -7,7 +7,7 @@
 //!   좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
 use crate::feed::{Kind, Req};
 use crate::fpd::{Op, G};
-use crate::mt::fixed;
+use crate::data::to_fixed;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -131,7 +131,7 @@ impl St {
             let pv = v.lo + (v.hi - v.lo) * (0.1 + q as f64 * 0.8 / 3.0);
             let yy = round(yf(pv)) + 0.5;
             c.s.stroke = line.into(); c.s.lw = 1.0; c.line(g.l, yy, g.l + g.plot_w, yy);
-            c.s.fill = muted.into(); c.text(&fixed(pv, dp), g.l + g.plot_w + 6.0, yy, false);
+            c.s.fill = muted.into(); c.text(&to_fixed(pv, dp), g.l + g.plot_w + 6.0, yy, false);
         }
         // overlays: 청산맵 마지막 판(보이는 범위 최대로 정규화 · 불투명 .32)
         if let Some((bins, bwid)) = inp.dens.as_ref().filter(|d| d.1 > 0.0) {
@@ -152,7 +152,7 @@ impl St {
             if let Some(px) = best.filter(|p| *p >= v.lo && *p <= v.hi) {
                 let yy = round(yf(px)) + 0.5;
                 c.save(); c.s.stroke = "--amber".into(); c.s.lw = 1.6; c.s.a = 0.9; c.line(g.l, yy, g.l + g.plot_w, yy); c.restore();
-                let s2 = format!("{}{}", if g.narrow { "" } else { "POC " }, fixed(px, dp));
+                let s2 = format!("{}{}", if g.narrow { "" } else { "POC " }, to_fixed(px, dp));
                 let tw = c.measure(&s2) + 8.0;
                 c.s.fill = "--amber".into(); c.fill_rect(g.l + g.plot_w + 2.0, yy - 8.0, tw.min(g.r - 2.0), 16.0);
                 c.s.fill = "--on-fill".into(); c.s.align = "left"; c.s.base = "middle"; c.text(&s2, g.l + g.plot_w + 5.0, yy, false);
@@ -192,7 +192,7 @@ impl St {
             yy = yy.clamp(g.top, g.top + g.price_h);
             c.save(); c.s.stroke = col.into(); c.s.dash = dash.to_vec(); c.s.lw = 1.2; c.s.a = if off.is_empty() { 0.9 } else { 0.45 };
             c.line(g.l, round(yy) + 0.5, g.l + g.plot_w, round(yy) + 0.5); c.restore();
-            let s = format!("{}{off}{}", if t.is_empty() { String::new() } else { format!("{t} ") }, fixed(v0, dp));
+            let s = format!("{}{off}{}", if t.is_empty() { String::new() } else { format!("{t} ") }, to_fixed(v0, dp));
             let tw = c.measure(&s) + 8.0;
             c.s.fill = col.into(); c.fill_rect(g.l + g.plot_w + 2.0, yy - 8.0, tw.min(g.r - 2.0), 16.0);
             c.s.fill = "--on-fill".into(); c.s.align = "left"; c.text(&s, g.l + g.plot_w + 5.0, yy, false);
@@ -212,16 +212,16 @@ impl St {
                     let pv2 = v.hi - (y - g.top) / g.price_h * (v.hi - v.lo);
                     c.save(); c.s.stroke = ink.into(); c.s.a = 0.45; c.s.dash = vec![3.0, 3.0]; c.line(g.l, y + 0.5, g.l + g.plot_w, y + 0.5); c.restore();
                     c.s.fill = ink.into(); c.fill_rect(g.l + g.plot_w + 2.0, y - 8.0, g.r - 4.0, 16.0);
-                    c.s.fill = "--on-fill".into(); c.s.align = "left"; c.s.base = "middle"; c.text(&fixed(pv2, dp), g.l + g.plot_w + 5.0, y, false);
+                    c.s.fill = "--on-fill".into(); c.s.align = "left"; c.s.base = "middle"; c.text(&to_fixed(pv2, dp), g.l + g.plot_w + 5.0, y, false);
                 }
-                let mut info = format!("{}  시 {} 고 {} 저 {} 종 {}  델타 {}  {}", hms(r.v[1], inp.tz), fixed(r.v[3], dp), fixed(r.v[4], dp), fixed(r.v[5], dp), fixed(r.v[6], dp), qty(r.v[8]), dur(r.v[2] - r.v[1]));
+                let mut info = format!("{}  시 {} 고 {} 저 {} 종 {}  델타 {}  {}", hms(r.v[1], inp.tz), to_fixed(r.v[3], dp), to_fixed(r.v[4], dp), to_fixed(r.v[5], dp), to_fixed(r.v[6], dp), qty(r.v[8]), dur(r.v[2] - r.v[1]));
                 for (buy, nm) in [(true, "큰 매수"), (false, "큰 매도")] {
                     let u: f64 = bub.iter().filter(|b| b.0 == k as usize && b.3 == buy).map(|b| b.2).sum();
-                    if u != 0.0 { info += &format!("  {nm} ${}", if u >= 1e6 { format!("{}M", fixed(u / 1e6, 1)) } else { format!("{}k", round(u / 1e3)) }); }
+                    if u != 0.0 { info += &format!("  {nm} ${}", if u >= 1e6 { format!("{}M", to_fixed(u / 1e6, 1)) } else { format!("{}k", round(u / 1e3)) }); }
                 }
                 c.font(400, fz); c.s.base = "alphabetic"; c.s.align = "left";
                 c.s.fill = if r.v[6] >= r.v[3] { good } else { bad }.into();
-                c.text(&if g.narrow { format!("{}  {}  {}", hms(r.v[1], inp.tz), fixed(r.v[6], dp), qty(r.v[8])) } else { info }, g.l + 2.0, 14.0, false);
+                c.text(&if g.narrow { format!("{}  {}  {}", hms(r.v[1], inp.tz), to_fixed(r.v[6], dp), qty(r.v[8])) } else { info }, g.l + 2.0, 14.0, false);
             }
         }
         (c.ops, head, Some((g, v)))
@@ -258,7 +258,7 @@ pub fn idx_at(rows: &[Row], t: f64) -> i64 {
 }
 fn hms(ms: f64, tz: i64) -> String { let s = ((ms / 1000.0).floor() as i64 - tz * 60).rem_euclid(86_400); format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 fn dur(ms: f64) -> String { let s = 0f64.max(round(ms / 1000.0)); if s < 90.0 { format!("{s}초") } else { format!("{}분", round(s / 60.0)) } }
-fn qty(v: f64) -> String { let a = v.abs(); format!("{}{}", if v < 0.0 { "−" } else { "+" }, if a >= 1000.0 { format!("{}k", fixed(a / 1000.0, 1)) } else { fixed(a, if a >= 10.0 { 0 } else { 1 }) }) }
+fn qty(v: f64) -> String { let a = v.abs(); format!("{}{}", if v < 0.0 { "−" } else { "+" }, if a >= 1000.0 { format!("{}k", to_fixed(a / 1000.0, 1)) } else { to_fixed(a, if a >= 10.0 { 0 } else { 1 }) }) }
 
 /// 가격선(원본 priceLines): 진입(주황) · 무장 익절·손절(지운 선 뺌 · 조각 2개 이상이면 조각마다) -- 계좌 = 원본 latestBinanceAccount
 pub fn price_lines(acct: &Value, asset: &str, price: f64) -> Vec<Pl> {

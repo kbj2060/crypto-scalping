@@ -8,6 +8,7 @@
 //!   터치로 실주문 선(대기 지정가·들어간 선)을 0.25초 안에 쓸면 안 옮기고 «잠깐 누른 뒤» 안내 · 꼬리표 «15분·24h 안 닿을 확률» 덧말 · 차트 진입 배지 누름 = MANAGE 막대 · 들어간 꼬리표 겹침 정리(26px).
 //! 틱 보기(tick.rs)면 geo = 주문 칸 자리(tick = true) · alt = 체결 버블·청산·일봉이 차트를 덮음(원본 ordAltOn -- 층을 숨긴다).
 //! 안 옮김: 휴대폰 자리 · M0 주문 왕복 측정.
+use crate::data::to_fixed;
 use serde_json::{json, Value};
 
 pub const CONFIRM_WINDOW_MS: f64 = 30000.0;
@@ -29,22 +30,6 @@ pub fn js_str(v: &Value) -> String { match v { Value::String(s) => s.clone(), Va
 pub fn num_str(x: f64) -> String { if x.is_nan() { "NaN".into() } else if x == x.trunc() && x.abs() < 1e21 { format!("{}", x as i64) } else { format!("{x}") } }
 /// a || b || c (JS) -- 처음 참인 값
 fn or_s(vs: &[&Value]) -> Option<String> { vs.iter().find(|v| truthy(v)).map(|v| js_str(v)) }
-/// Number.prototype.toFixed(d) -- 딱 반이면 큰 쪽(Rust 는 짝수 쪽)
-pub fn to_fixed(x: f64, d: usize) -> String {
-    if x.is_nan() { return "NaN".into(); }
-    let s = format!("{:.*}", d + 40, x.abs());
-    let (int, frac) = s.split_once('.').unwrap();
-    let tie = frac.as_bytes()[d] == b'5' && frac[d + 1..].bytes().all(|b| b == b'0');
-    let mut r = format!("{:.*}", d, x.abs());
-    if tie {
-        // 정확히 반 -- 버림 쪽이면 한 칸 올린다
-        let keep: String = format!("{int}{}", &frac[..d]);
-        let up: u128 = keep.parse::<u128>().unwrap() + 1;
-        let us = format!("{:0>w$}", up, w = d + 1);
-        r = if d == 0 { us } else { format!("{}.{}", &us[..us.len() - d], &us[us.len() - d..]) };
-    }
-    if x < 0.0 && r.bytes().any(|b| b.is_ascii_digit() && b != b'0') { format!("-{r}") } else { r }
-}
 /// toLocaleString("en-US", {min=max=d})
 pub fn loc(x: f64, d: usize) -> String {
     if x.is_nan() { return "NaN".into(); }
