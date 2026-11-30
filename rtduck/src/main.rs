@@ -411,6 +411,97 @@ fn run_deribit() {
     rt.block_on(deribit_loop(db, state, ws_url, rest_base, rest, flush_s));
 }
 
+type Gap = (i64, i64, String, Option<i64>);
+
+/// 응답 본문을 끝까지 읽고 상태 ≥ 400 이면 HTTPError(원본 raise_for_status).
+fn body_or_http_error(st: u16, mut rd: impl std::io::Read) -> Result<Vec<u8>, String> {
+    let mut b = vec![];
+    rd.read_to_end(&mut b).map_err(|e| e.to_string())?;
+    if st >= 400 { Err(format!("HTTPError: {st}")) } else { Ok(b) }
+}
+
+/// RTCOLLECT_TEST=1 이면 127.0.0.1 밖 요청은 거절.
+fn refuse_outside_in_test(u: &str) -> Result<(), String> {
+    if std::env::var("RTCOLLECT_TEST").as_deref() == Ok("1") && !u.starts_with("http://127.0.0.1:") {
+        return Err(format!("시험인데 바깥 주소 {u}"));
+    }
+    Ok(())
+}
+
+/// 원본 chain_loop: 10분 체인·요약·deribit_gex_state.json + 매시 대조(history·헤지 다리·RFQ). 🔴REST 전용 -- RTDUCK_REST=1 일 때만 띄운다.
+///   원본은 체인 폴링 직전에 체결 버퍼를 비운다(옛 딜러 감마 몫) -- 지금 요약은 체결을 안 읽어 Rust 는 비우지 않는다.
+fn chain_loop(db: PathBuf) {
+    use rtduck::deribit as d;
+    let dir = db.parent().unwrap().to_path_buf();
+    let agent = rtcollect::rest::agent(Duration::from_secs(90));
+    let get = |u: &str, timeout: u64, ua: bool| -> Result<Vec<u8>, String> {
+        refuse_outside_in_test(u)?;
+        let mut rq = agent.get(u).config().timeout_global(Some(Duration::from_secs(timeout))).build();
+        if ua {
+            rq = rq.header("User-Agent", "Mozilla/5.0");
+        }
+        let mut r = rq.call().map_err(|e| format!("ConnectionError: {e}"))?;
+        body_or_http_error(r.status().as_u16(), r.body_mut().as_reader())
+    };
+    let mut cache = rtduck::deribit_gex::Cache::default();
+    let mut recon_at = 0.0;
+    loop {
+        let now = rtbase::wall_s();
+        let now_us = (now * 1e6) as i64;
+        let r = (|| -> Result<Vec<String>, String> {
+            let _g = d::DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let con = d::connect(&db)?;
+            rtduck::deribit_gex::poll_once(&con, &dir.join("deribit_gex_state.json"), now_us, now_us, d::local_offset_s(now as i64), &mut cache, &mut |u: &str, t: u64, ua: bool| get(u, t, ua))
+        })();
+        match r {
+            Ok(log) => log.iter().for_each(|l| println!("[deribit_gex] {l}")),
+            Err(e) => println!("체인 폴링 실패: {e}"),
+        }
+        if rtbase::wall_s() - recon_at >= 3600.0 {
+            recon_at = rtbase::wall_s();
+            let mut log = vec![];
+            match d::reconcile(&db, (recon_at * 1000.0) as i64, &mut |u: &str| get(u, 30, false), &mut |l| log.push(l)) {
+                Ok(m) => println!("대조 {}", serde_json::Value::Object(m)),
+                Err(e) => println!("대조 실패: {e}"),
+            }
+            log.iter().for_each(|l| println!("{l}"));
+        }
+        std::thread::sleep(Duration::from_secs_f64(d::next_chain_wait(rtbase::wall_s())));
+    }
+}
+
+/// 재접속 뒤 첫 write 에 붙일 공백: 끊겼던 구간(끊긴 시각 → 지금 · 백필 건수) + 백필 한도(BACKFILL_MAX_MS)보다 오래 비어 못 메운 통화.
+fn reconnect_gaps(down: Option<(i64, String)>, now: i64, nbf: usize, seen: &[Option<i64>], since: &[i64]) -> Vec<Gap> {
+    let mut gaps: Vec<Gap> = down.map(|(f, why)| (f, now, why, Some(nbf as i64))).into_iter().collect();
+    for (i, api) in rtduck::deribit::API_CURRENCIES.iter().enumerate() {
+        if let Some(s) = seen[i].filter(|s| *s < since[i]) {
+            gaps.push((s, since[i], format!("unrecoverable {api}"), Some(0)));
+        }
+    }
+    gaps
+}
+
+/// WS 글자 한 통: 오류 응답이면 Err · 구독 채널 체결은 코인 종목만 buf 에 · test_request 면 true(public/test 로 답해야 한다).
+fn on_ws_text(txt: &str, chans: &[String], buf: &mut Vec<Vec<duckdb::types::Value>>) -> Result<bool, String> {
+    use rtduck::deribit as d;
+    let v: serde_json::Value = serde_json::from_str(txt).map_err(|e| format!("JSONDecodeError: {e}"))?;
+    if v.get("error").is_some() {
+        return Err(format!("RuntimeError: deribit error {}", v["error"]));
+    }
+    let p = &v["params"];
+    if p["type"] == "test_request" {
+        return Ok(true);
+    }
+    if p["channel"].as_str().is_some_and(|c| chans.iter().any(|x| x == c)) {
+        for t in p["data"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+            if t["instrument_name"].as_str().and_then(d::coin_of).is_some() {
+                buf.push(d::row(t)?);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// 원본 `run()`(WS 바퀴) -- 구독·하트비트 → 백필(REST 켬일 때) → 버퍼 20초마다 write · 끊기면 5초 뒤 다시(공백은 다음 접속의 write 에) ·
 /// SIGTERM 이면 버퍼를 쓰고 0(원본은 안 쓰고 죽는다 -- 의도한 차이 #22).
 async fn deribit_loop(db: PathBuf, state: PathBuf, ws_url: String, rest_base: String, rest: bool, flush_s: f64) {
@@ -423,7 +514,7 @@ async fn deribit_loop(db: PathBuf, state: PathBuf, ws_url: String, rest_base: St
     let mut down: Option<(i64, String)> = None;
     let mut last = wall();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-    let flush = |buf: &mut Vec<Vec<duckdb::types::Value>>, gaps: &[(i64, i64, String, Option<i64>)]| -> Result<(usize, usize), String> {
+    let flush = |buf: &mut Vec<Vec<duckdb::types::Value>>, gaps: &[Gap]| -> Result<(usize, usize), String> {
         let now = wall();
         let added = d::write(&db, &state, buf, gaps, now, &d::iso_utc(now))?;
         let n = buf.len();
@@ -432,59 +523,8 @@ async fn deribit_loop(db: PathBuf, state: PathBuf, ws_url: String, rest_base: St
     };
     let chans = d::channels();
     if rest && env_s("RTDUCK_DERIBIT_CHAIN", "1") != "0" {
-        // 원본 chain_loop: 10분 체인·요약·deribit_gex_state.json + 매시 대조(history·헤지 다리·RFQ) -- 🔴REST 전용이라 RTDUCK_REST=1 일 때만.
-        //   원본은 체인 폴링 직전에 체결 버퍼를 비운다(옛 딜러 감마 몫) -- 지금 요약은 체결을 안 읽어 Rust 는 비우지 않는다.
-        let (db2, dir) = (db.clone(), db.parent().unwrap().to_path_buf());
-        std::thread::spawn(move || {
-            let agent = rtcollect::rest::agent(Duration::from_secs(90));
-            let mut cache = rtduck::deribit_gex::Cache::default();
-            let mut recon_at = 0.0;
-            loop {
-                let now = rtbase::wall_s();
-                let now_us = (now * 1e6) as i64;
-                let r = (|| -> Result<Vec<String>, String> {
-                    let _g = d::DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    let con = d::connect(&db2)?;
-                    rtduck::deribit_gex::poll_once(&con, &dir.join("deribit_gex_state.json"), now_us, now_us, d::local_offset_s(now as i64), &mut cache, &mut |u: &str, timeout: u64, ua: bool| {
-                        if std::env::var("RTCOLLECT_TEST").as_deref() == Ok("1") && !u.starts_with("http://127.0.0.1:") {
-                            return Err(format!("시험인데 바깥 주소 {u}"));
-                        }
-                        let mut rq = agent.get(u).config().timeout_global(Some(Duration::from_secs(timeout))).build();
-                        if ua {
-                            rq = rq.header("User-Agent", "Mozilla/5.0");
-                        }
-                        let mut r = rq.call().map_err(|e| format!("ConnectionError: {e}"))?;
-                        let st = r.status().as_u16();
-                        let mut b = vec![];
-                        std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut b).map_err(|e| e.to_string())?;
-                        if st >= 400 { Err(format!("HTTPError: {st}")) } else { Ok(b) }
-                    })
-                })();
-                match r {
-                    Ok(log) => log.iter().for_each(|l| println!("[deribit_gex] {l}")),
-                    Err(e) => println!("체인 폴링 실패: {e}"),
-                }
-                if rtbase::wall_s() - recon_at >= 3600.0 {
-                    recon_at = rtbase::wall_s();
-                    let mut log = vec![];
-                    match d::reconcile(&db2, (recon_at * 1000.0) as i64, &mut |u: &str| {
-                        if std::env::var("RTCOLLECT_TEST").as_deref() == Ok("1") && !u.starts_with("http://127.0.0.1:") {
-                            return Err(format!("시험인데 바깥 주소 {u}"));
-                        }
-                        let mut r = agent.get(u).config().timeout_global(Some(Duration::from_secs(30))).build().call().map_err(|e| format!("ConnectionError: {e}"))?;
-                        let st = r.status().as_u16();
-                        let mut b = vec![];
-                        std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut b).map_err(|e| e.to_string())?;
-                        if st >= 400 { Err(format!("HTTPError: {st}")) } else { Ok(b) }
-                    }, &mut |l| log.push(l)) {
-                        Ok(m) => println!("대조 {}", serde_json::Value::Object(m)),
-                        Err(e) => println!("대조 실패: {e}"),
-                    }
-                    log.iter().for_each(|l| println!("{l}"));
-                }
-                std::thread::sleep(Duration::from_secs_f64(d::next_chain_wait(rtbase::wall_s())));
-            }
-        });
+        let db2 = db.clone();
+        std::thread::spawn(move || chain_loop(db2));
     }
     loop {
         let r: Result<(), String> = async {
@@ -499,21 +539,13 @@ async fn deribit_loop(db: PathBuf, state: PathBuf, ws_url: String, rest_base: St
                 d::backfill(&since, now, &mut |u: &str| {
                     let u = u.replacen(d::REST, &rest_base, 1);
                     let mut r = agent.get(&u).call().map_err(|e| format!("ConnectionError: {e}"))?;
-                    let st = r.status().as_u16();
-                    let mut b = vec![];
-                    std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut b).map_err(|e| e.to_string())?;
-                    if st >= 400 { Err(format!("HTTPError: {st}")) } else { Ok(b) }
+                    body_or_http_error(r.status().as_u16(), r.body_mut().as_reader())
                 })?
             } else {
                 vec![] // 🔴REST 꺼짐 -- 그림자 기본(틈은 안 메운다)
             };
             let nbf = bf.len();
-            let mut gaps: Vec<(i64, i64, String, Option<i64>)> = down.take().map(|(f, why)| (f, now, why, Some(nbf as i64))).into_iter().collect();
-            for (i, api) in d::API_CURRENCIES.iter().enumerate() {
-                if let Some(s) = seen[i].filter(|s| *s < since[i]) {
-                    gaps.push((s, since[i], format!("unrecoverable {api}"), Some(0)));
-                }
-            }
+            let gaps = reconnect_gaps(down.take(), now, nbf, &seen, &since);
             let (_, added) = flush(&mut bf, &gaps)?;
             println!("구독 {} · 백필 {nbf}건(새 {added}) · {}", chans.join("·"), db.display());
             loop {
@@ -529,21 +561,8 @@ async fn deribit_loop(db: PathBuf, state: PathBuf, ws_url: String, rest_base: St
                     Ok(Some(Ok(Message::Close(_)))) => return Err("ConnectionClosedOK".into()),
                     Ok(Some(Ok(_))) => String::new(),
                 };
-                if !txt.is_empty() {
-                    let v: serde_json::Value = serde_json::from_str(&txt).map_err(|e| format!("JSONDecodeError: {e}"))?;
-                    if v.get("error").is_some() {
-                        return Err(format!("RuntimeError: deribit error {}", v["error"]));
-                    }
-                    let p = &v["params"];
-                    if p["type"] == "test_request" {
-                        ws.send(Message::text(r#"{"jsonrpc": "2.0", "id": 3, "method": "public/test", "params": {}}"#)).await.map_err(|e| format!("ConnectionClosedError: {e}"))?;
-                    } else if p["channel"].as_str().is_some_and(|c| chans.iter().any(|x| x == c)) {
-                        for t in p["data"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
-                            if t["instrument_name"].as_str().and_then(d::coin_of).is_some() {
-                                buf.push(d::row(t)?);
-                            }
-                        }
-                    }
+                if !txt.is_empty() && on_ws_text(&txt, &chans, &mut buf)? {
+                    ws.send(Message::text(r#"{"jsonrpc": "2.0", "id": 3, "method": "public/test", "params": {}}"#)).await.map_err(|e| format!("ConnectionClosedError: {e}"))?;
                 }
                 if wall() - last >= flush_s {
                     match flush(&mut buf, &[]) {

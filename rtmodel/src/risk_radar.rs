@@ -161,176 +161,216 @@ fn logwin(s: &[f64], k: &[f64], w: usize, floor: f64, half: bool) -> Vec<f64> {
     }).collect()
 }
 
-/// 원본 compute() 가 내는 코인 한 칸(+ main 이 붙이는 data_age_s · 지연이면 valid False·error).
-pub fn coin_out(b: &Bars, p: &CoinP, pp: &Params, dvol: Option<&Dvol>, now_ms: i64) -> J {
-    let (m0, m1) = (b.t[0].div_euclid(MIN), b.t[b.t.len() - 1].div_euclid(MIN));
-    let n = (m1 - m0 + 1) as usize;
-    let (mut cl, mut qv) = (vec![NAN; n], vec![NAN; n]);
-    for (j, &t) in b.t.iter().enumerate() {
-        let i = (t.div_euclid(MIN) - m0) as usize;
-        cl[i] = b.c[j];
-        qv[i] = b.v[j] * b.c[j]; // 거래대금 = v×c(연구 load_qv)
-    }
-    let mins: Vec<i64> = (0..n as i64).map(|i| i + m0).collect();
-    // features
-    let lc: Vec<f64> = cl.iter().map(|x| x.ln()).collect();
-    let r: Vec<f64> = (0..n).map(|i| if i == 0 { NAN } else { lc[i] - lc[i - 1] }).collect();
-    let r2: Vec<f64> = r.iter().map(|x| x * x).collect();
-    let mut f: HashMap<&str, Vec<f64>> = HashMap::new();
-    for (nm, w) in WIN {
-        let (s, k) = wsum(&r2, w);
-        f.insert(nm, logwin(&s, &k, w, 1e-10 * w as f64, true));
-    }
-    let cell: Vec<usize> = mins.iter().map(|m| {
-        let ms = (m + 1) * MIN; // 표적 창 첫 분
-        let (dow, hour) = ((ms.div_euclid(86_400_000) + 3).rem_euclid(7), ms.rem_euclid(86_400_000) / 3_600_000);
-        (hour + 24 * (dow >= 5) as i64) as usize
-    }).collect();
-    // B0: 직전 완결 168개 1시간봉 로그수익 표준편차
-    let hidx: Vec<usize> = (0..n).filter(|&i| (mins[i] + 1) % 60 == 0).collect();
-    let hc: Vec<f64> = hidx.iter().map(|&i| lc[i]).collect();
-    let hr: Vec<f64> = (0..hc.len()).map(|j| if j == 0 { NAN } else { hc[j] - hc[j - 1] }).collect();
-    let sd = roll_std(&hr, 168, 150);
-    let last_h = |i: usize| hidx.partition_point(|&h| h <= i) as i64 - 1;
-    let b0sd: Vec<f64> = (0..n).map(|i| { let l = last_h(i); if l >= 0 { sd[l as usize] } else { NAN } }).collect();
-    for (nm, w) in VWIN {
-        let (s, k) = wsum(&qv, w);
-        let mut x = logwin(&s, &k, w, 1.0, false);
-        if let Some(vc) = &p.vclip {
-            let c = vc[nm];
-            for v in x.iter_mut() {
-                if v.is_finite() {
-                    *v = v.max(c);
-                } else {
-                    *v = NAN;
-                }
-            }
-        }
-        f.insert(nm, x);
-    }
-    // X @ beta: [1, 열들, 시각 칸 원핫(칸 0 뺌)]
-    let lin = |cv: &[&[f64]], beta: &[f64], i: usize| -> f64 {
-        let mut z = beta[0];
-        for (j, c) in cv.iter().enumerate() {
-            z += c[i] * beta[1 + j];
-        }
-        // ponytail: 원핫은 0·1 이라 해당 칸 하나만 더한다(numpy BLAS 는 0×β 도 더한다 -- 값은 같고 합 순서만 다르다)
-        if cell[i] > 0 {
-            z += beta[cv.len() + cell[i]];
-        }
-        z
-    };
-    let cols_of = |f: &HashMap<&str, Vec<f64>>, cols: &[String]| -> Vec<Vec<f64>> { cols.iter().map(|c| f[c.as_str()].clone()).collect() };
-    let cv = cols_of(&f, &pp.cols);
-    let cv: Vec<&[f64]> = cv.iter().map(|v| v.as_slice()).collect();
-    let f15: Vec<f64> = (0..n).map(|i| p.c15 * (2.0 * lin(&cv, &p.beta15, i)).exp()).collect();
-    let mut f60: Vec<f64> = (0..n).map(|i| p.c60 * (2.0 * lin(&cv, &p.beta60, i)).exp()).collect();
-    let mut f60i = vec![NAN; n];
-    if let (Some(dv), Some(cols), Some(beta), Some(c)) = (dvol, &p.cols60_iv, &p.beta60_iv, p.c60_iv) {
-        // dvol_series: 끝나기 전에 받은 봉은 뺀다 → iv_hourly: 양수만 · 같은 시각은 뒤 것 · 정렬 · 720시간 분위(240 이상)
-        let mut rows: Vec<(i64, f64)> = vec![];
-        for j in 0..dv.ts.len() {
-            if dv.got[j] >= dv.ts[j] + 3_600_000 && dv.close[j] > 0.0 {
-                let t = dv.ts[j].div_euclid(1000);
-                if let Some(k) = rows.iter().position(|r| r.0 == t) {
-                    rows.remove(k);
-                }
-                rows.push((t, dv.close[j]));
-            }
-        }
-        rows.sort_by_key(|r| r.0);
-        if !rows.is_empty() {
-            let x: Vec<f64> = rows.iter().map(|r| r.1).collect();
-            let pct: Vec<f64> = (0..x.len()).map(|i| {
-                let w = &x[i.saturating_sub(719)..=i];
-                if w.len() < 240 {
-                    return NAN;
-                }
-                let (less, eq) = (w.iter().filter(|&&v| v < x[i]).count(), w.iter().filter(|&&v| v == x[i]).count());
-                (less as f64 + (eq + 1) as f64 / 2.0) / w.len() as f64 * 100.0
-            }).collect();
-            let tk: Vec<i64> = rows.iter().map(|r| r.0 + 3600).collect();
-            let (mut il, mut ip) = (vec![NAN; n], vec![NAN; n]);
-            for i in 0..n {
-                let now = (mins[i] + 1) * 60;
-                let j = tk.partition_point(|&t| t <= now) as i64 - 1;
-                if j >= 0 && now - tk[j as usize] <= IV_STALE_S {
-                    il[i] = x[j as usize].ln();
-                    ip[i] = pct[j as usize];
-                }
-            }
-            f.insert("I_l", il);
-            f.insert("I_p", ip);
-            let ci = cols_of(&f, cols);
-            let ci: Vec<&[f64]> = ci.iter().map(|v| v.as_slice()).collect();
-            for i in 0..n {
-                f60i[i] = c * (2.0 * lin(&ci, beta, i)).exp();
-                if f60i[i].is_finite() {
-                    f60[i] = f60i[i];
-                }
-            }
-        }
-    }
-    // usual60: 직전 완결 60분 RV 의 720개 굴림 중앙값(600 이상)
-    let (s60, k60) = wsum(&r2, 60);
-    let pidx: Vec<usize> = (0..n).filter(|&i| k60[i] == 0.0 && (mins[i] + 1) % 60 == 0 && s60[i].sqrt().is_finite()).collect();
-    let past: Vec<f64> = pidx.iter().map(|&i| s60[i].sqrt()).collect();
-    let uh: Vec<f64> = (0..past.len()).map(|j| {
-        let mut w: Vec<f64> = past[j.saturating_sub(719)..=j].to_vec();
-        if w.len() < 600 {
-            return NAN;
-        }
-        w.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let m = w.len();
-        if m % 2 == 1 { w[m / 2] } else { (w[m / 2] + w[m / 2 - 1]) / 2.0 }
-    }).collect();
-    let usual = |i: usize| -> f64 {
-        let l = pidx.partition_point(|&p| p <= i) as i64 - 1;
-        if l >= 0 && !uh.is_empty() { uh[l as usize] } else { NAN }
-    };
-    // 급변: 1분 |r| ≥ k·σ̂(직전 분 예측) 또는 5분 RV ≥ k5·σ̂(5분 전 예측)·√(5/15) · 30분 중복 제거(캐시 전체를 앞에서부터)
-    let (mut last_alert, mut prev) = (None::<i64>, -1_000_000_000i64);
-    let lrv5 = &f["lrv5"];
-    for i in 0..n {
-        let sig1 = if i == 0 { NAN } else { f15[i - 1].sqrt() / 15f64.sqrt() };
-        let f5 = if i < 5 { NAN } else { f15[i - 5] };
-        let raw = (r[i].abs() >= pp.alert_k * sig1 || lrv5[i].exp() >= pp.alert_k5 * f5.sqrt() * (5.0f64 / 15.0).sqrt()) && f15[i].is_finite();
-        if raw && i as i64 - prev > pp.alert_dedupe_min {
-            (last_alert, prev) = (Some(i as i64), i as i64);
-        }
-    }
-    let i = n - 1;
-    let s15 = f15[i].sqrt();
-    let s60 = f60[i].sqrt();
-    let us = usual(i);
-    let ratio = if s60.is_finite() && us.is_finite() && us > 0.0 { s60 / us } else { NAN };
-    let state = if !ratio.is_finite() { J::Null } else { J::S((if ratio <= pp.quiet { "조용" } else if ratio >= pp.loud { "격함" } else { "보통" }).into()) };
-    let ago = last_alert.map(|a| i as i64 - a);
-    let pc = |x: f64, k: f64| if x.is_finite() { J::F(x * k * 100.0) } else { J::Null };
-    let b0 = b0sd[i] * (15.0 / 60.0 * p.cb0).sqrt();
+/// x[i] − x[i−1](첫 칸 NaN).
+fn diff1(x: &[f64]) -> Vec<f64> {
+    (0..x.len()).map(|i| if i == 0 { NAN } else { x[i] - x[i - 1] }).collect()
+}
+
+/// 퍼센트 칸(× k × 100 · 유한 아니면 null).
+fn pct(x: f64, k: f64) -> J {
+    if x.is_finite() { J::F(x * k * 100.0) } else { J::Null }
+}
+
+/// 끝 칸 data_age_s(마지막 닫힌 봉 끝부터 초 · 소수 1자리)를 붙이고, STALE_DATA_S 넘게 늦으면 valid False + error.
+fn with_age(mut kv: Vec<(&'static str, J)>, b: &Bars, now_ms: i64) -> J {
     let age = py_round((now_ms - b.t[b.t.len() - 1] - MIN) as f64 / 1000.0, 1);
-    let mut kv: Vec<(&'static str, J)> = vec![
-        ("ts", J::S(iso((m0 + i as i64 + 1) * MIN))),
-        ("price", fin(cl[i])),
-        ("sigma15_pct", pc(s15, 1.0)),
-        ("band80_pct", pc(s15, p.q80)),
-        ("band95_pct", pc(s15, p.q95)),
-        ("baseline7d_sigma15_pct", pc(b0, 1.0)),
-        ("sigma60_pct", pc(s60, 1.0)),
-        ("usual60_pct", pc(us, 1.0)),
-        ("ratio60", fin(ratio)),
-        ("state60", state),
-        ("alert", J::O(vec![("active", J::B(ago.is_some_and(|a| a < 15))), ("minutes_ago", ago.map_or(J::Null, J::I))])),
-        ("valid", J::B(s15.is_finite() && ratio.is_finite())),
-        ("iv60", J::B(f60i[i].is_finite())),
-        ("data_age_s", J::F(age)),
-    ];
+    kv.push(("data_age_s", J::F(age)));
     if age > STALE_DATA_S {
         // REST 가 새 봉을 안 줘도 옛 값이 지금 값처럼 보이던 것(검증 11-16 ②) -- 화면은 24h 로 떨어진다
         kv.iter_mut().find(|x| x.0 == "valid").unwrap().1 = J::B(false);
         kv.push(("error", J::S(format!("데이터 지연 {}초", format!("{age:.0}")))));
     }
     J::O(kv)
+}
+
+/// 1분 격자(첫 봉의 분 m0 부터 · 빈 분 NaN): (m0, 종가, 거래대금 = v×c(연구 load_qv)).
+fn minute_grid(b: &Bars) -> (i64, Vec<f64>, Vec<f64>) {
+    let (m0, m1) = (b.t[0].div_euclid(MIN), b.t[b.t.len() - 1].div_euclid(MIN));
+    let n = (m1 - m0 + 1) as usize;
+    let (mut cl, mut qv) = (vec![NAN; n], vec![NAN; n]);
+    for (j, &t) in b.t.iter().enumerate() {
+        let i = (t.div_euclid(MIN) - m0) as usize;
+        cl[i] = b.c[j];
+        qv[i] = b.v[j] * b.c[j];
+    }
+    (m0, cl, qv)
+}
+
+/// 분 m 다음 분(표적 창 첫 분)의 시각 칸: 시(0~23) + 주말이면 24.
+fn hour_cell(m: i64) -> usize {
+    let ms = (m + 1) * MIN;
+    let (dow, hour) = ((ms.div_euclid(86_400_000) + 3).rem_euclid(7), ms.rem_euclid(86_400_000) / 3_600_000);
+    (hour + 24 * (dow >= 5) as i64) as usize
+}
+
+/// B0: 분 i 까지 직전 완결 168개 1시간봉 로그수익 표준편차.
+fn hourly_sd(lc: &[f64], mins: &[i64], i: usize) -> f64 {
+    let hidx: Vec<usize> = (0..mins.len()).filter(|&i| (mins[i] + 1) % 60 == 0).collect();
+    let sd = roll_std(&diff1(&hidx.iter().map(|&i| lc[i]).collect::<Vec<_>>()), 168, 150);
+    let l = hidx.partition_point(|&h| h <= i) as i64 - 1;
+    if l >= 0 { sd[l as usize] } else { NAN }
+}
+
+/// 거래대금 창 로그(lqv*). 계수에 vclip 이 있으면 그 값 아래를 자른다(유한 아닌 값 = NaN).
+fn volume_features(f: &mut HashMap<&str, Vec<f64>>, qv: &[f64], vclip: Option<&HashMap<String, f64>>) {
+    for (nm, w) in VWIN {
+        let (s, k) = wsum(qv, w);
+        let mut x = logwin(&s, &k, w, 1.0, false);
+        if let Some(vc) = vclip {
+            let c = vc[nm];
+            for v in x.iter_mut() {
+                *v = if v.is_finite() { v.max(c) } else { NAN };
+            }
+        }
+        f.insert(nm, x);
+    }
+}
+
+fn cols_of<'a>(f: &'a HashMap<&str, Vec<f64>>, cols: &[String]) -> Vec<&'a [f64]> {
+    cols.iter().map(|c| f[c.as_str()].as_slice()).collect()
+}
+
+/// X @ beta 의 한 행: [1, 열들(cv 의 i 칸), 시각 칸 원핫(칸 0 뺌)].
+fn lin(cv: &[&[f64]], beta: &[f64], cell: usize, i: usize) -> f64 {
+    let mut z = beta[0];
+    for (j, c) in cv.iter().enumerate() {
+        z += c[i] * beta[1 + j];
+    }
+    // ponytail: 원핫은 0·1 이라 해당 칸 하나만 더한다(numpy BLAS 는 0×β 도 더한다 -- 값은 같고 합 순서만 다르다)
+    if cell > 0 {
+        z += beta[cv.len() + cell];
+    }
+    z
+}
+
+/// 분마다 (로그 DVOL, 720시간 분위 %). dvol_series: 끝나기 전에 받은 봉은 뺀다 → iv_hourly: 양수만 · 같은 시각은 뒤 것 · 정렬 ·
+/// 분위는 240 이상일 때. 봉 끝(+1시간)부터 IV_STALE_S 안의 분에만 값. 쓸 봉이 하나도 없으면 None.
+fn iv_features(dv: &Dvol, mins: &[i64]) -> Option<(Vec<f64>, Vec<f64>)> {
+    let mut rows: Vec<(i64, f64)> = vec![];
+    for j in 0..dv.ts.len() {
+        if dv.got[j] >= dv.ts[j] + 3_600_000 && dv.close[j] > 0.0 {
+            let t = dv.ts[j].div_euclid(1000);
+            if let Some(k) = rows.iter().position(|r| r.0 == t) {
+                rows.remove(k);
+            }
+            rows.push((t, dv.close[j]));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    rows.sort_by_key(|r| r.0);
+    let x: Vec<f64> = rows.iter().map(|r| r.1).collect();
+    let pct: Vec<f64> = (0..x.len()).map(|i| {
+        let w = &x[i.saturating_sub(719)..=i];
+        if w.len() < 240 {
+            return NAN;
+        }
+        let (less, eq) = (w.iter().filter(|&&v| v < x[i]).count(), w.iter().filter(|&&v| v == x[i]).count());
+        (less as f64 + (eq + 1) as f64 / 2.0) / w.len() as f64 * 100.0
+    }).collect();
+    let tk: Vec<i64> = rows.iter().map(|r| r.0 + 3600).collect();
+    let n = mins.len();
+    let (mut il, mut ip) = (vec![NAN; n], vec![NAN; n]);
+    for i in 0..n {
+        let now = (mins[i] + 1) * 60;
+        let j = tk.partition_point(|&t| t <= now) as i64 - 1;
+        if j >= 0 && now - tk[j as usize] <= IV_STALE_S {
+            il[i] = x[j as usize].ln();
+            ip[i] = pct[j as usize];
+        }
+    }
+    Some((il, ip))
+}
+
+/// usual60: 분 i 까지 직전 완결 60분 RV(정시에 끝나고 빈 분 없는 것)의 720개 굴림 중앙값(600 이상).
+fn usual60(r2: &[f64], mins: &[i64], i: usize) -> f64 {
+    let (s60, k60) = wsum(r2, 60);
+    let pidx: Vec<usize> = (0..mins.len()).filter(|&i| k60[i] == 0.0 && (mins[i] + 1) % 60 == 0 && s60[i].sqrt().is_finite()).collect();
+    let l = pidx.partition_point(|&p| p <= i) as i64 - 1;
+    if l < 0 {
+        return NAN;
+    }
+    let l = l as usize;
+    let mut w: Vec<f64> = pidx[l.saturating_sub(719)..=l].iter().map(|&i| s60[i].sqrt()).collect();
+    if w.len() < 600 {
+        return NAN;
+    }
+    w.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let m = w.len();
+    if m % 2 == 1 { w[m / 2] } else { (w[m / 2] + w[m / 2 - 1]) / 2.0 }
+}
+
+/// 급변 마지막 분: 1분 |r| ≥ k·σ̂(직전 분 예측) 또는 5분 RV ≥ k5·σ̂(5분 전 예측)·√(5/15) · 30분 중복 제거(캐시 전체를 앞에서부터).
+fn last_alert(r: &[f64], f15: &[f64], lrv5: &[f64], pp: &Params) -> Option<i64> {
+    let (mut last, mut prev) = (None::<i64>, -1_000_000_000i64);
+    for i in 0..r.len() {
+        let sig1 = if i == 0 { NAN } else { f15[i - 1].sqrt() / 15f64.sqrt() };
+        let f5 = if i < 5 { NAN } else { f15[i - 5] };
+        let raw = (r[i].abs() >= pp.alert_k * sig1 || lrv5[i].exp() >= pp.alert_k5 * f5.sqrt() * (5.0f64 / 15.0).sqrt()) && f15[i].is_finite();
+        if raw && i as i64 - prev > pp.alert_dedupe_min {
+            (last, prev) = (Some(i as i64), i as i64);
+        }
+    }
+    last
+}
+
+/// 원본 compute() 가 내는 코인 한 칸(+ main 이 붙이는 data_age_s · 지연이면 valid False·error).
+pub fn coin_out(b: &Bars, p: &CoinP, pp: &Params, dvol: Option<&Dvol>, now_ms: i64) -> J {
+    let (m0, cl, qv) = minute_grid(b);
+    let n = cl.len();
+    let mins: Vec<i64> = (0..n as i64).map(|i| i + m0).collect();
+    let lc: Vec<f64> = cl.iter().map(|x| x.ln()).collect();
+    let r = diff1(&lc);
+    let r2: Vec<f64> = r.iter().map(|x| x * x).collect();
+    let mut f: HashMap<&str, Vec<f64>> = HashMap::new();
+    for (nm, w) in WIN {
+        let (s, k) = wsum(&r2, w);
+        f.insert(nm, logwin(&s, &k, w, 1e-10 * w as f64, true));
+    }
+    volume_features(&mut f, &qv, p.vclip.as_ref());
+    let cell: Vec<usize> = mins.iter().map(|&m| hour_cell(m)).collect();
+    let cv = cols_of(&f, &pp.cols);
+    let f15: Vec<f64> = (0..n).map(|i| p.c15 * (2.0 * lin(&cv, &p.beta15, cell[i], i)).exp()).collect();
+    let mut f60: Vec<f64> = (0..n).map(|i| p.c60 * (2.0 * lin(&cv, &p.beta60, cell[i], i)).exp()).collect();
+    let mut f60i = vec![NAN; n];
+    if let (Some(dv), Some(cols), Some(beta), Some(c)) = (dvol, &p.cols60_iv, &p.beta60_iv, p.c60_iv) {
+        if let Some((il, ip)) = iv_features(dv, &mins) {
+            f.insert("I_l", il);
+            f.insert("I_p", ip);
+            let ci = cols_of(&f, cols);
+            for i in 0..n {
+                f60i[i] = c * (2.0 * lin(&ci, beta, cell[i], i)).exp();
+                if f60i[i].is_finite() {
+                    f60[i] = f60i[i];
+                }
+            }
+        }
+    }
+    let alert_at = last_alert(&r, &f15, &f["lrv5"], pp);
+    let i = n - 1;
+    let s15 = f15[i].sqrt();
+    let s60 = f60[i].sqrt();
+    let us = usual60(&r2, &mins, i);
+    let ratio = if s60.is_finite() && us.is_finite() && us > 0.0 { s60 / us } else { NAN };
+    let state = if !ratio.is_finite() { J::Null } else { J::S((if ratio <= pp.quiet { "조용" } else if ratio >= pp.loud { "격함" } else { "보통" }).into()) };
+    let ago = alert_at.map(|a| i as i64 - a);
+    let b0 = hourly_sd(&lc, &mins, i) * (15.0 / 60.0 * p.cb0).sqrt();
+    with_age(vec![
+        ("ts", J::S(iso((m0 + i as i64 + 1) * MIN))),
+        ("price", fin(cl[i])),
+        ("sigma15_pct", pct(s15, 1.0)),
+        ("band80_pct", pct(s15, p.q80)),
+        ("band95_pct", pct(s15, p.q95)),
+        ("baseline7d_sigma15_pct", pct(b0, 1.0)),
+        ("sigma60_pct", pct(s60, 1.0)),
+        ("usual60_pct", pct(us, 1.0)),
+        ("ratio60", fin(ratio)),
+        ("state60", state),
+        ("alert", J::O(vec![("active", J::B(ago.is_some_and(|a| a < 15))), ("minutes_ago", ago.map_or(J::Null, J::I))])),
+        ("valid", J::B(s15.is_finite() && ratio.is_finite())),
+        ("iv60", J::B(f60i[i].is_finite())),
+    ], b, now_ms)
 }
 
 /// main() 의 조립: latest.json 글자 + forward.jsonl 줄(오류 없는 코인만). coins = 원본 계수 파일의 코인 순서.
@@ -425,7 +465,7 @@ pub fn session_out(b: &Bars, p: &CoinP, now_ms: i64) -> J {
         cl[(tt.div_euclid(MIN) - m0) as usize] = c[j];
     }
     let lc: Vec<f64> = cl.iter().map(|x| x.ln()).collect();
-    let r2: Vec<f64> = (0..n).map(|i| if i == 0 { NAN } else { let r = lc[i] - lc[i - 1]; r * r }).collect();
+    let r2: Vec<f64> = diff1(&lc).iter().map(|r| r * r).collect();
     let j = n - 1; // τ = 분 j 의 시작 · 피쳐 = 분 j−1
     let mut f: HashMap<&str, f64> = HashMap::new();
     for (nm, w) in SWIN {
@@ -446,8 +486,7 @@ pub fn session_out(b: &Bars, p: &CoinP, now_ms: i64) -> J {
     // b0: 시간봉 종가(그 시의 59분 · NaN 은 뺌)의 로그수익 168개 std × √(H/60) → 분 격자로 앞 값 채움
     let hidx: Vec<usize> = (0..n).filter(|&i| (i as i64 + m0 + 1) % 60 == 0 && !cl[i].is_nan()).collect();
     let hl: Vec<f64> = hidx.iter().map(|&i| lc[i]).collect();
-    let hr: Vec<f64> = (0..hl.len()).map(|k| if k == 0 { NAN } else { hl[k] - hl[k - 1] }).collect();
-    let sd = roll_std(&hr, 168, 150);
+    let sd = roll_std(&diff1(&hl), 168, 150);
     let b0 = |h: f64| -> f64 {
         let mut v = NAN;
         for (k, &i) in hidx.iter().enumerate() {
@@ -466,16 +505,14 @@ pub fn session_out(b: &Bars, p: &CoinP, now_ms: i64) -> J {
     let (x60, _) = x(60.0);
     let v15 = p.c15 * (2.0 * dot(&x15, &p.beta15)).exp();
     let v60 = p.c60 * (2.0 * dot(&x60, &p.beta60)).exp();
-    let pc = |x: f64, m: f64| if x.is_finite() { J::F(x * m * 100.0) } else { J::Null };
-    let age = py_round((now_ms - b.t[b.t.len() - 1] - MIN) as f64 / 1000.0, 1);
-    let mut kv: Vec<(&'static str, J)> = vec![
+    with_age(vec![
         ("ts", J::S(iso(tau * 1000))),
         ("price", fin(b.c[b.c.len() - 1])),
-        ("sigma15_pct", pc(v15.sqrt(), 1.0)),
-        ("band80_pct", pc(v15.sqrt(), p.q80)),
-        ("band95_pct", pc(v15.sqrt(), p.q95)),
-        ("baseline7d_sigma15_pct", pc(b0(15.0) * p.cb0.sqrt(), 1.0)),
-        ("sigma60_pct", pc(v60.sqrt(), 1.0)),
+        ("sigma15_pct", pct(v15.sqrt(), 1.0)),
+        ("band80_pct", pct(v15.sqrt(), p.q80)),
+        ("band95_pct", pct(v15.sqrt(), p.q95)),
+        ("baseline7d_sigma15_pct", pct(b0(15.0) * p.cb0.sqrt(), 1.0)),
+        ("sigma60_pct", pct(v60.sqrt(), 1.0)),
         ("usual60_pct", J::Null),
         ("ratio60", J::Null),
         ("state60", J::Null),
@@ -483,11 +520,5 @@ pub fn session_out(b: &Bars, p: &CoinP, now_ms: i64) -> J {
         ("alert", J::O(vec![("active", J::B(false)), ("minutes_ago", J::Null)])),
         ("valid", J::B(v15.is_finite() && v60.is_finite())),
         ("touch", J::A(p.touch.clone().unwrap_or_default().into_iter().map(J::F).collect())),
-        ("data_age_s", J::F(age)),
-    ];
-    if age > STALE_DATA_S {
-        kv.iter_mut().find(|x| x.0 == "valid").unwrap().1 = J::B(false);
-        kv.push(("error", J::S(format!("데이터 지연 {}초", format!("{age:.0}")))));
-    }
-    J::O(kv)
+    ], b, now_ms)
 }

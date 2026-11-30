@@ -258,42 +258,48 @@ pub struct Features {
     pub cols: HashMap<&'static str, Vec<f64>>,
 }
 
-/// build_features(frames, daily_close). daily = (일 시작 ms, 그날 종가) 오름차순.
-pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> Result<Features, String> {
-    let (ts, p) = grid(&frames["ETH"], None);
-    let n = ts.len();
-    let c = ffill(&p.close);
-    let lc: Vec<f64> = c.iter().map(|v| v.ln()).collect();
-    let mut ft: HashMap<&'static str, Vec<f64>> = HashMap::new();
-    let sub = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x - y).collect::<Vec<f64>>();
-    let div = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x / y).collect::<Vec<f64>>();
-    let scale = |a: Vec<f64>, k: f64| a.into_iter().map(|x| x * k).collect::<Vec<f64>>();
-    let r1: Vec<f64> = (0..n).map(|i| if i == 0 { NAN } else { (lc[i] - lc[i - 1]) * 1e4 }).collect();
-    for (k, nm) in [(1, "P_r5m"), (3, "P_r15m"), (12, "P_r1h"), (48, "P_r4h"), (288, "P_r1d"), (2016, "P_r7d"), (8064, "P_r28d")] {
-        ft.insert(nm, scale(sub(&lc, &lag(&lc, k)?), 1e4));
-    }
-    ft.insert("P_rv1h", roll_std(&prep(&r1), 12, 12));
-    ft.insert("P_rv1d", roll_std(&prep(&r1), 288, 288));
-    ft.insert("P_vratio", div(&ft["P_rv1h"], &ft["P_rv1d"]));
-    let d: Vec<f64> = (0..n).map(|i| if i == 0 { NAN } else { c[i] - c[i - 1] }).collect();
+type Cols = HashMap<&'static str, Vec<f64>>;
+
+fn sub(a: &[f64], b: &[f64]) -> Vec<f64> {
+    a.iter().zip(b).map(|(x, y)| x - y).collect()
+}
+
+fn div(a: &[f64], b: &[f64]) -> Vec<f64> {
+    a.iter().zip(b).map(|(x, y)| x / y).collect()
+}
+
+fn ln(a: &[f64]) -> Vec<f64> {
+    a.iter().map(|x| x.ln()).collect()
+}
+
+/// 로그 값 lx 의 k 봉 변화(bp): (lx − lag(lx, k)) × 1e4.
+fn dlog_bp(lx: &[f64], k: usize) -> Result<Vec<f64>, String> {
+    Ok(sub(lx, &lag(lx, k)?).into_iter().map(|x| x * 1e4).collect())
+}
+
+/// 테이커 순매수 = 2·테이커 매수 − 거래량.
+fn net_taker(tbb: &[f64], vol: &[f64]) -> Vec<f64> {
+    tbb.iter().zip(vol).map(|(b, v)| 2.0 * b - v).collect()
+}
+
+/// 불균형 k 봉: Σ순매수 / Σ거래량.
+fn imbalance(dl: &[f64], vol: &[f64], k: usize) -> Vec<f64> {
+    div(&rsum(dl, k), &rsum(vol, k))
+}
+
+/// P_rsi14: 종가 변화의 오름·내림 ewm(1/14).
+fn rsi14(c: &[f64]) -> Vec<f64> {
+    let d: Vec<f64> = (0..c.len()).map(|i| if i == 0 { NAN } else { c[i] - c[i - 1] }).collect();
     let up: Vec<f64> = d.iter().map(|&v| if v < 0.0 { 0.0 } else { v }).collect(); // clip(lower=0)
     let dn: Vec<f64> = d.iter().map(|&v| -(if v > 0.0 { 0.0 } else { v })).collect(); // -clip(upper=0)
     let (eu, ed) = (ewm(&up, 1.0 / 14.0), ewm(&dn, 1.0 / 14.0));
-    ft.insert("P_rsi14", (0..n).map(|i| 100.0 - 100.0 / (1.0 + eu[i] / ed[i])).collect());
-    let (m20, s20) = (roll_mean(&c, 20, 20), roll_std(&prep(&c), 20, 20));
-    ft.insert("P_pctb", (0..n).map(|i| (c[i] - m20[i]) / (2.0 * s20[i])).collect());
-    let (hi, lo) = (&p.high, &p.low);
-    let (h288, l288) = (roll_ext(&prep(hi), 288, 288, true), roll_ext(&prep(lo), 288, 288, false));
-    ft.insert("P_pos1d", (0..n).map(|i| (c[i] - l288[i]) / (h288[i] - l288[i])).collect());
-    let c1 = lag(&c, 1)?;
-    let mx = |a: f64, b: f64| if a.is_nan() || b.is_nan() { NAN } else { a.max(b) }; // np.maximum: NaN 이면 NaN
-    let tr: Vec<f64> = (0..n).map(|i| mx(hi[i] - lo[i], mx((hi[i] - c1[i]).abs(), (lo[i] - c1[i]).abs()))).collect();
-    let (m144, etr) = (roll_mean(&c, 144, 144), ewm(&tr, 1.0 / 144.0));
-    ft.insert("P_veto_z", (0..n).map(|i| (c[i] - m144[i]) / etr[i]).collect());
-    ft.insert("P_ac144", roll_ac(&r1, 144));
-    // 일봉 종가 = 다음날 00:00 에 앎 · 7·14·28·56·90일 추세 부호 평균
-    ft.insert("P_trend5", (0..n).map(|i| {
-        let t = ts[i] + BAR;
+    (0..c.len()).map(|i| 100.0 - 100.0 / (1.0 + eu[i] / ed[i])).collect()
+}
+
+/// P_trend5: 일봉 종가(다음날 00:00 에 앎)로 7·14·28·56·90일 추세 부호 평균.
+fn trend5(ts: &[i64], daily: &[(i64, f64)]) -> Vec<f64> {
+    ts.iter().map(|&t0| {
+        let t = t0 + BAR;
         let dk = daily.partition_point(|&(d0, _)| d0 + DAY <= t) as i64 - 1;
         let mut s = 0.0;
         for (j, l) in [7i64, 14, 28, 56, 90].into_iter().enumerate() {
@@ -301,53 +307,96 @@ pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> 
             s = if j == 0 { v } else { s + v };
         }
         s / 5.0
-    }).collect());
-    let (v, tb, trd) = (&p.volume, &p.tbb, &p.trades);
-    let dl: Vec<f64> = (0..n).map(|i| 2.0 * tb[i] - v[i]).collect();
+    }).collect()
+}
+
+/// P_*: 대상 자기 가격(c = 앞 값 채운 종가 · lc = 그 로그).
+fn price_features(ft: &mut Cols, ts: &[i64], p: &G, c: &[f64], lc: &[f64], daily: &[(i64, f64)]) -> Result<(), String> {
+    let n = c.len();
+    for (k, nm) in [(1, "P_r5m"), (3, "P_r15m"), (12, "P_r1h"), (48, "P_r4h"), (288, "P_r1d"), (2016, "P_r7d"), (8064, "P_r28d")] {
+        ft.insert(nm, dlog_bp(lc, k)?);
+    }
+    let r1 = ft["P_r5m"].clone(); // 1봉 로그수익 bp
+    ft.insert("P_rv1h", roll_std(&prep(&r1), 12, 12));
+    ft.insert("P_rv1d", roll_std(&prep(&r1), 288, 288));
+    ft.insert("P_vratio", div(&ft["P_rv1h"], &ft["P_rv1d"]));
+    ft.insert("P_rsi14", rsi14(c));
+    let (m20, s20) = (roll_mean(c, 20, 20), roll_std(&prep(c), 20, 20));
+    ft.insert("P_pctb", (0..n).map(|i| (c[i] - m20[i]) / (2.0 * s20[i])).collect());
+    let (hi, lo) = (&p.high, &p.low);
+    let (h288, l288) = (roll_ext(&prep(hi), 288, 288, true), roll_ext(&prep(lo), 288, 288, false));
+    ft.insert("P_pos1d", (0..n).map(|i| (c[i] - l288[i]) / (h288[i] - l288[i])).collect());
+    let c1 = lag(c, 1)?;
+    let mx = |a: f64, b: f64| if a.is_nan() || b.is_nan() { NAN } else { a.max(b) }; // np.maximum: NaN 이면 NaN
+    let tr: Vec<f64> = (0..n).map(|i| mx(hi[i] - lo[i], mx((hi[i] - c1[i]).abs(), (lo[i] - c1[i]).abs()))).collect();
+    let (m144, etr) = (roll_mean(c, 144, 144), ewm(&tr, 1.0 / 144.0));
+    ft.insert("P_veto_z", (0..n).map(|i| (c[i] - m144[i]) / etr[i]).collect());
+    ft.insert("P_ac144", roll_ac(&r1, 144));
+    ft.insert("P_trend5", trend5(ts, daily));
+    Ok(())
+}
+
+/// T_*: 대상 체결(거래량·테이커 매수·체결 수).
+fn taker_features(ft: &mut Cols, p: &G) {
+    let (v, trd) = (&p.volume, &p.trades);
+    let dl = net_taker(&p.tbb, v);
     for (k, nm) in [(1, "T_imb5m"), (3, "T_imb15m"), (12, "T_imb1h"), (48, "T_imb4h")] {
-        ft.insert(nm, div(&rsum(&dl, k), &rsum(v, k)));
+        ft.insert(nm, imbalance(&dl, v, k));
     }
     let (dl12, v12, t12) = (rsum(&dl, 12), rsum(v, 12), rsum(trd, 12));
     ft.insert("T_cvd1h_z", div(&dl12, &roll_std(&prep(&shift1(&dl12)), 2016, 288)));
-    ft.insert("T_vol_z", rz(&v12.iter().map(|x| x.ln()).collect::<Vec<_>>(), 2016, 288));
-    ft.insert("T_trades_z", rz(&t12.iter().map(|x| x.ln()).collect::<Vec<_>>(), 2016, 288));
-    ft.insert("T_size", (0..n).map(|i| (v12[i] / t12[i]).ln()).collect());
-    let oi = lag(&p.m[0], 1)?;
-    let loi: Vec<f64> = oi.iter().map(|x| x.ln()).collect();
+    ft.insert("T_vol_z", rz(&ln(&v12), 2016, 288));
+    ft.insert("T_trades_z", rz(&ln(&t12), 2016, 288));
+    ft.insert("T_size", (0..v.len()).map(|i| (v12[i] / t12[i]).ln()).collect());
+}
+
+/// O_*: 대상 metrics(한 봉 늦게 앎 → lag 1).
+fn oi_features(ft: &mut Cols, p: &G) -> Result<(), String> {
+    let loi = ln(&lag(&p.m[0], 1)?);
     for (k, nm) in [(1, "O_doi5m"), (12, "O_doi1h"), (48, "O_doi4h"), (288, "O_doi1d")] {
-        ft.insert(nm, scale(sub(&loi, &lag(&oi, k)?.iter().map(|x| x.ln()).collect::<Vec<_>>()), 1e4));
+        ft.insert(nm, dlog_bp(&loi, k)?);
     }
     ft.insert("O_doi1h_z", rz(&ft["O_doi1h"], 2016, 288));
-    ft.insert("O_doi1h_x_r", (0..n).map(|i| ft["O_doi1h"][i] * sign(ft["P_r1h"][i])).collect());
+    ft.insert("O_doi1h_x_r", (0..loi.len()).map(|i| ft["O_doi1h"][i] * sign(ft["P_r1h"][i])).collect());
     for (col, nm) in [(2, ["O_toppos", "O_toppos_d1h", "O_toppos_z"]), (1, ["O_topacct", "O_topacct_d1h", "O_topacct_z"]), (3, ["O_glob", "O_glob_d1h", "O_glob_z"]),
                       (4, ["O_takerls", "O_takerls_d1h", "O_takerls_z"])] {
-        let x: Vec<f64> = lag(&p.m[col], 1)?.iter().map(|v| v.ln()).collect();
+        let x = ln(&lag(&p.m[col], 1)?);
         ft.insert(nm[1], sub(&x, &lag(&x, 12)?));
         ft.insert(nm[2], rz(&x, 8064, 2016));
         ft.insert(nm[0], x);
     }
     ft.insert("O_top_minus_glob", sub(&ft["O_toppos"], &ft["O_glob"]));
+    Ok(())
+}
+
+/// X_*: 19코인 1h·1d 수익(대상 격자에 얹음) → 폭·분산·대상 순위 + BTC 수익·불균형·OI.
+fn cross_features(ft: &mut Cols, frames: &HashMap<String, Frame>, ts: &[i64]) -> Result<(), String> {
+    let n = ts.len();
     let (mut r12, mut r288) = (vec![], vec![]);
     for other in COINS {
-        let q = frames.get(other).map(|f| grid(f, Some(&ts)).1);
+        let q = frames.get(other).map(|f| grid(f, Some(ts)).1);
         let lq: Vec<f64> = match &q {
-            Some(q) => ffill(&q.close).iter().map(|x| x.ln()).collect(),
+            Some(q) => ln(&ffill(&q.close)),
             None => vec![NAN; n],
         };
-        r12.push(scale(sub(&lq, &lag(&lq, 12)?), 1e4));
-        r288.push(scale(sub(&lq, &lag(&lq, 288)?), 1e4));
+        r12.push(dlog_bp(&lq, 12)?);
+        r288.push(dlog_bp(&lq, 288)?);
         if other == "BTC" {
             let q = q.ok_or("AttributeError: BTC 5분봉 없음(원본도 q.taker_buy_base 에서 예외)")?;
             for (k, nm) in [(1, "X_btc_r5m"), (3, "X_btc_r15m"), (12, "X_btc_r1h"), (48, "X_btc_r4h")] {
-                ft.insert(nm, scale(sub(&lq, &lag(&lq, k)?), 1e4));
+                ft.insert(nm, dlog_bp(&lq, k)?);
             }
-            let bdl: Vec<f64> = (0..n).map(|i| 2.0 * q.tbb[i] - q.volume[i]).collect();
-            ft.insert("X_btc_imb1h", div(&rsum(&bdl, 12), &rsum(&q.volume, 12)));
-            let boi = lag(&q.m[0], 1)?;
-            ft.insert("X_btc_doi1h", scale(sub(&boi.iter().map(|x| x.ln()).collect::<Vec<_>>(), &lag(&boi, 12)?.iter().map(|x| x.ln()).collect::<Vec<_>>()), 1e4));
+            ft.insert("X_btc_imb1h", imbalance(&net_taker(&q.tbb, &q.volume), &q.volume, 12));
+            ft.insert("X_btc_doi1h", dlog_bp(&ln(&lag(&q.m[0], 1)?), 12)?);
         }
     }
-    // np.nanmean·nanstd(axis 0): 코인 차례 합
+    breadth(ft, &r12, &r288);
+    Ok(())
+}
+
+/// np.nanmean·nanstd(axis 0): 코인 차례 합.
+fn breadth(ft: &mut Cols, r12: &[Vec<f64>], r288: &[Vec<f64>]) {
+    let n = r12[0].len();
     let nanmean = |r: &[Vec<f64>], i: usize| {
         let (mut s, mut k) = (0.0, 0usize);
         for (j, row) in r.iter().enumerate() {
@@ -359,9 +408,9 @@ pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> 
     };
     let (mut b1h, mut b1d, mut disp, mut rank) = (vec![NAN; n], vec![NAN; n], vec![NAN; n], vec![NAN; n]);
     for i in 0..n {
-        let (m12, k12) = nanmean(&r12, i);
+        let (m12, k12) = nanmean(r12, i);
         b1h[i] = m12;
-        b1d[i] = nanmean(&r288, i).0;
+        b1d[i] = nanmean(r288, i).0;
         let mut ss = 0.0;
         for (j, row) in r12.iter().enumerate() {
             let x = if row[i].is_nan() { 0.0 } else { row[i] - m12 };
@@ -377,8 +426,10 @@ pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> 
     ft.insert("X_breadth1d", b1d);
     ft.insert("X_disp1h", disp);
     ft.insert("X_eth_rank1d", rank);
-    // 시각 = 봉 마감(ts + 5분)
-    let tt: Vec<i64> = ts.iter().map(|t| t + BAR).collect();
+}
+
+/// C_*·U_min_since_open: 시각 tt = 봉 마감(ts + 5분).
+fn clock_features(ft: &mut Cols, tt: &[i64]) {
     let hr: Vec<f64> = tt.iter().map(|t| { let s = t.rem_euclid(DAY) / 1000; (s / 3600) as f64 + (s / 60 % 60) as f64 / 60.0 }).collect();
     let dow: Vec<i64> = tt.iter().map(|t| (t.div_euclid(DAY) + 3).rem_euclid(7)).collect(); // 1970-01-01 = 목요일(3)
     let tau = 2.0 * std::f64::consts::PI;
@@ -387,6 +438,12 @@ pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> 
     ft.insert("C_dow", dow.iter().map(|&d| d as f64).collect());
     ft.insert("C_to_funding", hr.iter().map(|h| (8.0 - h % 8.0) % 8.0).collect());
     ft.insert("C_weekend", dow.iter().map(|&d| (d >= 5) as u8 as f64).collect());
+    ft.insert("U_min_since_open", tt.iter().map(|t| (t - t.div_euclid(DAY) * DAY) as f64 / 1000.0 / 60.0).collect());
+}
+
+/// U_{eth,btc}_since_open·f30_day: UTC 00:00 대비 지금 · 00:30 의 로그 변화(bp).
+fn open_features(ft: &mut Cols, frames: &HashMap<String, Frame>, tt: &[i64]) {
+    let n = tt.len();
     for (sym, pre) in [("ETH", ["U_eth_since_open", "U_eth_f30_day"]), ("BTC", ["U_btc_since_open", "U_btc_f30_day"])] {
         // 시각 t 의 가격 = t−5분 봉 종가(그 코인 자기 격자 · 앞 값 채움)
         let (sts, sg) = grid(&frames[sym], None);
@@ -403,7 +460,21 @@ pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> 
         ft.insert(pre[0], a);
         ft.insert(pre[1], b);
     }
-    ft.insert("U_min_since_open", tt.iter().map(|t| (t - t.div_euclid(DAY) * DAY) as f64 / 1000.0 / 60.0).collect());
+}
+
+/// build_features(frames, daily_close). daily = (일 시작 ms, 그날 종가) 오름차순.
+pub fn build_features(frames: &HashMap<String, Frame>, daily: &[(i64, f64)]) -> Result<Features, String> {
+    let (ts, p) = grid(&frames["ETH"], None);
+    let c = ffill(&p.close);
+    let lc = ln(&c);
+    let mut ft: Cols = HashMap::new();
+    price_features(&mut ft, &ts, &p, &c, &lc, daily)?;
+    taker_features(&mut ft, &p);
+    oi_features(&mut ft, &p)?;
+    cross_features(&mut ft, frames, &ts)?;
+    let tt: Vec<i64> = ts.iter().map(|t| t + BAR).collect();
+    clock_features(&mut ft, &tt);
+    open_features(&mut ft, frames, &tt);
     for v in ft.values_mut() {
         for x in v.iter_mut() {
             if x.is_infinite() {
