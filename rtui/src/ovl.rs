@@ -16,6 +16,7 @@ use crate::feed::{Kind, Req};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
 use serde_json::Value;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16) -> f64;
 const BG: Col = Col::Rgb(0x16, 0x1a, 0x22); // --bg
@@ -310,7 +311,7 @@ fn marks(i: &In, o: &mut Out, m: Measure) {
     let (g, bars) = (i.g, i.bars);
     let on = |k: &str| crate::inp::line_on(k) && match k { "cci" => OB_ASSETS.contains(&i.asset) || i.asset == "soxl", _ => OB_ASSETS.contains(&i.asset) }; // dirOn(mcLine · DIRMK_ASSETS)
     if !(on("orb") || on("cci") || on("rsi2") || on("rdiv")) || i.c5.len() < 300 || !(g.y_max > g.y_min) { return; }
-    let ev = dir_calc(i.c5, i.c5[i.c5.len() - 1].time); // ponytail: 매번 센다(원본 dirMemo) -- 2천 봉이라 1ms 밑 · 느리면 (길이, 첫·끝 시각) 열쇠로 기억
+    let ev = dir_memo(i.c5); // 원본 dirMemo
     let step = match i.tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
     let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
     let (ml, mt, cw, pb) = (g.ml, g.mt, g.cw, g.plot_bottom);
@@ -656,6 +657,17 @@ const OB_N: usize = 50;
 const OB_LIFE: usize = 100;
 struct Bo { t: i64, o: f64, h: f64, l: f64, c: f64 }
 struct Ob { d: i8, t0: i64, tk: i64, k: usize, lo: f64, hi: f64, age: i64, ti: Option<usize>, res: Option<&'static str>, rt: i64 }
+/// dir_calc·ob_calc 는 c5(chartFull 5분봉)만 본다 -- 같은 c5(값까지)면 지난 결과(새 체결로 형성 봉이 바뀌거나 1주일·새 봉이 붙으면 다시 센다)
+#[derive(Default)]
+struct Memo { c5: Vec<Candle>, dir: Option<Rc<Vec<Ev>>>, ob: Vec<(i64, Rc<(Vec<Ob>, Vec<Bo>)>)> }
+thread_local! { static MEMO: RefCell<Memo> = RefCell::new(Memo::default()); }
+fn memo<T>(c5: &[Candle], f: impl FnOnce(&mut Memo) -> T) -> T {
+    MEMO.with(|m| { let mut m = m.borrow_mut(); if m.c5 != c5 { *m = Memo { c5: c5.to_vec(), ..Default::default() }; } f(&mut m) })
+}
+fn dir_memo(c5: &[Candle]) -> Rc<Vec<Ev>> { memo(c5, |m| m.dir.get_or_insert_with(|| Rc::new(dir_calc(c5, c5[c5.len() - 1].time))).clone()) }
+fn ob_memo(c5: &[Candle], mm: i64) -> Rc<(Vec<Ob>, Vec<Bo>)> {
+    memo(c5, |m| match m.ob.iter().find(|e| e.0 == mm) { Some(e) => e.1.clone(), None => { let r = Rc::new(ob_calc(c5, mm)); m.ob.push((mm, r.clone())); r } })
+}
 /// 5분봉 → M초 봉(빠진 5분봉 묶음도 그대로 · 마지막 = 형성) · 앞뒤 50봉 큰 스윙을 종가로 깬 돌파의 출발 봉 = 오더블록 · 100봉 안 첫 닿음 → 깨짐(종가가 먼 끝 너머)/버팀(가까운 끝 ± ATR14)
 fn ob_calc(c5: &[Candle], m: i64) -> (Vec<Ob>, Vec<Bo>) {
     let mut b: Vec<Bo> = vec![];
@@ -730,7 +742,7 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
     let pg = Pg { ml, mt, cw: g.cw, pb };
     let mut placed: Vec<[f64; 4]> = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], 0.0]).chain([i.board]).collect(); // .edge-l·현재가 숫자 + 판 자리
     if fvg_on { // FVG 15분(빗금 몸 · 빈 알약 · 판 줄) -- 지금가 바로 아래·위 하나씩
-        let fv = fvg_calc(&ob_calc(c5, 900).1);
+        let fv = fvg_calc(&ob_memo(c5, 900).1);
         let below = fv.iter().filter(|z| z.hi < p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.hi > a.hi) { Some(z) } else { a });
         let above = fv.iter().filter(|z| z.lo > p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.lo < a.lo) { Some(z) } else { a });
         for z in [below, above].into_iter().flatten() {
@@ -746,7 +758,8 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
     }
     if !ob_on { return; }
     for mm in if i.tf_k == 1 { vec![900, 300] } else { vec![900] } {
-        let (ob, b) = ob_calc(c5, mm);
+        let ob_b = ob_memo(c5, mm);
+        let (ob, b) = (&ob_b.0, &ob_b.1);
         let (tf_n, big) = (if mm == 900 { "15m" } else { "5m" }, mm == 900);
         let live: Vec<&Ob> = ob.iter().filter(|z| z.ti.is_none() && z.age < OB_LIFE as i64).collect();
         let below = live.iter().filter(|z| z.hi < p).fold(None::<&&Ob>, |a, z| if a.is_none_or(|a| z.hi > a.hi) { Some(z) } else { a });
@@ -765,7 +778,7 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
             o.rows.push(Row { d: z.d, name: nm, sub: format!("{}–{} 닿으면", to_fixed(z.lo, i.dp), to_fixed(z.hi, i.dp)) });
         }
         let t_end = b[b.len() - 1].t + mm;
-        for z in &ob {
+        for z in ob {
             let (Some(res), Some(ti)) = (z.res, z.ti) else { continue };
             if z.rt + mm < t_end - 7200 { continue; }
             let (x, y) = (x_t((b[ti].t + mm / 2) as f64), y_p(if z.d > 0 { z.hi } else { z.lo }));
@@ -1028,6 +1041,28 @@ mod t {
             let ok = x.0 == y[0].as_str().unwrap() && x.2 == y[2].as_str().unwrap() && x.1.len() == yn.len() && x.1.iter().zip(&yn).all(|(p, q)| (p - q).abs() < 1e-6);
             assert!(ok, "입력 {k} {what} {j}\nrtui {x:?}\n원본 {y:?}");
         }
+    }
+
+    /// c5 기억: 형성 봉 종가가 바뀌거나 봉이 붙으면 다시 센다(같으면 같은 Rc)
+    #[test]
+    fn memo_follows_c5() {
+        let c5 = candles(&fx("ovl_in.json")[0]["c5"]);
+        let ob = |c: &[Candle], mm| ob_memo(c, mm).0.iter().map(|z| (z.d, z.t0, z.tk, z.lo, z.hi, z.ti, z.res)).collect::<Vec<_>>();
+        let ob_fresh = |c: &[Candle], mm| ob_calc(c, mm).0.iter().map(|z| (z.d, z.t0, z.tk, z.lo, z.hi, z.ti, z.res)).collect::<Vec<_>>();
+        let dbg = |v: &[Ev]| format!("{v:?}");
+        let a = dir_memo(&c5);
+        assert!(Rc::ptr_eq(&a, &dir_memo(&c5)));
+        let mut b5 = c5.clone();
+        let n = b5.len();
+        b5[n - 1].close = b5[n - 1].high + 50.0; // 형성 봉에 체결
+        b5[n - 1].high = b5[n - 1].close;
+        assert_eq!(dbg(&dir_memo(&b5)), dbg(&dir_calc(&b5, b5[n - 1].time)));
+        assert_eq!(ob(&b5, 300), ob_fresh(&b5, 300));
+        let short = &c5[..n - 40]; // 봉 수가 바뀜
+        assert_eq!(dbg(&dir_memo(short)), dbg(&dir_calc(short, short[short.len() - 1].time)));
+        assert_eq!((ob(short, 900), ob(short, 300)), (ob_fresh(short, 900), ob_fresh(short, 300)));
+        assert_eq!(dbg(&dir_memo(&c5)), dbg(&a));
+        assert_ne!(dbg(&a), dbg(&dir_calc(short, short[short.len() - 1].time)), "대조가 같은 결과면 이 시험은 아무것도 안 본다");
     }
 
     /// 정답지 = 원본 dirCalc · SMA50·스윙 조각 · renderDirMarks · dirPill 을 가짜 전역에서 돌린 것(compare/ovl_js.mjs) -- 사건 1e-9 · 판 줄·조건 같음 · svg 요소 차례·수·글·색 · 자리 1e-6
