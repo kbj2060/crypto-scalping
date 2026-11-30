@@ -473,8 +473,8 @@ pub fn ladder(rows: &[(f64, f64, f64)]) -> Vec<Value> {
     }).collect()
 }
 
-/// numpy 짝 더하기 합(값을 모아 np_sum).
-fn sum_it(it: impl Iterator<Item = f64>) -> f64 {
+/// numpy 짝 더하기 합(값을 모아 np_sum). rtduck deribit_gex 도 쓴다.
+pub fn sum_it(it: impl Iterator<Item = f64>) -> f64 {
     np_sum(&it.collect::<Vec<_>>())
 }
 
@@ -494,19 +494,36 @@ impl Expiry<'_> {
     }
 }
 
-/// 최대 고통: 행사가 중 콜·풋 내재가치 × 미결제 합이 가장 작은 것(같으면 낮은 행사가).
-fn max_pain(g: &[&Row], calls: &[&Row], puts: &[&Row]) -> f64 {
-    let mut uk: Vec<f64> = g.iter().map(|r| r.strike).collect();
-    uk.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    uk.dedup();
-    let pain_of = |p: f64| sum_it(calls.iter().map(|r| (p - r.strike).max(0.0) * r.oi)) + sum_it(puts.iter().map(|r| (r.strike - p).max(0.0) * r.oi));
-    let mut pain = uk[0];
-    for p in &uk {
-        if pain_of(*p) < pain_of(pain) {
-            pain = *p;
+/// 최대 고통: 행사가(strikes) 중 콜·풋 내재가치 × 미결제 합이 가장 작은 것(같으면 낮은 행사가). calls·puts = (행사가, 미결제). rtduck deribit_gex 도 쓴다.
+pub fn max_pain(strikes: impl Iterator<Item = f64>, calls: &[(f64, f64)], puts: &[(f64, f64)]) -> f64 {
+    let mut ks: Vec<f64> = strikes.collect();
+    ks.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    ks.dedup();
+    let pain_of = |p: f64| sum_it(calls.iter().map(|&(k, oi)| (p - k).max(0.0) * oi)) + sum_it(puts.iter().map(|&(k, oi)| (k - p).max(0.0) * oi));
+    let mut pain = ks[0];
+    let mut best = pain_of(pain);
+    for &k in &ks[1..] {
+        let v = pain_of(k);
+        if v < best {
+            (best, pain) = (v, k);
         }
     }
     pain
+}
+
+/// 표면 칸에 쓸 만기(hours = 만기마다 남은 시간): 3시간 넘게 남은 것 중 맨 앞 · 7일 · 30일에 가장 가까운 것(같은 거리면 앞 만기). rtduck deribit_gex 도 쓴다.
+pub fn pick_expiries(hours: &[f64]) -> [(&'static str, Option<usize>); 3] {
+    let live: Vec<usize> = (0..hours.len()).filter(|&i| hours[i] >= 3.0).collect();
+    let near = |d: f64| -> Option<usize> {
+        let mut b: Option<usize> = None;
+        for &i in &live {
+            if b.is_none_or(|j| (hours[i] - d * 24.0).abs() < (hours[j] - d * 24.0).abs()) {
+                b = Some(i);
+            }
+        }
+        b
+    };
+    [("front", live.first().copied()), ("7", near(7.0)), ("30", near(30.0))]
 }
 
 /// 만기 e 의 행 g 요약. iv>0 행에 콜·풋이 둘 다 없으면 None(원본 continue).
@@ -535,27 +552,14 @@ fn expiry_of<'a>(e: i64, g: &[&'a Row], s: f64) -> Option<Expiry<'a>> {
     m.insert("call_oi_usd".into(), json!(coi * usd));
     m.insert("put_oi_usd".into(), json!(poi * usd));
     m.insert("pc".into(), if coi != 0.0 { json!(poi / coi) } else { Value::Null });
-    m.insert("pain".into(), json!(max_pain(g, &calls, &puts)));
+    let k_oi = |v: &[&Row]| v.iter().map(|r| (r.strike, r.oi)).collect::<Vec<_>>();
+    m.insert("pain".into(), json!(max_pain(g.iter().map(|r| r.strike), &k_oi(&calls), &k_oi(&puts))));
     m.extend(skew_interp(&gi, s, yrs));
     m.insert("fwd".into(), json!(s));
     m.insert("atm_oi_usd".into(), json!(sum_it(g.iter().filter(|r| (r.strike / s - 1.0).abs() <= 0.02).map(|r| r.oi)) * usd));
     Some(Expiry { m, gi, yrs })
 }
 
-/// 표면 칸에 쓸 만기: 3시간 넘게 남은 것 중 맨 앞 · 7일 · 30일에 가장 가까운 것(같은 거리면 앞 만기).
-fn pick_expiries(exps: &[Expiry]) -> [(&'static str, Option<usize>); 3] {
-    let live: Vec<usize> = (0..exps.len()).filter(|i| exps[*i].hours() >= 3.0).collect();
-    let near = |d: f64| -> Option<usize> {
-        let mut b: Option<usize> = None;
-        for i in &live {
-            if b.is_none_or(|x| (exps[*i].hours() - d * 24.0).abs() < (exps[x].hours() - d * 24.0).abs()) {
-                b = Some(*i);
-            }
-        }
-        b
-    };
-    [("front", live.first().copied()), ("7", near(7.0)), ("30", near(30.0))]
-}
 
 fn surface(exps: &[Expiry], pick: &[(&'static str, Option<usize>); 3], s: f64) -> Value {
     let mut surf = Map::new();
@@ -620,7 +624,7 @@ pub fn summarize(data: &Value, now: f64) -> Result<Map<String, Value>, String> {
         let v = e.oi_usd();
         e.m.insert("oi_share".into(), if tot != 0.0 { json!(v / tot) } else { Value::Null });
     }
-    let pick = pick_expiries(&exps);
+    let pick = pick_expiries(&exps.iter().map(Expiry::hours).collect::<Vec<_>>());
     out.insert("surface".into(), surface(&exps, &pick, s));
     out.insert("atm_spread_iv".into(), pick[1].1.map_or(Value::Null, |i| atm_spread_iv(&exps[i].gi, s, exps[i].yrs, true)));
     out.insert("front_atm_oi_usd".into(), exps.first().map_or(Value::Null, |e| e.m["atm_oi_usd"].clone()));
