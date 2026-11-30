@@ -547,7 +547,9 @@ impl Page {
                     }
                     drawn.push(("accBody", [l.x, acc_top + l.bdy, l.w, l.hs[4] - l.bdy])); }
             }
-            if per > 0.0 { // 이번 장 그림을 담아 둔다(바닥 층 · s0 부터)
+            // 화면 밖 Macro 가 높이도 안 잰 장은 담지 않는다 -- 담으면 자료 판이 바뀔 때까지 재기 장(remeasure)이 안 와 mt_h 가 비어 있다
+            let mt_idle = k == K::Mt && !vis(t[1], l.hs[1]) && !remeasure;
+            if per > 0.0 && !mt_idle { // 이번 장 그림을 담아 둔다(바닥 층 · s0 부터)
                 let shapes: Vec<egui::epaint::ClippedShape> = ui.ctx().graphics_mut(|g| g.entry(base_layer).all_entries().skip(s0.0).cloned().collect());
                 let area = shapes.iter().fold(Rect::NOTHING, |a, s| a.union(s.shape.visual_bounding_rect().intersect(s.clip_rect)));
                 self.cache[i] = Some(Shot { at: now, key: pkey, ver, layer: base_layer, shapes, drawn: drawn[d0..].to_vec(), area });
