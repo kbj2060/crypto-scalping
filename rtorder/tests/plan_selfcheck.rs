@@ -206,3 +206,33 @@ fn exec_gate_reads_env_values() {
         assert_eq!(exec_enabled_from(v), want, "{v:?}");
     }
 }
+
+/// 가용 잔고 자르기(2026-11-07 -2019 사고 · plan.rs qty_within_margin) -- 11-30 양성 대조에서 아무 시험도 안 보던 경로.
+/// most = 가용 × (1 − MARGIN_BUFFER 2%) × 주문 레버리지 ÷ 가격 · 넘으면 그만큼으로 자르고 capped · 0 이면 «가용 잔고가 부족합니다».
+#[test]
+fn available_margin_clips_entry() {
+    let base = || { let mut e = entry("LONG", 2000.0, 2000.01, 1.0, None); e.order_leverage = 10.0; e };
+    // 100 × 0.98 × 10 ÷ 2000 = 0.49 < 1.0 → 0.49 로 자름
+    let mut e = base();
+    e.available_margin = Some(100.0);
+    let p = build_entry_plan(&e).unwrap();
+    assert!(p.quantity == 0.49 && p.capped && p.blocked.is_none(), "{p:?}");
+    assert!(p.notes.iter().any(|n| n.starts_with("가용 잔고 100.00 안으로 줄였습니다 (증거금 98.00)")), "{:?}", p.notes);
+    // 문턱 바로 위(0.5 > 0.49)도 자른다
+    e.recommended_qty = 0.5;
+    assert_eq!(build_entry_plan(&e).unwrap().quantity, 0.49);
+    e.recommended_qty = 1.0;
+    // 넉넉하면 그대로(자르지도 · 적지도 않음)
+    e.available_margin = Some(1000.0);
+    let p = build_entry_plan(&e).unwrap();
+    assert!(p.quantity == 1.0 && !p.capped && p.notes.is_empty(), "{p:?}");
+    // 가용 0 → 수량 0 → 막음 사유는 «가용 잔고가 부족합니다»(상한 문구가 아니라)
+    e.available_margin = Some(0.0);
+    let p = build_entry_plan(&e).unwrap();
+    assert!(p.quantity == 0.0 && p.blocked.as_deref() == Some("가용 잔고가 부족합니다"), "{p:?}");
+    // 주문 레버리지를 모르면(0) 자르지 않는다
+    let mut e = base();
+    (e.order_leverage, e.available_margin) = (0.0, Some(1.0));
+    let p = build_entry_plan(&e).unwrap();
+    assert!(p.quantity == 1.0 && !p.capped, "{p:?}");
+}

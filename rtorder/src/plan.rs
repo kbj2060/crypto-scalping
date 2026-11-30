@@ -200,87 +200,19 @@ pub struct EntryPlan {
 /// 보낼 주문 하나를 만든다. **순수 함수** -- 네트워크도 시계도 안 본다.
 /// 🔴상한은 **합산 포지션**에 건다(2026-09-12 수정): 기존 숏 7,642 가 열린 채 6,803 을 더하면 14,444 로 상한 13,579 를 넘었다.
 pub fn build_entry_plan(a: &EntryInput) -> R<EntryPlan> {
-    if a.side != "LONG" && a.side != "SHORT" {
-        return Err(PlanError::Value(format!("side must be LONG/SHORT, got {}", str_repr(a.side))));
-    }
-    if !(a.best_bid > 0.0 && a.best_ask > 0.0 && a.best_ask >= a.best_bid) {
-        return Err(PlanError::Value(format!("bad book: bid={} ask={}", repr(a.best_bid), repr(a.best_ask))));
-    }
-    // 분할 진입 비율(2026-09-13). 범위를 벗어나면 막는다 -- 조용히 1.0 으로 자르면 3분의 1만 넣으려던 게 전량이 된다.
-    if !(0.0 < a.fraction && a.fraction <= 1.0) {
-        return Err(PlanError::Value(format!("fraction must be in (0, 1], got {}", repr(a.fraction))));
-    }
+    validate_entry(a)?;
     let f = &a.filters;
     let price = if a.side == "LONG" { floor_to(a.best_bid, f.tick)? } else { ceil_to(a.best_ask, f.tick)? };
     let mut notes: Vec<String> = vec![];
-    let mut qty = pyfmt::max(0.0, a.recommended_qty);
     let existing = pyfmt::max(0.0, a.existing_notional);
     let cap = truthy(a.cap_notional);
-
-    // 2026-09-25 사용자: fraction_of_equity 면 비율 = 순자산 대비 이번 주문 증거금.
-    // 🔴2026-09-26 사용자 «넘치면 50%까지만 채우기»: 상한을 넘으면 막지 않고 남은 여유까지만. 줄였다는 사실은 notes·capped 로.
-    let mut capped = false;
-    if a.fraction_of_equity {
-        qty = if a.equity > 0.0 && a.order_leverage > 0.0 { div(a.equity * a.fraction * a.order_leverage, price)? } else { 0.0 };
-        let room = cap.map(|c| c - existing);
-        if let Some(room) = room {
-            if qty * price > room {
-                let want_pct = 100.0 * a.fraction;
-                qty = div(pyfmt::max(0.0, room), price)?;
-                capped = true;
-                if room > 0.0 && a.equity > 0.0 && a.order_leverage > 0.0 {
-                    notes.push(format!("요청 {}% → {}까지 {}% 만 넣습니다", fixed(want_pct, 0, false), a.cap_label,
-                        fixed(100.0 * room / a.order_leverage / a.equity, 1, false)));
-                }
-            }
-        }
-    } else if let Some(c) = cap {
-        let room = c - existing;
-        if room <= 0.0 {
-            qty = 0.0;
-            notes.push(format!("기존 포지션 {} USDT 가 이미 상한을 채웠습니다", fixed(existing, 0, true)));
-        } else if qty * price > room {
-            qty = div(room, price)?;
-            notes.push(format!("상한까지 남은 여유 {} USDT 로 줄였습니다 (기존 {} + 신규 = 상한 {})",
-                fixed(room, 0, true), fixed(existing, 0, true), fixed(c, 0, true)));
-        }
-    }
-    // 2026-11-07 순자산이 아니라 **가용 잔고** 안으로 자른다(11-07 ETHUSDC 4.43개 -2019 · SL/TP 도 안 걸림).
-    let mut short_of_margin = false;
-    if let Some(am) = a.available_margin {
-        if a.order_leverage > 0.0 {
-            let most = div(pyfmt::max(0.0, am) * (1.0 - MARGIN_BUFFER) * a.order_leverage, price)?;
-            if qty > most {
-                qty = most;
-                capped = true;
-                short_of_margin = true;
-                notes.push(format!("가용 잔고 {} 안으로 줄였습니다 (증거금 {})", fixed(am, 2, true),
-                    fixed(div(most * price, a.order_leverage)?, 2, true)));
-            }
-        }
-    }
+    let (qty, capped_by_cap) = qty_within_cap(a, price, existing, cap, &mut notes)?;
+    let (qty, short_of_margin) = qty_within_margin(a, price, qty, &mut notes)?;
+    let capped = capped_by_cap || short_of_margin;
     // 🔴비율은 **상한에 자른 뒤** 곱한다(2026-09-13 실측: 권고에 곱하면 «33%» 가 상한의 71%).
     let available_qty = qty;
-    if a.fraction < 1.0 && !a.fraction_of_equity {
-        qty = available_qty * a.fraction;
-        notes.push(format!("지금 넣을 수 있는 {} ETH 중 {}% 만 넣습니다 (나머지 {} 는 남겨 둡니다)",
-            fixed(available_qty, 3, false), fixed(round0(100.0 * a.fraction), 0, false), fixed(available_qty - qty, 3, false)));
-    }
-    qty = floor_to(qty, f.step)?;
-
-    let blocked = if qty < f.min_qty || qty <= 0.0 {
-        Some(if short_of_margin {
-            "가용 잔고가 부족합니다".to_string()
-        } else if capped || cap.is_some_and(|c| existing >= c) {
-            format!("{} 여유가 없습니다", a.cap_label)
-        } else {
-            format!("수량이 최소 {} 미만", repr(f.min_qty))
-        })
-    } else if f.min_notional != 0.0 && qty * price < f.min_notional {
-        Some(format!("명목이 최소 {} USDT 미만", fixed(f.min_notional, 0, true)))
-    } else {
-        None
-    };
+    let qty = floor_to(fraction_of_available(a, available_qty, &mut notes), f.step)?;
+    let blocked = entry_blocked(a, price, qty, existing, cap, capped, short_of_margin);
 
     let notional = qty * price;
     let total = notional + existing;
@@ -315,6 +247,95 @@ pub fn build_entry_plan(a: &EntryInput) -> R<EntryPlan> {
         blocked,
         dry_run: !exec_enabled(),
     })
+}
+
+/// 쪽·호가·분할 비율 확인(원본 ValueError 문구 그대로).
+fn validate_entry(a: &EntryInput) -> R<()> {
+    if a.side != "LONG" && a.side != "SHORT" {
+        return Err(PlanError::Value(format!("side must be LONG/SHORT, got {}", str_repr(a.side))));
+    }
+    if !(a.best_bid > 0.0 && a.best_ask > 0.0 && a.best_ask >= a.best_bid) {
+        return Err(PlanError::Value(format!("bad book: bid={} ask={}", repr(a.best_bid), repr(a.best_ask))));
+    }
+    // 분할 진입 비율(2026-09-13). 범위를 벗어나면 막는다 -- 조용히 1.0 으로 자르면 3분의 1만 넣으려던 게 전량이 된다.
+    if !(0.0 < a.fraction && a.fraction <= 1.0) {
+        return Err(PlanError::Value(format!("fraction must be in (0, 1], got {}", repr(a.fraction))));
+    }
+    Ok(())
+}
+
+/// 수량을 상한(cap) 안으로 → (수량, 상한에 잘렸나).
+/// 2026-09-25 사용자: fraction_of_equity 면 비율 = 순자산 대비 이번 주문 증거금.
+/// 🔴2026-09-26 사용자 «넘치면 50%까지만 채우기»: 상한을 넘으면 막지 않고 남은 여유까지만. 줄였다는 사실은 notes·capped 로.
+fn qty_within_cap(a: &EntryInput, price: f64, existing: f64, cap: Option<f64>, notes: &mut Vec<String>) -> R<(f64, bool)> {
+    let mut qty = pyfmt::max(0.0, a.recommended_qty);
+    let mut capped = false;
+    if a.fraction_of_equity {
+        qty = if a.equity > 0.0 && a.order_leverage > 0.0 { div(a.equity * a.fraction * a.order_leverage, price)? } else { 0.0 };
+        let room = cap.map(|c| c - existing);
+        if let Some(room) = room {
+            if qty * price > room {
+                let want_pct = 100.0 * a.fraction;
+                qty = div(pyfmt::max(0.0, room), price)?;
+                capped = true;
+                if room > 0.0 && a.equity > 0.0 && a.order_leverage > 0.0 {
+                    notes.push(format!("요청 {}% → {}까지 {}% 만 넣습니다", fixed(want_pct, 0, false), a.cap_label,
+                        fixed(100.0 * room / a.order_leverage / a.equity, 1, false)));
+                }
+            }
+        }
+    } else if let Some(c) = cap {
+        let room = c - existing;
+        if room <= 0.0 {
+            qty = 0.0;
+            notes.push(format!("기존 포지션 {} USDT 가 이미 상한을 채웠습니다", fixed(existing, 0, true)));
+        } else if qty * price > room {
+            qty = div(room, price)?;
+            notes.push(format!("상한까지 남은 여유 {} USDT 로 줄였습니다 (기존 {} + 신규 = 상한 {})",
+                fixed(room, 0, true), fixed(existing, 0, true), fixed(c, 0, true)));
+        }
+    }
+    Ok((qty, capped))
+}
+
+/// 2026-11-07 순자산이 아니라 **가용 잔고** 안으로 자른다(11-07 ETHUSDC 4.43개 -2019 · SL/TP 도 안 걸림) → (수량, 잔고에 잘렸나).
+fn qty_within_margin(a: &EntryInput, price: f64, qty: f64, notes: &mut Vec<String>) -> R<(f64, bool)> {
+    let Some(am) = a.available_margin.filter(|_| a.order_leverage > 0.0) else { return Ok((qty, false)) };
+    let most = div(pyfmt::max(0.0, am) * (1.0 - MARGIN_BUFFER) * a.order_leverage, price)?;
+    if !(qty > most) {
+        return Ok((qty, false)); // 원본 `if qty > most` 의 반대(NaN 도 안 자름)
+    }
+    notes.push(format!("가용 잔고 {} 안으로 줄였습니다 (증거금 {})", fixed(am, 2, true), fixed(div(most * price, a.order_leverage)?, 2, true)));
+    Ok((most, true))
+}
+
+/// 분할 진입(fraction < 1 · 순자산 비율 모드 아님): 넣을 수 있는 수량 중 그 비율만.
+fn fraction_of_available(a: &EntryInput, available_qty: f64, notes: &mut Vec<String>) -> f64 {
+    if !(a.fraction < 1.0 && !a.fraction_of_equity) {
+        return available_qty;
+    }
+    let qty = available_qty * a.fraction;
+    notes.push(format!("지금 넣을 수 있는 {} ETH 중 {}% 만 넣습니다 (나머지 {} 는 남겨 둡니다)",
+        fixed(available_qty, 3, false), fixed(round0(100.0 * a.fraction), 0, false), fixed(available_qty - qty, 3, false)));
+    qty
+}
+
+/// 막는 사유(없으면 None): 수량 최소 · 잔고 부족 · 상한 여유 없음 · 명목 최소.
+fn entry_blocked(a: &EntryInput, price: f64, qty: f64, existing: f64, cap: Option<f64>, capped: bool, short_of_margin: bool) -> Option<String> {
+    let f = &a.filters;
+    if qty < f.min_qty || qty <= 0.0 {
+        Some(if short_of_margin {
+            "가용 잔고가 부족합니다".to_string()
+        } else if capped || cap.is_some_and(|c| existing >= c) {
+            format!("{} 여유가 없습니다", a.cap_label)
+        } else {
+            format!("수량이 최소 {} 미만", repr(f.min_qty))
+        })
+    } else if f.min_notional != 0.0 && qty * price < f.min_notional {
+        Some(format!("명목이 최소 {} USDT 미만", fixed(f.min_notional, 0, true)))
+    } else {
+        None
+    }
 }
 
 // 2026-11-21 자동 규칙(commit_rule_l·rec_rule_size·rec_rule_add_order·rec_rule_bracket)은 원본 PR 61 처럼 지웠다(사용자 «sltp 만»).

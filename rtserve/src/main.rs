@@ -77,12 +77,12 @@ async fn main() {
 }
 
 /// 뜬 뒤 처음 여는 사람이 기다리던 첫 적재를 뒤에서 한 번 미리(11-30 실측 첫 요청 7.0·7.1초 → 이후 1~12ms):
-/// position-profile = 30일 5분봉 REST 24회로 책 만들기 · footprint-daily = 과거 일봉 파일 적재. 화면과 같은 handle 길(swr·밴 가드 그대로).
+/// position-profile = 30일 5분봉 REST 24회로 책 만들기 · footprint-daily = 과거 일봉 파일 적재 · market-context = 맥락 첫 계산(재시작 직후 실측 2.1초). 화면과 같은 handle 길(swr·밴 가드 그대로).
 // ponytail: ETH(화면 기본 코인)만 -- 다른 코인은 처음 고를 때 그대로 기다린다. 넓히려면 cfg.flows() 로.
 fn prewarm(cfg: rtserve::Config) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(5)); // 뜨는 일(허브 구독·소켓)과 겹치지 않게
-        for path in ["/api/position-profile", "/api/footprint-daily"] {
+        for path in ["/api/market-context", "/api/footprint-daily", "/api/position-profile"] { // 첫 화면에 보이는 차례
             let req = rtserve::Req { method: "GET".into(), path: path.into(), query: vec![("asset".into(), "eth".into())], headers: vec![],
                                      raw_query: "asset=eth".into(), body: vec![], peer: "127.0.0.1".into() };
             let t = std::time::Instant::now();

@@ -142,7 +142,7 @@ fn header(h: &hyper::HeaderMap, k: &str) -> Option<String> {
 
 impl Door<'_> {
     async fn answer(&self, method: &str, path: &str, raw_q: &str, h: &hyper::HeaderMap, peer: std::net::SocketAddr) -> (Resp, Vec<Task>) {
-        let t0 = wall();
+        let (t0, t0m) = (wall(), std::time::Instant::now()); // t0 = 기록 «at» · t0m = 걸린 ms(벽시계가 뒤로 뛰면 음수가 됐다 -- 2026-11-30)
         if path == "/internal/acct" && (method == "GET" || method == "HEAD") {
             let us = self.hub.us.lock().unwrap().clone();
             let body = json_dumps(&json!({"seq": self.hub.acct_seq(), "user_stream": {"connected": us.connected, "last_event_at": us.last_event_at, "error": us.error}, "feed": self.feed.lock().unwrap().health(t0)}));
@@ -158,7 +158,7 @@ impl Door<'_> {
         };
         if let Some(mut row) = r.log.clone() {
             // 원본 칸 순서: at · path · query · status · error · ms · ua · ip
-            let ms = (1000.0 * (wall() - t0)).round_ties_even() as i64;
+            let ms = (1000.0 * t0m.elapsed().as_secs_f64()).round_ties_even() as i64;
             let ua: String = header(h, "user-agent").unwrap_or_default().chars().take(200).collect();
             let ip = header(h, "cf-connecting-ip").or_else(|| header(h, "x-forwarded-for")).unwrap_or_else(|| peer.ip().to_string());
             let mut o = serde_json::Map::new();
