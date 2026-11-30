@@ -169,7 +169,9 @@ async fn t1_events_in_order_with_three_stamps() {
     let mut got = vec![];
     while got.len() < 5 {
         let m = next(&mut ws).await;
-        if !matches!(m.ev, Event::Supply1s(_) | Event::Footprint(_) | Event::Prices { .. } | Event::Situation(_) | Event::Micro(_)) {
+        // 12-01: 묶음 밀기(state.rs flush -- 1초 수급·풋프린트·청산 5분·틱 봉·1분 풋프린트)는 전부 거른다. 틱 봉·1분 풋프린트·청산 5분이 빠져 있어
+        // 부하 때 체결과 호가·마크 사이에 16ms 묶음이 끼면 ex_ms 0 인 TickBars 가 들어와 «시각 셋»에서 실패했다(10회 중 1회)
+        if !matches!(m.ev, Event::Supply1s(_) | Event::Footprint(_) | Event::Liq5m(_) | Event::TickBars(_) | Event::Footprint1m(_) | Event::Prices { .. } | Event::Situation(_) | Event::Micro(_)) {
             got.push(m); // 1초 수급·풋프린트는 supply1s_parity.rs·footprint_parity.rs 가 본다 · 모든 종목 가격(Prices, s="*")은 quote_parity.rs
                          // 1초 박자로 세는 상황·미시 값(ex_ms 0)은 situation_parity.rs·micro_parity.rs -- 안 거르면 박자가 걸릴 때만 실패한다(2026-11-21 15회 중 5회)
         }
@@ -180,7 +182,9 @@ async fn t1_events_in_order_with_three_stamps() {
         assert_eq!(m.s, "ethusdt");
         assert!(m.seq > last_seq, "seq 증가");
         last_seq = m.seq;
-        assert!(m.ex_ms > 1_600_000_000_000 && m.rx_us > 0 && m.tx_us >= m.rx_us, "시각 셋: {m:?}");
+        // rx_us·tx_us 는 벽시계(선 위 계약 -- proto.rs) · 순서는 seq 가 본다. 12-01: 개발기 WSL 벽시계가 부하 때 0.5~2.9초 뒤로 뛰어
+        // 받은 뒤·보내기 전에 뛰면 tx < rx 가 된다(부하 때만 실패하던 까닭) -- 뜀 폭(5초)까지는 받아 준다
+        assert!(m.ex_ms > 1_600_000_000_000 && m.rx_us > 0 && m.tx_us > 0 && m.tx_us - m.rx_us > -5_000_000, "시각 셋: {m:?}");
         match &m.ev {
             Event::Trade { id, px, qty, sell } => {
                 assert_eq!(m.ex_ms, 1_700_000_000_000 + *id as i64);

@@ -787,10 +787,19 @@ async fn hl_bt_logs_gap_and_disconnect_with_utc() {
     let err = run_bin(&env, &seen, 2, 30).await;
     let gap: Vec<&str> = err.lines().filter(|l| l.contains("수신 공백")).collect();
     let cut: Vec<&str> = err.lines().filter(|l| l.contains("끊김")).collect();
-    assert!(gap.len() == 1 && regex::Regex::new(r"^\[hl\] \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z 수신 공백 2\.[5-9]초").unwrap().is_match(gap[0]), "공백 줄: {err}");
+    assert!(gap.len() == 1 && regex::Regex::new(r"^\[hl\] \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z 수신 공백 [2-4]\.\d초").unwrap().is_match(gap[0]), "공백 줄: {err}"); // 2.5초 잠 ± 부하 때 받는 쪽 지연
     assert!(cut.len() == 1 && regex::Regex::new(r"^\[hl\] \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z 끊김 .* 마지막 수신 .*Z \(\d+\.\d초 전\) -- 3초 뒤 재접속$").unwrap().is_match(cut[0]), "끊김 줄: {err}");
     eprintln!("{}\n{}", gap[0], cut[0]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// 12-01 개발기 WSL 벽시계가 부하 때 뒤로 뛴다(0.5~2.9초) -- 공백은 단조 시계로 잰다: 단조 2.5초 사이 벽시계가 0.4초 뒤로 가도 줄이 남고 길이는 2.5초
+#[test]
+fn hl_gap_survives_wall_clock_step_back() {
+    let wall = 1_796_000_000.0;
+    let l = rtcollect::net::gap_line((102.5, wall - 0.4), (100.0, wall)).expect("벽시계가 뒤로 가도 공백 줄");
+    assert!(l.contains("수신 공백 2.5초"), "{l}");
+    assert!(rtcollect::net::gap_line((101.0, wall + 3.0), (100.0, wall)).is_none(), "벽시계가 앞으로 뛰어도 단조 1초면 줄 없음");
 }
 
 // ── depth_diff ─────────────────────────────────────────────────────────────────────────────────────────

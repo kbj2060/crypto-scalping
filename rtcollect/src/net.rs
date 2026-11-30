@@ -486,6 +486,13 @@ pub trait Hl {
 /// 수신 공백 로그 문턱(초). «끊김» 줄과 달리 글자 «끊김»을 쓰지 않는다(takeover.sh 가 «끊김» 줄 수 = 재접속 수로 센다).
 pub const GAP_LOG_S: f64 = 2.0; // 11-28 서버: 1.0 이면 조용한 XRP 가 매초 한 줄(bbo 가 1초 넘게 안 바뀐다) · 따질 빈틈은 2.7~3.7초
 
+/// 수신 공백 줄(문턱 미만이면 None). `now`·`last` = (단조 초, 벽시계 초) -- 길이는 단조끼리 잰다(12-01: 개발기 WSL 벽시계는 부하 때
+/// 0.5~2.9초씩 뒤로 뛴다 -- 벽시계 차이면 공백이 줄거나 음수가 돼 줄이 빠졌다) · 벽시계는 UTC 표시에만.
+pub fn gap_line(now: (f64, f64), last: (f64, f64)) -> Option<String> {
+    let gap = now.0 - last.0;
+    (gap >= GAP_LOG_S).then(|| format!("[hl] {} 수신 공백 {gap:.1}초({} 부터)", utc(crate::ms(now.1)), utc(crate::ms(last.1))))
+}
+
 /// 벽시계 ms → «YYYY-MM-DDTHH:MM:SS.mmmZ»(UTC)
 pub fn utc(ms: i64) -> String {
     let s = ms.div_euclid(1000);
@@ -540,14 +547,14 @@ pub async fn run_hl<C: Hl>(c: Rc<RefCell<C>>, url: String, mut before: impl FnMu
         };
         RECONNECTS.fetch_add(1, Relaxed);
         let wait = c.borrow_mut().fail();
-        let since = last.map(|t: f64| format!(" · 마지막 수신 {} ({:.1}초 전)", utc(crate::ms(t)), rtbase::wall_s() - t)).unwrap_or_default();
+        let since = last.map(|(m, w): (f64, f64)| format!(" · 마지막 수신 {} ({:.1}초 전)", utc(crate::ms(w)), mono_s() - m)).unwrap_or_default();
         eprintln!("[hl] {} 끊김 {why}{since} -- {wait:.0}초 뒤 재접속", utc(crate::ms(rtbase::wall_s())));
         sleep(Duration::from_secs_f64(wait)).await;
     }
 }
 
-/// 반환 = (끊긴 까닭, 이 연결의 마지막 글자 수신 벽시계 초).
-async fn xyz_session<C: Hl, S>(c: &Rc<RefCell<C>>, ws: tokio_tungstenite::WebSocketStream<S>, silence: Duration) -> (String, Option<f64>)
+/// 반환 = (끊긴 까닭, 이 연결의 마지막 글자 수신 (단조 초, 벽시계 초)).
+async fn xyz_session<C: Hl, S>(c: &Rc<RefCell<C>>, ws: tokio_tungstenite::WebSocketStream<S>, silence: Duration) -> (String, Option<(f64, f64)>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -559,7 +566,7 @@ where
         }
     }
     let mut last = tokio::time::Instant::now();
-    let mut last_text: Option<f64> = None;
+    let mut last_text: Option<(f64, f64)> = None;
     let log_gap = c.borrow().gap_log();
     let mut pinged: Option<tokio::time::Instant> = None;
     loop {
@@ -589,14 +596,12 @@ where
             }
             Ok(Some(Ok(Message::Text(t)))) => {
                 (last, pinged) = (tokio::time::Instant::now(), None);
-                let wall = rtbase::wall_s();
-                if let (true, Some(p)) = (log_gap, last_text) {
-                    if wall - p >= GAP_LOG_S {
-                        eprintln!("[hl] {} 수신 공백 {:.1}초({} 부터)", utc(crate::ms(wall)), wall - p, utc(crate::ms(p)));
-                    }
+                let now = (mono_s(), rtbase::wall_s());
+                if let Some(l) = last_text.filter(|_| log_gap).and_then(|p| gap_line(now, p)) {
+                    eprintln!("{l}");
                 }
-                last_text = Some(wall);
-                c.borrow_mut().text(mono_s(), wall, t.as_str())
+                last_text = Some(now);
+                c.borrow_mut().text(now.0, now.1, t.as_str())
             }
             Ok(Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)))) => {
                 (last, pinged) = (tokio::time::Instant::now(), None);
