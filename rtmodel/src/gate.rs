@@ -16,6 +16,12 @@ pub enum Fail {
     Body(String),
 }
 
+/// 요청 사이 최소 간격 `gap` 을 채우려 더 쉴 초. 벽시계가 뒤로 뛰면(`now < last` · 개발기 WSL2 30초마다 −2.9초 실측 2026-11-30)
+/// 지난 시간을 모르니 `gap` 만 쉰다 -- 전엔 `gap − (now − last)` = gap + 뛴 폭(~3초)을 쉬었다.
+pub fn gap_wait(gap: f64, now: f64, last: f64) -> f64 {
+    (gap - (now - last)).clamp(0.0, gap)
+}
+
 pub struct Gate {
     agent: ureq::Agent,
     ban: PathBuf,
@@ -72,9 +78,9 @@ impl Gate {
                 return Err(Fail::Banned(left));
             }
         }
-        let t = (self.now)();
-        if t - self.last < self.gap {
-            (self.nap)(self.gap - (t - self.last));
+        let w = gap_wait(self.gap, (self.now)(), self.last);
+        if w > 0.0 {
+            (self.nap)(w);
         }
         self.last = (self.now)();
         self.sent += 1;
