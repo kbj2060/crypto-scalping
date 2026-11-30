@@ -869,6 +869,8 @@ pub struct Store {
     pub rows: Vec<(f64, f64, String)>, pub left: f64,
     /// 한 단(In::one) · 지난 본문 높이(Out::h -- 한 화면 fit1 밖 카드 높이)
     pub one: bool, pub h: f64,
+    /// 자료 판: 응답·줄 누르기마다 +1(page.rs 가 같은 판이면 지난 그림을 다시 쓴다)
+    pub ver: u64,
 }
 const MT_POLL_MS: f64 = 600_000.0;
 const CAL_POLL_MS: f64 = 6.0 * 3600e3;
@@ -893,6 +895,7 @@ impl Store {
     }
     /// 응답(body = None 이면 실패 -- 접착은 HTTP 오류도 None) · now = Date.now()
     pub fn on_get(&mut self, kind: Kind, body: Option<&str>, now: f64) {
+        self.ver += 1;
         let v = body.and_then(|b| serde_json::from_str::<Value>(b).ok());
         match kind {
             Kind::MtTrend => match v { Some(v) => { self.trend = Some(v); self.drawn = now; } None => self.trend_at = self.trend_at - MT_POLL_MS + 60_000.0 },
@@ -928,6 +931,7 @@ impl Store {
         let Some(n) = self.rows.iter().find(|r| y >= r.0 && y < r.1).map(|r| r.2.clone()) else { return false };
         self.sel = Some(n);
         self.drawn = now;
+        self.ver += 1;
         true
     }
 }
@@ -1209,5 +1213,19 @@ pub(crate) mod t {
         let mut h = Store { head: true, ..Default::default() };
         h.tick(1e9, false, "", &mut o);
         assert_eq!(gets(&mut o).into_iter().map(|q| q.1).collect::<Vec<_>>(), ["/api/macro-calendar", "/api/macro-trend"], "머리 요약 = 달력 + macro-trend 만");
+    }
+    /// 자료 판(page.rs 그림 다시 쓰기): 응답·줄 누르기만 올린다 -- 묻기·표 밖 누르기는 그대로
+    #[test]
+    fn ver_bumps() {
+        let mut s = Store::default();
+        s.tick(1e12, false, "", &mut vec![]);
+        assert_eq!(s.ver, 0);
+        s.on_get(Kind::MtToday, None, 1e12);
+        assert_eq!(s.ver, 1);
+        (s.rows, s.left) = (vec![(0.0, 10.0, "VIX".into())], 100.0);
+        assert!(!s.click(200.0, 5.0, 1e12) && !s.click(10.0, 50.0, 1e12));
+        assert_eq!(s.ver, 1);
+        assert!(s.click(10.0, 5.0, 1e12));
+        assert_eq!((s.ver, s.sel.as_deref()), (2, Some("VIX")));
     }
 }

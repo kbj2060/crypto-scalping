@@ -209,11 +209,12 @@ fn size(k: K, ch: &mut Chart, l: &L) {
     }
 }
 
-/// 카드 한 장 그림(다시 쓰기용) -- key = 화면 흐름·창·테마·코인 등 · area = 그린 모양 테두리(마우스가 들어오면 새로 그림)
-pub struct Shot { at: f64, key: u64, layer: LayerId, shapes: Vec<egui::epaint::ClippedShape>, drawn: Vec<(&'static str, [f64; 4])>, area: Rect }
+/// 카드 한 장 그림(다시 쓰기용) -- key = 화면 흐름·창·테마·코인 등 · ver = 카드 자료 판(Macro 만 -- mt::Store::ver) · area = 그린 모양 테두리(마우스가 들어오면 새로 그림)
+pub struct Shot { at: f64, key: u64, ver: Option<u64>, layer: LayerId, shapes: Vec<egui::epaint::ClippedShape>, drawn: Vec<(&'static str, [f64; 4])>, area: Rect }
 /// 카드별 다시 쓰기 주기(ms · 0 = 매 장) -- 서로 나누어떨어지지 않게 어긋난 값(한 장에 여럿이 몰려 튀지 않게)
 ///   ponytail: 자료 도착과 상관없이 주기마다 새로(느린 자료라 최대 이만큼 늦게 보인다 · 풋프린트·전광판은 매 장 · 1초 수급 = 1초 자료라 0.2초)
-fn shot_ms(k: K) -> f64 { match k { K::Mt => 2003.0, K::News => 1709.0, K::Opt => 997.0, K::Acc => 1103.0, K::Mth => 907.0, K::Fc => 503.0, K::Mc => 251.0, K::S1 => 199.0, _ => 0.0 } }
+///   Macro = 주기 없음 -- 본문이 받은 시각(Store::drawn)으로 지어져 자료 판(ver)이 같으면 같은 그림(주기마다 새로 지으면 그 장에 ~20ms 튄다)
+fn shot_ms(k: K) -> f64 { match k { K::Mt => f64::INFINITY, K::News => 1709.0, K::Opt => 997.0, K::Acc => 1103.0, K::Mth => 907.0, K::Fc => 503.0, K::Mc => 251.0, K::S1 => 199.0, _ => 0.0 } }
 impl Page {
     /// 전역 모듈 켜기(head·news·acc·inp·tabs) + 카드 열하나
     pub fn new(asset: &str, u: &feed::Urls, tz: i64, now: f64) -> Option<Self> {
@@ -413,8 +414,9 @@ impl Page {
             let k = self.cards[i].k;
             if wide && k != K::Main { continue; } // 전체화면 = 풋프린트 카드만(1초 수급·시장 맥락 = FPW 가 안 그림 · #mcBody 숨김)
             let per = shot_ms(k);
+            let ver = (k == K::Mt).then(|| self.cards[i].ch.feed.mt.as_ref().map_or(0, |m| m.ver));
             if per > 0.0 {
-                if let Some(c) = self.cache[i].as_ref().filter(|c| c.key == pkey && now - c.at < per && !hov.is_some_and(|q| c.area.expand(6.0).contains(q))) {
+                if let Some(c) = self.cache[i].as_ref().filter(|c| c.key == pkey && c.ver == ver && now - c.at < per && !hov.is_some_and(|q| c.area.expand(6.0).contains(q))) {
                     ui.ctx().graphics_mut(|g| { let pl = g.entry(c.layer); for s in &c.shapes { pl.add(s.clip_rect, s.shape.clone()); } });
                     drawn.extend(c.drawn.iter().copied());
                     continue;
@@ -492,7 +494,7 @@ impl Page {
             if per > 0.0 { // 이번 장 그림을 담아 둔다(바닥 층 · s0 부터)
                 let shapes: Vec<egui::epaint::ClippedShape> = ui.ctx().graphics_mut(|g| g.entry(base_layer).all_entries().skip(s0.0).cloned().collect());
                 let area = shapes.iter().fold(Rect::NOTHING, |a, s| a.union(s.shape.visual_bounding_rect().intersect(s.clip_rect)));
-                self.cache[i] = Some(Shot { at: now, key: pkey, layer: base_layer, shapes, drawn: drawn[d0..].to_vec(), area });
+                self.cache[i] = Some(Shot { at: now, key: pkey, ver, layer: base_layer, shapes, drawn: drawn[d0..].to_vec(), area });
             }
         }
         { let t1 = crate::clock(); crate::prof_add(self.cards.len() - 1, t1 - pt); pt = t1; }
