@@ -327,6 +327,35 @@ fn limit_paths() {
     assert_eq!(st.phase, Phase::FilledMaker);
 }
 
+/// 지정가 대기 중 체결량(exec.rs `poll_limit`) -- 2026-11-30 PR 200 양성 대조에서 아무 시험도 못 잡은 경로.
+/// 기다리는 **도중**: 부분 체결이 보이면 그 즉시 칸 filled 에 적히고(화면·호출부가 본다) 손절 걸기(on_fill)도 그때 한 번 · 체결이 시작되면 재조정 확인을 멈춘다 ·
+/// 끝나면 이 주문 체결량이 그대로 다음 계산(남은 수량)으로 간다.
+#[test]
+fn limit_wait_partial_fill_shows_in_slot_while_waiting() {
+    // 3번째 상태 조회(~t 9초)에 2.0 중 40% = 0.8 체결 · 30초에 사용자 취소
+    let mut fx = Fake { fill_after: 3, partial: Some(0.4), reprice_vals: vec![2400.0], script: vec![(30.0, Cmd::Action(Action::Cancel))], ..Default::default() };
+    let st = go(&mut fx, &entry_plan(), Kind::Limit(120.0, true, true));
+    check("대기 중 부분 체결", &st, &fx, 2.0);
+    assert_eq!((st.phase, st.filled, fx.on_fills, fx.placed.len()), (Phase::Cancelled, 0.8, 1, 1));
+    // 잠마다 본 칸: 체결 전 0 → 첫 부분 체결 뒤(취소 전)부터 0.8 · on_fill 도 취소 **전에** 이미 1
+    let during: Vec<&(f64, f64, u32)> = fx.seen.iter().filter(|x| x.0 < 30.0).collect();
+    let first = during.iter().position(|x| x.1 > 0.0).unwrap_or_else(|| panic!("기다리는 동안 체결량이 칸에 안 적힘 {:?}", fx.seen));
+    assert!(first >= 2 && during[..first].iter().all(|x| x.1 == 0.0 && x.2 == 0), "체결 전 = 0 {during:?}");
+    assert!(during[first..].iter().all(|x| x.1 == 0.8 && x.2 == 1), "체결 뒤 대기 = 0.8 · 손절 걸기 한 번(그때) {during:?}");
+    assert!(during.len() - first >= 3, "부분 체결 뒤에도 기다리는 중을 여러 번 봤다 {during:?}");
+    // 재조정 확인(첫 확인 = 대기 20초 뒤)은 체결이 시작되면 안 한다 -- 부분 체결이 0.8 로 보였는데 재조정 호출 0
+    assert_eq!(fx.reprice_calls, 0);
+    // 이어 받기: 이미 0.5 체결된 뒤의 두 번째 주문(남은 1.5)도 칸 = 앞 체결 + 이 주문 체결(덮어쓰지 않는다)
+    let mut fx = Fake { fill_after: 1, partial: Some(0.4), script: vec![(4.0, Cmd::Amend(2490.0, None)), (20.0, Cmd::Action(Action::Cancel))], ..Default::default() };
+    let st = go(&mut fx, &entry_plan(), Kind::Limit(60.0, false, false));
+    check("부분 뒤 수정 버림 · 이어 걸기", &st, &fx, 2.0);
+    let placed: Vec<(f64, f64)> = fx.placed.iter().map(|o| (o.price, o.quantity)).collect();
+    assert_eq!(placed, vec![(2500.0, 2.0), (2500.0, 1.2)], "남은 수량만 옛 가격에");
+    let after: Vec<f64> = fx.seen.iter().filter(|x| x.0 > 6.0 && x.0 < 20.0).map(|x| x.1).collect();
+    assert!(after.contains(&(0.8 + 0.48)), "두 번째 주문 부분 체결(1.2×0.4)도 기다리는 중 칸 = 0.8 + 0.48 {:?}", fx.seen);
+    assert!((st.filled - 1.28).abs() < 1e-9);
+}
+
 // ── 무작위 실패 주입(고정 시드) ──────────────────────────────────────────────
 // D2 해결(2026-11-20) 뒤 «불명» 접수를 네 경로 모두에 넣는다(해결 전엔 fill_maker·기다리기가 유령을 남겨 지정가 대기에만 넣었다).
 

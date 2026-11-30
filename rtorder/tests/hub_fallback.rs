@@ -17,6 +17,12 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64()
 }
 
+/// 시험 쪽 시각(요청 기록·끈/켠 때)은 단조 시계 -- 벽시계는 개발기 WSL 에서 30초마다 ~2.9초 뒤로 뛰어(2026-11-30 실측) 창 비교가 어긋난다. 거래소가 내는 값(serverTime·봉 시각)만 벽시계.
+fn mono() -> f64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
 #[derive(Default)]
 struct Ex {
     log: Vec<(f64, String)>,
@@ -34,7 +40,7 @@ fn exchange(price: &str) -> (Srv, Arc<Mutex<Ex>>) {
         let mut e = e2.lock().unwrap();
         let (path, q) = g.target.split_once('?').unwrap_or((&g.target, ""));
         let qm: std::collections::HashMap<&str, &str> = q.split('&').filter_map(|kv| kv.split_once('=')).collect();
-        e.log.push((now(), format!("{} {path} {}", g.method, qm.get("interval").copied().unwrap_or(""))));
+        e.log.push((mono(), format!("{} {path} {}", g.method, qm.get("interval").copied().unwrap_or(""))));
         let t = now();
         let body: Value = match (g.method.as_str(), path) {
             ("GET", "/fapi/v1/time") => json!({"serverTime": (t * 1000.0) as i64}),
@@ -151,10 +157,10 @@ async fn scenario(name: &str, armed: bool, shadow: bool, off: f64) -> (app::Summ
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         on2.store(false, Ordering::SeqCst); // 허브 침묵
         ex2.lock().unwrap().price = "2390.00".into(); // 끊긴 동안 거래소 마지막 체결가 = 손절선 아래
-        t2.lock().unwrap().0 = now();
+        t2.lock().unwrap().0 = mono();
         tokio::time::sleep(std::time::Duration::from_secs_f64(off)).await;
         on2.store(true, Ordering::SeqCst);
-        t2.lock().unwrap().1 = now();
+        t2.lock().unwrap().1 = mono();
         tokio::time::sleep(std::time::Duration::from_secs(4)).await;
         s2.stop();
     });
@@ -198,4 +204,36 @@ async fn hub_silence_falls_back_to_exchange_reads_fires_stop_and_returns() {
     // ③ 무장 없음 = 끊겨도 대체 0 · 알림 0
     assert_eq!(fallback_reqs(&ilog, ioff), 0, "무장 없으면 대체 요청 0 {ilog:?}");
     assert_eq!(alerts(&idle, "허브 가격"), 0);
+}
+
+/// 2026-11-30 흔들림 원인 재현: 대체 조회 중 벽시계가 3초 뒤로 뛴다(개발기 WSL 실측 30초마다 ~2.9초 · 실패 판의 «돌아옴 -0초»).
+/// 옛 판은 간격을 벽시계로 쟀다 -- 실전송 대체 조회(1초에 한 번)가 뛴 만큼 멈춰 손절 판정 값이 묵었고, 허브 나이도 벽시계라 «돌아옴»으로 잠깐 뒤집혀
+/// 그림자 60초 간격이 처음부터 다시(요청 2배 · «돌아옴»·«끊김» 알림 한 쌍 더). 고친 판 = 단조 시계: 1초마다 조회 · 뒤집힘 없음.
+#[tokio::test]
+async fn wall_clock_step_back_keeps_rest_fallback_cadence() {
+    use rtorder::app::{Ops, RestFeed};
+    use rtorder::coreval::Feed;
+    use rtorder::watch::WatchIo;
+    let (srv, ex) = exchange("2390.00");
+    let stepped = Arc::new(AtomicBool::new(false));
+    let s2 = stepped.clone();
+    let ban = std::env::temp_dir().join(format!("rtorder_fallback_step_{}", std::process::id()));
+    let mut bx = Binance::new(&srv.base, "test_key", "test_secret", std::time::Duration::from_secs(3), ban);
+    bx.clock = Arc::new(move || now() - if s2.load(Ordering::SeqCst) { 3.0 } else { 0.0 });
+    let feed = Feed { last_rx: Some(std::time::Instant::now() - std::time::Duration::from_secs(11)), ..Default::default() }; // 허브 11초 침묵
+    let mut rf = RestFeed::default();
+    rf.alert_every = 600.0;
+    let mut ops = Ops { bx, feed: Arc::new(Mutex::new(feed)), hub: Default::default(), stop: Default::default(), stopped: Default::default(), would: Default::default(),
+                        alerts: vec![], telegram: None, front: Default::default(), rest_feed: Some(rf) };
+    ops.bars("eth").await.unwrap(); // 대체 들어감 · 조회 1
+    stepped.store(true, Ordering::SeqCst); // 벽시계 3초 뒤로
+    for _ in 0..3 {
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        assert!(ops.nap(0.0).await);
+        ops.bars("eth").await.unwrap();
+    }
+    let tickers = ex.lock().unwrap().log.iter().filter(|(_, l)| l.starts_with("GET /fapi/v1/ticker/price")).count();
+    assert_eq!(tickers, 4, "실전송 대체 조회는 벽시계가 뒤로 뛰어도 1초마다 {:?}", ex.lock().unwrap().log);
+    assert!(!ops.hub.logs.lock().unwrap().iter().any(|l| l.contains("돌아옴")), "허브가 안 돌아왔는데 «돌아옴» {:?}", ops.hub.logs.lock().unwrap());
+    assert_eq!(ops.alerts.iter().filter(|a| a.contains("끊김")).count(), 1, "끊김 알림은 한 번 {:?}", ops.alerts);
 }

@@ -1,4 +1,4 @@
-//! 주문·계좌 14개 넘기기(2026-11-22): 진짜 rtorder 실행 파일(기본 빌드 = 그림자·키 없음 · ../rtorder/target/release/rtorder)을 127.0.0.1 가짜 거래소와 띄우고
+//! 주문·계좌 14개 넘기기(2026-11-22): 진짜 rtorder 실행 파일(기본 빌드 = 그림자·키 없음 · 같은 빌드 폴더의 rtorder -- bin() 참고)을 127.0.0.1 가짜 거래소와 띄우고
 //! rtserve 를 거쳐 route 정답지(rtorder/tests/fixtures/route_fixture.json = 원본 aiohttp 앱 바이트) 중 바깥을 안 부르는 사례를 묻는다 --
 //! 상태·Content-Type·Cache-Control·Allow·본문이 같아야 한다(고르는 판정 = rtorder/tests/door_bin.rs pure_cases 그대로).
 //! 더: 접수 기록 ip 머리(화면이 X-Forwarded-For 를 안 보내면 rtserve 가 접속 주소를 넣는다) · /internal/acct → acct_seq · 문이 닫히면 502 · 다른 주소는 영향 없음.
@@ -42,10 +42,12 @@ fn pure_cases(fx: &Value) -> Vec<Value> {
     }).cloned().collect()
 }
 
+/// 이 시험과 같은 빌드 폴더·프로필의 rtorder -- 시험 실행 파일에서 위로 올라가며 rtorder 가 있는 첫 폴더(<target>/<profile>/…/이 시험 → <target>/<profile>/rtorder).
+/// 11-30 작업공간 전환 전 경로(../rtorder/target/release/rtorder)는 낡은 판이 남아 그것으로 돌았다.
 fn bin() -> std::path::PathBuf {
-    let p = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../rtorder/target/release/rtorder")).to_path_buf();
-    assert!(p.exists(), "{} 가 없다 -- rtorder 를 먼저 `cargo build --release` 한다", p.display());
-    p
+    let me = std::env::current_exe().unwrap();
+    let p = me.ancestors().skip(1).map(|d| d.join("rtorder")).find(|p| p.is_file());
+    p.unwrap_or_else(|| panic!("{} 위로 rtorder 가 없다 -- 같은 프로필로 `cargo build -p rtorder --bin rtorder` 를 먼저(cargo test --workspace 면 함께 빌드된다)", me.display()))
 }
 
 struct Rt {

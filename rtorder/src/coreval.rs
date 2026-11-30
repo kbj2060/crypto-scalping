@@ -22,8 +22,9 @@ pub struct Feed {
     pub secs: HashMap<String, Vec<(i64, f64)>>,
     pub connected: bool,
     pub connects: u64,
-    /// 마지막으로 허브 메시지를 받은 벽시계 초(0 = 한 번도 못 받음)
-    pub last_rx: f64,
+    /// 마지막으로 허브 메시지를 받은 때(None = 한 번도 못 받음). 🔴단조 시계 -- 벽시계는 뒤로 뛸 수 있다(2026-11-30 개발기 WSL 실측: 30초마다 ~2.9초 뒤로 ·
+    ///   벽시계 나이로 재면 끊김 판정이 «돌아옴»으로 잠깐 뒤집혀 대체 조회가 처음부터 다시 시작했다 -- hub_fallback 흔들림).
+    pub last_rx: Option<std::time::Instant>,
     /// 구독 루프가 남긴 줄(닫힘 사유 · 같은 사유는 1분에 한 번) -- 계량 줄 자리가 비운다
     pub logs: Vec<String>,
 }
@@ -45,9 +46,13 @@ impl Feed {
             }
         }
         let age = |t: f64| if t > 0.0 { json!(((now - t) * 10.0).round() / 10.0) } else { Value::Null };
-        json!({"connected": self.connected, "connects": self.connects, "last_rx_age_s": age(self.last_rx),
-               "stale": self.last_rx <= 0.0 || now - self.last_rx > FEED_STALE_S,
+        json!({"connected": self.connected, "connects": self.connects, "last_rx_age_s": self.last_rx.map_or(Value::Null, |_| json!((self.rx_age() * 10.0).round() / 10.0)),
+               "stale": self.rx_age() > FEED_STALE_S,
                "symbols": syms.into_iter().map(|(s, t)| (s, age(t))).collect::<serde_json::Map<_, _>>()})
+    }
+    /// 마지막 허브 메시지 뒤 초(단조 시계 · 한 번도 못 받음 = 무한).
+    pub fn rx_age(&self) -> f64 {
+        self.last_rx.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64())
     }
     /// 허브 메시지 하나(Stamped JSON)를 반영한다.
     pub fn apply(&mut self, m: &Value) {
@@ -147,7 +152,7 @@ pub async fn subscribe(url: &str, feed: Arc<Mutex<Feed>>, stop: Arc<AtomicBool>)
                                 wait = 1.0;
                                 if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
                                     let mut f = feed.lock().unwrap();
-                                    f.last_rx = wall();
+                                    f.last_rx = Some(std::time::Instant::now());
                                     f.apply(&v);
                                 }
                             }
