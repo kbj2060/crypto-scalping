@@ -155,7 +155,11 @@ pub struct Out { pub rows: Vec<Row>, pub cond: Vec<Cond>, pub lines: Vec<E>, pub
                  /** 추세 veto 묶음 · #obfvg 몸(자름)·알약 */ pub veto: Vec<E>, pub ob_body: Vec<E>, pub ob_marks: Vec<E>,
                  /** fpNotes(가격 · 이름 · 색) -- 원본 넣는 차례 */ pub notes: Vec<(f64, String, Col)>, /** 가격 꼬리표 칸(tags) */ pub tags: Tags }
 
-thread_local! { static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; static EXT: std::cell::RefCell<Ext> = std::cell::RefCell::new(Ext::default()); }
+/// 다른 카드가 받은 자료로 그리는 선(page.rs 가 매 장): pain = 옵션 가까운 만기 max pain(10325 optFront · /api/gex) · hl = HL 고래 실측 청산가(9997 · /api/market-context hl_liq) (가격, 금액, 롱인가)
+#[derive(Clone, Default)]
+pub struct Ext { pub pain: Option<f64>, pub hl: Vec<(f64, f64, bool)> }
+pub fn set_ext(e: Ext) { EXT.with(|x| *x.borrow_mut() = e); }
 /// 전체화면(page.rs) -- 지표 방향 판 위 16(8666 fpBoard top FPW ? 16 : 6 · 떠 있는 도구 줄 아래)
 pub fn set_wide(on: bool) { WIDE.with(|w| w.set(on)); }
 fn board_top() -> f64 { if WIDE.with(|w| w.get()) { 16.0 } else { 6.0 } }
@@ -280,6 +284,21 @@ pub fn build(i: &In, m: Measure) -> Out {
             o.rows.push(Row { d: dir, name: format!("{tf} 구조 돌파"), sub: format!("{} 전", meas_dur(((last.time as f64 * 1000.0 - t) / 1000.0).max(0.0))) });
             if yb > mt + 8.0 && yb < pb - 2.0 { pill(&mut o.pills, &pg, None, x_at(ib), yb + if dir > 0 { -14.0 } else { 14.0 }, dir, &format!("{tf} 돌파"), "", Anchor::Middle, false, false, m); }
         }
+    }
+    // ④ HL 고래 실측 청산가(9997): 롱 = 아래 빨강 · 숏 = 위 초록 · 금액 큰 둘씩 · 점선 1 3 · 굵기 1.2 · .55 · 이름(CODE 10609) «HL 롱청산»
+    // max pain(10325): 가까운 만기 · --warn 둥근 점 줄(굵기 2 · .85) · 이름 «max pain» -- 화면 밖이면 안 그린다(11-12 «보이는 것만»)
+    //   ponytail: 원본 점 줄 = dasharray 0.1 6 + 둥근 끝(점) -- 여기선 2 6 짧은 선
+    let ext = EXT.with(|e| e.borrow().clone());
+    for (px, _usd, long) in &ext.hl {
+        let y = g.y_at(*px);
+        if y < mt || y > pb { continue; }
+        let c = if *long { Col::Bad } else { Col::Good };
+        o.lines.push(E::Poly { pts: vec![[ml, f1(y)], [ml + cw, f1(y)]], c, a: 0.55, w: 1.2, dash: Some([1.0, 3.0]) });
+        o.notes.push((*px, format!("HL {}청산", if *long { "롱" } else { "숏" }), c));
+    }
+    if let Some(p) = ext.pain {
+        let y = g.y_at(p);
+        if y >= mt && y <= pb { o.lines.push(E::Poly { pts: vec![[ml, y], [ml + cw, y]], c: Col::Amber, a: 0.85, w: 2.0, dash: Some([2.0, 6.0]) }); o.notes.push((p, "max pain".into(), Col::Amber)); }
     }
     o.tags = tags(g, &o.notes, i.cur, i.lv, i.board, i.dp, m); // 가격 꼬리표 -- OB·방향 표식 알약이 그 글을 피한다(.edge-l)
     obfvg(i, &mut o, m);
