@@ -150,18 +150,22 @@ async fn push_equals_poll() {
         let tr: Vec<(u64, i64, f64, f64, bool)> = $trades;
         let last = tr.iter().filter(|t| t.2 > 0.0 && t.3 > 0.0).map(|t| t.0).max();
         for &(i, t, x, qq, m) in &tr { let raw = trade_raw(i, t, x, qq, m); etx.send(raw.clone()).unwrap(); p.ch.feed.on_ws(&raw, t as f64); }
-        let mut seen = last.is_none();
+        // 다 받았다 = 마지막 체결 + 그 뒤 번호의 풋프린트 증분(코어는 체결을 락 안에서 쌓고 알리므로 그보다 큰 번호의 증분은 그 체결을 담는다).
+        // 12-01: 전엔 «마지막 체결 뒤 150ms 조용하면 끝»이라 부하 때 16ms 묶음 밀기가 150ms 넘게 늦으면 증분을 놓쳐 «다름»(부하 때만 실패)
+        let mut seen: Option<u64> = if last.is_none() { Some(0) } else { None };
+        let mut fp_after = last.is_none();
         let mut n_msg = 0;
         let mut now_q = tr.last().map_or(b0, |t| t.1) as f64;
         loop {
-            match timeout(Duration::from_millis(if seen { 150 } else { 5000 }), qrx.recv()).await {
+            match timeout(Duration::from_millis(if fp_after { 150 } else { 5000 }), qrx.recv()).await {
                 Ok(Some(t)) => {
                     let v: Value = serde_json::from_str(&t).unwrap();
-                    if v["type"] == "trade" { now_q = v["ex_ms"].as_f64().unwrap(); if Some(v["id"].as_u64().unwrap()) == last { seen = true; } }
+                    if v["type"] == "trade" { now_q = v["ex_ms"].as_f64().unwrap(); if Some(v["id"].as_u64().unwrap()) == last { seen = v["seq"].as_u64(); } }
+                    if v["type"] == "footprint" && seen.is_some_and(|s| v["seq"].as_u64() > Some(s)) { fp_after = true; }
                     q.ch.feed.on_ws(&t, now_q); n_msg += 1;
                 }
                 Ok(None) => panic!("허브 끊김"),
-                Err(_) => { assert!(seen, "{}: 5초 안에 마지막 체결이 안 옴", $name); break; }
+                Err(_) => { assert!(fp_after, "{}: 5초 안에 마지막 체결{}이 안 옴", $name, if seen.is_some() { " 뒤 풋프린트 증분" } else { "" }); break; }
             }
         }
         let body = poll_body(&hub).await;
