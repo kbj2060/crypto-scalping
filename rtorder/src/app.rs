@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -183,13 +184,14 @@ pub struct Ops {
 #[derive(Debug, Default)]
 pub struct RestFeed {
     pub alert_every: f64,
-    on: Option<f64>,
-    last_alert: f64,
+    // 시각 칸은 전부 단조 시계(Instant) -- 벽시계는 뒤로 뛸 수 있다(2026-11-30 개발기 WSL 30초마다 ~2.9초): 재면 대체 조회·알림 간격이 그만큼 멈췄다
+    on: Option<Instant>,
+    last_alert: Option<Instant>,
     coins: std::collections::BTreeSet<String>,
     bars: std::collections::HashMap<String, (i64, f64)>,
     secs: std::collections::HashMap<String, Vec<(i64, f64)>>,
-    fetched: std::collections::HashMap<String, f64>,
-    said: std::collections::HashMap<String, f64>,
+    fetched: std::collections::HashMap<String, Instant>,
+    said: std::collections::HashMap<String, Instant>,
 }
 /// 실전송: 같은 화면 심볼을 1초 안에 다시 묻지 않는다(롱·숏 두 칸이어도 틱당 코인마다 ticker 1 + klines ≤1 = 2 이하).
 pub const REST_FEED_GAP_S: f64 = 1.0;
@@ -198,8 +200,7 @@ pub const REST_FEED_SHADOW_GAP_S: f64 = 60.0;
 impl Ops {
     /// 허브가 낡았으면 Some(마지막 수신 뒤 초 · 한 번도 못 받음 = 무한).
     fn hub_stale(&self) -> Option<f64> {
-        let f = self.feed.lock().unwrap();
-        let age = if f.last_rx > 0.0 { coreval::wall() - f.last_rx } else { f64::INFINITY };
+        let age = self.feed.lock().unwrap().rx_age();
         (age > coreval::FEED_STALE_S).then_some(age)
     }
     fn fallback_note(&mut self, line: String) {
@@ -208,26 +209,27 @@ impl Ops {
     }
     /// 허브 끊김 중 5분봉(그리고 같은 틱 1초가) -- 원본 load_market_history = REST klines 5m 의 마감 봉 · 1초가 자리 = ticker/price(마지막 체결가).
     async fn rest_bars(&mut self, asset: &str, sym: &str, age: Option<f64>) -> Vec<Value> {
-        let (now, shadow) = (self.bx.time(), self.bx.is_shadow());
+        let (now, shadow, mono) = (self.bx.time(), self.bx.is_shadow(), Instant::now());
+        let since = |t: Option<&Instant>| t.map_or(f64::INFINITY, |t| mono.duration_since(*t).as_secs_f64());
         let (mut note, mut quiet, fetch, need_bar) = {
             let rf = self.rest_feed.as_mut().unwrap();
             let first = rf.on.is_none();
             if first {
-                rf.on = Some(now);
+                rf.on = Some(mono);
             }
             rf.coins.insert(asset.to_string());
             let (mut note, mut quiet) = (vec![], vec![]);
-            if let Some(age) = age.filter(|_| first || now - rf.last_alert >= rf.alert_every) {
-                rf.last_alert = now;
+            if let Some(age) = age.filter(|_| first || since(rf.last_alert.as_ref()) >= rf.alert_every) {
+                rf.last_alert = Some(mono);
                 let a = if age.is_finite() { format!("{age:.0}초") } else { "한 번도 못 받음".into() };
                 note.push(format!("허브 가격 끊김 {a} · 거래소 직접 조회로 감시 계속 · 무장 코인 {}", rf.coins.iter().cloned().collect::<Vec<_>>().join("·")));
             }
             let gap = if shadow { REST_FEED_SHADOW_GAP_S } else { REST_FEED_GAP_S };
-            let fetch = rf.fetched.get(sym).is_none_or(|t| now - t >= gap);
+            let fetch = since(rf.fetched.get(sym)) >= gap;
             if fetch {
-                rf.fetched.insert(sym.into(), now);
-            } else if shadow && rf.said.get(sym).is_none_or(|t| now - t >= REST_FEED_SHADOW_GAP_S) {
-                rf.said.insert(sym.into(), now);
+                rf.fetched.insert(sym.into(), mono);
+            } else if shadow && since(rf.said.get(sym)) >= REST_FEED_SHADOW_GAP_S {
+                rf.said.insert(sym.into(), mono);
                 quiet.push(format!("그림자: 허브 끊김 → 거래소 직접 조회했을 것 ({sym} · 실제 요청은 {REST_FEED_SHADOW_GAP_S:.0}초에 한 번)"));
             }
             let need_bar = rf.bars.get(sym).is_none_or(|(end, _)| now >= *end as f64 + 300.0);
@@ -258,8 +260,8 @@ impl Ops {
             }
             if px.is_none() {
                 // 허브도 거래소도 못 읽는다 = 감시가 눈을 감은 상태 -- 60초에 한 번은 알림으로(나머지 틱은 로그 줄만)
-                if rf.said.get("fail").is_none_or(|t| now - t >= 60.0) {
-                    rf.said.insert("fail".into(), now);
+                if since(rf.said.get("fail")) >= 60.0 {
+                    rf.said.insert("fail".into(), mono);
                     note.push(format!("🔴허브·거래소 둘 다 가격을 못 읽음({sym}) -- 손절 감시가 멈춰 있다 · 다음 틱에 다시"));
                 } else {
                     quiet.push(format!("거래소 직접 조회 실패({sym} 가격) -- 다음 틱에 다시"));
@@ -301,7 +303,7 @@ impl WatchIo for Ops {
             let rf = self.rest_feed.as_mut().unwrap();
             let coins = std::mem::take(&mut rf.coins).into_iter().collect::<Vec<_>>().join("·");
             *rf = RestFeed { alert_every: rf.alert_every, ..Default::default() };
-            let line = format!("허브 가격 돌아옴 · 거래소 직접 조회 {:.0}초 끝 · 허브 값으로 감시 · 코인 {coins}", self.bx.time() - t0);
+            let line = format!("허브 가격 돌아옴 · 거래소 직접 조회 {:.0}초 끝 · 허브 값으로 감시 · 코인 {coins}", t0.elapsed().as_secs_f64());
             self.fallback_note(line);
         }
         tokio::select! {
