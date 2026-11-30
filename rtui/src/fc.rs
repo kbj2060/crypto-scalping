@@ -190,9 +190,9 @@ fn risk(i: &In, w: f64, m: Measure) -> [(f64, Vec<Prim>); 2] {
     let ms = |a: &str, z: f64, wt: u16| m(a, z, wt, false);
     let sc = |(h, c): (f64, Cell)| (h, srl::scene(&c, w, &ms));
     let Some(o) = o else { return [sc(plain("15분 폭", "-".into(), Col::Muted)), sc(plain("앞 1시간", "-".into(), Col::Muted))] };
-    let f2 = |x: f64| dirs::fixed(x, 2);
+    let f2 = |x: f64| crate::data::to_fixed(x, 2);
     let px = i.price.filter(|p| *p != 0.0).unwrap_or(f(&o["price"]));
-    let usd = |pct: f64| { let x = px * pct / 100.0; format!("${}", if x >= 100.0 { dirs::fixed(x, 0) } else if x >= 1.0 { dirs::fixed(x, 1) } else { dirs::fixed(x, (2.0 - x.log10().floor()) as usize) }) };
+    let usd = |pct: f64| { let x = px * pct / 100.0; format!("${}", if x >= 100.0 { crate::data::to_fixed(x, 0) } else if x >= 1.0 { crate::data::to_fixed(x, 1) } else { crate::data::to_fixed(x, (2.0 - x.log10().floor()) as usize) }) };
     let al = truthy(&o["alert"]["active"]);
     let (b80, b95) = (f(&o["band80_pct"]), f(&o["band95_pct"]));
     let q = b80 / f(&o["sigma15_pct"]);
@@ -239,15 +239,15 @@ fn xsec(i: &In, w: f64, m: Measure) -> Option<(f64, Vec<Prim>)> {
         let x = k as f64 * cw;
         let me = name.to_lowercase() == i.asset;
         v.push(rect(x, ry + 26.0, cw, 1.0, Col::Line, 1.0, 0.0));
-        let h: f64 = dirs::fixed((val.abs() / sc * 24.0).max(1.0), 0).parse().unwrap();
+        let h: f64 = crate::data::to_fixed((val.abs() / sc * 24.0).max(1.0), 0).parse().unwrap();
         let (c, y) = if *val >= 0.0 { (Col::Good, ry + 26.0 - h) } else { (Col::Bad, ry + 26.0) };
         let c = if me { let q = crate::draw::rgba(c, 1.0); let b = |u: u8| (u as f64 * 1.45).round().min(255.0) as u8; Col::Rgb(b(q.r()), b(q.g()), b(q.b())) } else { c }; // .xs-c.me i filter: brightness(1.45)
         v.push(rect(x + cw * 0.22, y, cw * 0.56, h, c, 0.55, 2.0));
         let (tc, wn, wv) = if me { (Col::Text, 800, 800) } else { (Col::Muted, 700, 400) };
-        let vs = crate::fp::tnum(&format!("{}{}", if *val >= 0.0 { "+" } else { "−" }, dirs::fixed(val.abs(), 0)));
+        let vs = crate::fp::tnum(&format!("{}{}", if *val >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(val.abs(), 0)));
         for (s, wt, cy) in [(name.clone(), wn, ry + 76.0 - 18.0), (vs, wv, ry + 76.0 - 6.0)] { v.push(text(x + (cw - m(&s, 11.0, wt, false)) / 2.0, by(cy, 11.0), s, 11.0, wt, tc, false)); }
     }
-    let ic = if truthy(&pr["xsec"]["n"]) { let c = f(&pr["xsec"]["ic"]); format!("기록 전진 IC {}{}({}회)", if c >= 0.0 { "+" } else { "−" }, dirs::fixed(c.abs(), 2), srl::js(&pr["xsec"]["n"])) } else { "전진 기록 쌓는 중".into() };
+    let ic = if truthy(&pr["xsec"]["n"]) { let c = f(&pr["xsec"]["ic"]); format!("기록 전진 IC {}{}({}회)", if c >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(c.abs(), 2), srl::js(&pr["xsec"]["n"])) } else { "전진 기록 쌓는 중".into() };
     let ny = ry + 76.0 + 4.0;
     v.push(text(0.0, by(ny + 6.5, 11.0), format!("높은 쪽 → 이후 약세 · {ic}"), 11.0, 400, Col::Muted, false));
     Some((ny + 14.85, v))

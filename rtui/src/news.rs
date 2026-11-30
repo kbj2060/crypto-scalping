@@ -6,8 +6,9 @@
 //! 안 옮긴 것: 카드 머리(제목 · #newsMeta 건수 줄) · 툴팁(title) · 제목 밑줄·초점 테 · «?» 설명 팝업(단추 모양만) · 왼쪽 요약 스크롤(넘치면 잘림) · 좁은 화면(720 이하 · 목록 520 이하 두 줄 모양 · ⑤ 600 미만 목록) · 레일 단추.
 //! ponytail: ⑤ 는 market-context 가 «available» 일 때 받은 값을 계속 쓰고 1초마다 지금 시각으로 다시 그린다(원본은 끊기면 마지막 그림에서 멈춤).
 //! ponytail: 상태는 이 파일의 thread_local(웹어셈블리 = 한 스레드) -- 공용 Feed 구조체를 안 건드리려고. 카드가 늘어 공용 자리가 생기면 그리로.
+use crate::data::to_fixed;
 use crate::fp::{Anchor, Clip, Col, Prim};
-use crate::mt::{asc, brk, cont, fixed, hm, parse_iso, rr_pts, us_local, Measure};
+use crate::mt::{asc, brk, cont, hm, parse_iso, rr_pts, us_local, Measure};
 use crate::srl::truthy;
 use crate::data::{num_or_0 as nz, num_or_nan as f};
 use serde_json::Value;
@@ -25,7 +26,7 @@ fn n0(v: &Value) -> f64 { v.as_f64().filter(|x| x.is_finite() && *x != 0.0).unwr
 /// v ?? 0
 fn s<'a>(v: &'a Value) -> &'a str { v.as_str().unwrap_or("") }
 fn jround(x: f64) -> f64 { (x + 0.5).floor() }
-fn fx(x: f64, d: usize) -> f64 { fixed(x, d).parse().unwrap_or(f64::NAN) }
+fn fx(x: f64, d: usize) -> f64 { to_fixed(x, d).parse().unwrap_or(f64::NAN) }
 /// String.prototype.slice(0, n) -- UTF-16 단위
 fn slice16(s: &str, n: usize) -> String { String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<_>>()) }
 /// LayoutUnit(1/64 px) 내림·반올림 -- 크로미움 flex 남는 높이 나누기(반올림, 앞에서부터) · align-content: space-evenly(내림)
@@ -48,8 +49,8 @@ fn n_int(v: &Value) -> String {
 /// 5030 optQ
 fn opt_q(v: &Value) -> String {
     let Some(x) = v.as_f64() else { return "-".into() };
-    if x >= 20.0 { fixed(x, 0) } else if x >= 10.0 { fixed(x, 1) } else if x >= 1.0 { fixed(x, 2) } else if x >= 0.1 { fixed(x, 3) }
-    else if x == 0.0 { "0.0".into() } else { fixed(x, (1 - x.abs().log10().floor() as i64).max(0) as usize) } // toPrecision(2)
+    if x >= 20.0 { to_fixed(x, 0) } else if x >= 10.0 { to_fixed(x, 1) } else if x >= 1.0 { to_fixed(x, 2) } else if x >= 0.1 { to_fixed(x, 3) }
+    else if x == 0.0 { "0.0".into() } else { to_fixed(x, (1 - x.abs().log10().floor() as i64).max(0) as usize) } // toPrecision(2)
 }
 
 // ── 그리기 단위(시험이 원본 잰 값과 하나씩 맞댄다) ──
@@ -329,7 +330,7 @@ fn tilt_sec(cx: &mut Cx, judged: &[&Value], now: f64, y: f64, ex: f64, ks: K) {
         let (n, pc, cn, any) = tilt(hh);
         let ty = y + 15.0 + slot + j as f64 * (27.0 + 8.0 + slot);
         cx.t(sx, ty, format!("{hh}시간 · {n}건"), 12.0, 800, 0.0, Col::Text, ks);
-        let (a, b, c) = (format!("호재 {}", cn[0]), format!(" {}% · 중립 {} · {}% ", fixed(pc[0], 0), cn[1], fixed(pc[2], 0)), format!("악재 {}", cn[2]));
+        let (a, b, c) = (format!("호재 {}", cn[0]), format!(" {}% · 중립 {} · {}% ", to_fixed(pc[0], 0), cn[1], to_fixed(pc[2], 0)), format!("악재 {}", cn[2]));
         let (wa, wb, wc) = (cx.w(&a, 12.0, 800, 0.0), cx.w(&b, 12.0, 400, 0.0), cx.w(&c, 12.0, 800, 0.0));
         let x0 = sx + sw - wa - wb - wc;
         cx.t(x0, ty, a, 12.0, 800, 0.0, Col::Good, ks);
@@ -353,7 +354,7 @@ fn coin_sec(cx: &mut Cx, judged: &[&Value], coin: &str, y: f64, ex: f64, ks: K) 
         (a, c("bullish"), c("bearish"), xs.len(), xs.iter().map(|it| n0(&it["impact"])).fold(0.0, f64::max))
     }).collect();
     let lsh = 0.42; // .h letter-spacing .04em × 10.5
-    let ms: Vec<String> = rows.iter().map(|r| if r.3 > 0 { fixed(r.4, 1) } else { "–".into() }).collect();
+    let ms: Vec<String> = rows.iter().map(|r| if r.3 > 0 { to_fixed(r.4, 1) } else { "–".into() }).collect();
     let c1 = rows.iter().map(|r| cx.w(news_asset(r.0), 12.0, 800, 0.0)).fold(cx.w("코인", 10.5, 400, lsh), f64::max);
     let c3 = rows.iter().map(|r| cx.w(&format!("{}건", r.3), 12.0, 400, 0.0)).fold(cx.w("12시간", 10.5, 400, lsh), f64::max);
     let c4 = ms.iter().map(|m| cx.w(m, 12.0, 700, 0.0)).fold(cx.w("최대 영향", 10.5, 700, lsh), f64::max);
@@ -396,7 +397,7 @@ fn top_sec(cx: &mut Cx, top: &[&Value], tops: &[(Vec<String>, f64)], now: f64, y
         let st = s(&it["sentiment"]);
         let (sc, sl) = match st { "bullish" => (Col::Good, "호재"), "bearish" => (Col::Bad, "악재"), _ => (Col::Muted, "중립") };
         cx.t(sx, c, sl, 12.0, 800, 0.0, sc, ks);
-        cx.t(sx + 38.0, c, fixed(n0(&it["impact"]), 1), 12.0, 800, 0.0, Col::Text, ks);
+        cx.t(sx + 38.0, c, to_fixed(n0(&it["impact"]), 1), 12.0, 800, 0.0, Col::Text, ks);
         let r1 = (ls.len().min(2) as f64 * LH).max(14.0);
         let kt = and(ks, [sx + 72.0, c, 308.0, r1]);
         for (n, l) in ls.iter().take(2).enumerate() {

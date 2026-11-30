@@ -7,8 +7,9 @@
 //! 안 옮긴 것: 툴팁(title) · 코인 탭 누르기(코인 이름은 글만) · 세션 받기 전 «-» · 좁은 화면 배치 · 휴대폰 «다른 포지션» 칩.
 //! ponytail: 경보 칸 폭 = 코인 탭(고정 칩 4개 · 기본 고정 eth·sol·xrp·sndk)과 나눠 줄어드는 flex 를 상수로 -- 지금 코인이 고정 밖이면 칩이 하나 늘어 실제보다 넓게 잡는다(탭을 옮기면 그 폭을 넘긴다).
 //! ponytail: 상태는 이 파일의 thread_local(웹어셈블리 = 한 스레드) -- 공용 Feed 구조체를 안 건드리려고.
+use crate::data::to_fixed;
 use crate::fp::Col;
-use crate::mt::{cont, fixed, It, Measure};
+use crate::mt::{cont, It, Measure};
 use crate::data::js_number as num; // JS Number(쓰임이 전부 `|| 0`·`> 0` 뒤)
 use serde_json::Value;
 use std::cell::RefCell;
@@ -50,7 +51,7 @@ fn mv(v: Vec<It>, dx: f64, dy: f64) -> impl Iterator<Item = It> {
 fn or0(x: f64) -> f64 { if x.is_nan() { 0.0 } else { x } }
 /// toLocaleString("en-US", 소수 d 고정)
 fn loc(x: f64, d: usize) -> String {
-    let s = fixed(x.abs(), d);
+    let s = to_fixed(x.abs(), d);
     let (ip, fp) = s.split_once('.').map_or((s.as_str(), ""), |(a, b)| (a, b));
     let mut o = String::new();
     for (k, c) in ip.chars().enumerate() { if k > 0 && (ip.len() - k) % 3 == 0 { o.push(','); } o.push(c); }
@@ -104,7 +105,7 @@ pub fn spike_chips(spk: Option<&Value>, now: f64) -> Vec<(Col, String)> {
     let ago = |e: &[f64; 3]| jround((now - e[0] - 300.0) / 60.0).max(0.0);
     let cl = |r: f64| if r < 0.0 { Col::Bad } else { Col::Good };
     let mut out: Vec<(f64, Col, String)> = vec![];
-    if let Some(nq) = last("NQ") { out.push((ago(&nq), cl(nq[2]), format!("나스닥 {}{}% · {}분", if nq[2] >= 0.0 { "+" } else { "−" }, fixed(nq[2].abs(), 2), ago(&nq)))); }
+    if let Some(nq) = last("NQ") { out.push((ago(&nq), cl(nq[2]), format!("나스닥 {}{}% · {}분", if nq[2] >= 0.0 { "+" } else { "−" }, to_fixed(nq[2].abs(), 2), ago(&nq)))); }
     let rs: Vec<(&str, [f64; 3])> = ["ZF", "ZN"].into_iter().filter_map(|k| last(k).map(|e| (k, e))).collect();
     let sign = |x: f64| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x };
     let same = rs.len() == 2 && sign(rs[0].1[2]) == sign(rs[1].1[2]);
@@ -194,8 +195,8 @@ pub fn fp_pos(a: Option<&Value>, prices: &HashMap<String, f64>, asset: &str) -> 
     let lev = num(&pos["leverage"]);
     let im = if lev > 0.0 { or0(num(&pos["notional"])).abs() / lev } else { 0.0 };
     let mp = (eq > 0.0 && im > 0.0).then(|| im / eq * 100.0);
-    Some(Pos { short: sgn < 0.0, pnl: format!("{}${}", sg(pnl), line_fmt(pnl.abs())), pct: format!("{}{}%", sg(pct), fixed(pct.abs(), 2)), entry: format!("진입 {}", line_fmt(en)),
-               margin: mp.map(|p| format!("{}%", fixed(p, if p >= 10.0 { 0 } else { 1 }))), good: pnl >= 0.0 })
+    Some(Pos { short: sgn < 0.0, pnl: format!("{}${}", sg(pnl), line_fmt(pnl.abs())), pct: format!("{}{}%", sg(pct), to_fixed(pct.abs(), 2)), entry: format!("진입 {}", line_fmt(en)),
+               margin: mp.map(|p| format!("{}%", to_fixed(p, if p >= 10.0 { 0 } else { 1 }))), good: pnl >= 0.0 })
 }
 /// .fp-pos(세로 flex 간격 4 · 줄 = 가로 flex 바닥선 맞춤 간격 8 -- `.fp-pos > div` 가 .fp-pnl-row·.fp-sub 의 10 을 이긴다) → (그림, 폭, 높이)
 pub fn pos(p: &Pos, m: Measure) -> (Vec<It>, f64, f64) {

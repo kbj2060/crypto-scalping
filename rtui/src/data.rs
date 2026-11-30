@@ -192,16 +192,30 @@ impl Candle {
     pub fn partial(&self) -> bool { self.partial == Some(true) }
 }
 
-/// JS Number.prototype.toFixed: 정확히 반인 값은 0 에서 먼 쪽으로(Rust `{:.N}` 은 짝수 쪽 -- 42.25 → "42.2" 대 JS "42.3")
-pub fn to_fixed(v: f64, d: usize) -> String {
-    if !maybe_tie(v, d) { return format!("{v:.d$}"); } // 1100 자리 전개는 동점일 수 있을 때만(매 장 수천 번 -- 11-30 풋프린트 겹침 선 1ms+)
-    let exact = format!("{:.1100}", v.abs());
-    let frac = &exact[exact.find('.').unwrap() + 1..];
-    if frac[d..].starts_with('5') && frac[d + 1..].bytes().all(|b| b == b'0') {
-        let m = 10f64.powi(d as i32);
-        return format!("{}{:.*}", if v < 0.0 { "-" } else { "" }, d, ((v.abs() * m).floor() + 1.0) / m);
+/// JS Number.prototype.toFixed(d) 그대로(rtui 의 유일한 판 -- 11-30 에 data·mt·dirs·ord 4벌을 합침):
+/// NaN → "NaN" · ±∞ → "Infinity"/"-Infinity" · 음수 = "-" + |x| 의 결과(−0 은 음수가 아니라 "0.00" · −0.001 → "-0.00") ·
+/// 정확히 반인 값은 큰 쪽(Rust `{:.N}` 은 짝수 쪽 -- 42.25 → "42.2" 대 JS "42.3").
+// ponytail: |x| ≥ 1e21 이면 JS 는 지수 글자(String(x)) -- 화면 값(가격·금액·%)은 거기 못 미친다.
+pub fn to_fixed(x: f64, d: usize) -> String {
+    if x.is_nan() { return "NaN".into(); }
+    if x.is_infinite() { return if x > 0.0 { "Infinity" } else { "-Infinity" }.into(); }
+    let a = x.abs();
+    let s = if maybe_tie(a, d) { round_exact_half_up(a, d) } else { format!("{a:.d$}") }; // 동점이 아니면 가장 가까운 쪽 = Rust 와 같다(매 장 수천 번 -- 긴 전개 생략)
+    if x < 0.0 { format!("-{s}") } else { s }
+}
+/// a(≥ 0 · 유한)의 정확한 십진 전개를 d 자리에서 반올림 -- 다음 자리 ≥ 5 면 올림(정확한 전개라 동점도 올림 = JS). 1100 자리 = f64 전개 전부.
+fn round_exact_half_up(a: f64, d: usize) -> String {
+    let e = format!("{a:.1100}");
+    let (ip, fp) = e.split_at(e.find('.').unwrap());
+    let fp = &fp[1..];
+    let mut digits: Vec<u8> = ip.bytes().chain(fp.bytes().take(d)).map(|b| b - b'0').collect();
+    if fp.as_bytes()[d] >= b'5' {
+        let mut i = digits.len();
+        loop { if i == 0 { digits.insert(0, 1); break; } i -= 1; if digits[i] == 9 { digits[i] = 0; } else { digits[i] += 1; break; } }
     }
-    format!("{v:.d$}")
+    let n = digits.len() - d;
+    let s: String = digits.iter().map(|v| (b'0' + v) as char).collect();
+    if d == 0 { s } else { format!("{}.{}", &s[..n], &s[n..]) }
 }
 /// |v|·10^d 가 정확히 «정수 + 0.5» 일 수 있나 -- 그런 수는 2^52 아래에서 곱해도 그대로 나오므로 소수 부분이 0.5 가 아니면 동점이 아니다
 pub(crate) fn maybe_tie(v: f64, d: usize) -> bool {
@@ -210,6 +224,7 @@ pub(crate) fn maybe_tie(v: f64, d: usize) -> bool {
 }
 /// Number(v.toFixed(d)) -- 동점이 아니면 글자를 거치지 않는다(반올림 방향은 동점 아닐 때 곱의 반올림과 같다 · k/10^d = 글 «k/10^d» 를 읽은 값)
 pub fn fixed_num(v: f64, d: usize) -> f64 {
+    if v == 0.0 { return 0.0; } // Number("0.00") = +0(−0 도)
     if maybe_tie(v, d) { return to_fixed(v, d).parse().unwrap(); }
     let m = 10f64.powi(d as i32);
     (v * m).round() / m
@@ -231,6 +246,16 @@ pub fn fmt_qty(v: f64) -> String {
 
 #[cfg(test)]
 mod t {
+    /// 원본 JS 값(node `x.toFixed(d)` 로 뽑음 · 11-30) -- −0·작은 음수·NaN·∞·동점·큰 수
+    #[test]
+    fn to_fixed_matches_js() {
+        for (x, d, js) in [(-0.0, 2, "0.00"), (-0.001, 2, "-0.00"), (0.0, 2, "0.00"), (-1.005, 2, "-1.00"), (f64::NAN, 2, "NaN"), (f64::INFINITY, 1, "Infinity"), (f64::NEG_INFINITY, 0, "-Infinity"),
+                           (42.25, 1, "42.3"), (-42.25, 1, "-42.3"), (0.125, 2, "0.13"), (2.5, 0, "3"), (-2.5, 0, "-3"), (1000000000000000.1, 2, "1000000000000000.13"), (999.995, 2, "1000.00"),
+                           (0.0005, 3, "0.001"), (100000000000000000000.0, 2, "100000000000000000000.00"), (-0.25, 1, "-0.3")] {
+            assert_eq!(super::to_fixed(x, d), js, "{x} {d}");
+        }
+        assert!(super::fixed_num(-0.0, 2).is_sign_positive() && super::fixed_num(-0.001, 2).is_sign_negative()); // Number("0.00") = +0 · Number("-0.00") = −0
+    }
     /// 빠른 길(maybe_tie · fixed_num) = 옛 1100 자리 전개 그대로
     #[test]
     fn to_fixed_fast_path() {
@@ -241,7 +266,8 @@ mod t {
                 let m = 10f64.powi(d as i32);
                 return format!("{}{:.*}", if v < 0.0 { "-" } else { "" }, d, ((v.abs() * m).floor() + 1.0) / m);
             }
-            format!("{v:.d$}")
+            let s = format!("{:.d$}", v.abs()); // JS: 음수 = "-" + |v| 의 결과 · −0 은 음수가 아님
+            if v < 0.0 { format!("-{s}") } else { s }
         }
         let mut x = 0x2545_f491_4f6c_dd1du64;
         let mut vs = vec![42.25, -42.25, 0.05, -0.05, 0.15, 1.005, -0.04, -0.0, 0.0, 0.25, 2.5, -2.5, 1e14 + 0.5, 3e15, 1642.45, 1642.55, 0.125];
@@ -256,7 +282,6 @@ mod t {
                 assert_eq!(super::to_fixed(v, d), slow(v, d), "{v} {d}");
                 let (a, b) = (super::fixed_num(v, d), slow(v, d).parse::<f64>().unwrap());
                 assert!(a.to_bits() == b.to_bits(), "{v} {d}: {a} vs {b}");
-                if v.is_sign_positive() { assert_eq!((crate::mt::fixed(v, d), crate::dirs::fixed(v, d)), (slow(v, d), slow(v, d)), "{v} {d}"); } // 같은 빠른 길을 쓰는 다른 toFixed 둘(음수·−0 처리는 서로 달라 안 합침)
             }
         }
     }

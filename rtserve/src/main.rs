@@ -63,6 +63,7 @@ async fn main() {
         tokio::spawn(rtserve::hub::subscribe(url, syms, cfg.live.clone()));
     }
     tokio::spawn(cfg.events.clone().run(cfg.clone(), cfg.live.clone()));
+    prewarm((*cfg).clone());
     let cfg = (*cfg).clone();
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap_or_else(|e| {
         eprintln!("bind {addr}: {e}");
@@ -73,4 +74,20 @@ async fn main() {
         r = rtserve::serve(listener, cfg) => if let Err(e) = r { eprintln!("serve: {e}"); std::process::exit(1) },
         _ = tokio::signal::ctrl_c() => {}
     }
+}
+
+/// 뜬 뒤 처음 여는 사람이 기다리던 첫 적재를 뒤에서 한 번 미리(11-30 실측 첫 요청 7.0·7.1초 → 이후 1~12ms):
+/// position-profile = 30일 5분봉 REST 24회로 책 만들기 · footprint-daily = 과거 일봉 파일 적재. 화면과 같은 handle 길(swr·밴 가드 그대로).
+// ponytail: ETH(화면 기본 코인)만 -- 다른 코인은 처음 고를 때 그대로 기다린다. 넓히려면 cfg.flows() 로.
+fn prewarm(cfg: rtserve::Config) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5)); // 뜨는 일(허브 구독·소켓)과 겹치지 않게
+        for path in ["/api/position-profile", "/api/footprint-daily"] {
+            let req = rtserve::Req { method: "GET".into(), path: path.into(), query: vec![("asset".into(), "eth".into())], headers: vec![],
+                                     raw_query: "asset=eth".into(), body: vec![], peer: "127.0.0.1".into() };
+            let t = std::time::Instant::now();
+            let status = rtserve::handle(&cfg, &req).status;
+            println!("미리 데움 {path}?asset=eth → {status} · {:.1}초", t.elapsed().as_secs_f64());
+        }
+    });
 }

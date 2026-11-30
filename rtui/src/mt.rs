@@ -5,6 +5,7 @@
 //! 안 옮긴 것: 칸·줄 툴팁(title) · «?» 설명 팝업(단추 모양만) · 줄 위에 올림·초점 테 · 상세 칸 스크롤(넘치면 잘림) · 1500px 이하 한 단 · 휴대폰 판 · 머리 단추 누르면 카드로 가기.
 //! ponytail: 줄바꿈 = UAX14 를 줄인 규칙(빈칸 뒤 · 한글/한자 옆 · 닫는 괄호·문장부호 앞과 여는 괄호 뒤는 안 끊음) -- 서버 문장에 다른 문자가 늘어 어긋나면 규칙을 더한다.
 //! ponytail: 머리 h4·꼬리 줄·figcaption 은 한 줄로 둔다(원본은 넘치면 접힘) · 오류 키 차례 = 이름순(serde_json 맵 -- 원본은 받은 차례).
+use crate::data::to_fixed;
 use crate::fp::{Anchor, Clip, Col, Prim};
 use crate::srl::{js, truthy};
 use crate::data::num_or_nan as f;
@@ -21,23 +22,6 @@ fn today_key(n: &str) -> Option<&'static str> { match n { "나스닥" => Some("N
 fn tname(k: &str) -> &'static str { match k { "NQ" => "나스닥100(XYZ100)", "SP" => "S&P500 무기한(xyz:SP500)", "VIX" => "VIX 지수(^VIX)", _ => "10년 국채선물(ZN) 가격" } }
 
 // ── JS 수·글 ──
-/// JS toFixed(d): 정확한 이진값의 십진 전개에서 반올림(동점 = 큰 쪽) · 음수 = "-" + (−x).toFixed
-pub fn fixed(x: f64, d: usize) -> String {
-    if x.is_nan() { return "NaN".into(); }
-    if x < 0.0 { return format!("-{}", fixed(-x, d)); }
-    if x.is_sign_positive() && !crate::data::maybe_tie(x, d) { return format!("{x:.d$}"); } // 동점이 아니면 가장 가까운 쪽 = 아래 자릿수 올림과 같다(120 자리 전개 생략)
-    let e = format!("{x:.120}");
-    let (ip, fp) = e.split_at(e.find('.').unwrap());
-    let fp = &fp[1..];
-    let mut digits: Vec<u8> = ip.bytes().chain(fp.bytes().take(d)).map(|b| b - b'0').collect();
-    if fp.as_bytes()[d] >= b'5' { // 다음 자리 ≥ 5 = 올림(정확한 전개라 동점도 올림 -- JS 와 같다)
-        let mut i = digits.len();
-        loop { if i == 0 { digits.insert(0, 1); break; } i -= 1; if digits[i] == 9 { digits[i] = 0; } else { digits[i] += 1; break; } }
-    }
-    let n = digits.len() - d;
-    let s: String = digits.iter().map(|v| (b'0' + v) as char).collect();
-    if d == 0 { s } else { format!("{}.{}", &s[..n], &s[n..]) }
-}
 fn num(v: &Value) -> Option<f64> { v.as_f64().filter(|x| x.is_finite()) }
 /// Math.round
 fn jround(x: f64) -> f64 { (x + 0.5).floor() }
@@ -45,11 +29,11 @@ fn jround(x: f64) -> f64 { (x + 0.5).floor() }
 fn mt_fmt(v: &Value, unit: &str) -> String {
     let Some(v) = num(v) else { return "–".into() };
     let d = match unit { "bp" => 0, "$bn" => if v.abs() < 10.0 { 1 } else { 0 }, "%" => 1, _ => 2 };
-    format!("{}{}{}", sign(v), fixed(v.abs(), d), if unit == "$bn" { "bn" } else { unit })
+    format!("{}{}{}", sign(v), to_fixed(v.abs(), d), if unit == "$bn" { "bn" } else { unit })
 }
 fn sign(v: f64) -> &'static str { if v > 0.0 { "+" } else if v < 0.0 { "−" } else { "" } }
 /// 3397 mtR
-fn mt_r(v: &Value) -> String { match num(v) { None => "–".into(), Some(v) => format!("{}{}", sign(v), fixed(v.abs(), 2)) } }
+fn mt_r(v: &Value) -> String { match num(v) { None => "–".into(), Some(v) => format!("{}{}", sign(v), to_fixed(v.abs(), 2)) } }
 fn pm(v: f64) -> &'static str { if v >= 0.0 { "+" } else { "−" } }
 /// `${x || 0}`
 fn or0(v: &Value) -> String { if truthy(v) { js(v) } else { "0".into() } }
@@ -323,7 +307,7 @@ fn ellipsis(cx: &Cx, s: &str, t: St, max: f64) -> String {
 }
 
 // ── 차트 ──
-fn fx1(x: f64) -> f64 { fixed(x, 1).parse().unwrap_or(f64::NAN) }
+fn fx1(x: f64) -> f64 { to_fixed(x, 1).parse().unwrap_or(f64::NAN) }
 /// 3457 mtDayChart(k, W, H, fut) 의 svg 요소 + 발표 이름표 [(글, 비율 pp)] -- 점 2개 미만이면 None
 fn day_chart(i: &In, k: &str, w: f64, h: f64, fut: f64) -> Option<(Vec<El>, Vec<(String, f64)>, [f64; 2])> {
     let b = i.day(k);
@@ -568,7 +552,7 @@ fn today_cell(cx: &mut Cx, i: &In, n: &str, x: f64, mid: &dyn Fn(f64) -> f64) {
     let Some(k) = today_key(n) else { return cx.t(x, mid(13.0), "—", na, 1.0) };
     let Some(v) = chg(&i.day(k)) else { return cx.t(x, mid(13.0), "…", na, 1.0) };
     if let Some((els, _, _)) = day_chart(i, k, 64.0, 20.0, 0.0) { cx.s(x, mid(20.0), 64.0, 20.0, [64.0, 20.0], false, 1.0, els); }
-    cx.t(x + 70.0, gt(mid(11.0), 11.0, 11.0, true), format!("{}{}%", pm(v), fixed(v.abs(), 2)), st(11.0, 700, true, 0.0, day_col_k(k, Some(v))), 1.0);
+    cx.t(x + 70.0, gt(mid(11.0), 11.0, 11.0, true), format!("{}{}%", pm(v), to_fixed(v.abs(), 2)), st(11.0, 700, true, 0.0, day_col_k(k, Some(v))), 1.0);
 }
 /// 위치 게이지 84×6(±0.5σ 띠 · 가운데 금 · 점 = z ±3σ)
 fn gauge(cx: &mut Cx, gx: f64, gy: f64, z: Option<f64>) {
@@ -594,7 +578,7 @@ fn detail(cx: &mut Cx, i: &In, t: &Tbl, dx: f64, dw: f64, mut y: f64) -> f64 {
     let l0 = &r0["live"];
     let ht = st(16.0, 700, false, 0.0, Col::Text);
     cx.t(dx, y, sel.to_string(), ht, 1.0);
-    let zs = num(&l0["z"]).map_or("–".into(), |z| format!("{}{}σ", pm(z), fixed(z.abs(), 1)));
+    let zs = num(&l0["z"]).map_or("–".into(), |z| format!("{}{}σ", pm(z), to_fixed(z.abs(), 1)));
     let x = dx + cx.w(sel, ht) + 12.0;
     cx.t(x, y + 2.0, format!("{} · {zs}", mt_fmt(&l0["chg13"], r0["unit"].as_str().unwrap_or(""))), st(13.0, 600, true, 0.0, Col::Text), 1.0);
     y += 19.0 + 12.0;
@@ -631,7 +615,7 @@ fn today_fig(cx: &mut Cx, i: &In, tk: &str, dx: f64, dw: f64, y: f64) -> f64 {
     fig(cx, dx, y, dw, 160.0);
     let yi = y + 11.0;
     cx.t(ix, yi, format!("{} 24시간 · 앞 12시간 주요 발표", tname(tk)), CAP, 1.0);
-    let sv = format!("오늘 {}{}%{sub}", pm(v), fixed(v.abs(), 2));
+    let sv = format!("오늘 {}{}%{sub}", pm(v), to_fixed(v.abs(), 2));
     let x = ix + iw - cx.w(&sv, CAPV);
     cx.t(x, yi - 2.0, sv, CAPV, 1.0);
     let (els, labs, [t0, now]) = day_chart(i, tk, 520.0, 110.0, 12.0).unwrap();
@@ -643,15 +627,15 @@ fn today_fig(cx: &mut Cx, i: &In, tk: &str, dx: f64, dw: f64, y: f64) -> f64 {
         let maxw = iw * (if *pp > 0.85 { *pp } else { 1.0 - pp }) * 100.0 / 100.0;
         let s = ellipsis(cx, s, lt, maxw - 6.0);
         let tw = cx.w(&s, lt);
-        let x = if *pp > 0.85 { ix + iw * (1.0 - fixed((1.0 - pp) * 100.0, 2).parse::<f64>().unwrap() / 100.0) - 3.0 - tw } else { ix + iw * fixed(pp * 100.0, 2).parse::<f64>().unwrap() / 100.0 + 3.0 };
+        let x = if *pp > 0.85 { ix + iw * (1.0 - to_fixed((1.0 - pp) * 100.0, 2).parse::<f64>().unwrap() / 100.0) - 3.0 - tw } else { ix + iw * to_fixed(pp * 100.0, 2).parse::<f64>().unwrap() / 100.0 + 3.0 };
         cx.t(x, top, s, lt, 1.0);
     }
     let dt = st(9.5, 400, false, 0.0, Col::Muted);
     let ty = dc + 110.0 + 3.0;
-    let p_now: f64 = fixed((now - t0) / (now + 12.0 * 3600.0 - t0) * 100.0, 2).parse().unwrap();
+    let p_now: f64 = to_fixed((now - t0) / (now + 12.0 * 3600.0 - t0) * 100.0, 2).parse().unwrap();
     cx.t(ix, ty, hm(t0, i.tz), dt, 1.0);
     let s = format!("지금 {}", hm(now, i.tz));
-    let right: f64 = fixed(100.0 - p_now, 2).parse().unwrap();
+    let right: f64 = to_fixed(100.0 - p_now, 2).parse().unwrap();
     let x = ix + iw * (1.0 - right / 100.0) - cx.w(&s, dt);
     cx.t(x, ty, s, dt, 1.0);
     let x = ix + iw - cx.w("+12시간", dt);
@@ -667,7 +651,7 @@ fn rel_table(cx: &mut Cx, cells: &[(&Value, &str)], dx: f64, dw: f64, y: f64) ->
     let body_rows: Vec<[String; 7]> = cells.iter().map(|(x, a)| {
         let v = &x["assets"][*a];
         let c = &x["live"]["assets"][*a];
-        [format!("{a} {}", kind_ko(x)), v["verdict"].as_str().unwrap_or("undefined").to_string(), mt_r(&v["r_p3"]), num(&v["perm_p"]).map_or("–".into(), |q| fixed(q, 3)),
+        [format!("{a} {}", kind_ko(x)), v["verdict"].as_str().unwrap_or("undefined").to_string(), mt_r(&v["r_p3"]), num(&v["perm_p"]).map_or("–".into(), |q| to_fixed(q, 3)),
          format!("{} / {}", mt_r(&v["r_first_half"]), mt_r(&v["r_second_half"])), mt_r(&v["r_2020_23"]), mt_r(&c["roll52"])]
     }).collect();
     let mut mx = [0.0f64; 7];
@@ -1198,7 +1182,7 @@ pub(crate) mod t {
     #[test]
     fn js_helpers() {
         for (x, d, e) in [(1.005, 2, "1.00"), (0.125, 2, "0.13"), (2.5, 0, "3"), (-1.25, 1, "-1.3"), (-0.04, 1, "-0.0"), (99.95, 1, "100.0"), (12.25, 1, "12.3"), (0.0, 2, "0.00"), (1234.5678, 0, "1235"), (9.995, 2, "9.99")] {
-            assert_eq!(fixed(x, d), e, "{x} {d}");
+            assert_eq!(to_fixed(x, d), e, "{x} {d}");
         }
         // 2026-03-08(일) 02:00 CST = 08:00 UTC 부터 CDT · 2026-11-01(일) 02:00 CDT = 07:00 UTC 부터 CST
         let t = |y: i64, mo: i64, d: i64, h: i64, mi: i64| (days_civil(y, mo, d) * 86400 + h * 3600 + mi * 60) as f64;

@@ -319,7 +319,7 @@ fn line_row(pen: &mut Pen, s: &St, g: crate::LastGeo, fr: &Fr) {
     let pm = s.pm_on();
     let pos = s.pos().cloned();
     let pnl = pos.as_ref().map(|q| { let en = s.entry_usdt(q, price); let sg = if St::pos_key(q).ends_with("SHORT") { -1.0 } else { 1.0 }; if price > 0.0 && en > 0.0 { (price - en) * nz(&q["qty"]).abs() * sg } else { 0.0 } }).unwrap_or(0.0);
-    let pm_s = format!("MANAGE  {}${}", if pnl >= 0.0 { "+" } else { "−" }, ord::to_fixed(pnl.abs(), 2));
+    let pm_s = format!("MANAGE  {}${}", if pnl >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(pnl.abs(), 2));
     let nosl = pos.as_ref().is_some_and(|q| { let b = &s.acct["bracket_armed"][St::pos_key(q)]; !(nz(&b["sl_price"]) > 0.0 && !truthy(&b["sl_off"])) });
     let ws = [lw("LONG"), lw("SHORT"), if pm { pen.w(&pm_s, &f12) + 40.0 + if nosl { 60.0 } else { 0.0 } } else { 0.0 }];
     let tw = ws[0] + ws[1] + 8.0 + if pm { ws[2] + 17.0 } else { 0.0 } + 12.0;
@@ -464,7 +464,7 @@ fn draft(pen: &mut Pen, s: &St, fr: &Fr, d: &ord::Draft) {
     let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
     let rs = s.reach_span(d.level);
     let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
-    let rr = pen.atag_d(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, ord::to_fixed(dp.abs(), 2)), &ms, col, false, true); // 1074 .lt-draft .lt-tag.lt-mini(점선 테)
+    let rr = pen.atag_d(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(dp.abs(), 2)), &ms, col, false, true); // 1074 .lt-draft .lt-tag.lt-mini(점선 테)
     if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
     let xr = Rect::from_min_size(pos2(rr.right() + 4.0, y - 11.0), vec2(22.0, 22.0));
     p.circle(xr.center(), 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, mu));
@@ -627,7 +627,7 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
     // 칸: [방향 수량 손익 · 평단 · 청산가] [청산 25 50 100] [선 칩 …]
     let mut items: Vec<(String, Color32, Option<A>, bool)> = vec![
         (if short { "SHORT".into() } else { "LONG".into() }, if short { bad } else { good }, None, false), (format!("{} {}", ord::num_str(qty), s.unit()), tx, None, false),
-        (format!("{}${}", if up >= 0.0 { "+" } else { "−" }, ord::to_fixed(up.abs(), 2)), if up >= 0.0 { good } else { bad }, None, false),
+        (format!("{}${}", if up >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(up.abs(), 2)), if up >= 0.0 { good } else { bad }, None, false),
         (format!("평단 {} · 청산가 {}", line_fmt(en), if liq > 0.0 { line_fmt(liq) } else { "없음".into() }), mu, None, false), ("│ 청산".into(), mu, None, false)];
     for v in [25.0, 50.0, 100.0] { items.push((format!("{}%", ord::num_str(v)), bad, Some(A::Close(v)), false)); }
     if !(truthy(&b) && !truthy(&b["lines"])) {

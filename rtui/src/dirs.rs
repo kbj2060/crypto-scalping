@@ -1,6 +1,7 @@
 //! ⑤ 예측 줄 «15분 예측»·«1시간 예측» 두 줄(app.js fcRowHtml 안 sCell 6054 · prHit 5928 · dirShortNow 5714) -- 칸 그리기는 srl.rs(같은 cell).
 //! 자료 = 같은 출처 /api/dir-short?asset=(1분 · ETH·BTC·SOL·XRP 만 · 5715 refreshDirShort) + /api/pred-record(1분 · 5917) · 실패·못 읽음 = 받아 둔 값 그대로.
 //! 안 옮긴 것: 칸 툴팁(title -- 점수·문턱·분위·적중 설명). ⑤ 줄 전체 배치·나머지 칸 = fc.rs.
+use crate::data::to_fixed;
 use crate::srl::{Cell, Right, js, truthy};
 use crate::fp::Col;
 use serde_json::Value;
@@ -8,19 +9,8 @@ use serde_json::Value;
 /// 5708 DIRSHORT_ASSETS
 pub const ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
 
-/// JS toFixed(d)(정확한 동점은 큰 쪽 -- Rust 는 짝수 쪽 · 음수 = "-" + 절댓값)
-pub(crate) fn fixed(x: f64, d: usize) -> String {
-    let a = x.abs();
-    let tie = crate::data::maybe_tie(a, d) && { // 정확한 십진 전개 -- 동점 = 소수 d+1 째 자리 5 뒤가 전부 0(동점일 수 없으면 안 편다)
-        let e = format!("{a:.80}");
-        let f = &e[e.find('.').unwrap() + 1..];
-        f[d..].starts_with('5') && f[d + 1..].bytes().all(|b| b == b'0')
-    };
-    let s = if tie { let p = 10f64.powi(d as i32); format!("{:.d$}", ((a * p).floor() + 1.0) / p) } else { format!("{a:.d$}") };
-    if x < 0.0 { format!("-{s}") } else { s }
-}
 /// 0~100 자르기 → toFixed(1) 의 수
-pub(crate) fn x1f(x: f64) -> f64 { fixed(x.clamp(0.0, 100.0), 1).parse().unwrap() }
+pub(crate) fn x1f(x: f64) -> f64 { to_fixed(x.clamp(0.0, 100.0), 1).parse().unwrap() }
 /// 같은 것 · null = 0
 fn x1(v: &Value) -> f64 { x1f(v.as_f64().unwrap_or(0.0)) }
 

@@ -9,8 +9,9 @@
 //!   툴팁(title) · 호버 테 · 초점 테 · 말줄임 아닌 줄바꿈(풀 이름·경고 줄이 넘치면 한 줄로 넘침) · 좁은 화면(900 이하) · 기간 칩 기억(localStorage).
 //! ponytail: 상태는 이 파일의 thread_local(웹어셈블리 = 한 스레드 · news.rs 와 같은 꼴) -- 공용 Feed 를 안 건드리려고.
 //! ponytail: svg 칠 경로(곡선 밑 면 · 낙폭 면)는 «곡선 → 바닥선 → 처음» 꼴만 안다(fp::Prim::Area) -- 원본 그림이 다른 꼴을 쓰면 그때 다각형 칠을 더한다.
+use crate::data::to_fixed;
 use crate::fp::{tnum, Anchor, Clip, Col, Prim};
-use crate::mt::{asc, cont, fixed, rr_pts, Measure};
+use crate::mt::{asc, cont, rr_pts, Measure};
 use crate::srl::truthy;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -21,11 +22,11 @@ fn f(v: &Value) -> f64 { match v { Value::Number(n) => n.as_f64().unwrap_or(f64:
 fn n0(v: &Value) -> f64 { let x = f(v); if x.is_nan() { 0.0 } else { x } }
 fn s(v: &Value) -> String { match v { Value::String(s) => s.clone(), Value::Null => String::new(), v => v.to_string() } }
 fn jround(x: f64) -> f64 { (x + 0.5).floor() }
-fn fx(x: f64, d: usize) -> f64 { fixed(x, d).parse().unwrap_or(f64::NAN) }
+fn fx(x: f64, d: usize) -> f64 { to_fixed(x, d).parse().unwrap_or(f64::NAN) }
 /// toLocaleString("en-US", { minimumFractionDigits: lo, maximumFractionDigits: hi }) -- 쉼표 · 0.5 는 0 에서 먼 쪽
 pub(crate) fn loc(x: f64, lo: usize, hi: usize) -> String {
     if !x.is_finite() { return if x.is_nan() { "NaN".into() } else if x > 0.0 { "∞".into() } else { "-∞".into() }; }
-    let t = fixed(x.abs(), hi);
+    let t = to_fixed(x.abs(), hi);
     let (ip, fp) = t.split_once('.').map_or((t.as_str(), ""), |(a, b)| (a, b));
     let mut fp = fp.to_string();
     while fp.len() > lo && fp.ends_with('0') { fp.pop(); }
@@ -59,16 +60,16 @@ pub(crate) fn day0(k: &str) -> f64 { let (y, m, d) = ymd(k); days_civil(y, m, d)
 pub(crate) fn hm(ms: f64) -> String { let m = (((ms + KST).floor() / 60000.0).floor() as i64).rem_euclid(1440); format!("{:02}:{:02}", m / 60, m % 60) }
 pub(crate) fn md(ms: f64) -> String { let (_, m, d) = civil(kday(ms)); format!("{m}/{d}") }
 fn su(v: f64) -> String { format!("{}${}", if v >= 0.0 { "+" } else { "−" }, loc(v.abs(), 0, if v.abs() < 100.0 { 2 } else { 0 })) }
-fn suc(v: f64) -> String { let a = v.abs(); format!("{}${}", if v >= 0.0 { "+" } else { "−" }, if a >= 1000.0 { format!("{}k", fixed(a / 1000.0, 1)) } else { fixed(a, 0) }) }
+fn suc(v: f64) -> String { let a = v.abs(); format!("{}${}", if v >= 0.0 { "+" } else { "−" }, if a >= 1000.0 { format!("{}k", to_fixed(a / 1000.0, 1)) } else { to_fixed(a, 0) }) }
 #[derive(Clone, Copy, PartialEq)]
 enum Tone { Good, Bad, Neutral }
 fn tone(v: f64) -> Tone { if v > 0.0 { Tone::Good } else if v < 0.0 { Tone::Bad } else { Tone::Neutral } }
 /// 색 칸(.good·.bad 는 칠하고 .neutral 은 물려받음)
 fn tc(t: Tone, inherit: Col) -> Col { match t { Tone::Good => Col::Good, Tone::Bad => Col::Bad, Tone::Neutral => inherit } }
 fn pct(p: Option<f64>) -> String {
-    match p.filter(|p| p.is_finite()) { None => "—".into(), Some(p) => { let a = (p * 100.0).abs(); format!("{}{}%", if p >= 0.0 { "+" } else { "−" }, if a < 10.0 { fixed(a, 1) } else { jn(jround(a)) }) } }
+    match p.filter(|p| p.is_finite()) { None => "—".into(), Some(p) => { let a = (p * 100.0).abs(); format!("{}{}%", if p >= 0.0 { "+" } else { "−" }, if a < 10.0 { to_fixed(a, 1) } else { jn(jround(a)) }) } }
 }
-fn dur(ms: f64) -> String { let m = jround(ms / 60000.0); if m < 60.0 { format!("{}분", jn(m)) } else if m < 1440.0 { format!("{}시간 {:02}분", (m / 60.0).floor(), m.rem_euclid(60.0) as i64) } else { format!("{}일", fixed(m / 1440.0, 1)) } }
+fn dur(ms: f64) -> String { let m = jround(ms / 60000.0); if m < 60.0 { format!("{}분", jn(m)) } else if m < 1440.0 { format!("{}시간 {:02}분", (m / 60.0).floor(), m.rem_euclid(60.0) as i64) } else { format!("{}일", to_fixed(m / 1440.0, 1)) } }
 fn coin(sym: &str) -> String { sym.strip_suffix("USDT").or_else(|| sym.strip_suffix("USDC")).unwrap_or(sym).to_string() }
 fn px(v: f64) -> String { let d = if v.abs() < 10.0 { 4 } else { 2 }; loc(v, d, d) }
 fn usd(v: f64) -> String { if !v.is_finite() { return "-".into(); } format!("{}${}", if v >= 0.0 { "" } else { "-" }, loc(v.abs(), 0, if v.abs() < 10.0 { 4 } else { 2 })) }
@@ -347,7 +348,7 @@ fn tabs(cx: &mut Cx, out: &mut Out, x0: f64, y: f64, on: &str, n: Option<usize>)
 #[allow(clippy::too_many_arguments)]
 fn wealth(cx: &mut Cx, a: &Value, w: &Pools, x: f64, y0: f64, wd: f64, net: f64, tp: Option<f64>, sg: Option<&Grp>, span_lab: &str) {
     let tn = |z: f64, wt: u16, c: Col| st(z, wt, false, true, c);
-    let p1 = |v: f64| format!("{}%", fixed(v, if v >= 10.0 || v == 0.0 { 0 } else { 1 }));
+    let p1 = |v: f64| format!("{}%", to_fixed(v, if v >= 10.0 || v == 0.0 { 0 } else { 1 }));
     // ① 순자산 / 오늘(줄 19 = 본문 16px 줄 · 큰 숫자 줄 32)
     cx.t(x, y0 + 4.0, format!("순자산{} / 오늘", if w.pools.len() > 1 { " · 두 풀 합" } else { "" }), tn(11.5, 400, Col::Muted));
     let hy = y0 + 19.0;
@@ -427,7 +428,7 @@ fn wealth(cx: &mut Cx, a: &Value, w: &Pools, x: f64, y0: f64, wd: f64, net: f64,
     let yy = y + 9.0;
     let rows: [(String, String, Col, String); 2] = [
         (format!("승률 ({span_lab})"), sg.map_or("—".into(), |g| format!("{}%", jn(g.win))), Col::Text,
-         sg.map_or("닫힌 왕복 없음".into(), |g| format!("{}건 · 손익비 {}", g.n, if g.al != 0.0 { fixed(g.aw / g.al.abs(), 2) } else { "—".into() }))),
+         sg.map_or("닫힌 왕복 없음".into(), |g| format!("{}건 · 손익비 {}", g.n, if g.al != 0.0 { to_fixed(g.aw / g.al.abs(), 2) } else { "—".into() }))),
         ("최대 낙폭".into(), sg.map_or("—".into(), |g| suc(g.mdd)), if sg.is_some_and(|g| g.mdd < 0.0) { Col::Bad } else { Col::Text }, format!("{span_lab} 누적 실현 기준")),
     ];
     for ((cx0, _), (l1, v, c, l2)) in cols.iter().zip(rows) {
@@ -575,7 +576,7 @@ fn stats(cx: &mut Cx, a: &[&Trip], x0: f64, y0: f64, w: f64, h: f64) {
                     cx.b(bar_x + ww, by, bar_w - ww, 12.0, Col::Bad, 1.0, 0.0);
                     (format!("{}%", jn(x.win)), Col::Text)
                 }
-                2 => { seg(cx, true, half(x.aw, mxa), Col::Good); seg(cx, false, half(x.al, mxa), Col::Bad); (if x.al != 0.0 { fixed(x.aw / x.al.abs(), 2) } else { "—".into() }, Col::Text) }
+                2 => { seg(cx, true, half(x.aw, mxa), Col::Good); seg(cx, false, half(x.al, mxa), Col::Bad); (if x.al != 0.0 { to_fixed(x.aw / x.al.abs(), 2) } else { "—".into() }, Col::Text) }
                 _ => { cx.b(bar_x, by, fl(bar_w * fx((x.mdd.abs() / mxd * 100.0).clamp(0.0, 100.0), 1) / 100.0), 12.0, Col::Bad, 1.0, 0.0); (suc(x.mdd), Col::Bad) }
             };
             cx.k = k0;
@@ -713,7 +714,7 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
         cx.t(cx0 + 6.0, iy, d.to_string(), ds);
         if let Some(o) = o {
             let dp = pct_of(o.pnl, day0(&k), day0(&k) + DAY);
-            let b = if o.pnl.abs() < 9.95 { format!("{}${}", if o.pnl >= 0.0 { "+" } else { "−" }, fixed(o.pnl.abs(), 1)) } else { suc(o.pnl) };
+            let b = if o.pnl.abs() < 9.95 { format!("{}${}", if o.pnl >= 0.0 { "+" } else { "−" }, to_fixed(o.pnl.abs(), 1)) } else { suc(o.pnl) };
             cal_val(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700);
         }
         cx.k = kc;
@@ -830,7 +831,7 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
     // 타일 여섯(6열 · 사이 8 · 안쪽 8 10 · 칸 68)
     let (mut qq, mut aa, mut peak) = (0.0f64, 0.0f64, 0.0f64);
     for g in &legs { if g[3] != 0.0 { aa = (aa * qq + g[1] * g[2]) / (qq + g[2]); qq += g[2]; } else { qq -= g[2]; } peak = peak.max(qq * aa); }
-    let pct2 = |v: f64| format!("{}{}%", if v >= 0.0 { "+" } else { "−" }, fixed((v * 100.0).abs(), 2));
+    let pct2 = |v: f64| format!("{}{}%", if v >= 0.0 { "+" } else { "−" }, to_fixed((v * 100.0).abs(), 2));
     let mark = n0(&pos["mark_price"]);
     let hold0 = peak;
     let hold = peak / fpx * (mark - fpx) * dir;
@@ -839,10 +840,10 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
     let tiles: [(&str, String, Option<String>, Option<Tone>, String); 6] = [
         ("지금", format!("{} {cn}", cq(n0(&pos["qty"]))), None, None, format!("평단 {}", px(n0(&pos["entry_price"])))),
         ("미실현", su(unreal), None, Some(tone(unreal)), format!("현재가 {}", px(mark))),
-        ("실현(부분 정리)", su(real), None, Some(tone(real)), format!("수수료 ${}", fixed(fee, 2))),
+        ("실현(부분 정리)", su(real), None, Some(tone(real)), format!("수수료 ${}", to_fixed(fee, 2))),
         ("합계", su(total), (!cut).then(|| pct2(tot_r)), Some(tone(total)), format!("{}{}", if cut { "체결 이력이 잘려 창 안 몫만 · ".to_string() } else { format!("최대 원금 {} 대비 · ", suc(peak).chars().skip(1).collect::<String>()) }, if equity > 0.0 { format!("순자산 {}", pct(Some(total / equity))) } else { String::new() })),
         ("그냥 보유였다면", if cut { "—".into() } else { su(hold) }, (!cut).then(|| pct2(hold_r)), (!cut).then(|| tone(hold)), if cut { "체결 이력이 잘려 첫 체결 모름".into() } else { format!("최대 원금 {} · 첫 진입가 @{}", suc(hold0).chars().skip(1).collect::<String>(), px(fpx)) }),
-        ("순환 효과", if cut { "—".into() } else { su(cyc) }, (!cut).then(|| { let d = (tot_r - hold_r) * 100.0; format!("{}{}%p", if d >= 0.0 { "+" } else { "−" }, fixed(d.abs(), 2)) }), (!cut).then(|| tone(cyc)), "합계 − 그냥 보유 · 수익률 차".into()),
+        ("순환 효과", if cut { "—".into() } else { su(cyc) }, (!cut).then(|| { let d = (tot_r - hold_r) * 100.0; format!("{}{}%p", if d >= 0.0 { "+" } else { "−" }, to_fixed(d.abs(), 2)) }), (!cut).then(|| tone(cyc)), "합계 − 그냥 보유 · 수익률 차".into()),
     ];
     let tcol = tracks(x0, w, &[1.0; 6], 8.0);
     for ((tx0, tw0), (lab, val, small, tn, sub)) in tcol.iter().zip(tiles) {
@@ -1115,7 +1116,7 @@ pub fn head(a: Option<&Value>, stale_min: Option<f64>, asset: &str, x0: f64, rig
             let eq = if w.pools.is_empty() { live_pos(a).iter().map(|p| n0(&p["unrealized_pnl"])).sum::<f64>() + n0(&a["balance"]["wallet"]) } else { w.total };
             x += cx.t(x, b0 + ((26.0 - cont(26.0, false)) / 2.0).floor(), usd(eq), num) + 10.0;
             x += cx.t(x, b0 + 11.0, "순자산", lab);
-            if w.pools.len() > 1 { x += 10.0 + cx.t(x + 10.0, b0 + 11.0, w.pools.iter().map(|p| format!("{} {}%", p.name, fixed(p.share, 0))).collect::<Vec<_>>().join(" · "), lab); }
+            if w.pools.len() > 1 { x += 10.0 + cx.t(x + 10.0, b0 + 11.0, w.pools.iter().map(|p| format!("{} {}%", p.name, to_fixed(p.share, 0))).collect::<Vec<_>>().join(" · "), lab); }
             // snapshotAccountPosition(2407): 이 코인 시장 심볼 · 수동 실행 심볼(execSymbolFor -- 이 코인 것일 때만)
             let market = crate::asset_cfg(asset).map_or_else(|| format!("{}USDT", asset.to_uppercase()), |c| c.0.to_string());
             let ex = &a["exec_symbols"][asset];
