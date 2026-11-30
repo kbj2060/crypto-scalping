@@ -478,22 +478,32 @@ type Chip = (u8, &'static str, &'static str, bool, Option<(Col, bool)>);
 /// 한 장의 그림 + 누르기 자리 + 상자(이 안의 누르기·휠은 차트가 안 받는다) -- x1 = 오른쪽 끝 · y = 줄 위 · sw = 화면 폭
 pub struct Out { pub items: Vec<It>, pub pops: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, pub boxes: Vec<[f64; 4]>, /** 선택 창 검색 칸 자리(열렸을 때) */ pub search: Option<[f64; 4]> }
 pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) -> Out {
-    let y0 = y;
-    let (mut v, mut pv, mut hits, mut boxes) = (vec![], vec![], vec![], vec![]);
-    // 오른쪽부터: 알림 · 테마 · 전체 ▾ · 코인 칩 · 지표
+    let mut o = Out { items: vec![], pops: vec![], hits: vec![], boxes: vec![], search: None };
+    let (more_x, row_x) = top_row(&mut o, s, x1, y, now, tz, m);
+    let (ind_x, iw, iy) = ind_btn(&mut o, s, row_x, y, m);
+    if s.ind { ind_pop(&mut o, s, ind_x + iw, iy + 34.0 + 8.0, m); }
+    let coin = s.coin_at.map(|c| coin_btn(&mut o, s, c, m));
+    if s.pop { asset_pop(&mut o, s, more_x, coin, y, sw, m); }
+    match s.ind_at { Some(_) => { o.boxes.push([row_x, y - 1.0, x1 - row_x, BH + 2.0]); o.boxes.push([ind_x, iy - 1.0, iw, 34.0]); } None => o.boxes.push([ind_x, iy - 1.0, x1 - ind_x, BH + 2.0]) }
+    o
+}
+/// 맨 위 줄 오른쪽부터: 알림 · 테마 · 전체 ▾ · 코인 칩 → («전체» 단추 왼쪽, 줄 왼쪽 끝 − 14)
+///   원본 1920 실측: 알림·다크 66(아이콘 + 글) · 사이 20 · «전체 N ▾» 12px 높이 30(위 +1) · 코인 탭과 사이 8
+#[allow(clippy::too_many_arguments)]
+fn top_row(o: &mut Out, s: &St, x1: f64, y: f64, now: f64, tz: f64, m: Measure) -> (f64, f64) {
+    let v = &mut o.items;
     let mut x = x1;
-    // 원본 1920 실측: 알림·다크 66(아이콘 + 글) · 사이 20 · «전체 N ▾» 12px 높이 30(위 +1) · 코인 탭과 사이 8
     let bw = m("알림", 11.0, 700, false) + 46.0;
     x -= bw;
-    hits.push(([x, y, bw, BH], Hit::Bell));
-    ipill(&mut v, m, x, y, "알림", s.nc_open, true);
-    if s.dot(now, tz) { bx(&mut v, x + bw - 13.0, y + 4.0, 7.0, 7.0, Col::Bad, 1.0, 3.5); }
+    o.hits.push(([x, y, bw, BH], Hit::Bell));
+    ipill(v, m, x, y, "알림", s.nc_open, true);
+    if s.dot(now, tz) { bx(v, x + bw - 13.0, y + 4.0, 7.0, 7.0, Col::Bad, 1.0, 3.5); }
     x -= 20.0;
     let th = if s.light { "글래스" } else { "다크" };
     let tw = m(th, 11.0, 700, false) + 46.0;
     x -= tw;
-    hits.push(([x, y, tw, BH], Hit::Theme));
-    ipill(&mut v, m, x, y, th, s.light, false);
+    o.hits.push(([x, y, tw, BH], Hit::Theme));
+    ipill(v, m, x, y, th, s.light, false);
     x -= 20.0;
     let more = format!("전체 {} ▾", ASSETS.len());
     let mw = m(&more, 12.0, 700, false) + 26.0;
@@ -502,150 +512,152 @@ pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) ->
     let trw = 6.0 + chips.len() as f64 * cw;
     if let Some(c) = s.mid_at { x = c + (trw + 8.0 + mw) / 2.0; } // 1단(page.rs Narrow): 코인 탭 + «전체» 묶음 = 맨 위 줄 가운데
     x -= mw;
-    hits.push(([x, y + 1.0, mw, BH - 2.0], Hit::More));
+    o.hits.push(([x, y + 1.0, mw, BH - 2.0], Hit::More));
     let more_x = x;
-    bx(&mut v, x, y + 1.0, mw, BH - 2.0, Col::White, if s.pop { 0.1 } else { 0.035 }, 999.0);
-    ol(&mut v, x, y + 1.0, mw, BH - 2.0, if s.pop { Col::Accent } else { Col::Line }, if s.pop { 0.5 } else { 1.0 }, 999.0);
-    txt(&mut v, x + 13.0, y + 9.0, &more, 12.0, 700, if s.pop { Col::Text } else { Col::Muted }, 1.0);
+    bx(v, x, y + 1.0, mw, BH - 2.0, Col::White, if s.pop { 0.1 } else { 0.035 }, 999.0);
+    ol(v, x, y + 1.0, mw, BH - 2.0, if s.pop { Col::Accent } else { Col::Line }, if s.pop { 0.5 } else { 1.0 }, 999.0);
+    txt(v, x + 13.0, y + 9.0, &more, 12.0, 700, if s.pop { Col::Text } else { Col::Muted }, 1.0);
     x -= 8.0;
     // 코인 칩 = 세그먼트(트랙 안쪽 3 · 칸 = 가장 넓은 칸 등폭 · 켜진 칸 조각)
     x -= trw;
-    bx(&mut v, x, y, trw, BH, Col::White, 0.035, 999.0);
+    bx(v, x, y, trw, BH, Col::White, 0.035, 999.0);
     for (k, a) in chips.iter().enumerate() {
         let (cx, on) = (x + 3.0 + k as f64 * cw, *a == s.active);
-        if on { bx(&mut v, cx, y + 3.0, cw, 26.0, Col::White, 0.14, 13.0); }
+        if on { bx(v, cx, y + 3.0, cw, 26.0, Col::White, 0.14, 13.0); }
         let lab = a.to_uppercase();
         let wt = if on { 800 } else { 600 };
-        txt(&mut v, cx + (cw - m(&lab, 11.0, wt, false)) / 2.0, y + 9.5, &lab, 11.0, wt, Col::White, if on { 1.0 } else { 0.72 });
-        hits.push(([cx, y + 3.0, cw, 26.0], Hit::Tab(a)));
+        txt(v, cx + (cw - m(&lab, 11.0, wt, false)) / 2.0, y + 9.5, &lab, 11.0, wt, Col::White, if on { 1.0 } else { 0.72 });
+        o.hits.push(([cx, y + 3.0, cw, 26.0], Hit::Tab(a)));
     }
-    x -= 14.0;
-    let row_x = x;
-    // 지표 단추(.fp-ind-btn · 바닥 실선 · 켠 개수 알약) -- 한 화면(s.ind_at)은 차트 위 제자리
+    (more_x, x - 14.0)
+}
+/// 지표 단추(.fp-ind-btn · 바닥 실선 · 켠 개수 알약) -- 한 화면(s.ind_at)은 차트 위 제자리 · 아니면 줄 왼쪽 끝(row_x)에 붙임 → (왼쪽, 폭, 위)
+fn ind_btn(o: &mut Out, s: &St, row_x: f64, y: f64, m: Measure) -> (f64, f64, f64) {
+    let v = &mut o.items;
     let n = s.count().to_string();
     let lw = m("지표", 12.0, 700, false) + 2.0 * 2.4; // .fp-ind-btn 자간 .2em(2.4px -- 글자마다 뒤에)
     let nb = (m(&n, 11.0, 700, true) + 10.0).max(18.0);
     let iw = 20.0 + 15.0 + 8.0 + lw + 8.0 + nb + 20.0;
-    let (ix1, y) = s.ind_at.unwrap_or((x, y));
-    let ind_x = ix1 - iw;
-    let x = ind_x;
-    hits.push(([x, y - 1.0, iw, 34.0], Hit::Ind));
+    let (ix1, y) = s.ind_at.unwrap_or((row_x, y));
+    let x = ix1 - iw;
+    o.hits.push(([x, y - 1.0, iw, 34.0], Hit::Ind));
     let ic = if s.ind { Col::Text } else { Col::Muted };
-    bx(&mut v, x, y + 32.0, iw, 1.0, if s.ind { Col::Text } else { Col::Line }, 1.0, 0.0);
+    bx(v, x, y + 32.0, iw, 1.0, if s.ind { Col::Text } else { Col::Line }, 1.0, 0.0);
     v.push(It::S { x: x + 20.0, y: y + 8.5, w: 15.0, h: 15.0, vb: [16.0, 16.0], meet: true, a: 1.0, k: false,
                    els: vec![crate::mt::El::Path { segs: vec![vec![[1.5, 12.5], [5.5, 8.0], [8.5, 10.5], [14.5, 4.0]], vec![[1.5, 14.5], [14.5, 14.5]]], c: ic, a: 1.0, sw: 1.6, dash: None, ns: false }] });
     v.push(It::T { x: x + 43.0, y: y + 10.0, s: "지표".into(), size: 12.0, wt: 700, mono: false, ls: 2.4, c: ic, a: 1.0, k: false });
-    bx(&mut v, x + 43.0 + lw + 8.0, y + 7.0, nb, 18.0, Col::Text, 0.12, 999.0);
+    bx(v, x + 43.0 + lw + 8.0, y + 7.0, nb, 18.0, Col::Text, 0.12, 999.0);
     v.push(It::T { x: x + 43.0 + lw + 8.0 + (nb - m(&n, 11.0, 700, true)) / 2.0, y: y + 9.5, s: n, size: 11.0, wt: 700, mono: true, ls: 0.0, c: ic, a: 1.0, k: false });
-    // 지표 팝업(.fp-ind-pop · 오른쪽 = 단추 오른쪽 · 아래 8 · 안쪽 12 · 묶음마다 한 줄 · 칩 높이 26 · 사이 4 · 줄 사이 8)
-    if s.ind {
-        let title = "이동평균·밴드 · VWAP · POC · 오더블록 · 스윙 · 방향 표식 — 눌러서 켜고 끄기";
-        let chip_w = |c: &Chip| m(c.2, 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 };
-        let rows: Vec<Vec<&Chip>> = (0..6).map(|g| CHIPS.iter().filter(|c| c.0 == g).collect()).collect();
-        let rw = |r: &Vec<&Chip>| r.iter().map(|c| chip_w(c)).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
-        let pw = 24.0 + rows.iter().map(rw).fold(m(title, 11.0, 400, false), f64::max);
-        let ph = 24.0 + 14.0 + 8.0 + rows.len() as f64 * (26.0 + 8.0) - 8.0;
-        let (px, py) = ((ind_x + iw - pw).max(8.0), y + 34.0 + 8.0);
-        bx(&mut pv, px, py, pw, ph, Col::Rgb(0x23, 0x28, 0x31), 1.0, 12.0);
-        ol(&mut pv, px, py, pw, ph, Col::Line, 1.0, 12.0);
-        txt(&mut pv, px + 12.0, py + 12.0, title, 11.0, 400, Col::Muted, 1.0);
-        let mut cy = py + 12.0 + 14.0 + 8.0;
-        for r in &rows {
-            let mut cx = px + 12.0;
-            for c in r {
-                let (w, on, dis, nd) = (chip_w(c), s.on(c.1), s.disabled(c.1), NO_DRAW.contains(&c.1));
-                let a = if dis { 0.4 } else { 1.0 };
-                if on { bx(&mut pv, cx, cy, w, 26.0, Col::Text, 0.07 * a, 999.0); }
-                ol(&mut pv, cx, cy, w, 26.0, if on { Col::Text } else { Col::Line }, if on { 0.22 * a } else { a }, 999.0);
-                let mut tx = cx + 9.0;
-                if let Some((sc, dash)) = c.4 {
-                    let ka = if on { 1.0 } else { 0.35 } * a;
-                    if dash { for q in 0..2 { bx(&mut pv, tx + q as f64 * 7.0, cy + 12.0, 4.0, 2.0, sc, ka, 0.0); } } else { bx(&mut pv, tx, cy + 11.5, 14.0, 3.0, sc, ka, 2.0); }
-                    tx += 19.0;
-                }
-                txt(&mut pv, tx, cy + 7.0, c.2, 11.0, 600, if on { Col::Text } else { Col::Muted }, a * if nd { 0.55 } else { 1.0 });
-                hits.push(([cx, cy, w, 26.0], Hit::Chip(c.1)));
-                cx += w + 4.0;
+    (x, iw, y)
+}
+/// 지표 팝업(.fp-ind-pop · 오른쪽 = 단추 오른쪽(right) · 위 py · 안쪽 12 · 묶음마다 한 줄 · 칩 높이 26 · 사이 4 · 줄 사이 8)
+fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
+    let pv = &mut o.pops;
+    let title = "이동평균·밴드 · VWAP · POC · 오더블록 · 스윙 · 방향 표식 — 눌러서 켜고 끄기";
+    let chip_w = |c: &Chip| m(c.2, 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 };
+    let rows: Vec<Vec<&Chip>> = (0..6).map(|g| CHIPS.iter().filter(|c| c.0 == g).collect()).collect();
+    let rw = |r: &Vec<&Chip>| r.iter().map(|c| chip_w(c)).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
+    let pw = 24.0 + rows.iter().map(rw).fold(m(title, 11.0, 400, false), f64::max);
+    let ph = 24.0 + 14.0 + 8.0 + rows.len() as f64 * (26.0 + 8.0) - 8.0;
+    let px = (right - pw).max(8.0);
+    bx(pv, px, py, pw, ph, Col::Rgb(0x23, 0x28, 0x31), 1.0, 12.0);
+    ol(pv, px, py, pw, ph, Col::Line, 1.0, 12.0);
+    txt(pv, px + 12.0, py + 12.0, title, 11.0, 400, Col::Muted, 1.0);
+    let mut cy = py + 12.0 + 14.0 + 8.0;
+    for r in &rows {
+        let mut cx = px + 12.0;
+        for c in r {
+            let (w, on, dis, nd) = (chip_w(c), s.on(c.1), s.disabled(c.1), NO_DRAW.contains(&c.1));
+            let a = if dis { 0.4 } else { 1.0 };
+            if on { bx(pv, cx, cy, w, 26.0, Col::Text, 0.07 * a, 999.0); }
+            ol(pv, cx, cy, w, 26.0, if on { Col::Text } else { Col::Line }, if on { 0.22 * a } else { a }, 999.0);
+            let mut tx = cx + 9.0;
+            if let Some((sc, dash)) = c.4 {
+                let ka = if on { 1.0 } else { 0.35 } * a;
+                if dash { for q in 0..2 { bx(pv, tx + q as f64 * 7.0, cy + 12.0, 4.0, 2.0, sc, ka, 0.0); } } else { bx(pv, tx, cy + 11.5, 14.0, 3.0, sc, ka, 2.0); }
+                tx += 19.0;
             }
-            cy += 26.0 + 8.0;
+            txt(pv, tx, cy + 7.0, c.2, 11.0, 600, if on { Col::Text } else { Col::Muted }, a * if nd { 0.55 } else { 1.0 });
+            o.hits.push(([cx, cy, w, 26.0], Hit::Chip(c.1)));
+            cx += w + 4.0;
         }
-        boxes.push([px, py, pw, ph]);
+        cy += 26.0 + 8.0;
     }
-    // 코인·주식 선택 창(#assetPop · 폭 min(540, 창 − 16) · «전체» 단추 아래 8 · 왼쪽 = 단추 왼쪽, 화면 안으로)
-    // 전체화면 코인 이름(.fp-coin-btn · 높이 34 · 안쪽 8|14 · 글 15px 800 등폭 자간 .14em · 사이 8 · 화살표 11 · 열리면 뒤집힘) -- 폭 = 41 + 글
-    let coin = s.coin_at.map(|[cx, cy]| {
-        let sym = s.active.to_uppercase();
-        let w = 8.0 + m(&sym, 15.0, 800, true) + 2.1 * sym.chars().count() as f64 + 8.0 + 11.0 + 14.0;
-        v.push(It::T { x: cx + 8.0, y: cy + 7.0, s: sym, size: 15.0, wt: 800, mono: true, ls: 2.1, c: Col::Text, a: 1.0, k: false });
-        let (a, b) = if s.pop { (7.5, 4.0) } else { (4.5, 8.0) };
-        v.push(It::S { x: cx + w - 14.0 - 11.0, y: cy + 11.5, w: 11.0, h: 11.0, vb: [12.0, 12.0], meet: true, a: 1.0, k: false,
-                       els: vec![crate::mt::El::Path { segs: vec![vec![[2.5, a], [6.0, b], [9.5, a]]], c: if s.pop { Col::Text } else { Col::Muted }, a: 1.0, sw: 1.8, dash: None, ns: false }] });
-        hits.push(([cx, cy, w, 34.0], Hit::Coin));
-        boxes.push([cx, cy, w, 34.0]);
-        [cx, cy + 34.0]
-    });
-    // 선택 창(3084·3159 .asset-pop: 안쪽 12 · 둥근 14 · 바탕 --pop-bg · 테 선) = 검색 칸(.asset-search 높이 34 · 둥근 10 · 바탕 --bg · 13px) →
-    //   묶음(.asset-grp 위 12 · 10px 700 자간 .14em · 아래 6) · 4칸 격자(사이 6) · 칸(.asset-cell 높이 38 · 둥근 10 · 바탕 글색 7% · 고른 칸 = 글색 채움 + 바탕색 글 · 이름 12px 700 안쪽 10 · ★ 32) ·
-    //   없으면 «찾는 코인·주식이 없습니다.» · 전체화면 = 단축키 줄(.asset-pop-keys 위 10 · 선 · 안쪽 8 · 11px 600)
-    let mut search = None;
-    if s.pop {
-        let w = 540f64.min(sw - 16.0);
-        let px = coin.map_or(8f64.max(more_x.min(sw - w - 8.0)), |c| c[0]);
-        let py = coin.map_or(y0 + BH + 8.0, |c| c[1] + 8.0);
-        let groups = s.pop_groups();
-        let cols = 4.0;
-        let cwid = (w - 24.0 - 6.0 * (cols - 1.0)) / cols;
-        let rows = |n: usize| (n as f64 / cols).ceil();
-        let mut h = 12.0 + 34.0;
-        for g in &groups { h += 12.0 + 12.0 + 6.0 + rows(g.1.len()) * 38.0 + (rows(g.1.len()) - 1.0).max(0.0) * 6.0; }
-        if groups.is_empty() { h += 34.0; }
-        if coin.is_some() { h += 10.0 + 1.0 + 8.0 + 17.0; }
-        h += 12.0;
-        let pop_bg = if s.light { Col::Rgb(0xf7, 0xf9, 0xfd) } else { Col::Rgb(0x1b, 0x21, 0x2b) };
-        bx(&mut pv, px, py, w, h, pop_bg, 1.0, 14.0);
-        ol(&mut pv, px, py, w, h, Col::Line, 1.0, 14.0);
-        let sr = [px + 12.0, py + 12.0, w - 24.0, 34.0];
-        bx(&mut pv, sr[0], sr[1], sr[2], sr[3], if s.light { Col::Rgb(0xdf, 0xe4, 0xee) } else { Col::Rgb(22, 26, 34) }, 1.0, 10.0);
-        ol(&mut pv, sr[0], sr[1], sr[2], sr[3], Col::Line, 1.0, 10.0);
-        if s.q.is_empty() { txt(&mut pv, sr[0] + 12.0, sr[1] + 10.0, "코인·주식 검색 (예: nv, sol)", 13.0, 400, Col::Muted, 0.8); }
-        search = Some(sr);
-        let mut gy = py + 12.0 + 34.0;
-        for (name, list) in &groups {
-            gy += 12.0;
-            pv.push(It::T { x: px + 16.0, y: gy, s: (*name).into(), size: 10.0, wt: 700, mono: false, ls: 1.4, c: Col::Muted, a: 1.0, k: false });
-            gy += 12.0 + 6.0;
-            for (k, a) in list.iter().enumerate() {
-                let (cx, cy) = (px + 12.0 + (k as f64 % cols) * (cwid + 6.0), gy + (k as f64 / cols).floor() * 44.0);
-                let on = *a == s.active;
-                bx(&mut pv, cx, cy, cwid, 38.0, Col::Text, if on { 1.0 } else { 0.07 }, 10.0);
-                txt(&mut pv, cx + 10.0, cy + 12.5, &a.to_uppercase(), 12.0, 700, if on { Col::OnFill } else { Col::Text }, 1.0);
-                let pin = s.pinned(a);
-                txt(&mut pv, cx + cwid - 32.0 + 10.0, cy + 12.5, "★", 12.0, 700, if pin { Col::Amber } else if on { Col::OnFill } else { Col::Muted }, if pin { 1.0 } else { 0.45 });
-                hits.push(([cx + cwid - 32.0, cy, 32.0, 38.0], Hit::Pin(a)));
-                hits.push(([cx, cy, cwid - 32.0, 38.0], Hit::Pick(a)));
-            }
-            gy += rows(list.len()) * 44.0 - 6.0;
+    o.boxes.push([px, py, pw, ph]);
+}
+/// 전체화면 코인 이름(.fp-coin-btn · 높이 34 · 안쪽 8|14 · 글 15px 800 등폭 자간 .14em · 사이 8 · 화살표 11 · 열리면 뒤집힘) -- 폭 = 41 + 글 → 선택 창 왼쪽 아래
+fn coin_btn(o: &mut Out, s: &St, [cx, cy]: [f64; 2], m: Measure) -> [f64; 2] {
+    let sym = s.active.to_uppercase();
+    let w = 8.0 + m(&sym, 15.0, 800, true) + 2.1 * sym.chars().count() as f64 + 8.0 + 11.0 + 14.0;
+    o.items.push(It::T { x: cx + 8.0, y: cy + 7.0, s: sym, size: 15.0, wt: 800, mono: true, ls: 2.1, c: Col::Text, a: 1.0, k: false });
+    let (a, b) = if s.pop { (7.5, 4.0) } else { (4.5, 8.0) };
+    o.items.push(It::S { x: cx + w - 14.0 - 11.0, y: cy + 11.5, w: 11.0, h: 11.0, vb: [12.0, 12.0], meet: true, a: 1.0, k: false,
+                         els: vec![crate::mt::El::Path { segs: vec![vec![[2.5, a], [6.0, b], [9.5, a]]], c: if s.pop { Col::Text } else { Col::Muted }, a: 1.0, sw: 1.8, dash: None, ns: false }] });
+    o.hits.push(([cx, cy, w, 34.0], Hit::Coin));
+    o.boxes.push([cx, cy, w, 34.0]);
+    [cx, cy + 34.0]
+}
+/// 코인·주식 선택 창(#assetPop · 폭 min(540, 창 − 16) · «전체» 단추 아래 8 · 왼쪽 = 단추 왼쪽, 화면 안으로 · 전체화면 = 코인 이름 아래)
+/// 선택 창(3084·3159 .asset-pop: 안쪽 12 · 둥근 14 · 바탕 --pop-bg · 테 선) = 검색 칸(.asset-search 높이 34 · 둥근 10 · 바탕 --bg · 13px) →
+///   묶음(.asset-grp 위 12 · 10px 700 자간 .14em · 아래 6) · 4칸 격자(사이 6) · 칸(.asset-cell 높이 38 · 둥근 10 · 바탕 글색 7% · 고른 칸 = 글색 채움 + 바탕색 글 · 이름 12px 700 안쪽
+///   없으면 «찾는 코인·주식이 없습니다.» · 전체화면 = 단축키 줄(.asset-pop-keys 위 10 · 선 · 안쪽 8 · 11px 600)
+#[allow(clippy::too_many_arguments)]
+fn asset_pop(o: &mut Out, s: &St, more_x: f64, coin: Option<[f64; 2]>, y0: f64, sw: f64, m: Measure) {
+    let pv = &mut o.pops;
+    let w = 540f64.min(sw - 16.0);
+    let px = coin.map_or(8f64.max(more_x.min(sw - w - 8.0)), |c| c[0]);
+    let py = coin.map_or(y0 + BH + 8.0, |c| c[1] + 8.0);
+    let groups = s.pop_groups();
+    let cols = 4.0;
+    let cwid = (w - 24.0 - 6.0 * (cols - 1.0)) / cols;
+    let rows = |n: usize| (n as f64 / cols).ceil();
+    let mut h = 12.0 + 34.0;
+    for g in &groups { h += 12.0 + 12.0 + 6.0 + rows(g.1.len()) * 38.0 + (rows(g.1.len()) - 1.0).max(0.0) * 6.0; }
+    if groups.is_empty() { h += 34.0; }
+    if coin.is_some() { h += 10.0 + 1.0 + 8.0 + 17.0; }
+    h += 12.0;
+    let pop_bg = if s.light { Col::Rgb(0xf7, 0xf9, 0xfd) } else { Col::Rgb(0x1b, 0x21, 0x2b) };
+    bx(pv, px, py, w, h, pop_bg, 1.0, 14.0);
+    ol(pv, px, py, w, h, Col::Line, 1.0, 14.0);
+    let sr = [px + 12.0, py + 12.0, w - 24.0, 34.0];
+    bx(pv, sr[0], sr[1], sr[2], sr[3], if s.light { Col::Rgb(0xdf, 0xe4, 0xee) } else { Col::Rgb(22, 26, 34) }, 1.0, 10.0);
+    ol(pv, sr[0], sr[1], sr[2], sr[3], Col::Line, 1.0, 10.0);
+    if s.q.is_empty() { txt(pv, sr[0] + 12.0, sr[1] + 10.0, "코인·주식 검색 (예: nv, sol)", 13.0, 400, Col::Muted, 0.8); }
+    o.search = Some(sr);
+    let mut gy = py + 12.0 + 34.0;
+    for (name, list) in &groups {
+        gy += 12.0;
+        pv.push(It::T { x: px + 16.0, y: gy, s: (*name).into(), size: 10.0, wt: 700, mono: false, ls: 1.4, c: Col::Muted, a: 1.0, k: false });
+        gy += 12.0 + 6.0;
+        for (k, a) in list.iter().enumerate() {
+            let (cx, cy) = (px + 12.0 + (k as f64 % cols) * (cwid + 6.0), gy + (k as f64 / cols).floor() * 44.0);
+            let on = *a == s.active;
+            bx(pv, cx, cy, cwid, 38.0, Col::Text, if on { 1.0 } else { 0.07 }, 10.0);
+            txt(pv, cx + 10.0, cy + 12.5, &a.to_uppercase(), 12.0, 700, if on { Col::OnFill } else { Col::Text }, 1.0);
+            let pin = s.pinned(a);
+            txt(pv, cx + cwid - 32.0 + 10.0, cy + 12.5, "★", 12.0, 700, if pin { Col::Amber } else if on { Col::OnFill } else { Col::Muted }, if pin { 1.0 } else { 0.45 });
+            o.hits.push(([cx + cwid - 32.0, cy, 32.0, 38.0], Hit::Pin(a)));
+            o.hits.push(([cx, cy, cwid - 32.0, 38.0], Hit::Pick(a)));
         }
-        if groups.is_empty() { txt(&mut pv, px + 16.0, gy + 12.0, "찾는 코인·주식이 없습니다.", 12.0, 400, Col::Muted, 1.0); gy += 34.0; }
-        if coin.is_some() {
-            gy += 10.0;
-            bx(&mut pv, px + 16.0, gy, w - 32.0, 1.0, Col::Line, 1.0, 0.0);
-            gy += 9.0;
-            let mut kx = px + 16.0;
-            for k in ["[", "]"] { ol(&mut pv, kx, gy, 15.0, 17.0, Col::Line, 1.0, 4.0); txt(&mut pv, kx + 4.5, gy + 3.5, k, 10.0, 700, Col::Muted, 1.0); kx += 19.0; }
-            txt(&mut pv, kx + 2.0, gy + 3.0, "이전·다음 · 이름 입력 후", 11.0, 600, Col::Muted, 1.0);
-            let ex = kx + 2.0 + m("이전·다음 · 이름 입력 후", 11.0, 600, false) + 5.0;
-            let ew = m("Enter", 10.0, 700, true) + 10.0;
-            ol(&mut pv, ex, gy, ew, 17.0, Col::Line, 1.0, 4.0);
-            pv.push(It::T { x: ex + 5.0, y: gy + 3.5, s: "Enter".into(), size: 10.0, wt: 700, mono: true, ls: 0.0, c: Col::Muted, a: 1.0, k: false });
-            txt(&mut pv, ex + ew + 5.0, gy + 3.0, "· 전체화면 그대로", 11.0, 600, Col::Muted, 1.0);
-        }
-        hits.push((sr, Hit::PopIn));
-        hits.push(([px, py, w, h], Hit::PopIn));
-        boxes.push([px, py, w, h]);
+        gy += rows(list.len()) * 44.0 - 6.0;
     }
-    match s.ind_at { Some(_) => { boxes.push([row_x, y0 - 1.0, x1 - row_x, BH + 2.0]); boxes.push([ind_x, y - 1.0, iw, 34.0]); } None => boxes.push([x, y - 1.0, x1 - x, BH + 2.0]) }
-    Out { items: v, pops: pv, hits, boxes, search }
+    if groups.is_empty() { txt(pv, px + 16.0, gy + 12.0, "찾는 코인·주식이 없습니다.", 12.0, 400, Col::Muted, 1.0); gy += 34.0; }
+    if coin.is_some() {
+        gy += 10.0;
+        bx(pv, px + 16.0, gy, w - 32.0, 1.0, Col::Line, 1.0, 0.0);
+        gy += 9.0;
+        let mut kx = px + 16.0;
+        for k in ["[", "]"] { ol(pv, kx, gy, 15.0, 17.0, Col::Line, 1.0, 4.0); txt(pv, kx + 4.5, gy + 3.5, k, 10.0, 700, Col::Muted, 1.0); kx += 19.0; }
+        txt(pv, kx + 2.0, gy + 3.0, "이전·다음 · 이름 입력 후", 11.0, 600, Col::Muted, 1.0);
+        let ex = kx + 2.0 + m("이전·다음 · 이름 입력 후", 11.0, 600, false) + 5.0;
+        let ew = m("Enter", 10.0, 700, true) + 10.0;
+        ol(pv, ex, gy, ew, 17.0, Col::Line, 1.0, 4.0);
+        pv.push(It::T { x: ex + 5.0, y: gy + 3.5, s: "Enter".into(), size: 10.0, wt: 700, mono: true, ls: 0.0, c: Col::Muted, a: 1.0, k: false });
+        txt(pv, ex + ew + 5.0, gy + 3.0, "· 전체화면 그대로", 11.0, 600, Col::Muted, 1.0);
+    }
+    o.hits.push((sr, Hit::PopIn));
+    o.hits.push(([px, py, w, h], Hit::PopIn));
+    o.boxes.push([px, py, w, h]);
 }
 
 /// 누르기 하나 → 상태(원본 처리기) · 코인을 바꾸면 Some(코인)
