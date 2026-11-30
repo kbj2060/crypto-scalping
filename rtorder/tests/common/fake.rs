@@ -67,6 +67,7 @@ struct Fake {
     markets: Vec<(String, String, f64)>, // 시장가 다리 (측면, 포지션 측면, 수량) -- 즉시 전량 체결
     market_err: Option<String>,          // 시장가 접수 오류
     market_exec: Option<f64>,            // 응답 executedQty(None = 보낸 수량 · Some(0) = ACK)
+    seen: Vec<(f64, f64, u32)>,          // 잠마다 (시각, 칸에 적힌 체결량, on_fill 횟수) -- 기다리는 **도중**의 모습(2026-11-30 poll_limit)
 }
 
 impl Fake {
@@ -244,6 +245,10 @@ impl Exchange for Fake {
         1_800_000_000_000 + (self.t * 1000.0) as i64
     }
     async fn nap(&mut self, sec: f64) {
+        if let Some(s) = &self.shared {
+            let f = s.lock().unwrap().filled;
+            self.seen.push((self.t, f, self.on_fills));
+        }
         self.t += self.wake_every.map_or(sec, |w| w.min(sec));
         self.apply();
     }

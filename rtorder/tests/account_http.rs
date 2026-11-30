@@ -65,3 +65,56 @@ fn norm(v: &Value) -> Value {
         x => x.clone(),
     }
 }
+
+/// 열린 포지션의 entry_at(account.rs `set_entry_at`) -- 2026-11-30 PR 200 양성 대조에서 아무 시험도 못 잡은 경로.
+/// 같은 측면에 잘린 열린 왕복(truncated_open)과 안 잘린 열린 왕복이 같이 있으면 **안 잘린 쪽**(시각 순서와 무관 · setdefault) · 잘린 것뿐이면 그것 · 없으면 updated_at.
+/// 둘이 같이 생기는 실제 경우 = 7일 창 안에서 단방향↔헤지 모드를 바꿨다: positionSide LONG 묶음은 창이 잘라(첫 체결이 매도) 맞춰 보기 실패 → 전부 잘림 · BOTH 묶음의 롱은 안 잘림.
+#[tokio::test]
+async fn entry_at_prefers_untruncated_open_trip_then_truncated_then_updated_at() {
+    let fx: Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/desk_fixture.json")).unwrap()).unwrap();
+    let base = fx["account"].as_array().unwrap().iter().find(|c| c["name"] == "normal_usdc").unwrap()["in"]["routes"].clone();
+    const T: i64 = 1_799_990_000_000;
+    let fill = |side: &str, qty: &str, dt: i64, ps: &str| json!({"symbol": "ETHUSDC", "side": side, "qty": qty, "price": "2400", "realizedPnl": "0", "commission": "0",
+                                                                 "time": T + dt, "id": T + dt, "positionSide": ps, "maker": true});
+    let risk = json!([{"symbol": "ETHUSDC", "positionSide": "LONG", "positionAmt": "0.25", "entryPrice": "2400", "markPrice": "2400", "liquidationPrice": "0", "leverage": "10",
+                       "notional": "600", "unRealizedProfit": "0", "updateTime": T + 9_000},
+                      {"symbol": "ETHUSDC", "positionSide": "SHORT", "positionAmt": "-0.1", "entryPrice": "2400", "markPrice": "2400", "liquidationPrice": "0", "leverage": "10",
+                       "notional": "-240", "unRealizedProfit": "0", "updateTime": T + 9_777}]);
+    // (이름, 체결, 롱 entry_at 이 되어야 할 진입 시각(T+)) -- 잘린 LONG 묶음: 매도 0.1 → 매수 0.3(닫힘 0.1 + 열림 0.2)
+    let cases = [
+        ("cut_newer", vec![fill("SELL", "0.1", 1_000, "LONG"), fill("BUY", "0.3", 3_000, "LONG"), fill("BUY", "0.05", 2_000, "BOTH")], 2_000),
+        ("cut_older", vec![fill("SELL", "0.1", 1_000, "LONG"), fill("BUY", "0.3", 2_000, "LONG"), fill("BUY", "0.05", 3_000, "BOTH")], 3_000),
+        ("cut_only", vec![fill("SELL", "0.1", 1_000, "LONG"), fill("BUY", "0.3", 2_000, "LONG")], 2_000),
+    ];
+    for (n, (name, fills, want)) in cases.into_iter().enumerate() {
+        let mut routes = base.clone();
+        routes["/fapi/v2/positionRisk"] = risk.clone();
+        routes["/fapi/v1/userTrades?ETHUSDC"] = json!(fills);
+        routes["/fapi/v1/openOrders?ETHUSDC"] = json!([]);
+        let srv = serve(Arc::new(move |g: &Got| {
+            let (path, q) = g.target.split_once('?').unwrap_or((&g.target, ""));
+            let key = match qmap(q).get("symbol").and_then(Value::as_str) {
+                Some(s) if path != "/fapi/v2/positionRisk" => format!("{path}?{s}"),
+                _ => path.to_string(),
+            };
+            let body = routes.get(&key).or(routes.get(path)).cloned().unwrap_or(json!({"__missing__": key}));
+            Act::Send { status: 200, ctype: "application/json".into(), body: body.to_string(), headers: vec![] }
+        }));
+        local_only(&srv.base);
+        let ban = std::env::temp_dir().join(format!("rtorder_entry_at_{}_{n}", std::process::id()));
+        let _ = std::fs::remove_file(&ban);
+        let mut bx = Binance::new(&srv.base, "test_key", "test_secret", std::time::Duration::from_secs(5), ban.clone());
+        bx.clock = Arc::new(|| 1_800_000_000.0);
+        let out = fetch_account(&mut bx, &["ETHUSDC".to_string()], "USDC", DEFAULT_TRADE_LIMIT).await.unwrap();
+        let _ = std::fs::remove_file(&ban);
+        let trades = out["trades"].as_array().unwrap();
+        let open: Vec<(i64, bool)> = trades.iter().filter(|t| t["closed"] == json!(false)).map(|t| (t["entry_time"].as_i64().unwrap() - T, t.get("truncated_open") == Some(&json!(true)))).collect();
+        let entry_of = |dt: i64| trades.iter().find(|t| t["entry_time"] == json!(T + dt)).unwrap()["entry_at"].clone();
+        let pos = |side: &str| out["positions"].as_array().unwrap().iter().find(|p| p["side"] == side).unwrap().clone();
+        assert_eq!(pos("LONG")["entry_at"], entry_of(want), "{name}: 열린 왕복 {open:?}");
+        if name != "cut_only" {
+            assert!(open.contains(&(want, false)) && open.iter().any(|o| o.1), "{name}: 잘린·안 잘린 열린 왕복이 같이 있어야 이 시험이 그 갈래를 본다 {open:?}");
+        }
+        assert_eq!(pos("SHORT")["entry_at"], pos("SHORT")["updated_at"], "{name}: 열린 왕복 없음 = updated_at");
+    }
+}
