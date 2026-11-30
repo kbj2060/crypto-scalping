@@ -126,14 +126,7 @@ pub fn py_str(v: &Value) -> String {
 
 /// 파이썬 진릿값.
 pub fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(m)) => !m.is_empty(),
-    }
+    v.is_some_and(rtbase::truthy)
 }
 
 /// `str(o.get(k) or "")`.
@@ -181,12 +174,10 @@ pub fn error_of(r: &Value) -> Option<&str> {
 
 /// `float(x)` -- 문자열·숫자. 파이썬은 실패하면 ValueError.
 pub fn py_float(v: &Value) -> Result<f64, String> {
-    match v {
-        Value::Number(n) => Ok(n.as_f64().unwrap()),
-        Value::String(s) => s.trim().parse::<f64>().map_err(|_| format!("ValueError: could not convert string to float: {}", py_str_repr(s))),
-        Value::Bool(b) => Ok(*b as i64 as f64),
-        v => Err(format!("TypeError: float() argument must be a string or a real number, not '{}'", py_type(v))),
-    }
+    rtbase::py_float(v).ok_or_else(|| match v {
+        Value::String(s) => format!("ValueError: could not convert string to float: {}", py_str_repr(s)),
+        v => format!("TypeError: float() argument must be a string or a real number, not '{}'", py_type(v)),
+    })
 }
 
 /// `float(order.get("executedQty") or 0.0)`.
@@ -198,11 +189,7 @@ pub fn executed_qty(o: &Value) -> Result<f64, String> {
 // ── 밴 기록(scripts/binance_ban_guard.py::note) ────────────────────────────────
 // 418/429 는 기록만 -- 주문·취소는 막지 않는다: 손절 청산을 가짜 밴 기록으로 멈추면 더 위험하다(signed 주석). 그래서 이 크레이트는 ban_remaining 으로 요청을 막지 않는다.
 
-/// 해제까지 남은 초(파일 없음·깨짐 = 0).
-pub fn ban_remaining(path: &std::path::Path, now: f64) -> f64 {
-    std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse::<f64>().ok()).map_or(0.0, |u| (u - now).max(0.0))
-}
-
+/// rtbase::ban_note 와 규칙은 같지만 돌려주는 값(새로 적은 남은 초)·실패 때 조용함이 달라 그대로 둔다.
 /// 418 은 본문의 «banned until <13자리 ms>», 429 는 Retry-After(숫자만 · 없으면 30초, 418 은 120초). 더 긴 기록이 있으면 안 덮는다. 돌려주기 = 새로 적은 남은 초(안 적었으면 0).
 pub fn ban_note(path: &std::path::Path, status: u16, body: &str, retry_after: Option<&str>, now: f64) -> f64 {
     if status != 418 && status != 429 {
@@ -216,7 +203,7 @@ pub fn ban_note(path: &std::path::Path, status: u16, body: &str, retry_after: Op
         Some(r) => now + r.parse::<f64>().unwrap(),
         None => now + if status == 418 { 120.0 } else { 30.0 },
     });
-    if until <= now + ban_remaining(path, now) {
+    if until <= now + rtbase::ban_left(path, now) {
         return 0.0; // 이미 더 긴 기록이 있다
     }
     if let Some(dir) = path.parent() {

@@ -353,6 +353,23 @@ fn finish(s: &Shared, phase: Phase) {
     (g.phase, g.done) = (phase, true);
 }
 
+/// 사용자가 남긴 사유(빈 글자면 `dflt`).
+fn action_reason_or(g: &ExecState, dflt: &str) -> String {
+    g.action_reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| dflt.into())
+}
+
+/// D11: 원본은 이 호가 조회가 try 밖이라 예외가 settle 의 «집행 오류»로 간다(그 시점 걸린 주문 없음) -- 같은 결과(error)로 끝낸다. None = 끝냈다.
+async fn maker_price_or_error<E: Exchange>(ex: &mut E, side: &str, symbol: &str, s: &Shared) -> Option<f64> {
+    match maker_price(ex, side, symbol).await {
+        Ok((p, _, _)) => Some(p),
+        Err(x) => {
+            st(s).error = Some(format!("집행 오류: 호가 조회 실패 {x} — 거래소에서 직접 확인하세요"));
+            finish(s, Phase::Error);
+            None
+        }
+    }
+}
+
 /// 시장가 다리(원본 signed POST MARKET). 오류면 taker_failed(taker_qty 0 · error) -- 원본은 불명 응답도 조회하지 않는다(그대로).
 /// 성공이면 체결량 = 응답 executedQty, 0 이면 보낸 수량(«ACK 면 전량», E10). `filled_of` 가 상태 filled 를 정한다(경로마다 원본이 다르다 -- D3).
 async fn taker<E: Exchange>(ex: &mut E, c: &Common<'_>, qty: f64, s: &Shared, filled_of: impl Fn(f64, f64) -> f64, reason: Option<&'static str>) {
@@ -406,7 +423,7 @@ pub async fn run_entry<E: Exchange>(ex: &mut E, plan: &ExecPlan, s: &Shared) {
     if st(s).action == Some(Action::Cancel) {
         // 2026-10-11 대기 취소 -- 잔량은 시장가로 안 넘긴다(든 몫은 그대로, 손절은 호출부, E18)
         let mut g = st(s);
-        g.cancel_reason = Some(g.action_reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| "사용자 취소".into()));
+        g.cancel_reason = Some(action_reason_or(&g, "사용자 취소"));
         drop(g);
         return finish(s, Phase::Cancelled);
     }
@@ -522,19 +539,12 @@ pub async fn run_entry_stop<E: Exchange>(ex: &mut E, plan: &ExecPlan, s: &Shared
     if action.is_some() {
         let mut g = st(s);
         g.taker_qty = 0.0;
-        g.cancel_reason = Some(g.action_reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| "사용자 취소".into()));
+        g.cancel_reason = Some(action_reason_or(&g, "사용자 취소"));
         drop(g);
         return finish(s, Phase::Cancelled);
     }
     st(s).triggered = Some(ex.wall_ms() as f64 / 1000.0);
-    // D11: 원본은 이 호가 조회가 try 밖이라 예외가 settle 의 «집행 오류»로 간다(그 시점 걸린 주문 없음)
-    let price = match maker_price(ex, &plan.side, &plan.symbol).await {
-        Ok((p, _, _)) => p,
-        Err(x) => {
-            st(s).error = Some(format!("집행 오류: 호가 조회 실패 {x} — 거래소에서 직접 확인하세요"));
-            return finish(s, Phase::Error);
-        }
-    };
+    let Some(price) = maker_price_or_error(ex, &plan.side, &plan.symbol, s).await else { return };
     run_entry(ex, &ExecPlan { price, maker_only: true, ..plan }, s).await;
 }
 
@@ -598,31 +608,7 @@ pub async fn run_entry_limit<E: Exchange>(ex: &mut E, plan: &ExecPlan, s: &Share
             let mut g = st(s);
             (g.order_id, g.client_order_id, g.limit_price) = (oid, Some(cid), price);
         }
-        let (mut this_filled, mut status, mut last_chk) = (0.0, String::new(), ex.now());
-        while ex.now() < deadline && { let g = st(s); g.action.is_none() && g.amend.is_none() } {
-            ex.nap(POLL_SEC).await;
-            let Ok(cur) = ex.get_order(&c, &OrderRef::Id(oid)).await else { continue };
-            (this_filled, status) = (cur.executed_qty, cur.status);
-            st(s).filled = r8(done + this_filled);
-            if this_filled > 0.0 && on_fill {
-                ex.on_fill().await;
-                on_fill = false;
-            }
-            if terminal(&status) {
-                break;
-            }
-            if reprice && done + this_filled == 0.0 && st(s).reprices < REPRICE_MAX && ex.now() - last_chk >= REPRICE_SEC {
-                // 체결 시작 뒤엔 안 건드린다(큐 자리 · 부분 체결 수량 어긋남)
-                last_chk = ex.now();
-                let px = ex.reprice().await.ok().flatten().filter(|p| *p != 0.0);
-                let mut g = st(s);
-                if let Some(px) = px {
-                    if (px / price - 1.0).abs() >= REPRICE_MIN_REL && g.amend.is_none() && g.action.is_none() {
-                        g.amend = Some(Amend { price: px, qty: None, auto: true });
-                    }
-                }
-            }
-        }
+        let (mut this_filled, status) = poll_limit(ex, &c, oid, s, deadline, done, price, reprice, &mut on_fill).await;
         outside = terminal(&status) && status != "FILLED"; // 우리가 취소하기 전에 끝났다 = 거래소(앱)에서 취소됨
         if !terminal(&status) {
             match ensure_closed(ex, &c, oid, 3).await {
@@ -666,44 +652,73 @@ pub async fn run_entry_limit<E: Exchange>(ex: &mut E, plan: &ExecPlan, s: &Share
         st(s).filled = r8(done);
         taker(ex, &c, remaining, s, |f, d| r8(f + d), Some("지금 시장가(사용자)")).await;
     } else if action == Some(Action::Peg) && !outside {
-        // 2026-11-09 사용자 «taker 말고 peg 버튼»: 취소 확인 뒤 남은 수량을 최우선 호가 따라가기 · 마감 뒤 잔량은 버림(시장가 없음, E26).
-        {
-            let mut g = st(s);
-            g.action = None; // fill_maker 는 action=cancel 만 멈춤으로 본다 -- 비워 둬야 따라가는 중 ✕ 취소가 먹는다
-            g.pegged = Some(ex.wall_ms() as f64 / 1000.0); // 원본 state["pegged"] = now_iso()
-        }
-        // D11: 원본은 이 호가 조회가 try 밖이라 예외가 settle 의 «집행 오류»로 간다(그 시점 걸린 주문 없음). 같은 결과(error)로 옮긴다.
-        let px = match maker_price(ex, c.side, c.symbol).await {
-            Ok((p, _, _)) => p,
-            Err(x) => {
-                st(s).error = Some(format!("집행 오류: 호가 조회 실패 {x} — 거래소에서 직접 확인하세요"));
-                return finish(s, Phase::Error);
-            }
-        };
-        st(s).logs.push(format!("limit entry: PEG 따라가기 시작 {} {} {} @ {}", c.symbol, ps, round_repr(remaining), round_repr(px)));
-        let (got, px, rp, err) = fill_maker(ex, &c, px, remaining, ex.now() + FALLBACK_SEC, s).await;
-        let mut g = st(s);
-        (g.filled, g.repegs, g.limit_price, g.taker_qty) = (r8(done + got), rp, px, 0.0);
-        let ph = if let Some((ph, e)) = err {
-            g.error = Some(e);
-            ph
-        } else if r8(remaining - got) <= 0.0 {
-            Phase::FilledMaker
-        } else {
-            g.cancel_reason = Some(g.action_reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| "따라가기 마감 — 남은 수량 버림(시장가 없음)".into()));
-            Phase::Cancelled
-        };
-        let line = format!("limit entry: PEG 끝 {} 체결 {} 리페그 {rp} 마지막 {}", crate::watch::phase_name(ph), round_repr(g.filled), round_repr(px));
-        g.logs.push(line);
-        drop(g);
-        finish(s, ph);
+        peg_rest(ex, &c, s, remaining, done).await;
     } else {
         let mut g = st(s);
         g.taker_qty = 0.0;
         g.cancel_reason = Some(if action.is_some() {
-            g.action_reason.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| "사용자 취소".into())
+            action_reason_or(&g, "사용자 취소")
         } else if outside { "거래소에서 취소됨".into() } else { "대기 시간 만료".into() });
         drop(g);
         finish(s, Phase::Cancelled);
     }
+}
+
+/// 걸린 지정가 하나를 끝·마감·action·amend 까지 지켜본다 -- 돌려주기 = (이 주문 체결량, 마지막 상태).
+/// 체결 시작 전이면 basis 재조정을 amend 로 건다(reprice · E23).
+#[allow(clippy::too_many_arguments)]
+async fn poll_limit<E: Exchange>(ex: &mut E, c: &Common<'_>, oid: Option<i64>, s: &Shared, deadline: f64, done: f64, price: f64, reprice: bool, on_fill: &mut bool) -> (f64, String) {
+    let (mut this_filled, mut status, mut last_chk) = (0.0, String::new(), ex.now());
+    while ex.now() < deadline && { let g = st(s); g.action.is_none() && g.amend.is_none() } {
+        ex.nap(POLL_SEC).await;
+        let Ok(cur) = ex.get_order(c, &OrderRef::Id(oid)).await else { continue };
+        (this_filled, status) = (cur.executed_qty, cur.status);
+        st(s).filled = r8(done + this_filled);
+        if this_filled > 0.0 && *on_fill {
+            ex.on_fill().await;
+            *on_fill = false;
+        }
+        if terminal(&status) {
+            break;
+        }
+        if reprice && done + this_filled == 0.0 && st(s).reprices < REPRICE_MAX && ex.now() - last_chk >= REPRICE_SEC {
+            // 체결 시작 뒤엔 안 건드린다(큐 자리 · 부분 체결 수량 어긋남)
+            last_chk = ex.now();
+            let px = ex.reprice().await.ok().flatten().filter(|p| *p != 0.0);
+            let mut g = st(s);
+            if let Some(px) = px {
+                if (px / price - 1.0).abs() >= REPRICE_MIN_REL && g.amend.is_none() && g.action.is_none() {
+                    g.amend = Some(Amend { price: px, qty: None, auto: true });
+                }
+            }
+        }
+    }
+    (this_filled, status)
+}
+
+/// 2026-11-09 사용자 «taker 말고 peg 버튼»: 취소 확인 뒤 남은 수량을 최우선 호가 따라가기 · 마감 뒤 잔량은 버림(시장가 없음, E26).
+async fn peg_rest<E: Exchange>(ex: &mut E, c: &Common<'_>, s: &Shared, remaining: f64, done: f64) {
+    {
+        let mut g = st(s);
+        g.action = None; // fill_maker 는 action=cancel 만 멈춤으로 본다 -- 비워 둬야 따라가는 중 ✕ 취소가 먹는다
+        g.pegged = Some(ex.wall_ms() as f64 / 1000.0); // 원본 state["pegged"] = now_iso()
+    }
+    let Some(px) = maker_price_or_error(ex, c.side, c.symbol, s).await else { return };
+    st(s).logs.push(format!("limit entry: PEG 따라가기 시작 {} {} {} @ {}", c.symbol, c.position_side, round_repr(remaining), round_repr(px)));
+    let (got, px, rp, err) = fill_maker(ex, c, px, remaining, ex.now() + FALLBACK_SEC, s).await;
+    let mut g = st(s);
+    (g.filled, g.repegs, g.limit_price, g.taker_qty) = (r8(done + got), rp, px, 0.0);
+    let ph = if let Some((ph, e)) = err {
+        g.error = Some(e);
+        ph
+    } else if r8(remaining - got) <= 0.0 {
+        Phase::FilledMaker
+    } else {
+        g.cancel_reason = Some(action_reason_or(&g, "따라가기 마감 — 남은 수량 버림(시장가 없음)"));
+        Phase::Cancelled
+    };
+    let line = format!("limit entry: PEG 끝 {} 체결 {} 리페그 {rp} 마지막 {}", crate::watch::phase_name(ph), round_repr(g.filled), round_repr(px));
+    g.logs.push(line);
+    drop(g);
+    finish(s, ph);
 }

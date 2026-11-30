@@ -478,21 +478,7 @@ pub async fn run(cfg: &Config, mk: &dyn Fn() -> Binance, stop: Stop, hub: Arc<Hu
     let feed = Arc::new(Mutex::new(Feed::default()));
     let shadow = mk().is_shadow();
     let front = Arc::new(Front::default());
-    // 🔴그림자 = 같은 IP 의 파이썬 주문 경로 가중치를 지킨다: 감시 틱 계좌 캐시 60초 · 체결 뒤 다시 읽기 최소 30초 · userTrades 건너뜀(한 번 읽기 가중치 77 → 22)
-    //   실전송은 원본 그대로(10초 · 3초 · userTrades 포함)
-    let acct = Arc::new({
-        let mut a = SharedAccount::new(&cfg.eth_symbol);
-        if shadow {
-            a.ttl = cfg.shadow_account_ttl;
-            a.book.get_mut().trades = false;
-        } else {
-            // 2026-11-30 가중치 줄이기(사용자 «권장대로»): 실전송 감시 틱(10초)마다 11심볼 userTrades(가중치 55)를 다시 묻던 것 → 심볼별 60초 기억 ·
-            //   체결 알림 뒤 갱신기·화면 ?fresh=1 은 그 자리에서 새로(SharedAccount::refresh) -- 원장·entry_at 이 최대 60초 늦을 수 있는 건 체결 없는 동안뿐
-            a.book.get_mut().fills_ttl = cfg.trades_ttl;
-            if let Some(d) = &cfg.screen_dir { a.screen = Some(tokio::sync::Mutex::new(crate::screen::Screen::new(d.clone()))); }
-        }
-        a
-    });
+    let acct = Arc::new(shared_account(cfg, shadow));
     let desk = Arc::new(DeskCell::new(Desk::new(Watcher::new(&cfg.dir, &cfg.eth_symbol))));
     let ops = |front: &Arc<Front>| Ops { bx: mk(), feed: feed.clone(), hub: hub.clone(), stop: stop.notify.clone(), stopped: stop.flag.clone(), would: would.clone(), alerts: vec![],
                                          telegram: cfg.telegram.clone(), front: front.clone(),
@@ -541,37 +527,8 @@ pub async fn run(cfg: &Config, mk: &dyn Fn() -> Binance, stop: Stop, hub: Arc<Hu
             }
             io.quotes.now = io.ops.bx.time();
             coreval::sync_cached(&feed.lock().unwrap(), &mut io.quotes); // 받아 둔 호가·변동성(허브) -- 낡으면 Cached 가 REST 로
-            {
-                // 틱은 칸 **사본**에서 돈다(칸 잠금을 쥐지 않는다 -- 원본처럼 기다리는 사이 접수가 돈다). 사본과 원본을 잇는 것:
-                // ① exiting 표시 = 같은 Arc(B1) ② 발동 청산의 칸 = `Wired::run_exit_at` 이 원본에 «submitting»·결과를 올린다
-                // ③ 틱 끝에 원본으로: 올린 칸의 마지막 값 · 대기 칸에 쓴 취소(action) -- 도는 대기 집행에 바로(push_live) · 로그·알림 표시
-                // 접수 핸들러가 원본 칸에 남긴 로그 줄은 사본으로 한 번만 가져간다 -- 원본에 남기면 틱마다(2초) 같은 줄을 다시 찍는다
-                //   (2026-11-22 서버 실측: 취소 한 번이 1분에 44줄 · 로그가 줄 수 × 틱 수로 자람)
-                let mut w2 = {
-                    let mut d = desk.lock().await;
-                    let w = d.w.clone();
-                    d.w.logs.clear();
-                    w
-                };
-                let waits0 = w2.waits.clone();
-                if let Err(e) = w2.drain_tp_fills(&hub.tp_fills) {
-                    w2.log(format!("tp_leg_filled: {e}"));
-                }
-                io.touched.clear();
-                // R5: 멈춤 신호면 도는 틱(손절 청산 따라가기 포함)도 그 자리에서 취소한다(원본 stop_bracket_watcher 가 감시 작업을 cancel)
-                let r = tokio::select! { r = w2.bracket_tick(&mut io) => Some(r), _ = stop.notify.notified() => None };
-                let Some(r) = r else { break };
-                if let Err(e) = r {
-                    w2.log(format!("bracket watch: {e}"));
-                }
-                let mut d = desk.lock().await;
-                let touched: Vec<_> = io.touched.drain(..).collect();
-                merge_tick(&mut d, &mut w2, &waits0, &touched);
-                let mut l = std::mem::take(&mut w2.logs);
-                l.extend(hub.logs.lock().unwrap().drain(..));
-                l.extend(io.ops.alerts.drain(..));
-                echo(&mut logs, l);
-            }
+            let Some(l) = watch_tick(&desk, &mut io, &hub, &stop).await else { break };
+            echo(&mut logs, l);
             ticks += 1;
             if cfg.max_ticks.is_some_and(|m| ticks >= m) {
                 stop.stop();
@@ -606,58 +563,8 @@ pub async fn run(cfg: &Config, mk: &dyn Fn() -> Binance, stop: Stop, hub: Arc<Hu
             d.serve(l, &stop).await;
         }
     };
-    // 2026-11-23 원장 주기(원본 keep_trip_ledger · 300초): 브라우저가 닫혀 있어도 닫힌 왕복을 적는다 -- 거래소 userTrades 는 7일이 지나면 사라진다
-    let ledger = async {
-        if acct.screen.is_some() {
-            let mut rest = mk();
-            loop {
-                match acct.cached(&mut rest, None).await {
-                    Ok(p) => {
-                        for l in acct.with_screen(p, &mut rest).await.1 {
-                            println!("{l}");
-                        }
-                    }
-                    Err(e) => println!("account_round_trips cycle failed (will retry next cycle): {e}"),
-                }
-                tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs_f64(crate::screen::RECORD_SEC)) => {}, _ = stop.notify.notified() => break }
-                if stop.flag.load(Ordering::SeqCst) {
-                    break;
-                }
-            }
-        }
-    };
-    // 요청 계량 한 줄(서버에서 그림자가 더하는 가중치를 본다) -- 실전송도 찍는다(쉼은 그림자만)
-    let meter = async {
-        let _ = crate::http::meter::take();
-        loop {
-            tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs_f64(cfg.meter_sec)) => {}, _ = stop.notify.notified() => break }
-            if stop.flag.load(Ordering::SeqCst) {
-                break;
-            }
-            let (n, w, used, skipped) = crate::http::meter::take();
-            let line = format!("rtorder 요청 계량 · 지난 {}초 · 요청 {n} · 가중치 {w}(추정) · 거래소 사용 가중치(마지막 응답) {used} · 쉰 요청 {skipped}{}",
-                               cfg.meter_sec, if shadow { " · 그림자" } else { "" });
-            // 허브: 구독 루프가 남긴 닫힘 사유 + N초 넘게 못 받았으면 한 줄(떠 있고 panic 0 인데 감시 자료가 빈 상태를 드러낸다)
-            let mut lines = vec![line];
-            {
-                let mut f = feed.lock().unwrap();
-                lines.append(&mut f.logs);
-                if cfg.hub_url.is_some() {
-                    let h = f.health(coreval::wall());
-                    if h["stale"] == true {
-                        lines.push(format!("rtorder 허브 가격 못 받음 · 마지막 수신 뒤 {}초 · 연결 {} · 붙은 횟수 {}", h["last_rx_age_s"], h["connected"], h["connects"]));
-                    }
-                }
-            }
-            for line in lines {
-                if cfg.echo {
-                    println!("{line}");
-                } else {
-                    hub.logs.lock().unwrap().push(line);
-                }
-            }
-        }
-    };
+    let ledger = ledger_loop(&acct, mk, &stop);
+    let meter = meter_loop(cfg, shadow, &feed, &hub, &stop);
     tokio::join!(watch, stream, refresher, sub, door, meter, ledger);
     let mut d = desk.lock().await;
     logs.extend(std::mem::take(&mut d.w.logs));
@@ -665,4 +572,107 @@ pub async fn run(cfg: &Config, mk: &dyn Fn() -> Binance, stop: Stop, hub: Arc<Hu
     logs.extend(io.ops.alerts.drain(..));
     let would = would.lock().unwrap().clone();
     Summary { ticks, logs, would, shadow }
+}
+
+/// 계좌 한 곳. 🔴그림자 = 같은 IP 의 파이썬 주문 경로 가중치를 지킨다: 감시 틱 계좌 캐시 60초 · 체결 뒤 다시 읽기 최소 30초 · userTrades 건너뜀(한 번 읽기 가중치 77 → 22)
+///   실전송은 원본 그대로(10초 · 3초 · userTrades 포함)
+fn shared_account(cfg: &Config, shadow: bool) -> SharedAccount {
+    let mut a = SharedAccount::new(&cfg.eth_symbol);
+    if shadow {
+        a.ttl = cfg.shadow_account_ttl;
+        a.book.get_mut().trades = false;
+    } else {
+        // 2026-11-30 가중치 줄이기(사용자 «권장대로»): 실전송 감시 틱(10초)마다 11심볼 userTrades(가중치 55)를 다시 묻던 것 → 심볼별 60초 기억 ·
+        //   체결 알림 뒤 갱신기·화면 ?fresh=1 은 그 자리에서 새로(SharedAccount::refresh) -- 원장·entry_at 이 최대 60초 늦을 수 있는 건 체결 없는 동안뿐
+        a.book.get_mut().fills_ttl = cfg.trades_ttl;
+        if let Some(d) = &cfg.screen_dir { a.screen = Some(tokio::sync::Mutex::new(crate::screen::Screen::new(d.clone()))); }
+    }
+    a
+}
+
+/// 감시 틱 하나 -- 돌려주기 = 이번 틱 로그 줄(None = 멈춤 신호).
+async fn watch_tick(desk: &DeskCell, io: &mut Wired<Ops, Binance, Cached<Binance>, GuardEx>, hub: &Hub, stop: &Stop) -> Option<Vec<String>> {
+    // 틱은 칸 **사본**에서 돈다(칸 잠금을 쥐지 않는다 -- 원본처럼 기다리는 사이 접수가 돈다). 사본과 원본을 잇는 것:
+    // ① exiting 표시 = 같은 Arc(B1) ② 발동 청산의 칸 = `Wired::run_exit_at` 이 원본에 «submitting»·결과를 올린다
+    // ③ 틱 끝에 원본으로: 올린 칸의 마지막 값 · 대기 칸에 쓴 취소(action) -- 도는 대기 집행에 바로(push_live) · 로그·알림 표시
+    // 접수 핸들러가 원본 칸에 남긴 로그 줄은 사본으로 한 번만 가져간다 -- 원본에 남기면 틱마다(2초) 같은 줄을 다시 찍는다
+    //   (2026-11-22 서버 실측: 취소 한 번이 1분에 44줄 · 로그가 줄 수 × 틱 수로 자람)
+    let mut w2 = {
+        let mut d = desk.lock().await;
+        let w = d.w.clone();
+        d.w.logs.clear();
+        w
+    };
+    let waits0 = w2.waits.clone();
+    if let Err(e) = w2.drain_tp_fills(&hub.tp_fills) {
+        w2.log(format!("tp_leg_filled: {e}"));
+    }
+    io.touched.clear();
+    // R5: 멈춤 신호면 도는 틱(손절 청산 따라가기 포함)도 그 자리에서 취소한다(원본 stop_bracket_watcher 가 감시 작업을 cancel)
+    let r = tokio::select! { r = w2.bracket_tick(io) => Some(r), _ = stop.notify.notified() => None };
+    let r = r?;
+    if let Err(e) = r {
+        w2.log(format!("bracket watch: {e}"));
+    }
+    let mut d = desk.lock().await;
+    let touched: Vec<_> = io.touched.drain(..).collect();
+    merge_tick(&mut d, &mut w2, &waits0, &touched);
+    let mut l = std::mem::take(&mut w2.logs);
+    l.extend(hub.logs.lock().unwrap().drain(..));
+    l.extend(io.ops.alerts.drain(..));
+    Some(l)
+}
+
+/// 2026-11-23 원장 주기(원본 keep_trip_ledger · 300초): 브라우저가 닫혀 있어도 닫힌 왕복을 적는다 -- 거래소 userTrades 는 7일이 지나면 사라진다
+async fn ledger_loop(acct: &SharedAccount, mk: &dyn Fn() -> Binance, stop: &Stop) {
+    if acct.screen.is_some() {
+        let mut rest = mk();
+        loop {
+            match acct.cached(&mut rest, None).await {
+                Ok(p) => {
+                    for l in acct.with_screen(p, &mut rest).await.1 {
+                        println!("{l}");
+                    }
+                }
+                Err(e) => println!("account_round_trips cycle failed (will retry next cycle): {e}"),
+            }
+            tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs_f64(crate::screen::RECORD_SEC)) => {}, _ = stop.notify.notified() => break }
+            if stop.flag.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+    }
+}
+
+/// 요청 계량 한 줄(서버에서 그림자가 더하는 가중치를 본다) -- 실전송도 찍는다(쉼은 그림자만)
+async fn meter_loop(cfg: &Config, shadow: bool, feed: &Mutex<Feed>, hub: &Hub, stop: &Stop) {
+    let _ = crate::http::meter::take();
+    loop {
+        tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs_f64(cfg.meter_sec)) => {}, _ = stop.notify.notified() => break }
+        if stop.flag.load(Ordering::SeqCst) {
+            break;
+        }
+        let (n, w, used, skipped) = crate::http::meter::take();
+        let line = format!("rtorder 요청 계량 · 지난 {}초 · 요청 {n} · 가중치 {w}(추정) · 거래소 사용 가중치(마지막 응답) {used} · 쉰 요청 {skipped}{}",
+                           cfg.meter_sec, if shadow { " · 그림자" } else { "" });
+        // 허브: 구독 루프가 남긴 닫힘 사유 + N초 넘게 못 받았으면 한 줄(떠 있고 panic 0 인데 감시 자료가 빈 상태를 드러낸다)
+        let mut lines = vec![line];
+        {
+            let mut f = feed.lock().unwrap();
+            lines.append(&mut f.logs);
+            if cfg.hub_url.is_some() {
+                let h = f.health(coreval::wall());
+                if h["stale"] == true {
+                    lines.push(format!("rtorder 허브 가격 못 받음 · 마지막 수신 뒤 {}초 · 연결 {} · 붙은 횟수 {}", h["last_rx_age_s"], h["connected"], h["connects"]));
+                }
+            }
+        }
+        for line in lines {
+            if cfg.echo {
+                println!("{line}");
+            } else {
+                hub.logs.lock().unwrap().push(line);
+            }
+        }
+    }
 }

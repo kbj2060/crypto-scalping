@@ -175,6 +175,7 @@ pub async fn subscribe(url: &str, feed: Arc<Mutex<Feed>>, stop: Arc<AtomicBool>)
     }
 }
 
+// rtbase::wall_s 와 달리 1970 앞 시계에서 패닉(0 아님) -- 그대로 둔다.
 pub fn wall() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64()
 }

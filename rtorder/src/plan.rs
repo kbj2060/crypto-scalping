@@ -90,7 +90,7 @@ fn py_pow(x: f64, y: f64) -> R<f64> {
     Ok(r)
 }
 
-/// 파이썬 truthiness(0.0 = 없음).
+/// 파이썬 truthiness(0.0 = 없음). rtbase::truthy(JSON 값 → bool)와 모양이 달라(f64 → Option) 그대로 둔다.
 fn truthy(x: Option<f64>) -> Option<f64> {
     x.filter(|v| *v != 0.0)
 }
@@ -447,16 +447,9 @@ pub struct Armed {
     pub tp_legs: Vec<TpLeg>,
 }
 
-/// 파이썬 `bool(v)`.
-pub fn py_truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-    }
+/// 파이썬 `bool(v)`(없음 = 거짓).
+fn py_truthy(v: Option<&Value>) -> bool {
+    v.is_some_and(rtbase::truthy)
 }
 
 impl Armed {

@@ -131,6 +131,7 @@ pub fn iso_kst_ms(t: f64) -> String {
     format!("{}.{:03}+09:00", &iso_utc(s)[..19], us / 1000)
 }
 
+// rtbase::wall_s 와 달리 1970 앞 시계에서 패닉(0 아님) -- 그대로 둔다.
 fn wall() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64()
 }

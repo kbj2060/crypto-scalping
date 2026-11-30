@@ -26,6 +26,7 @@ pub fn min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
+/// rtbase::float_repr 와 다르다(NaN·무한 낱말 = "nan"/"inf" · 정확한 반값 자리는 Rust 쪽 고름) -- 주문 글자가 바뀌지 않게 그대로 둔다.
 /// 파이썬 `repr(float)` / `str(float)`. 가장 짧은 왕복 자릿수(Rust `{:e}` 와 같은 자릿수) ·
 /// 지수 e 가 -4 ≤ e < 16 이면 고정 소수(끝에 ".0"), 아니면 "1e-05"·"1.5e+16" 모양.
 pub fn repr(x: f64) -> String {
@@ -161,7 +162,7 @@ pub fn json_str_as(s: &str, ascii: bool) -> String {
 pub fn json_dumps(v: &serde_json::Value) -> String {
     json_dumps_as(v, true)
 }
-/// json.dumps(v, ensure_ascii=ascii).
+/// json.dumps(v, ensure_ascii=ascii). rtbase::dumps 와 실수 글자(위 repr)가 달라 그대로 둔다.
 pub fn json_dumps_as(v: &serde_json::Value, ascii: bool) -> String {
     use serde_json::Value;
     match v {

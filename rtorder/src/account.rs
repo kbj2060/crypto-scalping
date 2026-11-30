@@ -61,12 +61,10 @@ fn or0(o: &Value, k: &str) -> Result<f64, String> {
     if truthy(o.get(k)) { py_float(&o[k]) } else { Ok(0.0) }
 }
 fn py_int(v: &Value) -> Result<i64, String> {
-    match v {
-        Value::Number(n) => n.as_i64().map_or_else(|| Ok(n.as_f64().unwrap_or(0.0).trunc() as i64), Ok),
-        Value::String(s) => s.trim().parse().map_err(|_| format!("ValueError: invalid literal for int() with base 10: '{s}'")),
-        Value::Bool(b) => Ok(*b as i64),
-        x => Err(format!("TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'", type_name(x))),
-    }
+    rtbase::py_int(v).ok_or_else(|| match v {
+        Value::String(s) => format!("ValueError: invalid literal for int() with base 10: '{s}'"),
+        x => format!("TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'", type_name(x)),
+    })
 }
 fn req_i(o: &Value, k: &str) -> Result<i64, String> {
     py_int(o.get(k).ok_or_else(|| format!("KeyError: '{k}'"))?)
@@ -379,38 +377,14 @@ pub async fn fetch_account_cached<R: AccountRest>(rest: &mut R, symbols: &[Strin
     let off = rest.clock_offset().await;
     let balance = rest.get("/fapi/v2/account", &[], off).await;
     if let Some(e) = err_of(&balance) {
-        // 힌트는 실제로 그 오류일 때만(예전엔 시계 드리프트 -1021 까지 권한 문제로 오인)
-        let hint = if e.contains("-2015") || e.contains("permissions") {
-            Some("API 키에 Futures 읽기 권한(Enable Futures)이 켜져 있는지, 그리고 IP 접근 제한에 이 서버 주소가 들어 있는지 확인하세요.")
-        } else if e.contains("-1021") || e.contains("Timestamp") {
-            Some("서버 시계가 바이낸스와 어긋났습니다(NTP 동기화 확인).")
-        } else {
-            None
-        };
-        let mut o = json!({"ok": false, "error": e});
-        if let Some(h) = hint {
-            o["hint"] = json!(h);
-        }
-        return Ok(o);
+        return Ok(balance_error(e));
     }
     let risk = rest.get("/fapi/v2/positionRisk", &[], off).await;
     let Some(risk) = risk.as_array().cloned() else {
         // 🔴2026-09-26 사고: 포지션 조회만 실패(418)했는데 ok=True + positions=[] → 감시가 «사라짐»으로 읽고 익절·비상 스탑을 스스로 지웠다(P2)
         return Ok(json!({"ok": false, "error": format!("positionRisk: {}", risk.get("__error__").map(py_str).unwrap_or_else(|| "None".into()))}));
     };
-    let mut positions: Vec<Value> = vec![];
-    for p in &risk {
-        let amt = req_f(p, "positionAmt")?;
-        if amt == 0.0 {
-            continue;
-        }
-        let ps = p.get("positionSide").and_then(Value::as_str);
-        positions.push(json!({"symbol": p.get("symbol").cloned().ok_or("KeyError: 'symbol'")?,
-            "side": match ps { Some(s @ ("LONG" | "SHORT")) => s.to_string(), _ => if amt > 0.0 { "LONG".into() } else { "SHORT".into() } },
-            "qty": amt.abs(), "entry_price": req_f(p, "entryPrice")?, "mark_price": req_f(p, "markPrice")?, "liquidation_price": req_f(p, "liquidationPrice")?,
-            "leverage": req_f(p, "leverage")?, "notional": req_f(p, "notional")?.abs(), "unrealized_pnl": req_f(p, "unRealizedProfit")?,
-            "updated_at": iso_ms(p.get("updateTime").unwrap_or(&Value::Null))?}));
-    }
+    let mut positions = open_positions(&risk)?;
     // 심볼별 설정 레버리지. 포지션이 없어도 읽어야 한다(위 목록은 수량 0 을 거른다 -- 2026-09-13 «증거금 0»)
     let mut lev_by = Obj::new();
     for p in &risk {
@@ -435,56 +409,9 @@ pub async fn fetch_account_cached<R: AccountRest>(rest: &mut R, symbols: &[Strin
     let all_fills: Vec<Value> = if with_trades { symbols.iter().map(|s| fresh.remove(s).or_else(|| fc.as_ref().and_then(|c| c.map.get(s).map(|e| e.1.clone()))).unwrap_or(Value::Null)).collect() } else { vec![] };
     let oo: Vec<(String, Vec<(String, P)>)> = symbols.iter().map(|s| ("/fapi/v1/openOrders".to_string(), vec![("symbol".into(), P::s(s))])).collect();
     let all_rows = rest.get_many(&oo, off).await;
-    let (mut trips, mut truncated, mut failed) = (vec![], vec![], vec![]);
-    for (s, fills) in symbols.iter().zip(&all_fills) {
-        let Some(fl) = fills.as_array() else {
-            failed.push(json!(s)); // 2026-11-02 «거래 없음»이 아니라 «모름»
-            continue;
-        };
-        if fl.is_empty() {
-            continue;
-        }
-        let folded = round_trips(fl, &open_qty)?;
-        if fl.len() as i64 >= trade_limit || folded.iter().any(|t| truthy(t.get("truncated_open"))) {
-            truncated.push(json!(s));
-        }
-        trips.extend(folded);
-    }
-    for t in trips.iter_mut() {
-        let (e, x) = (iso_ms(&t["entry_time"])?, iso_ms(&t["exit_time"])?);
-        t.insert("entry_at".into(), e);
-        t.insert("exit_at".into(), x);
-    }
-    trips.sort_by(|a, b| b["entry_time"].as_i64().cmp(&a["entry_time"].as_i64()));
-    // 🔴2026-11-02 내림차순이라 덮어쓰면 오래된 쪽이 이겼다 -- 잘리지 않은 열린 왕복을 먼저, 없으면 잘린 것(setdefault)
-    let mut open_entry: HashMap<(String, String), Value> = HashMap::new();
-    for cut in [false, true] {
-        for t in &trips {
-            if t["closed"] != json!(true) && truthy(t.get("truncated_open")) == cut {
-                open_entry.entry((py_str(&t["symbol"]), py_str(&t["side"]))).or_insert_with(|| t["entry_at"].clone());
-            }
-        }
-    }
-    for p in positions.iter_mut() {
-        let k = (py_str(&p["symbol"]), py_str(&p["side"]));
-        let e = open_entry.get(&k).filter(|v| truthy(Some(v))).cloned().unwrap_or_else(|| p["updated_at"].clone());
-        p["entry_at"] = e;
-    }
-    let mut open_orders: Value = json!([]);
-    for rows in &all_rows {
-        let Some(rs) = rows.as_array() else {
-            open_orders = Value::Null; // 못 읽으면 None -- «없음»이 아니라 «모름»
-            break;
-        };
-        for o in rs {
-            if o.get("type").and_then(Value::as_str) != Some("LIMIT") {
-                continue;
-            }
-            open_orders.as_array_mut().unwrap().push(json!({"symbol": o.get("symbol").cloned().ok_or("KeyError: 'symbol'")?, "side": o.get("side").cloned().ok_or("KeyError: 'side'")?,
-                "price": req_f(o, "price")?, "qty": req_f(o, "origQty")? - or0(o, "executedQty")?, "reduce_only": truthy(o.get("reduceOnly")),
-                "cid": if truthy(o.get("clientOrderId")) { py_str(&o["clientOrderId"]) } else { String::new() }}));
-        }
-    }
+    let (trips, truncated, failed) = trips_of(symbols, &all_fills, &open_qty, trade_limit)?;
+    set_entry_at(&mut positions, &trips);
+    let open_orders = open_limit_orders(&all_rows)?;
     let (chosen, listed) = pick_balance(&balance, quote)?;
     let multi = truthy(balance.get("multiAssetsMargin"));
     let mut balances = Obj::new();
@@ -504,6 +431,105 @@ pub async fn fetch_account_cached<R: AccountRest>(rest: &mut R, symbols: &[Strin
             }
             v
         })
+}
+
+/// /fapi/v2/account 오류 → `{"ok": false, "error", "hint"?}`. 힌트는 실제로 그 오류일 때만(예전엔 시계 드리프트 -1021 까지 권한 문제로 오인)
+fn balance_error(e: String) -> Value {
+    let hint = if e.contains("-2015") || e.contains("permissions") {
+        Some("API 키에 Futures 읽기 권한(Enable Futures)이 켜져 있는지, 그리고 IP 접근 제한에 이 서버 주소가 들어 있는지 확인하세요.")
+    } else if e.contains("-1021") || e.contains("Timestamp") {
+        Some("서버 시계가 바이낸스와 어긋났습니다(NTP 동기화 확인).")
+    } else {
+        None
+    };
+    let mut o = json!({"ok": false, "error": e});
+    if let Some(h) = hint {
+        o["hint"] = json!(h);
+    }
+    o
+}
+
+/// positionRisk → 열린 포지션(수량 0 은 거른다 · entry_at 은 나중에).
+fn open_positions(risk: &[Value]) -> Result<Vec<Value>, String> {
+    let mut positions: Vec<Value> = vec![];
+    for p in risk {
+        let amt = req_f(p, "positionAmt")?;
+        if amt == 0.0 {
+            continue;
+        }
+        let ps = p.get("positionSide").and_then(Value::as_str);
+        positions.push(json!({"symbol": p.get("symbol").cloned().ok_or("KeyError: 'symbol'")?,
+            "side": match ps { Some(s @ ("LONG" | "SHORT")) => s.to_string(), _ => if amt > 0.0 { "LONG".into() } else { "SHORT".into() } },
+            "qty": amt.abs(), "entry_price": req_f(p, "entryPrice")?, "mark_price": req_f(p, "markPrice")?, "liquidation_price": req_f(p, "liquidationPrice")?,
+            "leverage": req_f(p, "leverage")?, "notional": req_f(p, "notional")?.abs(), "unrealized_pnl": req_f(p, "unRealizedProfit")?,
+            "updated_at": iso_ms(p.get("updateTime").unwrap_or(&Value::Null))?}));
+    }
+    Ok(positions)
+}
+
+/// 심볼별 체결 → 왕복 원장(최근 진입 먼저) · 잘린 심볼 · 못 읽은 심볼.
+#[allow(clippy::type_complexity)]
+fn trips_of(symbols: &[String], all_fills: &[Value], open_qty: &HashMap<(String, String), f64>, trade_limit: i64) -> Result<(Vec<Obj>, Vec<Value>, Vec<Value>), String> {
+    let (mut trips, mut truncated, mut failed) = (vec![], vec![], vec![]);
+    for (s, fills) in symbols.iter().zip(all_fills) {
+        let Some(fl) = fills.as_array() else {
+            failed.push(json!(s)); // 2026-11-02 «거래 없음»이 아니라 «모름»
+            continue;
+        };
+        if fl.is_empty() {
+            continue;
+        }
+        let folded = round_trips(fl, open_qty)?;
+        if fl.len() as i64 >= trade_limit || folded.iter().any(|t| truthy(t.get("truncated_open"))) {
+            truncated.push(json!(s));
+        }
+        trips.extend(folded);
+    }
+    for t in trips.iter_mut() {
+        let (e, x) = (iso_ms(&t["entry_time"])?, iso_ms(&t["exit_time"])?);
+        t.insert("entry_at".into(), e);
+        t.insert("exit_at".into(), x);
+    }
+    trips.sort_by(|a, b| b["entry_time"].as_i64().cmp(&a["entry_time"].as_i64()));
+    Ok((trips, truncated, failed))
+}
+
+/// 열린 포지션의 entry_at = 그 쪽 열린 왕복의 진입 시각(못 찾으면 updated_at).
+/// 🔴2026-11-02 내림차순이라 덮어쓰면 오래된 쪽이 이겼다 -- 잘리지 않은 열린 왕복을 먼저, 없으면 잘린 것(setdefault)
+fn set_entry_at(positions: &mut [Value], trips: &[Obj]) {
+    let mut open_entry: HashMap<(String, String), Value> = HashMap::new();
+    for cut in [false, true] {
+        for t in trips {
+            if t["closed"] != json!(true) && truthy(t.get("truncated_open")) == cut {
+                open_entry.entry((py_str(&t["symbol"]), py_str(&t["side"]))).or_insert_with(|| t["entry_at"].clone());
+            }
+        }
+    }
+    for p in positions.iter_mut() {
+        let k = (py_str(&p["symbol"]), py_str(&p["side"]));
+        let e = open_entry.get(&k).filter(|v| truthy(Some(v))).cloned().unwrap_or_else(|| p["updated_at"].clone());
+        p["entry_at"] = e;
+    }
+}
+
+/// 심볼별 openOrders → 걸린 지정가(LIMIT 만). 하나라도 못 읽으면 None -- «없음»이 아니라 «모름».
+fn open_limit_orders(all_rows: &[Value]) -> Result<Value, String> {
+    let mut open_orders: Value = json!([]);
+    for rows in all_rows {
+        let Some(rs) = rows.as_array() else {
+            open_orders = Value::Null;
+            break;
+        };
+        for o in rs {
+            if o.get("type").and_then(Value::as_str) != Some("LIMIT") {
+                continue;
+            }
+            open_orders.as_array_mut().unwrap().push(json!({"symbol": o.get("symbol").cloned().ok_or("KeyError: 'symbol'")?, "side": o.get("side").cloned().ok_or("KeyError: 'side'")?,
+                "price": req_f(o, "price")?, "qty": req_f(o, "origQty")? - or0(o, "executedQty")?, "reduce_only": truthy(o.get("reduceOnly")),
+                "cid": if truthy(o.get("clientOrderId")) { py_str(&o["clientOrderId"]) } else { String::new() }}));
+        }
+    }
+    Ok(open_orders)
 }
 
 /// `produce_account` 의 주문 경로 몫: fetch_account + exec_symbol·exec_symbols · 마지막 정상값(화면용 last_good, 30분).
