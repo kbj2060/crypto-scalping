@@ -364,6 +364,80 @@ fn plan_now(side: &str, hold: i64, vol: Option<f64>, funding: Option<f64>, fees:
 }
 
 /// 원본 `risk_sizing` -- 위험모델이 꺼져 있어 늘 «없음»(사이징은 단순 규칙이라 available=True → worker_no_risk).
+/// 이름별 합(처음 나온 차례 그대로).
+fn add_to(m: &mut Vec<(String, f64)>, k: String, v: f64) {
+    match m.iter_mut().find(|x| x.0 == k) {
+        Some(x) => x.1 += v,
+        None => m.push((k, v)),
+    }
+}
+
+/// 걸린 주문 하나의 `(symbol, |price × qty|)` -- 오류 차례 = symbol(KeyError) → price → qty.
+fn order_notional(o: &Value) -> Result<(String, f64), String> {
+    let k = o.get("symbol").map(py_str).ok_or_else(|| "KeyError: 'symbol'".to_string())?;
+    Ok((k, (fl(o.get("price"))? * fl(o.get("qty"))?).abs()))
+}
+
+/// 같은 쪽 선 포지션에 추가 진입(2026-11-03·11-12·11-13·11-14): 무장된 선 그대로 -- (bracket, 안내 한 줄).
+fn add_on_bracket(pv: &Value, ref_: f64) -> Result<(Value, String), String> {
+    let pt = |k: &str| truthy(pv.get(k));
+    let sl_off = pt("sl_off");
+    let bracket = json!({"available": true, "lines": true, "rule": false, "backstop_price": null,
+        "tp_price": pv.get("tp_price"), "sl_price": pv.get("sl_price"), "tp_level": pv.get("tp_level"), "sl_level": pv.get("sl_level"),
+        "sl_name": if sl_off { pv.get("sl_name").cloned().unwrap_or(Value::Null) } else { pv.get("sl_name").filter(|v| truthy(Some(v))).cloned().unwrap_or(Value::Null) },
+        "sl_pct": if sl_off || !pt("sl_level") { Value::Null } else { json!(round_n(100.0 * (fl(pv.get("sl_level"))? / ref_ - 1.0), 2)) },
+        "tp_off": pv.get("tp_off"), "sl_off": pv.get("sl_off"), "sl_up": pv.get("sl_up").cloned().unwrap_or(Value::Null)});
+    let legs = pt("tp_legs") || pt("sl_legs");
+    let note = format!("추가 진입 — 기존 익절·손절 그대로{} · {}{}", if legs { " (나눈 조각 그대로)" } else { "" },
+        if pt("tp_off") { "익절 지운 상태 그대로(지정가 안 걸음)" } else { "합친 전량에 익절 지정가를 다시 겁니다" },
+        if sl_off { " · 🔴손절 지운 상태 그대로(손절 감시 없음)" } else { "" });
+    Ok((bracket, note))
+}
+
+/// 2026-10-31 지정가 진입: 주문가 = 진입선 × basis · 롱 내림 · 숏 올림 · 호가를 넘으면 막는다(P22) · 명목은 지금가 크기 그대로.
+#[allow(clippy::too_many_arguments)]
+fn apply_limit(plan: &mut Value, notes: &mut Vec<Value>, a: &EntryArgs, lu: f64, b_: f64, filters: &Filters, (bid, ask): (f64, f64), p_in: f64) -> Result<(), Fail> {
+    let side = a.side.as_str();
+    let c = |e: String| crash(e);
+    let tick = if filters.tick != 0.0 { filters.tick } else { 0.01 };
+    let step = filters.step;
+    let lp = round_n(if side == "LONG" { (lu * b_ / tick + 1e-9).floor() } else { (lu * b_ / tick - 1e-9).ceil() } * tick, 8);
+    if !a.stop && ((side == "LONG" && lp >= ask) || (side == "SHORT" && lp <= bid)) {
+        return Err(fail("limit_marketable", "지정가가 호가를 넘어 지금 체결됩니다 — 롱은 지금가 아래 · 숏은 위로(메이커)", 400));
+    }
+    if lp == 0.0 || step == 0.0 {
+        return Err(c("ZeroDivisionError: float division by zero".into()));
+    }
+    let qn = (fl(plan.get("quantity")).map_err(c)? * p_in / lp / step + 1e-9).floor() * step;
+    plan["price"] = json!(lp);
+    plan["quantity"] = json!(round_n(qn, 8));
+    plan["notional_usdt"] = json!(round_n(qn * lp, 2));
+    plan["limit"] = json!({"usdt": round_n(lu, 4), "price": lp});
+    notes.push(json!(if a.stop {
+        format!("감시 진입 — 차트가 {} 에 닿으면 최우선 호가 peg 로 따라갑니다({}초, 남은 수량 버림 · 시장가 전환 없음)", fixed(lu, 2, true), fixed(EXEC_FALLBACK_SEC, 0, false))
+    } else {
+        format!("지정가 {} 메이커 대기 — 안 닿으면 체결되지 않습니다(시장가 전환 없음)", fixed(lp, 2, true))
+    }));
+    plan["stop"] = json!(a.stop); // 2026-11-09 감시 진입 · 집행 = run_entry_stop
+    if !truthy(plan.get("blocked")) && (qn < filters.min_qty || qn <= 0.0 || (filters.min_notional != 0.0 && qn * lp < filters.min_notional)) {
+        plan["blocked"] = json!("지정가 크기가 거래소 최소 주문보다 작습니다"); // P12
+    }
+    Ok(())
+}
+
+/// 계획 끝의 레버리지·지평 칸: 게이지 값이 있으면 그것, «자동»이면 모델 추천 -- 처방이 없어(위험모델 끔) 모델 값은 None.
+fn leverage_fields(plan: &mut Value, want_lev: Option<i64>, cap_notional: Option<f64>, equity: f64, plan_hold: i64, hold_min: i64) {
+    plan["target_leverage"] = want_lev.filter(|l| *l != 0).map_or(Value::Null, |l| json!(l));
+    plan["leverage_source"] = json!(if want_lev.is_some_and(|l| l != 0) { "manual" } else { "model" });
+    plan["leverage_model"] = Value::Null;
+    plan["leverage_min_feasible"] = match cap_notional { Some(cn) if cn != 0.0 && equity > 0.0 => json!(round_n(cn / equity, 2)), _ => Value::Null };
+    plan["leverage_position_floor"] = Value::Null;
+    plan["hold_planned_min"] = json!(plan_hold);
+    plan["hold_remaining_min"] = json!(hold_min);
+    plan["leverage_steps"] = json!(LEVERAGE_STEPS);
+}
+
+
 fn risk_none(hold: i64) -> Value {
     json!({"available": false, "hold_min": hold, "reason": "worker_no_risk"})
 }
@@ -481,41 +555,37 @@ impl Desk {
         self.entry_body(q, io, a, &symbol, account, r_book, r_filters, vol, funding, fees).await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn entry_body<Q: Quotes, I: DeskIo>(&mut self, q: &mut Q, io: &mut I, a: &EntryArgs, symbol: &str, account: Value, r_book: Result<Value, String>,
-                                             r_filters: Result<Filters, String>, vol: Option<f64>, funding: Option<f64>, fees: Value) -> Result<(Value, Value), Fail> {
-        let side = a.side.as_str();
-        let c = |e: String| crash(e);
-        let all_pos: Vec<Value> = account.get("positions").and_then(Value::as_array).cloned().unwrap_or_default();
-        let positions: Vec<Value> = all_pos.iter().filter(|p| p.get("symbol").and_then(Value::as_str) == Some(symbol)).cloned().collect();
-        let existing = notional_sum(&positions, None).map_err(c)?;
-        // 🔴상한은 계좌 전체(같은 증거금 풀)에 걸린다(2026-09-19 · 11-05) -- existing(이 심볼)은 청산거리 투영에만
-        let mut exposure = notional_sum(&pool_positions(&account, symbol), None).map_err(c)?;
+    /// 같은 증거금 풀(견적 통화가 같은 실행 심볼)에 걸린 대기 진입: (열쇠, 실행 심볼, 칸).
+    fn pool_waits(&self, symbol: &str) -> Vec<(&String, String, &Value)> {
+        let mut out = vec![];
+        for (k, w) in &self.w.waits {
+            let ws_sym = self.exec_symbol(Watcher::wasset(k));
+            if w.as_object().is_some_and(busy) && ws_sym.as_deref().is_some_and(|s| quote_of(s) == quote_of(symbol)) {
+                out.push((k, ws_sym.unwrap(), w));
+            }
+        }
+        out
+    }
+
+    /// 계좌 노출에 더할 «아직 안 찬» 몫: 다른 심볼의 늘리는 지정가(P4) + 대기 진입의 남은 명목(P5).
+    fn pending_exposure(&self, orders: &[Value], symbol: &str, skip_wait: Option<&String>) -> Result<f64, String> {
         // 2026-10-20 다른 심볼에 걸린 늘리는 지정가(reduce-only 아님)는 체결되면 같은 증거금을 먹는다 -- 미리 뺀다(P4)
-        let orders: Vec<Value> = account.get("open_orders").and_then(Value::as_array).cloned().unwrap_or_default();
         let mut other: Vec<(String, f64)> = vec![];
-        let add = |m: &mut Vec<(String, f64)>, k: String, v: f64| match m.iter_mut().find(|x| x.0 == k) {
-            Some(x) => x.1 += v,
-            None => m.push((k, v)),
-        };
-        for o in &orders {
+        for o in orders {
             let os = o.get("symbol").map(py_str).unwrap_or_else(|| "None".into());
             if os != symbol && !truthy(o.get("reduce_only")) && quote_of(&os) == quote_of(symbol) {
-                let k = o.get("symbol").map(py_str).ok_or_else(|| c("KeyError: 'symbol'".into()))?;
-                add(&mut other, k, (fl(o.get("price")).map_err(c)? * fl(o.get("qty")).map_err(c)?).abs());
+                let (k, v) = order_notional(o)?;
+                add_to(&mut other, k, v);
             }
         }
         // 2026-11-10 다른 코인 대기 진입의 남은 몫(그 심볼 걸린 주문 합과 큰 쪽만) · 11-18 같은 코인 다른 대기는 합(P5)
         let (mut same_w, mut wother) = (0.0, vec![]);
-        for (k, w) in &self.w.waits {
-            let ws_sym = self.exec_symbol(Watcher::wasset(k));
-            let ok = w.as_object().is_some_and(busy) && ws_sym.as_deref().is_some_and(|s| quote_of(s) == quote_of(symbol));
-            if !ok || Some(k) == a.skip_wait.as_ref() {
+        for (k, ws, w) in self.pool_waits(symbol) {
+            if Some(k) == skip_wait {
                 continue;
             }
-            let left = Self::wait_left(w).map_err(c)?;
-            let ws = ws_sym.unwrap();
-            if ws != symbol { add(&mut wother, ws, left) } else { same_w += left }
+            let left = Self::wait_left(w)?;
+            if ws != symbol { add_to(&mut wother, ws, left) } else { same_w += left }
         }
         for (k, v) in wother {
             match other.iter_mut().find(|x| x.0 == k) {
@@ -523,31 +593,12 @@ impl Desk {
                 None => other.push((k, pyfmt::max(0.0, v))),
             }
         }
-        exposure += other.iter().map(|x| x.1).sum::<f64>() + same_w;
-        // 추가 진입 맥락은 같은 방향만(헤지 모드 반대 다리는 다른 결정)
-        let same: Vec<&Value> = positions.iter().filter(|p| p.get("side").and_then(Value::as_str) == Some(side)).collect();
-        let bal = pool_balance(&account, symbol);
-        let equity = fl(bal.get("margin")).map_err(c)?;
-        let mut leverage = 0.0f64;
-        for p in &positions {
-            leverage = pyfmt::max(leverage, fl(p.get("leverage")).map_err(c)?);
-        }
-        if leverage == 0.0 {
-            leverage = fl(account.get("leverage_by_symbol").and_then(|m| m.get(symbol))).map_err(c)?;
-        }
-        let book = r_book.map_err(c)?;
-        let filters = r_filters.map_err(c)?;
-        let cap_equity = if equity > 0.0 { Some(equity * SIZING_CAP_EQUITY_X) } else { None };
-        // 🔴거래소 레버리지 기준 = 지평과 무관한 정책 천장(2026-09-13) -- 모델 상한만이면 HARD_CAP_X
-        let policy_cap_x = if SIZING_CAP_MODEL_ONLY && equity > 0.0 { Some((equity * HARD_CAP_X) / equity) } else { cap_equity.map(|v| v / equity) };
-        let plan_hold = HOLD_FIXED_MIN; // planning_hold: 위험 표가 없으면 고정 지평
-        let hold_min = match same.first() { Some(p) => remaining_hold(p.get("entry_at"), plan_hold, io.now()), None => plan_hold };
-        let risk = risk_none(hold_min);
-        let mut binding: Vec<(f64, &str)> = vec![]; // 단순 규칙(위험모델 끔): 원장·순자산 6배·모델 상한 없음
-        let margin_lev: f64 = match a.want_lev {
-            Some(l) if l != 0 => l as f64,
-            _ => policy_cap_x.and_then(|x| leverage_setting(equity * x, equity, exposure)).map(|s| s as f64).filter(|s| *s != 0.0).unwrap_or(leverage),
-        };
+        Ok(other.iter().map(|x| x.1).sum::<f64>() + same_w)
+    }
+
+    /// 상한 명목·묶은 쪽·화면용 cap. 단순 규칙(위험모델 끔): 원장·순자산 6배·모델 상한 없음 → 증거금 상한뿐 · 덮어쓰기 배수가 있으면 그것.
+    fn entry_cap(&self, equity: f64, margin_lev: f64, cap_equity: Option<f64>, risk: Value) -> (Option<f64>, Option<String>, Value) {
+        let mut binding: Vec<(f64, &str)> = vec![];
         if SIZING_MARGIN_CAP_PCT > 0.0 && equity > 0.0 && margin_lev != 0.0 {
             binding.push((equity * margin_lev * SIZING_MARGIN_CAP_PCT / 100.0, "margin"));
         }
@@ -569,6 +620,84 @@ impl Desk {
                          "risk": risk, "equity_x": SIZING_CAP_EQUITY_X, "liq_floor_pct": round_n(100.0 / SIZING_CAP_EQUITY_X, 1),
                          "override_x": if overridden { json!(self.override_x) } else { Value::Null }, "binding": who});
         }
+        (cap_notional, who, cap)
+    }
+
+    /// 가용 잔고에서 «아직 거래소에 안 걸린» 대기 몫의 증거금을 뺀 값(2026-11-18 검토 #1·#4 · P6).
+    ///   ponytail(원본): 주문 id 대조 없이 심볼별 합으로 근사 · 레버리지는 이번 주문 것
+    fn available_after_waits(&self, bal: &Value, orders: &[Value], symbol: &str, skip_wait: Option<&String>, margin_lev: f64) -> Result<Option<f64>, String> {
+        let mut wsum: Vec<(String, f64)> = vec![];
+        let mut own: Option<(String, f64)> = None;
+        for (k, ws, w) in self.pool_waits(symbol) {
+            let left = Self::wait_left(w)?;
+            if Some(k) == skip_wait {
+                own = if truthy(w.get("order_id")) && !(truthy(w.get("stop")) && !truthy(w.get("triggered"))) { Some((ws, left)) } else { None };
+                continue;
+            }
+            add_to(&mut wsum, ws, left);
+        }
+        let mut rsum: Vec<(String, f64)> = vec![];
+        for o in orders {
+            let cid = if truthy(o.get("cid")) { py_str(&o["cid"]) } else { String::new() };
+            if !truthy(o.get("reduce_only")) && (cid.starts_with("dbwt") || cid.starts_with("dbpg")) {
+                let (k, v) = order_notional(o)?;
+                add_to(&mut rsum, k, v);
+            }
+        }
+        let rget = |m: &Vec<(String, f64)>, k: &str| m.iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
+        let mut avail: Option<f64> = match bal.get("available") { None | Some(Value::Null) => None, Some(v) => Some(py_float(v)?) };
+        if let Some((s, l)) = &own {
+            if rget(&rsum, s) >= l * 0.999 {
+                if let Some(x) = rsum.iter_mut().find(|x| &x.0 == s) {
+                    x.1 -= l;
+                }
+                if let (Some(av), true) = (avail, margin_lev != 0.0) {
+                    avail = Some(av + l / margin_lev);
+                }
+            }
+        }
+        let unres: f64 = wsum.iter().map(|(k, v)| pyfmt::max(0.0, v - rget(&rsum, k))).sum();
+        if let (Some(av), true) = (avail, unres > 0.0 && margin_lev != 0.0) {
+            avail = Some(av - unres / margin_lev);
+        }
+        Ok(avail)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn entry_body<Q: Quotes, I: DeskIo>(&mut self, q: &mut Q, io: &mut I, a: &EntryArgs, symbol: &str, account: Value, r_book: Result<Value, String>,
+                                             r_filters: Result<Filters, String>, vol: Option<f64>, funding: Option<f64>, fees: Value) -> Result<(Value, Value), Fail> {
+        let side = a.side.as_str();
+        let c = |e: String| crash(e);
+        let all_pos: Vec<Value> = account.get("positions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let positions: Vec<Value> = all_pos.iter().filter(|p| p.get("symbol").and_then(Value::as_str) == Some(symbol)).cloned().collect();
+        let existing = notional_sum(&positions, None).map_err(c)?;
+        // 🔴상한은 계좌 전체(같은 증거금 풀)에 걸린다(2026-09-19 · 11-05) -- existing(이 심볼)은 청산거리 투영에만
+        let mut exposure = notional_sum(&pool_positions(&account, symbol), None).map_err(c)?;
+        let orders: Vec<Value> = account.get("open_orders").and_then(Value::as_array).cloned().unwrap_or_default();
+        exposure += self.pending_exposure(&orders, symbol, a.skip_wait.as_ref()).map_err(c)?;
+        // 추가 진입 맥락은 같은 방향만(헤지 모드 반대 다리는 다른 결정)
+        let same: Vec<&Value> = positions.iter().filter(|p| p.get("side").and_then(Value::as_str) == Some(side)).collect();
+        let bal = pool_balance(&account, symbol);
+        let equity = fl(bal.get("margin")).map_err(c)?;
+        let mut leverage = 0.0f64;
+        for p in &positions {
+            leverage = pyfmt::max(leverage, fl(p.get("leverage")).map_err(c)?);
+        }
+        if leverage == 0.0 {
+            leverage = fl(account.get("leverage_by_symbol").and_then(|m| m.get(symbol))).map_err(c)?;
+        }
+        let book = r_book.map_err(c)?;
+        let filters = r_filters.map_err(c)?;
+        let cap_equity = if equity > 0.0 { Some(equity * SIZING_CAP_EQUITY_X) } else { None };
+        // 🔴거래소 레버리지 기준 = 지평과 무관한 정책 천장(2026-09-13) -- 모델 상한만이면 HARD_CAP_X
+        let policy_cap_x = if SIZING_CAP_MODEL_ONLY && equity > 0.0 { Some((equity * HARD_CAP_X) / equity) } else { cap_equity.map(|v| v / equity) };
+        let plan_hold = HOLD_FIXED_MIN; // planning_hold: 위험 표가 없으면 고정 지평
+        let hold_min = match same.first() { Some(p) => remaining_hold(p.get("entry_at"), plan_hold, io.now()), None => plan_hold };
+        let margin_lev: f64 = match a.want_lev {
+            Some(l) if l != 0 => l as f64,
+            _ => policy_cap_x.and_then(|x| leverage_setting(equity * x, equity, exposure)).map(|s| s as f64).filter(|s| *s != 0.0).unwrap_or(leverage),
+        };
+        let (cap_notional, who, cap) = self.entry_cap(equity, margin_lev, cap_equity, risk_none(hold_min));
         let (bid, ask) = (key_f(&book, "bidPrice").map_err(c)?, key_f(&book, "askPrice").map_err(c)?);
         let _price_ref = if side == "LONG" { ask } else { bid };
         let rec_qty = 0.0; // SIMPLE_SIZING vol_equivalent_qty
@@ -588,46 +717,7 @@ impl Desk {
             return Err(fail("exiting", "이 포지션의 청산이 진행 중입니다 — 끝난 뒤 다시", 409));
         }
         let p_in = if side == "LONG" { bid } else { ask }; // 이번 주문 지정가(메이커 쪽)
-        // 2026-11-18 가용 잔고에서 «아직 거래소에 안 걸린» 대기 몫의 증거금을 미리 뺀다(검토 #1·#4 · P6)
-        //   ponytail(원본): 주문 id 대조 없이 심볼별 합으로 근사 · 레버리지는 이번 주문 것
-        let mut wsum: Vec<(String, f64)> = vec![];
-        let mut own: Option<(String, f64)> = None;
-        for (k, w) in &self.w.waits {
-            let ws_sym = self.exec_symbol(Watcher::wasset(k));
-            if !(w.as_object().is_some_and(busy) && ws_sym.as_deref().is_some_and(|s| quote_of(s) == quote_of(symbol))) {
-                continue;
-            }
-            let left = Self::wait_left(w).map_err(c)?;
-            if Some(k) == a.skip_wait.as_ref() {
-                own = if truthy(w.get("order_id")) && !(truthy(w.get("stop")) && !truthy(w.get("triggered"))) { Some((ws_sym.unwrap(), left)) } else { None };
-                continue;
-            }
-            add(&mut wsum, ws_sym.unwrap(), left);
-        }
-        let mut rsum: Vec<(String, f64)> = vec![];
-        for o in &orders {
-            let cid = if truthy(o.get("cid")) { py_str(&o["cid"]) } else { String::new() };
-            if !truthy(o.get("reduce_only")) && (cid.starts_with("dbwt") || cid.starts_with("dbpg")) {
-                let k = o.get("symbol").map(py_str).ok_or_else(|| c("KeyError: 'symbol'".into()))?;
-                add(&mut rsum, k, (fl(o.get("price")).map_err(c)? * fl(o.get("qty")).map_err(c)?).abs());
-            }
-        }
-        let rget = |m: &Vec<(String, f64)>, k: &str| m.iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
-        let mut avail: Option<f64> = match bal.get("available") { None | Some(Value::Null) => None, Some(v) => Some(py_float(v).map_err(c)?) };
-        if let Some((s, l)) = &own {
-            if rget(&rsum, s) >= l * 0.999 {
-                if let Some(x) = rsum.iter_mut().find(|x| &x.0 == s) {
-                    x.1 -= l;
-                }
-                if let (Some(av), true) = (avail, margin_lev != 0.0) {
-                    avail = Some(av + l / margin_lev);
-                }
-            }
-        }
-        let unres: f64 = wsum.iter().map(|(k, v)| pyfmt::max(0.0, v - rget(&rsum, k))).sum();
-        if let (Some(av), true) = (avail, unres > 0.0 && margin_lev != 0.0) {
-            avail = Some(av - unres / margin_lev);
-        }
+        let avail = self.available_after_waits(&bal, &orders, symbol, a.skip_wait.as_ref(), margin_lev).map_err(c)?;
         let label = match who.as_deref() {
             Some("margin") => format!("증거금 상한 {}%", pyfmt::g(SIZING_MARGIN_CAP_PCT)),
             Some("model") => "위험모델 상한".into(),
@@ -648,7 +738,7 @@ impl Desk {
             let mut add_lines = false;
             let pv = prev.clone().unwrap_or(json!({}));
             if !same.is_empty() {
-                // 2026-11-03·11-12·11-13·11-14 같은 쪽 선 포지션이면 크기만 늘린다(보낸 선 무시, 무장된 선 그대로)
+                // 같은 쪽 선 포지션이면 크기만 늘린다(보낸 선 무시, 무장된 선 그대로 -- add_on_bracket)
                 let (tp_off, sl_off) = (pt("tp_off"), pt("sl_off")); // 선 없는 포지션은 위에서 거절했다
                 ln = (if tp_off { 0.0 } else { fl(pv.get("tp_level")).map_err(c)? }, if sl_off { 0.0 } else { fl(pv.get("sl_level")).map_err(c)? });
                 add_lines = true;
@@ -659,18 +749,11 @@ impl Desk {
             let b_ = self.basis_for(q, &book, &a.asset).await;
             let ref_ = a.limit_usdt.unwrap_or(p_in / b_);
             if add_lines {
-                let sl_off = pt("sl_off");
-                plan["bracket"] = json!({"available": true, "lines": true, "rule": false, "backstop_price": null,
-                    "tp_price": pv.get("tp_price"), "sl_price": pv.get("sl_price"), "tp_level": pv.get("tp_level"), "sl_level": pv.get("sl_level"),
-                    "sl_name": if sl_off { pv.get("sl_name").cloned().unwrap_or(Value::Null) } else { pv.get("sl_name").filter(|v| truthy(Some(v))).cloned().unwrap_or(Value::Null) },
-                    "sl_pct": if sl_off || !pt("sl_level") { Value::Null } else { json!(round_n(100.0 * (fl(pv.get("sl_level")).map_err(c)? / ref_ - 1.0), 2)) },
-                    "tp_off": pv.get("tp_off"), "sl_off": pv.get("sl_off"), "sl_up": pv.get("sl_up").cloned().unwrap_or(Value::Null)});
+                let (bracket, note) = add_on_bracket(&pv, ref_).map_err(c)?;
+                plan["bracket"] = bracket;
                 plan["add_lines"] = json!(true);
                 plan["add_keep"] = json!(true);
-                let legs = pt("tp_legs") || pt("sl_legs");
-                notes.push(json!(format!("추가 진입 — 기존 익절·손절 그대로{} · {}{}", if legs { " (나눈 조각 그대로)" } else { "" },
-                    if pt("tp_off") { "익절 지운 상태 그대로(지정가 안 걸음)" } else { "합친 전량에 익절 지정가를 다시 겁니다" },
-                    if sl_off { " · 🔴손절 지운 상태 그대로(손절 감시 없음)" } else { "" })));
+                notes.push(json!(note));
             } else {
                 let up = side == "LONG";
                 let lb = plan::line_bracket(side, ref_, if ln.0 != 0.0 { ln.0 } else { ref_ * if up { 1.01 } else { 0.99 } },
@@ -679,42 +762,11 @@ impl Desk {
                 plan["bracket"] = serde_json::to_value(&lb).unwrap();
             }
             if let Some(lu) = a.limit_usdt {
-                // 2026-10-31 지정가 진입: 주문가 = 진입선 × basis · 롱 내림 · 숏 올림 · 호가를 넘으면 막는다(P22) · 명목은 지금가 크기 그대로
-                let tick = if filters.tick != 0.0 { filters.tick } else { 0.01 };
-                let step = filters.step;
-                let lp = round_n(if side == "LONG" { (lu * b_ / tick + 1e-9).floor() } else { (lu * b_ / tick - 1e-9).ceil() } * tick, 8);
-                if !a.stop && ((side == "LONG" && lp >= ask) || (side == "SHORT" && lp <= bid)) {
-                    return Err(fail("limit_marketable", "지정가가 호가를 넘어 지금 체결됩니다 — 롱은 지금가 아래 · 숏은 위로(메이커)", 400));
-                }
-                if lp == 0.0 || step == 0.0 {
-                    return Err(c("ZeroDivisionError: float division by zero".into()));
-                }
-                let qn = (fl(plan.get("quantity")).map_err(c)? * p_in / lp / step + 1e-9).floor() * step;
-                plan["price"] = json!(lp);
-                plan["quantity"] = json!(round_n(qn, 8));
-                plan["notional_usdt"] = json!(round_n(qn * lp, 2));
-                plan["limit"] = json!({"usdt": round_n(lu, 4), "price": lp});
-                notes.push(json!(if a.stop {
-                    format!("감시 진입 — 차트가 {} 에 닿으면 최우선 호가 peg 로 따라갑니다({}초, 남은 수량 버림 · 시장가 전환 없음)", fixed(lu, 2, true), fixed(EXEC_FALLBACK_SEC, 0, false))
-                } else {
-                    format!("지정가 {} 메이커 대기 — 안 닿으면 체결되지 않습니다(시장가 전환 없음)", fixed(lp, 2, true))
-                }));
-                plan["stop"] = json!(a.stop); // 2026-11-09 감시 진입 · 집행 = run_entry_stop
-                if !truthy(plan.get("blocked")) && (qn < filters.min_qty || qn <= 0.0 || (filters.min_notional != 0.0 && qn * lp < filters.min_notional)) {
-                    plan["blocked"] = json!("지정가 크기가 거래소 최소 주문보다 작습니다"); // P12
-                }
+                apply_limit(&mut plan, &mut notes, a, lu, b_, &filters, (bid, ask), p_in)?;
             }
         }
         plan["notes"] = Value::Array(notes);
-        // 게이지 값이 있으면 그것, «자동»이면 모델 추천 -- 처방이 없어(위험모델 끔) 모델 값은 None
-        plan["target_leverage"] = a.want_lev.filter(|l| *l != 0).map_or(Value::Null, |l| json!(l));
-        plan["leverage_source"] = json!(if a.want_lev.is_some_and(|l| l != 0) { "manual" } else { "model" });
-        plan["leverage_model"] = Value::Null;
-        plan["leverage_min_feasible"] = match cap_notional { Some(cn) if cn != 0.0 && equity > 0.0 => json!(round_n(cn / equity, 2)), _ => Value::Null };
-        plan["leverage_position_floor"] = Value::Null;
-        plan["hold_planned_min"] = json!(plan_hold);
-        plan["hold_remaining_min"] = json!(hold_min);
-        plan["leverage_steps"] = json!(LEVERAGE_STEPS);
+        leverage_fields(&mut plan, a.want_lev, cap_notional, equity, plan_hold, hold_min);
         Ok((plan, cap))
     }
 
