@@ -1,4 +1,4 @@
-//! 한 줄 예측 시간(중앙·상위 1%). 정답지 행을 차례로 쓴다.  cargo run -j 2 --release --example bench
+//! 한 줄 예측 시간(중앙·상위 1%). 정답지 행을 차례로 쓴다.  cargo run -j 2 --release --example model_bench
 use rtmodel::*;
 use std::path::PathBuf;
 use std::time::Instant;

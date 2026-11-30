@@ -1,4 +1,4 @@
-"""파이썬 한 줄 predict_proba 시간(examples/bench.rs 와 같은 행). 스레드 1개 · 기본 둘 다.  python rtmodel/tools/bench_py.py [box|sr]"""
+"""파이썬 한 줄 predict_proba 시간(examples/model_bench.rs 와 같은 행). 스레드 1개 · 기본 둘 다.  python rtmodel/tools/bench_py.py [box|sr]"""
 import json
 import sys
 import time
@@ -47,7 +47,7 @@ def main():
 
 
 def box():
-    """박스 유지 봉 열 → payload(server.py produce 와 같은 호출: payload → ETH 는 with_qx4i). examples/bench.rs 와 같은 봉 열."""
+    """박스 유지 봉 열 → payload(server.py produce 와 같은 호출: payload → ETH 는 with_qx4i). examples/model_bench.rs 와 같은 봉 열."""
     import sys
     sys.path.insert(0, str(ROOT / "dashboard"))
     import box_hold as BH
@@ -65,7 +65,7 @@ def box():
 
 
 def sr():
-    """레벨 5분: 정답지 한 벌(normal0)의 연산을 원본 Live 로 다시 흘려 second() 한 번 시간(사건 채점이 든 초 · 안 든 초 따로). examples/bench.rs 와 같은 벌."""
+    """레벨 5분: 정답지 한 벌(normal0)의 연산을 원본 Live 로 다시 흘려 second() 한 번 시간(사건 채점이 든 초 · 안 든 초 따로). examples/model_bench.rs 와 같은 벌."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import warnings
     import live_sr_lean_20261118 as LS

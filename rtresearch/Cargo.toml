@@ -15,6 +15,3 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # 2026-11-29 tiltcheck: rtcore::tilt::Book 을 저장된 호가 원본으로 대조
 rtcore = { path = "../rtcore" }
-
-[profile.release]
-debug = false

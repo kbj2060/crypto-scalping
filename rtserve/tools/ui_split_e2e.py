@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 
 W = pathlib.Path(sys.argv[1]).resolve()
 STRIP = "--strip" in sys.argv
-BIN = W / "rtserve/target/release/rtserve"
+BIN = pathlib.Path("/var/tmp/rt-target/ws/release/rtserve")  # 작업공간 빌드 폴더(.cargo/config.toml)
 WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 ANDROID = "Mozilla/5.0 (Linux; Android 14; SM-S921N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
