@@ -8,7 +8,7 @@
 #   (set -a · . · set +a -- 값을 찍거나 파일에 쓰지 않는다 · set -x 금지). rtorder 가 읽는 이름: BINANCE_API_KEY · BINANCE_SECRET_KEY
 #   (파이썬 live_manual_peg_execute·계좌 모듈과 같은 이름) · DASHBOARD_MANUAL_EXEC_ENABLED · DASHBOARD_MANUAL_EXEC_SYMBOL · DASHBOARD_SIZING_CAP_EQUITY_X ·
 #   TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID(그림자에서는 안 보냄).
-# 실행 파일: tmp/rtbin/rtorder (개발기에서 `cd rtorder && cargo build --release --features live -j 2 --bin rtorder` → target/release/rtorder 를 복사)
+# 실행 파일: tmp/rtbin/rtorder (개발기에서 `cargo build --release -j 2 -p rtorder --features live --bin rtorder` → /var/tmp/rt-target/ws/release/rtorder 를 복사 -- 11-30 작업공간 · 🔴--features live 빠뜨리면 그림자 판)
 # 상태 폴더: /mnt/data2/rtcollect_shadow/rtorder (6TB · 파이썬 data/live 가 아니다 -- 무장 파일을 서로 덮지 않게)
 # 로그: logs/supervisor/rtorder_YYYYMMDD.log (안 보낸 쓰기는 «그림자(안 보냄): …» 줄)
 #

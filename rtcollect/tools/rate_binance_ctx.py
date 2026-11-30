@@ -7,7 +7,7 @@
   - Rust: RTCOLLECT_KIND=binance_ctx RTCOLLECT_REST=1 + 같은 가짜 주소 · DB·밴 파일은 임시 폴더.
   - 종목 목록은 둘 다 원본 기본값(빠른 4 · 느린 5). openInterest 가중치 = 1(바이낸스 문서) → 가중치 합 = 요청 수.
 
-    python3 rtcollect/tools/rate_binance_ctx.py [--seconds 300] [--latency 0.03] [--bin rtcollect/target/release/rtcollect]
+    python3 rtcollect/tools/rate_binance_ctx.py [--seconds 300] [--latency 0.03] [--bin /var/tmp/rt-target/ws/release/rtcollect]
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seconds", type=int, default=300)
     ap.add_argument("--latency", type=float, default=0.03, help="가짜 서버 응답 지연(초) -- 실서버 왕복을 흉내")
-    ap.add_argument("--bin", type=Path, default=ROOT / "rtcollect/target/release/rtcollect")
+    ap.add_argument("--bin", type=Path, default=Path("/var/tmp/rt-target/ws/release/rtcollect"))
     a = ap.parse_args()
     assert a.bin.exists(), f"실행 파일 없음: {a.bin}"
     (sp, hp), (sr, hr) = server(a.latency), server(a.latency)

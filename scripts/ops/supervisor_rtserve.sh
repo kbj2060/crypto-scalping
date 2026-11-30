@@ -10,7 +10,7 @@
 #   주문·계좌 14 주소는 rtorder 문(RTSERVE_RTORDER 기본 127.0.0.1:8791)으로 넘긴다 -- 그림자 rtorder 가 떠 있으면 그쪽이 답하고(안 보냄 모드), 없으면 502.
 # 키: VAPID_PUBLIC_KEY 가 /api/push/config 에 나가므로 대시보드 감독 스크립트(dashboard/scripts/supervise_server.sh)와 **같은 줄**로 저장소 점-env 를
 #   프로세스 환경에만 싣는다(set -a · . · set +a -- 값을 찍거나 파일에 쓰지 않는다 · set -x 금지). 비밀키는 «있는지»만 쓴다.
-# 실행 파일: tmp/rtbin/rtserve (개발기에서 `cd rtserve && cargo build --release -j 2 --bin rtserve` → target/release/rtserve 를 복사)
+# 실행 파일: tmp/rtbin/rtserve (개발기에서 `cargo build --release -j 2 -p rtserve --bin rtserve` → /var/tmp/rt-target/ws/release/rtserve 를 복사 -- 11-30 작업공간)
 # 로그: logs/supervisor/rtserve_YYYYMMDD.log
 #
 # 환경변수(비우면 기본):

@@ -4,7 +4,7 @@
 # 원본과 같은 data/live 파일(acct_notes.json · acct_wrong.json · push_subscriptions.json · order_requests.jsonl)을 쓰는지 본다.
 # 글자 일치는 tests/http2_parity.rs(원본 정답지 · readonly 끔)가 이미 본다 -- 여기는 «스크립트 환경 → 실행 파일 → 같은 자리» 사슬.
 # 양성 대조: 같은 요청을 병행 스크립트(supervisor_rtserve.sh)로 띄우면 503 넷 · 파일 0 이어야 한다 / 8787 이 듣고 있으면 전환 스크립트가 거절해야 한다.
-# 쓰는 법: unshare -rn bash -c 'ip link set lo up; bash rtserve/tools/live_mode_check.sh rtserve/target/release/rtserve'
+# 쓰는 법: unshare -rn bash -c 'ip link set lo up; bash rtserve/tools/live_mode_check.sh /var/tmp/rt-target/ws/release/rtserve'
 set -uo pipefail
 BIN="$(realpath "$1")"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -163,7 +163,7 @@ def diff(a, b, path=""):
 if __name__ == "__main__":
     sp = HERE / "_feed_scenario.json"
     sp.write_text(json.dumps(SC))
-    rt = json.loads(subprocess.run([str(WT / "rtui/target/release/examples/feed_replay"), str(sp)], capture_output=True, text=True, timeout=60, check=True).stdout)
+    rt = json.loads(subprocess.run(["/var/tmp/rt-target/ws/release/examples/feed_replay", str(sp)], capture_output=True, text=True, timeout=60, check=True).stdout)
     js = js_run()
     json.dump({"js": js, "rt": rt}, open(HERE / "_feed.json", "w"))
     names = ["1 첫 응답(전량)", "2 봉 중간 접속 뒤 체결 120", "2 서버가 B0 을 다시 줌", "3 봉 경계 걸침 + 늦은 B0 체결 + B1 체결 150", "4 서버가 형성 봉 B1 을 실음(5m)", "4 같은 때 30m", "4 같은 때 1h",

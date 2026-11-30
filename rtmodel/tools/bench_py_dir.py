@@ -1,4 +1,4 @@
-"""파이썬 4시간 방향(build_features + payload_from_features)·15분/1시간 LightGBM 앙상블 한 줄 시간 (2026-11-21). examples/bench.rs 와 같은 입력.
+"""파이썬 4시간 방향(build_features + payload_from_features)·15분/1시간 LightGBM 앙상블 한 줄 시간 (2026-11-21). examples/model_bench.rs 와 같은 입력.
     python rtmodel/tools/bench_py_dir.py"""
 import json
 import sys
