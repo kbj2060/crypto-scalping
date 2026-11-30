@@ -20,6 +20,9 @@ pub const FLUSH_S: f64 = 2.0;
 pub const BACKFILL_H: i64 = 72;
 /// ctx 는 ~1초마다 온다 -- 30초 조용하면 ping, 세 번이면 끊김(:129).
 pub const RECV_TIMEOUT_S: f64 = 30.0;
+/// candle 무응답 감시(2026-11-30 사용자 «권장대로»): 연결은 살아 있고 맥락(activeAssetCtx)은 오는데 candle 만 이만큼 안 오면 다시 붙는다(재구독 + REST 메움).
+///   ponytail: 네 종목 중 하나라도 체결이 나면 candle 이 온다 -- 10분 모두 조용한 장이면 헛 재접속 한 번(값은 메움이 같은 봉을 덮어쓸 뿐)
+pub const CANDLE_STALL_S: f64 = 600.0;
 pub const PING: &str = r#"{"method": "ping"}"#;
 
 const DDL: [&str; 2] = [
@@ -144,16 +147,17 @@ pub struct XyzCollector {
     last_flush: f64,
     quiet: u32,
     backoff: f64,
+    /** 마지막 candle 받은 시각(단조 초 · 접속 때 지금) */ last_candle: f64,
 }
 
 impl XyzCollector {
     pub fn new(con: Connection, coins: &[String]) -> Self {
-        Self { con, coins: coins.to_vec(), bars: Ordered::default(), ctxs: Ordered::default(), last_flush: 0.0, quiet: 0, backoff: 1.0 }
+        Self { con, coins: coins.to_vec(), bars: Ordered::default(), ctxs: Ordered::default(), last_flush: 0.0, quiet: 0, backoff: 1.0, last_candle: 0.0 }
     }
 
     /// 접속 직후: 보낼 구독 글자(종목마다 candle · activeAssetCtx, json.dumps 기본 모양). 버퍼는 이 연결의 것.
     pub fn on_open(&mut self, now: f64) -> Vec<String> {
-        (self.bars, self.ctxs, self.last_flush, self.quiet) = (Ordered::default(), Ordered::default(), now, 0);
+        (self.bars, self.ctxs, self.last_flush, self.quiet, self.last_candle) = (Ordered::default(), Ordered::default(), now, 0, now);
         self.coins
             .iter()
             .flat_map(|c| {
@@ -176,7 +180,7 @@ impl XyzCollector {
                 if let Some(r) = candle_row(c, None) {
                     let k = key(&r.0, r.1)?;
                     self.bars.put(k, r);
-                    self.quiet = 0;
+                    (self.quiet, self.last_candle) = (0, now);
                 }
             }
             (Some("activeAssetCtx"), Some(Value::Object(c))) => {
@@ -184,6 +188,9 @@ impl XyzCollector {
                     let k = key(&r.0, r.1)?;
                     self.ctxs.put(k, r);
                     self.quiet = 0;
+                }
+                if now - self.last_candle >= CANDLE_STALL_S { // 맥락은 오는데 candle 만 멎음 -- 받은 것은 쓰고 다시 붙는다(on_error 가 남은 버퍼를 쓴다)
+                    return Err(Reconnect(format!("candle {:.0}초 무응답(맥락은 옴) -- 다시 구독", now - self.last_candle)));
                 }
             }
             _ => {}
@@ -292,4 +299,25 @@ pub fn replay(events: &[Value], coins: &[String], path: &Path) -> rusqlite::Resu
         }
     }
     Ok(sent)
+}
+
+#[cfg(test)]
+mod stall_t {
+    use super::*;
+    /// candle 무응답 감시: 맥락만 10분 오면 다시 붙는다 · candle 이 오면 시계가 다시 · 10분 전엔 안 끊는다
+    #[test]
+    fn candle_stall_reconnects() {
+        let p = std::env::temp_dir().join(format!("xyz_stall_{}.sqlite", std::process::id()));
+        let mut c = XyzCollector::new(open_db(&p).unwrap(), &["xyz:XYZ100".to_string()]);
+        c.on_open(1000.0);
+        let ctx = r#"{"channel": "activeAssetCtx", "data": {"coin": "xyz:XYZ100", "ctx": {"markPx": "1"}}}"#;
+        assert!(c.on_text(1000.0 + CANDLE_STALL_S - 1.0, 1.0, ctx).is_ok(), "10분 전엔 안 끊는다");
+        let e = c.on_text(1000.0 + CANDLE_STALL_S + 1.0, 2.0, ctx).err().map(|e| e.0).unwrap_or_default();
+        assert!(e.contains("candle"), "맥락만 10분 = 다시 붙는다: {e}");
+        c.on_open(5000.0);
+        let candle = r#"{"channel": "candle", "data": {"s": "xyz:XYZ100", "t": 5000000, "o": "1", "h": "1", "l": "1", "c": "1", "v": "1", "n": 1}}"#;
+        assert!(c.on_text(5000.0 + 500.0, 3.0, candle).is_ok());
+        assert!(c.on_text(5000.0 + CANDLE_STALL_S + 10.0, 4.0, ctx).is_ok(), "candle 이 오면 시계가 다시");
+        let _ = std::fs::remove_file(&p);
+    }
 }

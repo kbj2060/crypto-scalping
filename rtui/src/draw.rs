@@ -205,6 +205,13 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
                     None => { pa.add(Shape::line(v, s)); }
                 }
             }
+            // 둥근 점 줄(svg dasharray «0.1 6» + 둥근 끝 = 지름 lw 동그라미가 on+off 마다 -- max pain 10325) · 두 점 직선만
+            Prim::Dashed { pts, c, a, lw, on, off, .. } if *on < 0.5 && pts.len() == 2 => {
+                let (p0, p1) = (pt(pts[0][0], pts[0][1]), pt(pts[1][0], pts[1][1]));
+                let (len, step) = (p0.distance(p1), (*on + *off) as f32);
+                let k = (len / step).floor() as usize;
+                for i in 0..=k { pa.circle_filled(p0 + (p1 - p0) * (i as f32 * step / len.max(1e-3)), *lw as f32 / 2.0, rgba(*c, *a)); }
+            }
             Prim::Dashed { pts, c, a, lw, on, off, .. } => {
                 let v: Vec<Pos2> = pts.iter().map(|q| pt(q[0], q[1])).collect();
                 pa.extend(Shape::dashed_line(&v, Stroke::new(*lw as f32, rgba(*c, *a)), *on as f32, *off as f32));

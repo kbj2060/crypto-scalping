@@ -42,6 +42,8 @@ pub struct Config {
     pub echo: bool,
     /// 그림자 모드의 감시 틱 계좌 캐시 수명(RTORDER_SHADOW_ACCOUNT_TTL · 기본 60초 · 실전송은 원본 10초 그대로).
     pub shadow_account_ttl: f64,
+    /// 실전송 userTrades 심볼별 기억 수명(RTORDER_TRADES_TTL · 기본 60초 · 0 = 원본처럼 매번).
+    pub trades_ttl: f64,
     /// 요청 계량 한 줄 주기(초 · RTORDER_METER_SEC · 기본 60 -- 시험이 줄인다).
     pub meter_sec: f64,
     /// 허브 끊김 → 거래소 직접 조회 중 알림 다시 보내는 주기(초 · RTORDER_FALLBACK_ALERT_SEC · 기본 600 -- 시험이 줄인다).
@@ -80,6 +82,7 @@ pub fn config_from(get: &dyn Fn(&str) -> Option<String>) -> Result<Config, Strin
         hub_url: get("RTORDER_HUB").filter(|s| !s.is_empty()),
         telegram: Telegram::from_env(get),
         shadow_account_ttl: num("RTORDER_SHADOW_ACCOUNT_TTL", 60.0)?,
+        trades_ttl: num("RTORDER_TRADES_TTL", 60.0)?,
         meter_sec: num("RTORDER_METER_SEC", 60.0)?,
         fallback_alert_sec: num("RTORDER_FALLBACK_ALERT_SEC", 600.0)?,
         screen_dir: get("RTORDER_SCREEN_DIR").filter(|s| !s.is_empty()).map(PathBuf::from),
@@ -482,8 +485,11 @@ pub async fn run(cfg: &Config, mk: &dyn Fn() -> Binance, stop: Stop, hub: Arc<Hu
         if shadow {
             a.ttl = cfg.shadow_account_ttl;
             a.book.get_mut().trades = false;
-        } else if let Some(d) = &cfg.screen_dir {
-            a.screen = Some(tokio::sync::Mutex::new(crate::screen::Screen::new(d.clone())));
+        } else {
+            // 2026-11-30 가중치 줄이기(사용자 «권장대로»): 실전송 감시 틱(10초)마다 11심볼 userTrades(가중치 55)를 다시 묻던 것 → 심볼별 60초 기억 ·
+            //   체결 알림 뒤 갱신기·화면 ?fresh=1 은 그 자리에서 새로(SharedAccount::refresh) -- 원장·entry_at 이 최대 60초 늦을 수 있는 건 체결 없는 동안뿐
+            a.book.get_mut().fills_ttl = cfg.trades_ttl;
+            if let Some(d) = &cfg.screen_dir { a.screen = Some(tokio::sync::Mutex::new(crate::screen::Screen::new(d.clone()))); }
         }
         a
     });

@@ -367,6 +367,12 @@ pub async fn fetch_account<R: AccountRest>(rest: &mut R, symbols: &[String], quo
 /// 원본이 userTrades 로 만드는 것 = 왕복 원장(trades · 화면 손익) + 열린 포지션의 entry_at(보유 시간 표시) 뿐 -- 감시·청산 계획의 수량·가격·손절 판정에는 안 쓴다.
 /// 건너뛰면 trades = [] · entry_at = updated_at(원본이 왕복을 못 찾았을 때와 같은 값) · `trades_skipped: true`.
 pub async fn fetch_account_opts<R: AccountRest>(rest: &mut R, symbols: &[String], quote: &str, trade_limit: i64, with_trades: bool) -> Result<Value, String> {
+    fetch_account_cached(rest, symbols, quote, trade_limit, with_trades, None).await
+}
+/// 심볼별 userTrades 묶음 기억(2026-11-30 가중치 줄이기 · 사용자 «권장대로»): (받은 시각, 응답) · ttl 안이고 force 가 아니면 다시 안 묻는다.
+///   force = 체결 알림 뒤 갱신기·화면 ?fresh=1(SharedAccount::refresh) -- 체결이 나면 그 자리에서 새로 읽어 원장·entry_at 이 바로 바뀐다.
+pub struct FillsCache<'a> { pub map: &'a mut HashMap<String, (f64, Value)>, pub ttl: f64, pub force: bool }
+pub async fn fetch_account_cached<R: AccountRest>(rest: &mut R, symbols: &[String], quote: &str, trade_limit: i64, with_trades: bool, mut fc: Option<FillsCache<'_>>) -> Result<Value, String> {
     if !rest.has_keys() {
         return Ok(json!({"ok": false, "error": "BINANCE_API_KEY/BINANCE_SECRET_KEY가 .env에 없습니다."}));
     }
@@ -419,12 +425,14 @@ pub async fn fetch_account_opts<R: AccountRest>(rest: &mut R, symbols: &[String]
         }
     }
     // 2026-11-05 원본은 심볼별 조회를 한꺼번에(gather) -- 요청 수·무게는 같다. 2026-11-21 Rust 도 `get_many`(Binance = 동시 · 가짜 = 차례로)
-    let tr: Vec<(String, Vec<(String, P)>)> = if with_trades {
-        symbols.iter().map(|s| ("/fapi/v1/userTrades".to_string(), vec![("symbol".into(), P::s(s)), ("limit".into(), P::I(trade_limit))])).collect()
-    } else {
-        vec![]
-    };
-    let all_fills = rest.get_many(&tr, off).await;
+    let now = rest.now();
+    let stale = |s: &String, fc: &Option<FillsCache<'_>>| fc.as_ref().is_none_or(|c| c.force || c.map.get(s).is_none_or(|e| now - e.0 >= c.ttl));
+    let ask: Vec<&String> = if with_trades { symbols.iter().filter(|s| stale(s, &fc)).collect() } else { vec![] };
+    let tr: Vec<(String, Vec<(String, P)>)> = ask.iter().map(|s| ("/fapi/v1/userTrades".to_string(), vec![("symbol".into(), P::s(s)), ("limit".into(), P::I(trade_limit))])).collect();
+    let got = rest.get_many(&tr, off).await;
+    let mut fresh: HashMap<&String, Value> = ask.iter().copied().zip(got).collect();
+    if let Some(c) = fc.as_mut() { for (s, v) in &fresh { if v.is_array() { c.map.insert((*s).clone(), (now, v.clone())); } } } // 못 읽은 것은 기억하지 않는다(다음에 다시)
+    let all_fills: Vec<Value> = if with_trades { symbols.iter().map(|s| fresh.remove(s).or_else(|| fc.as_ref().and_then(|c| c.map.get(s).map(|e| e.1.clone()))).unwrap_or(Value::Null)).collect() } else { vec![] };
     let oo: Vec<(String, Vec<(String, P)>)> = symbols.iter().map(|s| ("/fapi/v1/openOrders".to_string(), vec![("symbol".into(), P::s(s))])).collect();
     let all_rows = rest.get_many(&oo, off).await;
     let (mut trips, mut truncated, mut failed) = (vec![], vec![], vec![]);
@@ -504,6 +512,8 @@ pub struct AccountBook {
     pub last_good: Option<(f64, Value)>,
     /// false = 그림자 전용(userTrades 건너뜀 -- `fetch_account_opts`).
     pub trades: bool,
+    /// userTrades 기억(심볼 → (받은 시각, 응답)) · 기억 수명(0 = 원본처럼 매번 · 실전송은 app.rs 가 60초) · 다음 한 번은 새로(체결 뒤·?fresh=1)
+    pub fills: HashMap<String, (f64, Value)>, pub fills_ttl: f64, pub force_trades: bool,
 }
 
 impl AccountBook {
@@ -523,7 +533,10 @@ impl AccountBook {
     }
     pub async fn produce<R: AccountRest>(&mut self, rest: &mut R) -> Result<Value, String> {
         let quote = if self.eth_symbol.ends_with("USDC") { "USDC" } else { "USDT" };
-        let mut p = fetch_account_opts(rest, &self.symbols(), quote, DEFAULT_TRADE_LIMIT, self.trades).await?;
+        let force = std::mem::take(&mut self.force_trades);
+        let (syms, ttl, trades) = (self.symbols(), self.fills_ttl, self.trades);
+        let fc = (ttl > 0.0).then(|| FillsCache { map: &mut self.fills, ttl, force });
+        let mut p = fetch_account_cached(rest, &syms, quote, DEFAULT_TRADE_LIMIT, trades, fc).await?;
         p["exec_symbol"] = json!(self.eth_symbol);
         p["exec_symbols"] = self.exec_symbols();
         // 🔴2026-11-02 ok=false 는 그대로 둔다(감시·주문 경로는 «못 읽음 = 모름», 09-26) -- 화면용으로만 마지막 정상값을 같이 싣는다(30분까지)
@@ -556,7 +569,7 @@ pub struct SharedAccount {
 
 impl SharedAccount {
     pub fn new(eth_symbol: &str) -> Self {
-        SharedAccount { cache: Default::default(), book: tokio::sync::Mutex::new(AccountBook { eth_symbol: eth_symbol.into(), last_good: None, trades: true }), stale_grace: 60.0,
+        SharedAccount { cache: Default::default(), book: tokio::sync::Mutex::new(AccountBook { eth_symbol: eth_symbol.into(), last_good: None, trades: true, fills: HashMap::new(), fills_ttl: 0.0, force_trades: false }), stale_grace: 60.0,
                         ttl: ACCOUNT_CACHE_SEC, screen: None }
     }
     /// 화면 응답에만(주문·감시 계좌엔 안 붙인다): 화면 몫 칸을 얹은 사본. 로그 = (screen.logs 를 비워) 돌려준다.
@@ -589,6 +602,7 @@ impl SharedAccount {
     pub async fn refresh<R: AccountRest>(&self, rest: &mut R, hub: Option<&crate::userstream::Hub>, reuse_1s: bool) -> Result<Value, String> {
         let mut book = self.book.lock().await;
         let now = rest.now();
+        book.force_trades = true; // 체결 알림 뒤·화면 ?fresh=1 = userTrades 도 새로
         if reuse_1s {
             if let Some((ts, v)) = self.cache.lock().unwrap().clone() {
                 if !fresh_needs_fetch(now, ts) {

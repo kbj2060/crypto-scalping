@@ -287,7 +287,6 @@ pub fn build(i: &In, m: Measure) -> Out {
     }
     // ④ HL 고래 실측 청산가(9997): 롱 = 아래 빨강 · 숏 = 위 초록 · 금액 큰 둘씩 · 점선 1 3 · 굵기 1.2 · .55 · 이름(CODE 10609) «HL 롱청산»
     // max pain(10325): 가까운 만기 · --warn 둥근 점 줄(굵기 2 · .85) · 이름 «max pain» -- 화면 밖이면 안 그린다(11-12 «보이는 것만»)
-    //   ponytail: 원본 점 줄 = dasharray 0.1 6 + 둥근 끝(점) -- 여기선 2 6 짧은 선
     let ext = EXT.with(|e| e.borrow().clone());
     for (px, _usd, long) in &ext.hl {
         let y = g.y_at(*px);
@@ -298,7 +297,7 @@ pub fn build(i: &In, m: Measure) -> Out {
     }
     if let Some(p) = ext.pain {
         let y = g.y_at(p);
-        if y >= mt && y <= pb { o.lines.push(E::Poly { pts: vec![[ml, y], [ml + cw, y]], c: Col::Amber, a: 0.85, w: 2.0, dash: Some([2.0, 6.0]) }); o.notes.push((p, "max pain".into(), Col::Amber)); }
+        if y >= mt && y <= pb { o.lines.push(E::Poly { pts: vec![[ml, y], [ml + cw, y]], c: Col::Amber, a: 0.85, w: 2.0, dash: Some([0.1, 6.0]) }); /* 둥근 점 줄(draw.rs Dashed on < .5) */ o.notes.push((p, "max pain".into(), Col::Amber)); }
     }
     o.tags = tags(g, &o.notes, i.cur, i.lv, i.board, i.dp, m); // 가격 꼬리표 -- OB·방향 표식 알약이 그 글을 피한다(.edge-l)
     obfvg(i, &mut o, m);
