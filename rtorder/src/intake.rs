@@ -717,7 +717,7 @@ impl Desk {
     async fn ladder_apply<I: DeskIo>(&mut self, io: &mut I, key: &str, b: &Value, symbol: &str, side: &str, legs: &[Value]) -> Result<Obj, Resp> {
         let r = io.place_tp_ladder(&json!(legs), symbol, side).await.map_err(|e| server_error(&e))?;
         if r.get("cleared").is_none() {
-            return Err(bad(502, "tp_place_failed", &format!("익절 지정가를 못 바꿨습니다(아무것도 안 바뀜): {}", r.get("reason").filter(|v| truthy(Some(v))).map_or("?".into(), py_str))));
+            return Err(tp_not_placed("tp_place_failed", "바꿨습니다", &r));
         }
         if truthy(r["cleared"].get("errors")) {
             let _ = self.w.tp_watch_only_at(io.now(), key, &obj(b));
@@ -860,7 +860,7 @@ impl Desk {
             }
             let r = match io.place_bracket(&json!({"tp_price": b["tp_price"]}), symbol, side, true).await { Ok(r) => r, Err(e) => return server_error(&e) };
             if r.get("cleared").is_none() {
-                return bad(502, "tp_place_failed", &format!("익절 지정가를 못 걸었습니다(아무것도 안 바뀜): {}", r.get("reason").filter(|v| truthy(Some(v))).map_or("?".into(), py_str)));
+                return tp_not_placed("tp_place_failed", "걸었습니다", &r);
             }
             res.insert("tp_resting".into(), json!(truthy(r.get("tp").and_then(|t| t.get("placed")))));
             res.insert("watch_from".into(), json!(now));
@@ -888,6 +888,19 @@ impl Desk {
         }
         self.w.log(format!("bracket {side}: 익절선 {}(사용자) {}", if act == "off" { "지움" } else { "다시 걸음" }, crate::sign::py_repr(&Value::Object(res))));
         resp(200, body)
+    }
+
+    /// 선 검사 기준(lines_quote) → check_lines -- (basis, 새 선). 실패 = 502 quote_failed · 400 bad_lines.
+    #[allow(clippy::too_many_arguments)]
+    async fn quoted_lines<Q: Quotes, I: DeskIo>(&self, qs: &mut Q, io: &mut I, side: &str, symbol: &str, asset: &str, tp: Option<f64>, sl: Option<f64>, slup: Option<bool>)
+        -> Result<(f64, Obj), Resp> {
+        match self.lines_quote(qs, io, symbol, asset).await {
+            Err(e) => Err(bad(502, "quote_failed", &e)),
+            Ok((r, basis, filters)) => match Self::check_lines(side, r, basis, &filters, tp, sl, slup) {
+                Err(m) => Err(bad(400, "bad_lines", &m)),
+                Ok(nb) => Ok((basis, nb)),
+            },
+        }
     }
 
     /// 2026-11-11 «손절/익절 라인 추가»(leg=sl|tp · level USDT): 지운 쪽 다시 · 무장 없는 포지션 = 새 선 무장 · 그 선이 이미 있으면 분할 조각 하나 더(최대 4).
@@ -928,67 +941,74 @@ impl Desk {
         if !(truthy(account.get("ok")) && pos) {
             return bad(409, "no_position", "그 포지션을 계좌에서 못 찾았습니다");
         }
-        let (basis, nb) = match self.lines_quote(qs, io, symbol, asset).await {
-            Err(e) => return bad(502, "quote_failed", &e),
-            Ok((r, basis, filters)) => match Self::check_lines(side, r, basis, &filters, (leg == "tp").then_some(level), (leg == "sl").then_some(level), query_slup(q)) {
-                Err(m) => return bad(400, "bad_lines", &m),
-                Ok(nb) => (basis, nb),
-            },
+        let (basis, nb) = match self.quoted_lines(qs, io, side, symbol, asset, (leg == "tp").then_some(level), (leg == "sl").then_some(level), query_slup(q)).await {
+            Ok(x) => x,
+            Err(r) => return r,
         };
         let now = io.now();
-        let near = |old: &[Value], lv: f64| old.iter().any(|x| (fv(x.get("level")) / lv - 1.0).abs() < 5e-4);
-        let wavg = |old: &[Value]| old.iter().map(|x| { let w = fv(x.get("w")); if w == 0.0 { 1.0 } else { w } }).sum::<f64>() / old.len() as f64;
         if ladder && leg == "sl" {
-            let old = sl_legs_of(&bo);
-            if near(&old, fv(nb.get("sl_level"))) {
-                return bad(409, "same_level", "이미 그 가격(±0.05%)에 손절선이 있습니다");
-            }
-            if !self.same_arm(&key, b.as_ref().unwrap()) {
-                return rearmed();
-            }
-            let mut st = self.w.load();
-            let cur = st.get_mut(&key).and_then(Value::as_object_mut).unwrap();
-            let mut all = old.clone();
-            all.push(json!({"level": nb["sl_level"], "price": nb["sl_price"], "up": nb["sl_up"], "w": wavg(&old)}));
-            crate::watch::set_sl_legs(cur, &all);
-            let m = json!({"at": now, "tp": cur.get("tp_level"), "sl": cur.get("sl_level"), "add": "sl"});
-            cur.insert("watch_from".into(), json!(now));
-            cur.insert("mod".into(), m);
-            let n = cur.get("sl_legs").and_then(Value::as_array).map_or(1, Vec::len);
-            let body = json!({"ok": true, "leg": "sl", "level": nb["sl_level"], "sl_legs": cur.get("sl_legs"), "sl_level": cur.get("sl_level"), "sl_price": cur.get("sl_price"),
-                              "sl_up": cur.get("sl_up"), "basis": basis});
-            if let Err(e) = self.w.save(&st) {
-                return server_error(&e);
-            }
-            self.w.log(format!("bracket {side}: 손절 조각 추가(사용자) {} -- {n}개", crate::sign::py_repr(&nb["sl_level"])));
-            return resp(200, body);
+            return self.add_sl_leg(&key, b.as_ref().unwrap(), &bo, &nb, basis, now, side);
         }
         if ladder {
             let old = tp_legs_of(&bo);
-            if near(&old, fv(nb.get("tp_level"))) {
+            if near_level(&old, fv(nb.get("tp_level"))) {
                 return bad(409, "same_level", "이미 그 가격(±0.05%)에 익절선이 있습니다");
             }
             let mut all = old.clone();
-            all.push(json!({"level": nb["tp_level"], "price": nb["tp_price"], "w": wavg(&old), "resting": false, "cid": null}));
+            all.push(json!({"level": nb["tp_level"], "price": nb["tp_price"], "w": avg_weight(&old), "resting": false, "cid": null}));
             return match self.ladder_apply(io, &key, b.as_ref().unwrap(), symbol, side, &all).await {
                 Err(r) => r,
                 Ok(cur) => resp(200, json!({"ok": true, "leg": "tp", "level": nb["tp_level"], "tp_legs": cur.get("tp_legs"), "tp_resting": cur.get("tp_resting"), "basis": basis,
                                             "warn": if truthy(cur.get("tp_resting")) { Value::Null } else { json!("일부 익절 지정가를 못 걸어 서버가 닿으면 닫습니다") }})),
             };
         }
+        self.add_line(io, &key, b.as_ref(), &nb, basis, symbol, side, leg, name).await
+    }
+
+    /// 손절선이 있는 무장에 분할 손절 조각 하나 더(무게 = 옛 조각 평균).
+    #[allow(clippy::too_many_arguments)]
+    fn add_sl_leg(&mut self, key: &str, b: &Value, bo: &Obj, nb: &Obj, basis: f64, now: f64, side: &str) -> Resp {
+        let old = sl_legs_of(bo);
+        if near_level(&old, fv(nb.get("sl_level"))) {
+            return bad(409, "same_level", "이미 그 가격(±0.05%)에 손절선이 있습니다");
+        }
+        if !self.same_arm(key, b) {
+            return rearmed();
+        }
+        let mut st = self.w.load();
+        let cur = st.get_mut(key).and_then(Value::as_object_mut).unwrap();
+        let mut all = old.clone();
+        all.push(json!({"level": nb["sl_level"], "price": nb["sl_price"], "up": nb["sl_up"], "w": avg_weight(&old)}));
+        crate::watch::set_sl_legs(cur, &all);
+        let m = json!({"at": now, "tp": cur.get("tp_level"), "sl": cur.get("sl_level"), "add": "sl"});
+        cur.insert("watch_from".into(), json!(now));
+        cur.insert("mod".into(), m);
+        let n = cur.get("sl_legs").and_then(Value::as_array).map_or(1, Vec::len);
+        let body = json!({"ok": true, "leg": "sl", "level": nb["sl_level"], "sl_legs": cur.get("sl_legs"), "sl_level": cur.get("sl_level"), "sl_price": cur.get("sl_price"),
+                          "sl_up": cur.get("sl_up"), "basis": basis});
+        if let Err(e) = self.w.save(&st) {
+            return server_error(&e);
+        }
+        self.w.log(format!("bracket {side}: 손절 조각 추가(사용자) {} -- {n}개", crate::sign::py_repr(&nb["sl_level"])));
+        resp(200, body)
+    }
+
+    /// 지운 쪽 선을 다시 걸거나(b 있음) 무장 없는 포지션에 새 선 무장(b 없음 -- 다른 쪽은 꺼진 채). 익절이면 지정가를 먼저 건다.
+    #[allow(clippy::too_many_arguments)]
+    async fn add_line<I: DeskIo>(&mut self, io: &mut I, key: &str, b: Option<&Value>, nb: &Obj, basis: f64, symbol: &str, side: &str, leg: &str, name: &str) -> Resp {
         let mut tp_res: Option<Value> = None;
         if leg == "tp" {
             let r = match io.place_bracket(&json!({"tp_price": nb["tp_price"]}), symbol, side, true).await { Ok(r) => r, Err(e) => return server_error(&e) };
             if r.get("cleared").is_none() {
-                return bad(502, "tp_place_failed", &format!("익절 지정가를 못 걸었습니다(아무것도 안 바뀜): {}", r.get("reason").filter(|v| truthy(Some(v))).map_or("?".into(), py_str)));
+                return tp_not_placed("tp_place_failed", "걸었습니다", &r);
             }
             tp_res = Some(r);
         }
         let now = io.now();
         let mut st = self.w.load();
-        let cur0 = st.get(&key).cloned();
-        let same = crate::watch::same_armed(cur0.as_ref().and_then(|c| c.get("armed_at")), b.as_ref().and_then(|b| b.get("armed_at")));
-        if !same || cur0.as_ref().is_some_and(|c| truthy(c.get("fired"))) || self.w.exiting.contains(&key) {
+        let cur0 = st.get(key).cloned();
+        let same = crate::watch::same_armed(cur0.as_ref().and_then(|c| c.get("armed_at")), b.and_then(|b| b.get("armed_at")));
+        if !same || cur0.as_ref().is_some_and(|c| truthy(c.get("fired"))) || self.w.exiting.contains(key) {
             if tp_res.as_ref().is_some_and(|r| truthy(r.get("tp").and_then(|t| t.get("placed")))) {
                 let _ = io.clear_bracket(symbol, side, false, true).await;
             }
@@ -997,23 +1017,19 @@ impl Desk {
         if cur0.is_none() {
             // 무장 없는 포지션 = 새 선 무장 · 다른 쪽은 꺼진 채(never = 걸린 적 없음 -- «다시 켜기» 대상이 아님)
             let other = if leg == "sl" { "tp" } else { "sl" };
-            st.insert(key.clone(), json!({"symbol": symbol, "side": side, "lines": true, "rule": false, "armed_at": now, "backstop_price": null, "basis": basis,
-                                          format!("{other}_off"): {"at": now, "never": true}}));
+            st.insert(key.to_string(), json!({"symbol": symbol, "side": side, "lines": true, "rule": false, "armed_at": now, "backstop_price": null, "basis": basis,
+                                              format!("{other}_off"): {"at": now, "never": true}}));
         }
-        let cur = st.get_mut(&key).and_then(Value::as_object_mut).unwrap();
+        let cur = st.get_mut(key).and_then(Value::as_object_mut).unwrap();
         if leg == "sl" {
             for k in ["sl_level", "sl_price", "sl_name", "sl_up"] {
                 cur.insert(k.into(), nb.get(k).cloned().unwrap_or(Value::Null));
             }
             cur.remove("sl_legs"); // 지운 뒤 새로 거는 손절 = 하나(옛 조각은 버린다)
         } else {
-            let r = tp_res.as_ref().unwrap();
             cur.insert("tp_level".into(), nb["tp_level"].clone());
             cur.insert("tp_price".into(), nb["tp_price"].clone());
-            cur.insert("tp_resting".into(), json!(truthy(r.get("tp").and_then(|t| t.get("placed")))));
-            let mut placed = obj(cur.get("placed").unwrap_or(&Value::Null));
-            placed.insert("tp".into(), r.get("tp").cloned().unwrap_or(Value::Null));
-            cur.insert("placed".into(), Value::Object(placed));
+            put_tp_placed(cur, tp_res.as_ref().unwrap());
         }
         cur.remove(&format!("{leg}_off"));
         let m = json!({"at": now, "tp": cur.get("tp_level"), "sl": cur.get("sl_level"), "add": leg});
@@ -1055,14 +1071,10 @@ impl Desk {
             return bad(409, "no_position", "그 포지션을 계좌에서 못 찾았습니다");
         }
         let (mut tp_off, mut sl_off) = (truthy(b.get("tp_off")), truthy(b.get("sl_off")));
-        let (basis_unused, mut nb) = match self.lines_quote(qs, io, &symbol, asset).await {
-            Err(e) => return bad(502, "quote_failed", &e),
-            Ok((r, basis, filters)) => match Self::check_lines(&side, r, basis, &filters, (!tp_off).then_some(ltp), (!sl_off).then_some(lsl), query_slup(q)) {
-                Err(m) => return bad(400, "bad_lines", &m),
-                Ok(nb) => (basis, nb),
-            },
+        let (_, mut nb) = match self.quoted_lines(qs, io, &side, &symbol, asset, (!tp_off).then_some(ltp), (!sl_off).then_some(lsl), query_slup(q)).await {
+            Ok(x) => x,
+            Err(r) => return r,
         };
-        let _ = basis_unused;
         if !sl_off && !truthy(b.get("sl_legs")) && (fv(nb.get("sl_level")) - fv(b.get("sl_level"))).abs() <= 1e-9 {
             // 2026-11-12 검토: 손절을 안 옮겼으면(익절만 끌기) 방향도 그대로
             nb.insert("sl_up".into(), json!(plan::sl_up_of(&side, &plan::Armed::from_value(&b))));
@@ -1070,43 +1082,13 @@ impl Desk {
         let mut sl_new: Option<Vec<Value>> = None;
         let slegs = b.get("sl_legs").and_then(Value::as_array).cloned().filter(|l| !l.is_empty());
         if let (Some(slegs), false) = (&slegs, sl_off) {
-            if slegs.iter().any(|x| truthy(x.get("fired"))) {
-                return bad(409, "fired", "손절 조각 청산이 진행 중입니다 — 끝난 뒤 다시");
-            }
-            let sli = g(q, "sli").unwrap_or("-1").trim().parse::<i64>().unwrap_or(-1);
-            if (0..slegs.len() as i64).contains(&sli) && (fv(nb.get("sl_level")) - fv(slegs[sli as usize].get("level"))).abs() > 1e-9 {
-                let lv = fv(nb.get("sl_level"));
-                if slegs.iter().enumerate().any(|(j, x)| j as i64 != sli && (fv(x.get("level")) / lv - 1.0).abs() < 5e-4) {
-                    return bad(409, "same_level", "다른 손절선과 같은 가격(±0.05%)입니다");
-                }
-                sl_new = Some(slegs.iter().enumerate().map(|(j, x)| if j as i64 == sli {
-                    let mut m = obj(x);
-                    for (k, n) in [("level", "sl_level"), ("price", "sl_price"), ("up", "sl_up")] {
-                        m.insert(k.into(), nb.get(n).cloned().unwrap_or(Value::Null));
-                    }
-                    Value::Object(m)
-                } else { x.clone() }).collect());
-            }
+            sl_new = match moved_sl_legs(q, slegs, &nb) { Ok(x) => x, Err(r) => return r };
             sl_off = true; // 아래 단일 손절 갱신은 건너뛴다(조각은 저장 때 sl_new 로)
         }
         let legs = b.get("tp_legs").and_then(Value::as_array).cloned().filter(|l| !l.is_empty());
         if let (Some(legs), false) = (&legs, tp_off) {
-            let tpi = g(q, "tpi").unwrap_or("-1").trim().parse::<i64>().unwrap_or(-1);
-            if (0..legs.len() as i64).contains(&tpi) && (fv(nb.get("tp_level")) - fv(legs[tpi as usize].get("level"))).abs() > 1e-9 {
-                let lv = fv(nb.get("tp_level"));
-                if legs.iter().enumerate().any(|(j, x)| j as i64 != tpi && (fv(x.get("level")) / lv - 1.0).abs() < 5e-4) {
-                    return bad(409, "same_level", "다른 익절선과 같은 가격(±0.05%)입니다");
-                }
-                let nl: Vec<Value> = legs.iter().enumerate().map(|(j, x)| if j as i64 == tpi {
-                    let mut m = obj(x);
-                    m.insert("level".into(), nb["tp_level"].clone());
-                    m.insert("price".into(), nb["tp_price"].clone());
-                    Value::Object(m)
-                } else { x.clone() }).collect();
-                match self.ladder_apply(io, &key, &b, &symbol, &side, &nl).await {
-                    Err(r) => return r,
-                    Ok(cur2) => b = Value::Object(cur2), // 아래 손절 갱신·무장 확인은 방금 쓴 무장 기준
-                }
+            if let Err(r) = self.move_tp_leg(io, q, &key, &mut b, legs, &nb, &symbol, &side).await {
+                return r;
             }
             tp_off = true;
         }
@@ -1119,7 +1101,7 @@ impl Desk {
             // strict = 옛 주문을 다 못 지웠으면 새로 안 건다(같은 쪽 전량 익절이 둘 되지 않게, 검토 F2)
             let r = match io.place_bracket(&json!({"tp_price": nb["tp_price"]}), &symbol, &side, true).await { Ok(r) => r, Err(e) => return server_error(&e) };
             if r.get("cleared").is_none() {
-                return bad(502, "tp_replace_failed", &format!("익절 지정가를 못 바꿨습니다(아무것도 안 바뀜): {}", r.get("reason").filter(|v| truthy(Some(v))).map_or("?".into(), py_str)));
+                return tp_not_placed("tp_replace_failed", "바꿨습니다", &r);
             }
             if truthy(r["cleared"].get("errors")) {
                 let es: Vec<String> = r["cleared"]["errors"].as_array().map(|a| a.iter().map(py_str).collect()).unwrap_or_default();
@@ -1152,10 +1134,7 @@ impl Desk {
         cur.insert("watch_from".into(), json!(now));
         cur.insert("mod".into(), m);
         if let Some(r) = &tp_res {
-            cur.insert("tp_resting".into(), json!(truthy(r.get("tp").and_then(|t| t.get("placed")))));
-            let mut placed = obj(cur.get("placed").unwrap_or(&Value::Null));
-            placed.insert("tp".into(), r.get("tp").cloned().unwrap_or(Value::Null));
-            cur.insert("placed".into(), Value::Object(placed));
+            put_tp_placed(cur, r);
         }
         let body = json!({"ok": true, "tp_level": cur.get("tp_level"), "sl_level": cur.get("sl_level"), "sl_price": cur.get("sl_price"), "sl_up": cur.get("sl_up"),
                           "tp_resting": cur.get("tp_resting"), "tp_legs": cur.get("tp_legs"), "sl_legs": cur.get("sl_legs"),
@@ -1169,4 +1148,69 @@ impl Desk {
                            if tp_moved { "다시 걸음" } else { "그대로" }, tp_res.as_ref().map_or("None".into(), |r| pr(r.get("tp")))));
         resp(200, body)
     }
+
+    /// 분할 익절 중 tpi 번째를 옮겨 거래소에 다시 건다 -- 옮겼으면 `b` = 방금 쓴 무장(아래 손절 갱신·무장 확인 기준).
+    #[allow(clippy::too_many_arguments)]
+    async fn move_tp_leg<I: DeskIo>(&mut self, io: &mut I, q: &Query, key: &str, b: &mut Value, legs: &[Value], nb: &Obj, symbol: &str, side: &str) -> Result<(), Resp> {
+        let tpi = g(q, "tpi").unwrap_or("-1").trim().parse::<i64>().unwrap_or(-1);
+        if (0..legs.len() as i64).contains(&tpi) && (fv(nb.get("tp_level")) - fv(legs[tpi as usize].get("level"))).abs() > 1e-9 {
+            let lv = fv(nb.get("tp_level"));
+            if legs.iter().enumerate().any(|(j, x)| j as i64 != tpi && (fv(x.get("level")) / lv - 1.0).abs() < 5e-4) {
+                return Err(bad(409, "same_level", "다른 익절선과 같은 가격(±0.05%)입니다"));
+            }
+            let nl: Vec<Value> = legs.iter().enumerate().map(|(j, x)| if j as i64 == tpi {
+                let mut m = obj(x);
+                m.insert("level".into(), nb["tp_level"].clone());
+                m.insert("price".into(), nb["tp_price"].clone());
+                Value::Object(m)
+            } else { x.clone() }).collect();
+            *b = Value::Object(self.ladder_apply(io, key, b, symbol, side, &nl).await?);
+        }
+        Ok(())
+    }
+}
+
+/// 분할 손절 중 sli 번째를 새 선으로 옮긴 조각들(안 옮기면 None). 조각 청산 중·다른 조각과 같은 가격 = 409.
+fn moved_sl_legs(q: &Query, slegs: &[Value], nb: &Obj) -> Result<Option<Vec<Value>>, Resp> {
+    if slegs.iter().any(|x| truthy(x.get("fired"))) {
+        return Err(bad(409, "fired", "손절 조각 청산이 진행 중입니다 — 끝난 뒤 다시"));
+    }
+    let sli = g(q, "sli").unwrap_or("-1").trim().parse::<i64>().unwrap_or(-1);
+    if !((0..slegs.len() as i64).contains(&sli) && (fv(nb.get("sl_level")) - fv(slegs[sli as usize].get("level"))).abs() > 1e-9) {
+        return Ok(None);
+    }
+    let lv = fv(nb.get("sl_level"));
+    if slegs.iter().enumerate().any(|(j, x)| j as i64 != sli && (fv(x.get("level")) / lv - 1.0).abs() < 5e-4) {
+        return Err(bad(409, "same_level", "다른 손절선과 같은 가격(±0.05%)입니다"));
+    }
+    Ok(Some(slegs.iter().enumerate().map(|(j, x)| if j as i64 == sli {
+        let mut m = obj(x);
+        for (k, n) in [("level", "sl_level"), ("price", "sl_price"), ("up", "sl_up")] {
+            m.insert(k.into(), nb.get(n).cloned().unwrap_or(Value::Null));
+        }
+        Value::Object(m)
+    } else { x.clone() }).collect()))
+}
+
+/// 옛 조각 중 이 레벨(±0.05%)이 이미 있나.
+fn near_level(old: &[Value], lv: f64) -> bool {
+    old.iter().any(|x| (fv(x.get("level")) / lv - 1.0).abs() < 5e-4)
+}
+
+/// 옛 조각 무게 평균(무게 0·없음 = 1).
+fn avg_weight(old: &[Value]) -> f64 {
+    old.iter().map(|x| { let w = fv(x.get("w")); if w == 0.0 { 1.0 } else { w } }).sum::<f64>() / old.len() as f64
+}
+
+/// 익절 지정가 응답에 cleared 가 없다 = 아무것도 안 바뀜(502). `verb` = «걸었습니다»|«바꿨습니다».
+fn tp_not_placed(code: &str, verb: &str, r: &Value) -> Resp {
+    bad(502, code, &format!("익절 지정가를 못 {verb}(아무것도 안 바뀜): {}", r.get("reason").filter(|v| truthy(Some(v))).map_or("?".into(), py_str)))
+}
+
+/// 무장 칸에 익절 지정가 결과를 적는다(tp_resting · placed.tp).
+fn put_tp_placed(cur: &mut Obj, r: &Value) {
+    cur.insert("tp_resting".into(), json!(truthy(r.get("tp").and_then(|t| t.get("placed")))));
+    let mut placed = obj(cur.get("placed").unwrap_or(&Value::Null));
+    placed.insert("tp".into(), r.get("tp").cloned().unwrap_or(Value::Null));
+    cur.insert("placed".into(), Value::Object(placed));
 }
