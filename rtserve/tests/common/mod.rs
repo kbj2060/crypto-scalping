@@ -86,7 +86,10 @@ pub fn start(files: &serde_json::Map<String, Value>, mtime_ns: u64, now: f64, as
 
 /// 설정을 손본 뒤 띄운다(알림 키·로그 모으기)
 pub fn start_with(files: &serde_json::Map<String, Value>, mtime_ns: u64, now: f64, assets: &str, tag: &str, tweak: impl FnOnce(&mut rtserve::Config)) -> (SocketAddr, PathBuf) {
-    let root = std::env::temp_dir().join(format!("rtserve_{tag}_{}", std::process::id()));
+    // 호출마다 번호 -- 같은 tag 를 쓰는 시험이 나란히 돌면 서로의 폴더를 지웠다(hub_live 가 부하 때 흔들리던 것)
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("rtserve_{tag}_{}_{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("dashboard/live")).unwrap();
     for (rel, data) in files {

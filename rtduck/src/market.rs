@@ -115,24 +115,14 @@ fn clip(x: f64, lo: f64, hi: f64) -> f64 {
 
 // ── 청산 요격기 ──────────────────────────────────────────────────────────────
 
+/// `float(d.get(k, default))` -- 열쇠가 없으면 default
 fn py_float(v: Option<&Value>, d: f64) -> Result<f64, ()> {
-    match v {
-        None => Ok(d),
-        Some(Value::Number(n)) => n.as_f64().ok_or(()),
-        Some(Value::String(s)) => s.trim().parse::<f64>().map_err(|_| ()),
-        Some(Value::Bool(b)) => Ok(*b as u8 as f64),
-        _ => Err(()),
-    }
+    v.map_or(Ok(d), |v| rtbase::py_float(v).ok_or(()))
 }
 
+/// `int(d.get(k, 0))`
 fn py_int(v: Option<&Value>) -> Result<i64, ()> {
-    match v {
-        None => Ok(0),
-        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.trunc() as i64)).ok_or(()),
-        Some(Value::String(s)) => s.trim().parse::<i64>().map_err(|_| ()),
-        Some(Value::Bool(b)) => Ok(*b as i64),
-        _ => Err(()),
-    }
+    v.map_or(Ok(0), |v| rtbase::py_int(v).ok_or(()))
 }
 
 fn py_str(v: Option<&Value>) -> String {

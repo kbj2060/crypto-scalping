@@ -3,7 +3,7 @@
 //!   그 쪽 정답지로 이미 값 일치) · `_bs_gamma` 만 여기.
 //!   원본과 다른 곳(묶은 DuckDB 에 ICU·json 확장이 없어서 · 값은 같다): write_state 의 vov24·atm_oi_pct 를 SQL(date_trunc·timezone·json_extract_string·now() - INTERVAL) 대신
 //!   같은 행을 읽어 Rust 로 센다(arg_max = 값이 NULL 인 행은 건너뛴다 -- DuckDB arg_max 와 같다) · 지역 시각 글자(recorded_at_utc)는 부르는 쪽이 준 오프셋(서버 KST +09:00).
-use rtcollect::cboe_summary::{atm_spread_iv, const_maturity, ladder, median, pyround_n, skew_interp, surface_stats, Row};
+use rtcollect::cboe_summary::{atm_spread_iv, const_maturity, ladder, max_pain, median, pick_expiries, pyround_n, skew_interp, sum_it, surface_stats, Row};
 use rtcollect::ob5m::np_sum;
 use duckdb::Connection;
 use serde_json::{json, Map, Value};
@@ -148,11 +148,6 @@ fn argmin_by(v: &[f64]) -> usize {
     b
 }
 
-/// numpy 짝 더하기 합(값을 모아 np_sum).
-fn sum_it(it: impl Iterator<Item = f64>) -> f64 {
-    np_sum(&it.collect::<Vec<_>>())
-}
-
 /// rv7: 무기한 1시간봉 7일 실현변동성(%, 연율 · 수익 25개 이상). 6시간 캐시 · 받기 실패면 24시간 안 직전 값.
 fn rv7(cur: &str, inverse: bool, now: f64, cache: &mut Cache, get: Get, log: &mut dyn FnMut(String)) -> Option<f64> {
     let hit = cache.rv.get(cur).copied();
@@ -207,23 +202,6 @@ impl Expiry {
     }
 }
 
-/// 최대 고통: 행사가 중 콜·풋 내재가치 × 미결제 합이 가장 작은 것(같으면 낮은 행사가).
-fn max_pain(g: &[&C], calls: &[&&C], puts: &[&&C]) -> f64 {
-    let mut ks: Vec<f64> = g.iter().map(|c| c.strike).collect();
-    ks.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    ks.dedup();
-    let pain_of = |p: f64| sum_it(calls.iter().map(|c| (p - c.strike).max(0.0) * c.oi)) + sum_it(puts.iter().map(|c| (c.strike - p).max(0.0) * c.oi));
-    let mut pain = ks[0];
-    let mut best = pain_of(pain);
-    for &k in &ks[1..] {
-        let v = pain_of(k);
-        if v < best {
-            (best, pain) = (v, k);
-        }
-    }
-    pain
-}
-
 /// 만기 exp 의 행 g 요약(idx = USD 환산 지수). 콜·풋 중 하나라도 없으면 None(원본 continue).
 fn expiry_of(exp: i64, g: &[&C], idx: f64) -> Option<Expiry> {
     let yrs = g[0].days / 365.0;
@@ -251,26 +229,12 @@ fn expiry_of(exp: i64, g: &[&C], idx: f64) -> Option<Expiry> {
     m.insert("call_oi_usd".into(), json!(coi * idx));
     m.insert("put_oi_usd".into(), json!(poi * idx));
     m.insert("pc".into(), if coi != 0.0 { json!(poi / coi) } else { Value::Null });
-    m.insert("pain".into(), json!(max_pain(g, &calls, &puts)));
+    let k_oi = |v: &[&&C]| v.iter().map(|c| (c.strike, c.oi)).collect::<Vec<_>>();
+    m.insert("pain".into(), json!(max_pain(g.iter().map(|c| c.strike), &k_oi(&calls), &k_oi(&puts))));
     m.extend(skew_interp(&rows.iter().collect::<Vec<_>>(), fwd, yrs));
     m.insert("fwd".into(), json!(fwd));
     m.insert("atm_oi_usd".into(), json!(sum_it(g.iter().filter(|c| (c.strike / fwd - 1.0).abs() <= 0.02).map(|c| c.oi)) * idx));
     Some(Expiry { m, rows, yrs, exp_us: exp, fwd })
-}
-
-/// 표면 칸에 쓸 만기: 3시간 넘게 남은 것 중 맨 앞 · 7일 · 30일에 가장 가까운 것(같은 거리면 앞 만기).
-fn pick_expiries(exps: &[Expiry]) -> [(&'static str, Option<usize>); 3] {
-    let live: Vec<usize> = (0..exps.len()).filter(|i| exps[*i].hours() >= 3.0).collect();
-    let near = |d: f64| -> Option<usize> {
-        let mut b: Option<usize> = None;
-        for &i in &live {
-            if b.is_none_or(|j| (exps[i].hours() - d * 24.0).abs() < (exps[j].hours() - d * 24.0).abs()) {
-                b = Some(i);
-            }
-        }
-        b
-    };
-    [("front", live.first().copied()), ("7", near(7.0)), ("30", near(30.0))]
 }
 
 fn surface(exps: &[Expiry], pick: &[(&'static str, Option<usize>); 3]) -> Value {
@@ -364,7 +328,7 @@ pub fn options_summary(chain: &[C], cur: &str, now_us: i64, cache: &mut Cache, g
         let v = e.oi_usd() / tot;
         e.m.insert("oi_share".into(), if tot != 0.0 { json!(v) } else { Value::Null });
     }
-    let pick = pick_expiries(&exps);
+    let pick = pick_expiries(&exps.iter().map(Expiry::hours).collect::<Vec<_>>());
     out.insert("surface".into(), surface(&exps, &pick));
     out.insert("atm_spread_iv".into(), pick[1].1.map_or(Value::Null, |i| atm_spread_iv(&exps[i].row_refs(), exps[i].fwd, exps[i].yrs, !inverse)));
     out.insert("front_atm_oi_usd".into(), exps.first().map_or(Value::Null, |e| e.m["atm_oi_usd"].clone()));
