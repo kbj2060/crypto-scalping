@@ -567,45 +567,10 @@ impl Watcher {
         };
         let sym_v = b.get("symbol").cloned();
         let sym_err = || "KeyError: 'symbol'".to_string();
-        // 2026-09-27 SL = 마감된 USDT 5분봉 종가(사용자 지시). 차트가 쓰는 60초 캐시라 REST 가 늘지 않는다. 못 읽으면 None -> hold -- «정리»는 계속 판단한다.
-        let now_s = io.now();
-        let last_bar: Option<(f64, f64)> = match &sym_v {
-            None => {
-                self.log(format!("bracket {pside}: 5분봉 못 읽음 {}", sym_err()));
-                None
-            }
-            Some(sv) => {
-                let asset = self.asset_of(Some(sv));
-                let r: Result<Option<(f64, f64)>, String> = async {
-                    let rows = io.bars(asset).await?;
-                    let mut closed = vec![];
-                    for c in rows {
-                        let tm = c.get("time").ok_or("KeyError: 'time'")?;
-                        let tm = py_float(tm)?.trunc();
-                        if tm + BAR_SEC <= now_s {
-                            closed.push(c);
-                        }
-                    }
-                    match closed.last() {
-                        None => Ok(None),
-                        Some(c) => Ok(Some((py_float(&c["time"])?.trunc() + BAR_SEC, py_float(c.get("close").ok_or("KeyError: 'close'")?)?))),
-                    }
-                }.await;
-                r.unwrap_or_else(|e| {
-                    self.log(format!("bracket {pside}: 5분봉 못 읽음 {e}"));
-                    None
-                })
-            }
-        };
+        let last_bar = self.last_closed_bar(io, sym_v.as_ref(), &pside).await;
         let mut touch: Option<(f64, f64)> = None;
         if t(b, "lines") {
-            // 2026-10-28 무장 뒤 1초 마지막 체결가 범위(USDT) -- 감시 2초 틱 사이도 빠짐없이 · 손절 해제 → 다시 켜기 사이에 지나간 가격은 안 본다
-            let since = pyfmt::max(req_float(b, "armed_at")?, float_or0(b, "watch_from"));
-            let sv = sym_v.as_ref().ok_or_else(sym_err)?;
-            let pts: Vec<f64> = io.sec_prices(self.asset_of(Some(sv)))?.unwrap_or_default().into_iter().filter(|x| x.0 > since).map(|x| x.1).collect();
-            if !pts.is_empty() {
-                touch = Some((pts.iter().copied().reduce(pyfmt::min).unwrap(), pts.iter().copied().reduce(pyfmt::max).unwrap()));
-            }
+            touch = self.sec_touch(io, b, sym_v.as_ref())?;
         }
         // 원본 bracket_action·bracket_sl_hit 의 float(armed["armed_at"]) -- 망가진 값이면 예외(→ 그 칸만 건너뜀 · 2026-11-21)
         // ponytail: 원본은 그 식에 닿는 갈래에서만 터진다(손절 해제된 규칙 무장 + 포지션 있음이면 안 닿는다) -- 여기는 늘 본다(arm_bracket 은 늘 숫자를 쓴다)
@@ -618,28 +583,10 @@ impl Watcher {
         let act = bracket_action(&armed, &pside, positions, acct_ok, acct_ts, last_bar, touch);
         let sv = sym_v.clone().ok_or_else(sym_err)?;
         let b_asset = self.asset_of(Some(&sv));
-        for wk in self.wslots(b_asset) {
-            let ws = self.waits.get_mut(&wk).and_then(Value::as_object_mut).unwrap();
-            if matches!(act, TickAction::Clear | TickAction::Fire) && busy(ws) && py_eq(ws.get("side"), Some(&json!(pside)))
-                && py_eq(obj_or_empty(ws.get("plan")).get("symbol"), Some(&sv)) {
-                // 2026-10-10 손절·청산으로 포지션이 닫히는데 같은 쪽 대기 진입이 걸려 있으면 그것도 거둔다(나중에 체결돼 손절 없이 다시 열리지 않게, W9) · 2026-10-20 다른 코인 대기는 둔다
-                ws.insert("action".into(), json!("cancel"));
-                ws.insert("action_reason".into(), json!("포지션이 닫힘(손절·청산) — 같은 쪽 대기 진입 취소"));
-            }
-        }
+        self.cancel_same_side_waits(matches!(act, TickAction::Clear | TickAction::Fire), b_asset, &pside, &sv);
         let symbol = py_str(&sv);
         if act == TickAction::Clear {
-            if io.now() < float_or0(b, "retry_after") {
-                return Ok((true, false));
-            }
-            let r = io.clear_bracket(&symbol, &pside, false, false).await?;
-            self.log(format!("bracket {pside}: 포지션 없음 -> 정리 {}", py_str(&r)));
-            if truthy(r.get("errors")) {
-                // 🔴못 지운 물타기 지정가(dbad)가 남으면 손절 없이 다시 열린다 -- 무장을 남겨 30초 뒤 다시 지운다(B10)
-                b.insert("retry_after".into(), f(io.now() + RETRY_SEC));
-                return Ok((true, true));
-            }
-            return Ok((false, true));
+            return self.clear_closed(io, b, &pside, &symbol).await;
         }
         if act == TickAction::SlLeg {
             return self.fire_leg(io, key, b, &pside, &symbol, b_asset, &armed, touch, last_bar).await;
@@ -649,44 +596,9 @@ impl Watcher {
         }
         let mut changed = false;
         if t(b, "lines") && !t(b, "fired") {
-            // 2026-10-28 검증: 걸린 익절 지정가를 **먼저** 지운다 -- 청산 수량을 그 뒤에 읽어야 겹쳐 넘기지 않고, 못 지우면 계좌 조회(무게 ~50)를
-            //   매 2초 반복하지 않게 10초 쉰다. 지웠으면 fired 로 굳혀 닫힐 때까지 쏜다(익절이 없는데 닿음 창이 지나 조용히 멈추지 않게, B14).
-            // 2026-11-11 손절선만 지움(sl_off): 그 상태에서 내린 «fire» 는 익절 감시뿐이라 쏜다 · 판단 뒤 새로 지웠으면(b 엔 없음) 손절일 수 있어 다음 틱이 다시 판단
-            if io.order_locked() || (t(&obj_or_empty(self.load().get(key)), "sl_off") && !t(b, "sl_off")) {
-                return Ok((true, false)); // D9: 주문 잠금 중이면 손절 발동을 미룬다(G9) -- 다음 틱에
+            if let Some(r) = self.lines_cancel_tp(io, key, b, &pside, &symbol).await? {
+                return Ok(r);
             }
-            let fresh = obj_or_empty(self.load().get(key));
-            if !py_eq(fresh.get("armed_at"), b.get("armed_at"))
-                || !py_eq(obj_or_empty(fresh.get("mod")).get("at"), obj_or_empty(b.get("mod")).get("at")) {
-                return Ok((true, false)); // 2026-10-29 그 사이 선이 수정됐다 -- 옛 사본(옛 레벨·watch_from)으로 쏘지 않는다, 다음 틱이 새 선으로(검토 S1, B15)
-            }
-            self.exiting.insert(key.into()); // 🔴첫 await 전에 -- 수정 요청이 잠금 검사 뒤 이 틈에 끼어들어 익절을 다시 걸지 못하게(검토 B1)
-            let r = match io.clear_bracket(&symbol, &pside, false, false).await {
-                Ok(r) => r,
-                Err(e) => {
-                    return Err(e); // 원본도 discard 없이 예외가 샌다 -- exiting 에 남는다
-                }
-            };
-            if truthy(r.get("errors")) {
-                self.exiting.remove(key);
-                b.insert("retry_after".into(), f(io.now() + TP_CANCEL_RETRY_SEC));
-                let errs: Vec<String> = r["errors"].as_array().map(|a| a.iter().map(py_str).collect()).unwrap_or_else(|| vec![py_str(&r["errors"])]);
-                b.insert("last_error".into(), json!(format!("익절 지정가 취소 실패: {}", errs.join("; "))));
-                return Ok((true, true));
-            }
-            // 2026-11-11 손절을 지운 뒤의 fire = 익절 -- 표시해야 «손절 해제로 멈춘 손절 청산»(True)과 구별된다(B23)
-            let fired = if t(b, "sl_off") { json!("tp") } else { json!(true) };
-            b.insert("fired".into(), fired.clone());
-            b.insert("tp_resting".into(), json!(false));
-            let mut st2 = self.load(); // 2026-10-29 fired 를 곧바로 파일에 -- run_exit(최대 2분) 동안 수정이 «안 쏜 무장»으로 보지 않게(검토 B1)
-            if let Some(Value::Object(c)) = st2.get_mut(key) {
-                if py_eq(c.get("armed_at"), b.get("armed_at")) {
-                    c.insert("fired".into(), fired);
-                    c.insert("tp_resting".into(), json!(false));
-                    self.save(&st2)?;
-                }
-            }
-            self.exiting.remove(key);
             changed = true;
         }
         if !self.exit_retry_clear(io, b, &pside, b_asset, &symbol).await? {
@@ -721,28 +633,139 @@ impl Watcher {
             }
             Ok(p) => p,
         };
+        self.run_bracket_exit(io, b, &slot, plan_v, &pside, &symbol, b_asset, last_bar, touch).await
+    }
+
+    /// 2026-09-27 SL = 마감된 USDT 5분봉 종가(사용자 지시). 차트가 쓰는 60초 캐시라 REST 가 늘지 않는다. 못 읽으면 None -> hold -- «정리»는 계속 판단한다.
+    async fn last_closed_bar<I: WatchIo>(&mut self, io: &mut I, sym_v: Option<&Value>, pside: &str) -> Option<(f64, f64)> {
+        let now_s = io.now();
+        let Some(sv) = sym_v else {
+            self.log(format!("bracket {pside}: 5분봉 못 읽음 KeyError: 'symbol'"));
+            return None;
+        };
+        let asset = self.asset_of(Some(sv));
+        let r: Result<Option<(f64, f64)>, String> = async {
+            let rows = io.bars(asset).await?;
+            let mut closed = vec![];
+            for c in rows {
+                let tm = c.get("time").ok_or("KeyError: 'time'")?;
+                let tm = py_float(tm)?.trunc();
+                if tm + BAR_SEC <= now_s {
+                    closed.push(c);
+                }
+            }
+            match closed.last() {
+                None => Ok(None),
+                Some(c) => Ok(Some((py_float(&c["time"])?.trunc() + BAR_SEC, py_float(c.get("close").ok_or("KeyError: 'close'")?)?))),
+            }
+        }.await;
+        r.unwrap_or_else(|e| {
+            self.log(format!("bracket {pside}: 5분봉 못 읽음 {e}"));
+            None
+        })
+    }
+
+    /// 2026-10-28 무장 뒤 1초 마지막 체결가 범위(USDT · 최저, 최고) -- 감시 2초 틱 사이도 빠짐없이 · 손절 해제 → 다시 켜기 사이에 지나간 가격은 안 본다
+    fn sec_touch<I: WatchIo>(&self, io: &mut I, b: &Obj, sym_v: Option<&Value>) -> Result<Option<(f64, f64)>, String> {
+        let since = pyfmt::max(req_float(b, "armed_at")?, float_or0(b, "watch_from"));
+        let sv = sym_v.ok_or_else(|| "KeyError: 'symbol'".to_string())?;
+        let pts: Vec<f64> = io.sec_prices(self.asset_of(Some(sv)))?.unwrap_or_default().into_iter().filter(|x| x.0 > since).map(|x| x.1).collect();
+        if pts.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((pts.iter().copied().reduce(pyfmt::min).unwrap(), pts.iter().copied().reduce(pyfmt::max).unwrap())))
+    }
+
+    /// 2026-10-10 손절·청산으로 포지션이 닫히는데 같은 쪽 대기 진입이 걸려 있으면 그것도 거둔다(나중에 체결돼 손절 없이 다시 열리지 않게, W9) · 2026-10-20 다른 코인 대기는 둔다
+    fn cancel_same_side_waits(&mut self, closing: bool, b_asset: &str, pside: &str, sv: &Value) {
+        for wk in self.wslots(b_asset) {
+            let ws = self.waits.get_mut(&wk).and_then(Value::as_object_mut).unwrap();
+            if closing && busy(ws) && py_eq(ws.get("side"), Some(&json!(pside))) && py_eq(obj_or_empty(ws.get("plan")).get("symbol"), Some(sv)) {
+                ws.insert("action".into(), json!("cancel"));
+                ws.insert("action_reason".into(), json!("포지션이 닫힘(손절·청산) — 같은 쪽 대기 진입 취소"));
+            }
+        }
+    }
+
+    /// 포지션이 없다 -- 무장을 정리한다(실패면 무장을 남겨 30초 뒤 다시).
+    async fn clear_closed<I: WatchIo>(&mut self, io: &mut I, b: &mut Obj, pside: &str, symbol: &str) -> Result<(bool, bool), String> {
+        if io.now() < float_or0(b, "retry_after") {
+            return Ok((true, false));
+        }
+        let r = io.clear_bracket(symbol, pside, false, false).await?;
+        self.log(format!("bracket {pside}: 포지션 없음 -> 정리 {}", py_str(&r)));
+        if truthy(r.get("errors")) {
+            // 🔴못 지운 물타기 지정가(dbad)가 남으면 손절 없이 다시 열린다 -- 무장을 남겨 30초 뒤 다시 지운다(B10)
+            b.insert("retry_after".into(), f(io.now() + RETRY_SEC));
+            return Ok((true, true));
+        }
+        Ok((false, true))
+    }
+
+    /// 선 무장 발동 전: 걸린 익절 지정가를 지우고 fired 로 굳힌다. Some = 이번 틱은 그 값으로 끝(미룸·실패) · None = 계속 청산.
+    async fn lines_cancel_tp<I: WatchIo>(&mut self, io: &mut I, key: &str, b: &mut Obj, pside: &str, symbol: &str) -> Result<Option<(bool, bool)>, String> {
+        // 2026-10-28 검증: 걸린 익절 지정가를 **먼저** 지운다 -- 청산 수량을 그 뒤에 읽어야 겹쳐 넘기지 않고, 못 지우면 계좌 조회(무게 ~50)를
+        //   매 2초 반복하지 않게 10초 쉰다. 지웠으면 fired 로 굳혀 닫힐 때까지 쏜다(익절이 없는데 닿음 창이 지나 조용히 멈추지 않게, B14).
+        // 2026-11-11 손절선만 지움(sl_off): 그 상태에서 내린 «fire» 는 익절 감시뿐이라 쏜다 · 판단 뒤 새로 지웠으면(b 엔 없음) 손절일 수 있어 다음 틱이 다시 판단
+        if io.order_locked() || (t(&obj_or_empty(self.load().get(key)), "sl_off") && !t(b, "sl_off")) {
+            return Ok(Some((true, false))); // D9: 주문 잠금 중이면 손절 발동을 미룬다(G9) -- 다음 틱에
+        }
+        let fresh = obj_or_empty(self.load().get(key));
+        if !py_eq(fresh.get("armed_at"), b.get("armed_at"))
+            || !py_eq(obj_or_empty(fresh.get("mod")).get("at"), obj_or_empty(b.get("mod")).get("at")) {
+            return Ok(Some((true, false))); // 2026-10-29 그 사이 선이 수정됐다 -- 옛 사본(옛 레벨·watch_from)으로 쏘지 않는다, 다음 틱이 새 선으로(검토 S1, B15)
+        }
+        self.exiting.insert(key.into()); // 🔴첫 await 전에 -- 수정 요청이 잠금 검사 뒤 이 틈에 끼어들어 익절을 다시 걸지 못하게(검토 B1)
+        // 원본도 discard 없이 예외가 샌다 -- 실패면 exiting 에 남는다
+        let r = io.clear_bracket(symbol, pside, false, false).await?;
+        if truthy(r.get("errors")) {
+            self.exiting.remove(key);
+            b.insert("retry_after".into(), f(io.now() + TP_CANCEL_RETRY_SEC));
+            let errs: Vec<String> = r["errors"].as_array().map(|a| a.iter().map(py_str).collect()).unwrap_or_else(|| vec![py_str(&r["errors"])]);
+            b.insert("last_error".into(), json!(format!("익절 지정가 취소 실패: {}", errs.join("; "))));
+            return Ok(Some((true, true)));
+        }
+        // 2026-11-11 손절을 지운 뒤의 fire = 익절 -- 표시해야 «손절 해제로 멈춘 손절 청산»(True)과 구별된다(B23)
+        let fired = if t(b, "sl_off") { json!("tp") } else { json!(true) };
+        b.insert("fired".into(), fired.clone());
+        b.insert("tp_resting".into(), json!(false));
+        let mut st2 = self.load(); // 2026-10-29 fired 를 곧바로 파일에 -- run_exit(최대 2분) 동안 수정이 «안 쏜 무장»으로 보지 않게(검토 B1)
+        if let Some(Value::Object(c)) = st2.get_mut(key) {
+            if py_eq(c.get("armed_at"), b.get("armed_at")) {
+                c.insert("fired".into(), fired);
+                c.insert("tp_resting".into(), json!(false));
+                self.save(&st2)?;
+            }
+        }
+        self.exiting.remove(key);
+        Ok(None)
+    }
+
+    /// 청산 칸에서 peg 청산을 돌리고(D8: 최대 ~120초 감시 루프 안에서 기다린다 -- 그동안 다른 코인·측면 판정이 멈춘다, 원본 그대로) 결과로 무장을 정리한다.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_bracket_exit<I: WatchIo>(&mut self, io: &mut I, b: &mut Obj, slot: &SlotId, plan_v: Value, pside: &str, symbol: &str, b_asset: &str,
+                                          last_bar: Option<(f64, f64)>, touch: Option<(f64, f64)>) -> Result<(bool, bool), String> {
         let now = io.now();
         {
-            let s = self.slot_mut(&slot);
+            let s = self.slot_mut(slot);
             s.clear();
             for (k, v) in [("phase", json!("submitting")), ("kind", json!("exit")), ("trigger", json!("bracket_sl")), ("side", json!(pside)),
                            ("plan", plan_v.clone()), ("asset", json!(b_asset)), ("started_at", json!(iso_utc(now)))] {
                 s.insert(k.into(), v);
             }
         }
-        // D8: 청산(최대 ~120초)을 감시 루프 안에서 기다린다 -- 그동안 다른 코인·측면 판정이 멈춘다(원본 그대로)
-        let mut s = std::mem::take(self.slot_mut(&slot));
-        let r = io.run_exit_at(&slot, &plan_v, &mut s).await;
+        let mut s = std::mem::take(self.slot_mut(slot));
+        let r = io.run_exit_at(slot, &plan_v, &mut s).await;
         self.settle(r, &mut s, io.now());
         let phase = val(&s, "phase");
         let mut keep = true;
         // 🔴다 닫혔을 때만 비상 스탑을 지운다 -- 청산이 실패했는데 지우면 무방비가 된다(B18).
         if matches!(phase.as_str(), Some("filled_maker" | "filled_taker")) {
-            let cl = io.clear_bracket(&symbol, &pside, false, false).await;
+            let cl = io.clear_bracket(symbol, pside, false, false).await;
             let cl = match cl {
                 Ok(v) => v,
                 Err(e) => {
-                    *self.slot_mut(&slot) = s;
+                    *self.slot_mut(slot) = s;
                     return Err(e);
                 }
             };
@@ -754,7 +777,7 @@ impl Watcher {
         }
         let msg = format!("bracket {pside}: SL {} (레벨 {}) 5분봉 종가 {} · 1초 범위 {} 이탈 -> {}", py_str(&val(b, "sl_price")), py_str(&val(b, "sl_level")),
                           bar_repr(last_bar), touch_repr(touch), py_str(&val(&s, "phase")));
-        *self.slot_mut(&slot) = s;
+        *self.slot_mut(slot) = s;
         self.log(msg);
         Ok((keep, true))
     }
