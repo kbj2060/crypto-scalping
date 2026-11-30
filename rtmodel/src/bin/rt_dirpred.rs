@@ -12,7 +12,8 @@
 //!   RT_DIR_REST     https://fapi.binance.com
 //!   RT_SR_BAN_FILE  data/live/binance_ban_until   (공용 밴 파일 -- 밴 중이면 보내지 않고 그 코인은 이번 회차 실패)
 //!   RT_DIR_NOW_MS   (시험만) 고정 시각으로 한 회차만 돌고 끝낸다
-use rtmodel::gate::{Fail, Gate};
+use rtmodel::cli::{die, env, fixed_now_ms, get_json, query_url, shadow_out};
+use rtmodel::gate::Gate;
 use rtmodel::dirrest::{closes, daily_closes, xsec_px, Record, Rest};
 use rtmodel::{dir4h, dirshort, read_json};
 use serde_json::Value;
@@ -20,26 +21,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const COINS: [&str; 4] = ["ETH", "BTC", "SOL", "XRP"];
-
-fn env(k: &str, d: &str) -> String {
-    std::env::var(k).unwrap_or_else(|_| d.into())
-}
-fn die(code: i32, msg: &str) -> ! {
-    eprintln!("{msg}");
-    std::process::exit(code)
-}
-/// 원본 _get: requests.get(FAPI + path, params, timeout=20) · raise_for_status · json. 밴 중이면 보내지 않는다.
-fn get(gate: &mut Gate, base: &str, path: &str, params: &[(&'static str, String)]) -> Result<Value, String> {
-    let q: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let (status, body) = gate.send(&format!("{base}{path}?{}", q.join("&")), true).map_err(|e| match e {
-        Fail::Banned(left) => format!("binance IP ban: {left:.0}s left -- request not sent"),
-        Fail::Conn(e) | Fail::Body(e) => e,
-    })?;
-    if status >= 400 {
-        return Err(format!("HTTPError {status}"));
-    }
-    serde_json::from_str(&body).map_err(|e| format!("JSONDecodeError {e}"))
-}
 
 fn write_atomic(p: &Path, s: &str) {
     let tmp = p.with_extension("tmp");
@@ -49,16 +30,12 @@ fn write_atomic(p: &Path, s: &str) {
 }
 
 fn main() {
-    let out = PathBuf::from(env("RT_DIR_OUT", "data/live/rt_dirpred"));
-    let python = out.file_name() == Some("live".as_ref()) && out.parent().and_then(|d| d.file_name()) == Some("data".as_ref());
-    if python && env("RT_DIR_TAKEOVER", "") != "1" {
-        die(2, &format!("🔴{} 는 파이썬 서버의 기록 자리다(pred_record) -- 그림자는 다른 경로에(기본 data/live/rt_dirpred). 전환이면 RT_DIR_TAKEOVER=1", out.display()));
-    }
+    let out = shadow_out("RT_DIR", "data/live/rt_dirpred", ("data", "live"), "파이썬 서버의 기록 자리다(pred_record)");
     let models = PathBuf::from(env("RT_DIR_MODELS", &out.to_string_lossy()));
     let book_db = PathBuf::from(env("RT_DIR_BOOK_DB", "data/live/bookdepth/ethusdt.sqlite"));
     let src_dir: Option<PathBuf> = std::env::var("RT_DIR_SRC_DIR").ok().map(PathBuf::from);
     let (base, ban) = (env("RT_DIR_REST", "https://fapi.binance.com"), PathBuf::from(env("RT_SR_BAN_FILE", "data/live/binance_ban_until")));
-    let fixed: Option<i64> = std::env::var("RT_DIR_NOW_MS").ok().map(|v| v.parse().unwrap_or_else(|_| die(2, "RT_DIR_NOW_MS")));
+    let fixed = fixed_now_ms("RT_DIR_NOW_MS");
     std::fs::create_dir_all(out.join("pred_record")).unwrap_or_else(|e| die(2, &format!("{}: {e}", out.display())));
     let a4: Vec<(String, dir4h::Art)> = COINS.iter().filter_map(|c| dir4h::Art::load(&models.join(format!("dir4h_{}.json", c.to_lowercase()))).ok().map(|a| (c.to_string(), a))).collect();
     let mut ass: Vec<(String, dirshort::Art, Vec<(&str, Vec<f64>)>)> = vec![];
@@ -73,7 +50,7 @@ fn main() {
         die(2, &format!("모델이 하나도 없다: {}", models.display()));
     }
     let mut gate = Gate::new(Duration::from_secs(20), ban); // 모든 바깥 요청의 한 문(가중치 문턱·간격·밴 파일 -- rtmodel::gate)
-    let mut g = |path: &str, params: &[(&'static str, String)]| get(&mut gate, &base, path, params);
+    let mut g = |path: &str, params: &[(&'static str, String)]| get_json(&mut gate, &query_url(&base, path, params));
     let (mut r4, mut rs, mut rec) = (Rest::default(), Rest::default(), Record::default()); // 서버의 두 모듈 캐시
     loop {
         if fixed.is_none() {
