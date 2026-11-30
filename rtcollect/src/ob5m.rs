@@ -143,34 +143,118 @@ fn int(v: &Value) -> Option<i64> {
     crate::py_int(v).ok()
 }
 
+/// 호가 줄([[가격, 수량], …]) → (칸, 수량). idx 상한 밖 칸은 버린다(수량은 칸 안일 때만 읽는다).
+fn levels(v: &Value, tick: f64, idx_max: usize) -> impl Iterator<Item = (i64, f64)> + '_ {
+    v.as_array().into_iter().flatten().filter_map(move |pq| {
+        let i = pyround(crate::py_float(&pq[0]).unwrap() * tick);
+        ((i as usize) < idx_max && i >= 0).then(|| (i, crate::py_float(&pq[1]).unwrap()))
+    })
+}
+
+/// 첫 줄 `_snapshot` 으로 북을 채우고 lastUpdateId 를 준다. 줄이 없거나 깨졌거나 스냅숏이 거짓이면 None.
+fn load_snapshot(first: Option<Vec<u8>>, tick: f64, idx_max: usize, bid: &mut [f64], ask: &mut [f64]) -> Option<i64> {
+    let first = serde_json::from_slice::<Value>(&first?).ok()?;
+    let snap = first.get("_snapshot").filter(|s| rtbase::truthy(s))?;
+    for (arr, key) in [(bid, "bids"), (ask, "asks")] {
+        for (i, q) in levels(&snap[key], tick, idx_max) {
+            arr[i as usize] = q;
+        }
+    }
+    Some(int(&snap["lastUpdateId"]).unwrap())
+}
+
+/// 칸 이력 첫 줄: (t, q, 문턱 KS 마다 넘은 시각)
+fn new_hist(t: i64, q: f64, md: f64, ks: [f64; 3]) -> Vec<HistE> {
+    vec![(t, q, ks.map(|k| (q >= k * md).then_some(t)))]
+}
+
+/// 벽 추적 상태: 쪽별(0 매수 · 1 매도) ±50bp 0 아닌 칸 중앙값·깊이 합(매 초 다시 잰다) + 추적 중인 칸 이력.
+struct Walls {
+    ks: [f64; 3],
+    med: [f64; 2],
+    dep: [f64; 2],
+    tracked: HashMap<(u8, i64), Vec<HistE>>,
+}
+
+impl Walls {
+    /// 새 초의 첫 diff 앞: 중앙값·깊이를 다시 재고 중앙값 ks[0] 배 이상 칸을 추적에 올린다.
+    /// 현재가 60bp 밖으로 멀어졌거나 1.5초 넘게 문턱 아래인 추적은 버린다.
+    fn open_second(&mut self, t: i64, bid: &[f64], ask: &[f64], bb: i64, ba: i64) {
+        let mid_i = (bb + ba) as f64 / 2.0;
+        let w = (mid_i * 50e-4) as i64;
+        for side in 0..2u8 {
+            let (base, s) = if side == 0 { ((bb - w).max(0), sl(bid, (bb - w).max(0), bb + 1)) } else { (ba, sl(ask, ba, ba + w + 1)) };
+            let mut nz: Vec<f64> = s.iter().copied().filter(|x| *x > 0.0).collect();
+            let md = if nz.is_empty() { f64::NAN } else { np_median(&mut nz) };
+            self.med[side as usize] = md;
+            self.dep[side as usize] = np_sum(s);
+            if md.is_finite() {
+                for (j, &q) in s.iter().enumerate() {
+                    if q >= self.ks[0] * md {
+                        self.tracked.entry((side, base + j as i64)).or_insert_with(|| new_hist(t, q, md, self.ks));
+                    }
+                }
+            }
+        }
+        let far = (mid_i * 60e-4) as i64;
+        self.tracked.retain(|k, h| {
+            let last = h.last().unwrap();
+            !((k.1 as f64 - mid_i).abs() > far as f64 || (last.0 < t - 1500 && last.2[0].is_none()))
+        });
+    }
+
+    /// diff 로 바뀐 칸 하나(pre_mid = diff 적용 전 중간 칸). 추적 밖이면 문턱 위·현재가 50bp 안일 때 새로 올린다.
+    /// 추적 중이면 DROP_WIN 전 수량에서 DROP_FRAC 넘게 빠졌는지(그 전 1초 넘게 문턱 위) 보고 -- 빠졌으면 추적을 끝내고
+    /// 깊이 MIN_SHARE 이상 벽이었으면 사건을 준다. 아니면 이력에 덧붙인다.
+    fn touch(&mut self, t: i64, side: u8, i: i64, q: f64, pre_mid: f64, tick: f64) -> Option<Event> {
+        let (ks, md) = (self.ks, self.med[side as usize]);
+        if !md.is_finite() {
+            return None;
+        }
+        let Some(h) = self.tracked.get_mut(&(side, i)) else {
+            if q >= ks[0] * md && (i as f64 - pre_mid).abs() <= pre_mid * 50e-4 {
+                self.tracked.insert((side, i), new_hist(t, q, md, ks));
+            }
+            return None;
+        };
+        let prev = h.last().unwrap().2;
+        let mut s_new = [None; 3];
+        for (j, k) in ks.iter().enumerate() {
+            s_new[j] = if q >= k * md { Some(prev[j].unwrap_or(t)) } else { None };
+        }
+        let rf = h.iter().rev().find(|e| e.0 <= t - DROP_WIN).copied();
+        if let Some((r_t, r_q, [Some(r2), ..])) = rf {
+            if q <= (1.0 - DROP_FRAC) * r_q && (r_t - r2) >= 0 && (t - DROP_WIN) - r2 >= 1000 {
+                let dep = self.dep[side as usize];
+                let ev = (r_q >= MIN_SHARE * dep).then(|| {
+                    let dist = if side == 0 { pre_mid - i as f64 } else { i as f64 - pre_mid } / pre_mid * 1e4;
+                    Event { t, side, px: i as f64 / tick, qref: r_q, q, share: r_q / dep, dist_bp: dist, age20: (t - DROP_WIN) - r2, fill: f64::NAN }
+                });
+                self.tracked.remove(&(side, i));
+                return ev;
+            }
+        }
+        h.push((t, q, s_new));
+        while h.len() > 2 && h[1].0 <= t - DROP_WIN {
+            h.remove(0);
+        }
+        None
+    }
+}
+
 /// `replay`(:89-178): 첫 줄 = 스냅숏. 끝나면 상태 글자(no_snapshot · truncated · gap · sync_fail · empty_book · eof).
 /// `on_sec(t, bid, ask, bb, ba)` = 매 초 첫 diff 적용 전 북 · `on_event(e)` = 벽이 1초 안에 80% 넘게 빠진 사건.
 pub fn replay(lines: &mut dyn Iterator<Item = Vec<u8>>, tick: f64, ks: [f64; 3], idx_max: usize,
               on_sec: &mut dyn FnMut(i64, &[f64], &[f64], i64, i64), on_event: &mut dyn FnMut(Event)) -> &'static str {
     let mut bid = vec![0.0f64; idx_max];
     let mut ask = vec![0.0f64; idx_max];
-    let Some(first) = lines.next() else { return "no_snapshot" };
-    let Ok(first) = serde_json::from_slice::<Value>(&first) else { return "no_snapshot" };
-    let snap = match first.get("_snapshot") {
-        Some(s) if rtbase::truthy(s) => s.clone(),
-        _ => return "no_snapshot",
-    };
-    for (arr, key) in [(&mut bid, "bids"), (&mut ask, "asks")] {
-        for pq in snap[key].as_array().into_iter().flatten() {
-            let i = pyround(crate::py_float(&pq[0]).unwrap() * tick);
-            if (i as usize) < idx_max && i >= 0 {
-                arr[i as usize] = crate::py_float(&pq[1]).unwrap();
-            }
-        }
-    }
-    let mut last_u = int(&snap["lastUpdateId"]).unwrap();
+    let Some(mut last_u) = load_snapshot(lines.next(), tick, idx_max, &mut bid, &mut ask) else { return "no_snapshot" };
     let mut synced = false;
     // 🔧의도한 차이(SHADOW.md §11 #16): 스냅숏 한쪽이 비면 원본은 IndexError 로 죽는다(np.flatnonzero(bid)[-1] · 얇은 주식 선물에서 실제로
     // 2026-11-21 SNDKUSDT) -- Rust 는 그 사슬을 «empty_book» 으로 끝낸다(restart 규칙대로 다음 시 파일 스냅숏에서 다시).
     let (Some(b0), Some(a0)) = (bid.iter().rposition(|x| *x != 0.0), ask.iter().position(|x| *x != 0.0)) else { return "empty_book" };
     let (mut bb, mut ba) = (b0 as i64, a0 as i64);
-    let (mut med, mut dep) = ([f64::NAN; 2], [f64::NAN; 2]);
-    let mut tracked: HashMap<(u8, i64), Vec<HistE>> = HashMap::new();
+    let mut walls = Walls { ks, med: [f64::NAN; 2], dep: [f64::NAN; 2], tracked: HashMap::new() };
     let mut cur_sec: Option<i64> = None;
     for line in lines {
         let Ok(m) = serde_json::from_slice::<Value>(&line) else { return "truncated" };
@@ -197,42 +281,16 @@ pub fn replay(lines: &mut dyn Iterator<Item = Vec<u8>>, tick: f64, ks: [f64; 3],
         let sec = t.div_euclid(1000);
         if cur_sec.is_none_or(|c| sec > c) {
             cur_sec = Some(sec);
-            let mid_i = (bb + ba) as f64 / 2.0;
-            let w = (mid_i * 50e-4) as i64;
-            for side in 0..2u8 {
-                let (base, s) = if side == 0 { ((bb - w).max(0), sl(&bid, (bb - w).max(0), bb + 1)) } else { (ba, sl(&ask, ba, ba + w + 1)) };
-                let mut nz: Vec<f64> = s.iter().copied().filter(|x| *x > 0.0).collect();
-                let md = if nz.is_empty() { f64::NAN } else { np_median(&mut nz) };
-                med[side as usize] = md;
-                dep[side as usize] = np_sum(s);
-                if side == 1 {
-                    on_sec(t, &bid, &ask, bb, ba); // 매 초 첫 diff 적용 전 북
-                }
-                if md.is_finite() {
-                    for (j, &q) in s.iter().enumerate() {
-                        if q >= ks[0] * md {
-                            tracked.entry((side, base + j as i64)).or_insert_with(|| vec![(t, q, ks.map(|k| (q >= k * md).then_some(t)))]);
-                        }
-                    }
-                }
-            }
-            let far = (mid_i * 60e-4) as i64;
-            tracked.retain(|k, h| {
-                let last = h.last().unwrap();
-                !((k.1 as f64 - mid_i).abs() > far as f64 || (last.0 < t - 1500 && last.2[0].is_none()))
-            });
+            on_sec(t, &bid, &ask, bb, ba); // 매 초 첫 diff 적용 전 북
+            walls.open_second(t, &bid, &ask, bb, ba);
         }
-        let (pre_bb, pre_ba) = (bb, ba);
+        let pre_mid = (bb + ba) as f64 / 2.0;
         let mut touched: Vec<(u8, i64, f64)> = vec![];
         for (side, key) in [(0u8, "b"), (1u8, "a")] {
             let arr = if side == 0 { &mut bid } else { &mut ask };
-            for pq in m[key].as_array().into_iter().flatten() {
-                let i = pyround(crate::py_float(&pq[0]).unwrap() * tick);
-                if (i as usize) < idx_max && i >= 0 {
-                    let q = crate::py_float(&pq[1]).unwrap();
-                    arr[i as usize] = q;
-                    touched.push((side, i, q));
-                }
+            for (i, q) in levels(&m[key], tick, idx_max) {
+                arr[i as usize] = q;
+                touched.push((side, i, q));
             }
         }
         bb = best(&bid, bb, true);
@@ -240,40 +298,9 @@ pub fn replay(lines: &mut dyn Iterator<Item = Vec<u8>>, tick: f64, ks: [f64; 3],
         if bb < 0 || ba < 0 {
             return "empty_book";
         }
-        let pre_mid = (pre_bb + pre_ba) as f64 / 2.0;
         for (side, i, q) in touched {
-            let md = med[side as usize];
-            if !md.is_finite() {
-                continue;
-            }
-            let Some(h) = tracked.get_mut(&(side, i)) else {
-                if q >= ks[0] * md && (i as f64 - pre_mid).abs() <= pre_mid * 50e-4 {
-                    tracked.insert((side, i), vec![(t, q, ks.map(|k| (q >= k * md).then_some(t)))]);
-                }
-                continue;
-            };
-            let prev = h.last().unwrap().2;
-            let mut s_new = [None; 3];
-            for (j, k) in ks.iter().enumerate() {
-                s_new[j] = if q >= k * md { Some(prev[j].unwrap_or(t)) } else { None };
-            }
-            let rf = h.iter().rev().find(|e| e.0 <= t - DROP_WIN).copied();
-            if let Some(r) = rf {
-                if let Some(r2) = r.2[0] {
-                    if q <= (1.0 - DROP_FRAC) * r.1 && (r.0 - r2) >= 0 && (t - DROP_WIN) - r2 >= 1000 {
-                        if r.1 >= MIN_SHARE * dep[side as usize] {
-                            let dist = if side == 0 { pre_mid - i as f64 } else { i as f64 - pre_mid } / pre_mid * 1e4;
-                            on_event(Event { t, side, px: i as f64 / tick, qref: r.1, q, share: r.1 / dep[side as usize], dist_bp: dist,
-                                             age20: (t - DROP_WIN) - r2, fill: f64::NAN });
-                        }
-                        tracked.remove(&(side, i));
-                        continue;
-                    }
-                }
-            }
-            h.push((t, q, s_new));
-            while h.len() > 2 && h[1].0 <= t - DROP_WIN {
-                h.remove(0);
+            if let Some(e) = walls.touch(t, side, i, q, pre_mid, tick) {
+                on_event(e);
             }
         }
     }
