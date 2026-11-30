@@ -118,7 +118,8 @@ fn dump(s: &mut Side, ctx: &eframe::egui::Context) -> Vec<String> {
         s.ch.view.tf_k = k;
         let raw = eframe::egui::RawInput { screen_rect: Some(eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(1920.0, 1080.0))), ..Default::default() };
         let mut sc = None;
-        let _ = ctx.run_ui(raw, |ui| { sc = s.ch.ui(ui, 0.0).map(|(a, h)| scene_json(&a, h.as_ref())); });
+        // 글꼴 아틀라스 증분은 쓰지 않고 버린다 -- 그냥 버리면 디버그 빌드에서 epaint 가 «unapplied deltas» 로 멈춘다(12-01 cargo test -p rtui 가 늘 실패)
+        ctx.run_ui(raw, |ui| { sc = s.ch.ui(ui, 0.0).map(|(a, h)| scene_json(&a, h.as_ref())); }).textures_delta.clear();
         out.push(sc.unwrap_or_else(|| "장면 없음".into()));
     }
     s.ch.view.tf_k = 1;
