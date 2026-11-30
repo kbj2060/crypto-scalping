@@ -22,7 +22,7 @@ async fn shadow_five_minutes_stays_under_weight_cap_and_pauses_above_1800() {
     let routes = fx["account"].as_array().unwrap().iter().find(|c| c["name"] == "normal_usdc").unwrap()["in"]["routes"].clone();
     // 받은 요청 (시각, 메서드, 대상) · 응답에 실을 사용 가중치(바꿀 수 있다)
     let got: Arc<Mutex<Vec<(f64, String, String)>>> = Arc::new(Mutex::new(vec![]));
-    let used = Arc::new(Mutex::new((0u64, 0.0f64)));   // (알릴 사용 가중치 · 알린 시각)
+    let used = Arc::new(Mutex::new((0u64, 0.0f64, None::<std::time::Instant>)));   // (알릴 사용 가중치 · 알린 벽시계 · 알린 단조 시각)
     let (g2, u2) = (got.clone(), used.clone());
     let srv = serve(Arc::new(move |g: &Got| {
         g2.lock().unwrap().push((wall(), g.method.clone(), g.target.clone()));
@@ -37,7 +37,7 @@ async fn shadow_five_minutes_stays_under_weight_cap_and_pauses_above_1800() {
         };
         // 1,900 은 한 번만(그 응답의 시각을 적는다) -- 요청이 드문드문이라 시각 창으로 주면 못 받을 수 있다
         let mut uu = u2.lock().unwrap();
-        let u = if uu.0 > 0 && uu.1 == 0.0 { uu.1 = wall(); uu.0 } else { 500 };
+        let u = if uu.0 > 0 && uu.1 == 0.0 { (uu.1, uu.2) = (wall(), Some(std::time::Instant::now())); uu.0 } else { 500 };
         drop(uu);
         Act::Send { status: 200, ctype: "application/json".into(), body: body.to_string(), headers: vec![("X-MBX-USED-WEIGHT-1M".into(), u.to_string())] }
     }));
@@ -90,11 +90,13 @@ async fn shadow_five_minutes_stays_under_weight_cap_and_pauses_above_1800() {
     let t0 = wall();
     // 3분째 어느 순간 거래소가 «이번 분 1,900» 을 알린다 → 그 분 끝까지 쉼 → 다음 분부터 다시
     let (s2, u3) = (stop.clone(), used.clone());
-    let set_at = Arc::new(Mutex::new(0.0f64)); // 1,900 을 켠 벽시계(개발기 WSL 벽시계가 tokio 잠보다 3초 넘게 늦게 간 적이 있다 -- t0+150 으로 보면 안 된다)
+    // 1,900 을 켠 (벽시계, 단조 시각) -- 개발기 WSL 벽시계는 tokio 잠보다 3초 넘게 늦게 간 적이 있고(t0+150 으로 보면 안 된다)
+    // 부하 때 0.5~2.9초씩 뒤로 뛴다(12-01) -- «켠 뒤에 알렸나»는 단조 시각끼리 비교한다
+    let set_at = Arc::new(Mutex::new((0.0f64, None::<std::time::Instant>)));
     let sa = set_at.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(150)).await;
-        *sa.lock().unwrap() = wall();
+        *sa.lock().unwrap() = (wall(), Some(std::time::Instant::now()));
         u3.lock().unwrap().0 = 1900;
         tokio::time::sleep(std::time::Duration::from_secs(150)).await;
         s2.stop();
@@ -112,9 +114,9 @@ async fn shadow_five_minutes_stays_under_weight_cap_and_pauses_above_1800() {
     assert!(got.iter().all(|x| !x.2.starts_with("/fapi/v1/userTrades")), "그림자는 userTrades 를 건너뛴다");
     assert!(got.iter().all(|x| x.1 == "GET" || x.2.starts_with("/fapi/v1/listenKey")), "쓰기 0");
     // ② 1,900 을 받은 뒤 그 분 경계까지 요청 0 · 다음 분에 다시
-    let hit = used.lock().unwrap().1;
-    let on = *set_at.lock().unwrap();
-    assert!(on > 0.0 && hit >= on, "1,900 을 알린 응답이 있어야 한다(켠 뒤 {:.1}초 · 켠 뒤 요청 {}건)", hit - on, got.iter().filter(|x| x.0 >= on).count());
+    let (hit, hit_m) = { let u = used.lock().unwrap(); (u.1, u.2) };
+    let (on, on_m) = *set_at.lock().unwrap();
+    assert!(on_m.is_some() && hit_m >= on_m, "1,900 을 알린 응답이 있어야 한다(켠 뒤 {:?} · 켠 뒤 요청 {}건)", hit_m.zip(on_m).map(|(h, o)| h - o), got.iter().filter(|x| x.0 >= on).count());
     let boundary = ((hit / 60.0).floor() + 1.0) * 60.0;
     let between: Vec<_> = got.iter().filter(|x| x.0 > hit + 0.5 && x.0 < boundary - 0.5).collect();
     assert!(between.is_empty(), "1,800 을 넘은 분에는 쉰다 {between:?}");
