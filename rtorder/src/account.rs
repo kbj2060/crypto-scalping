@@ -61,12 +61,10 @@ fn or0(o: &Value, k: &str) -> Result<f64, String> {
     if truthy(o.get(k)) { py_float(&o[k]) } else { Ok(0.0) }
 }
 fn py_int(v: &Value) -> Result<i64, String> {
-    match v {
-        Value::Number(n) => n.as_i64().map_or_else(|| Ok(n.as_f64().unwrap_or(0.0).trunc() as i64), Ok),
-        Value::String(s) => s.trim().parse().map_err(|_| format!("ValueError: invalid literal for int() with base 10: '{s}'")),
-        Value::Bool(b) => Ok(*b as i64),
-        x => Err(format!("TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'", type_name(x))),
-    }
+    rtbase::py_int(v).ok_or_else(|| match v {
+        Value::String(s) => format!("ValueError: invalid literal for int() with base 10: '{s}'"),
+        x => format!("TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'", type_name(x)),
+    })
 }
 fn req_i(o: &Value, k: &str) -> Result<i64, String> {
     py_int(o.get(k).ok_or_else(|| format!("KeyError: '{k}'"))?)

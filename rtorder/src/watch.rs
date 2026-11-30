@@ -109,12 +109,10 @@ fn type_name(v: &Value) -> &'static str {
 }
 /// 파이썬 `float(v)`.
 fn py_float(v: &Value) -> Result<f64, String> {
-    match v {
-        Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0)),
-        Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
-        Value::String(s) => s.trim().parse::<f64>().map_err(|_| format!("ValueError: could not convert string to float: {}", py_repr(v))),
-        x => Err(format!("TypeError: float() argument must be a string or a real number, not '{}'", type_name(x))),
-    }
+    rtbase::py_float(v).ok_or_else(|| match v {
+        Value::String(_) => format!("ValueError: could not convert string to float: {}", py_repr(v)),
+        x => format!("TypeError: float() argument must be a string or a real number, not '{}'", type_name(x)),
+    })
 }
 /// `float(o[k])`.
 fn req_float(o: &Obj, k: &str) -> Result<f64, String> {
@@ -129,12 +127,7 @@ fn int_or1(v: Option<&Value>) -> i64 {
     if !truthy(v) {
         return 1;
     }
-    match v.unwrap() {
-        Value::Number(n) => n.as_i64().unwrap_or_else(|| n.as_f64().unwrap_or(1.0).trunc() as i64),
-        Value::String(s) => s.trim().parse().unwrap_or(1),
-        Value::Bool(b) => *b as i64,
-        _ => 1,
-    }
+    rtbase::py_int(v.unwrap()).unwrap_or(1)
 }
 fn req_str(o: &Obj, k: &str) -> Result<String, String> {
     match o.get(k) {
@@ -162,27 +155,9 @@ pub fn iso_utc(t: f64) -> String {
         (s, us) = (s - 1, us + 1_000_000);
     }
     let (days, secs) = (s.div_euclid(86400), s.rem_euclid(86400));
-    // civil_from_days(Howard Hinnant)
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (m <= 2) as i64;
+    let (y, m, d) = rtbase::civil_from_days(days);
     let frac = if us != 0 { format!(".{us:06}") } else { String::new() };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{frac}+00:00", secs / 3600, secs % 3600 / 60, secs % 60)
-}
-
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// `datetime.fromisoformat(s).timestamp()` 의 흔한 모양(YYYY-MM-DD[THH:MM[:SS[.ffffff]]][Z|±HH:MM]) -- 못 읽으면 None(원본: ValueError → 0.0).
@@ -237,7 +212,7 @@ pub fn parse_iso(s: &str) -> Option<f64> {
         }
         _ => return None,
     };
-    Some((days_from_civil(y, mo, d) * 86400 + secs - off) as f64 + frac)
+    Some((rtbase::days_from_civil(y, mo, d) * 86400 + secs - off) as f64 + frac)
 }
 
 // ── 저장본(manual_bracket_state.json) ────────────────────────────────────────

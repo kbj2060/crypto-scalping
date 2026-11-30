@@ -24,6 +24,8 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
+# 2026-11-30 공용 도우미(저장소 안 path 크레이트 · 의존성 serde_json 하나)
+rtbase = { path = "../rtbase" }
 
 [features]
 # 🔴실전송·키 읽기(Binance::from_env · arm_live)는 이 기능을 켠 빌드에만 있다. 기본 = 꺼짐(그림자 전용).

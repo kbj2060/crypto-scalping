@@ -250,7 +250,7 @@ impl Binance {
 
     /// 밴 남은 초(ban_guard.ban_remaining -- 공용 파일이라 실제 시계). 계좌 조회 `_get` 이 보내기 전에 본다.
     pub fn ban_left(&self) -> f64 {
-        sign::ban_remaining(&self.ban_file, sys_time())
+        rtbase::ban_left(&self.ban_file, sys_time())
     }
 
     async fn send(&self, method: &'static str, url: &str, signed: bool) -> Result<Resp, String> {
