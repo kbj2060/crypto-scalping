@@ -183,11 +183,53 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let x0b = s0 as f64 - (win.edge - nn); // view.n · view.off
     let by_time = &inp.by_time;
     if by_time.is_empty() { return None; }
-    // 8257 currentPrice = latestLivePriceByAsset || 마지막 종가 · panned(과거 창)면 축에 안 넣는다(8649)
-    let current = inp.current;
-    let panned = win.panned;
+    let g = geo(cfg, candles, inp, win, nn, x0b);
+    let dense = g.slot < 8.0; // 8709
+    let mut bg = grid(&g);
+    // ── 현재가 선(칸 뒤 = 격자 바로 위): 8933-8937 · 10452-10462 ──
+    // 8960-8965 현재가 선: 축 밖이면 가장자리 2px 안(과거 창·세로 이동). ponytail: 빠른 갱신(4424)은 가장자리 그대로라 축 밖에서 80ms 사이만 2px 다르다
+    let raw_y = g.y_at(inp.shown);
+    let real_y = if raw_y < g.mt { g.mt + 2.0 } else if raw_y > g.plot_bottom { g.plot_bottom - 2.0 } else { raw_y };
+    bg.push(Prim::Line { pts: vec![[g.ml, real_y], [g.w - g.mr, real_y]], c: Col::Accent, a: 0.85, lw: 1.0, dash: Some(4.0), clip: Clip::No });
+    let svg = time_axis(&g, candles, cfg.tz_off_min, cfg.split == 0.0, win.panned, measure);
+    // 9376-9386 서버 버킷을 화면 행으로 묶기. ponytail: BTreeMap = 오름차순 -- 서버 칸이 가격 오름차순이라 JS Map 넣은 순서와 같다
+    let bar_rows: Vec<BTreeMap<i64, [f64; 2]>> = candles.iter().map(|c| {
+        let mut rows = BTreeMap::new();
+        if let Some(lv) = by_time.get(&c.time) {
+            for l in lv.iter() {
+                let cell = rows.entry(g.row_of(l[0])).or_insert([0.0, 0.0]);
+                cell[0] += l[1]; cell[1] += l[2];
+            }
+        }
+        rows
+    }).collect();
+    let (fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense);
+    let pill = pill(&g, inp.shown, real_y, cfg.dp, inp.pill_w, measure);
 
-    // ── 기하: 8420-8603 데스크톱 넓은 화면 2단 · split 0 = 1단(창 폭 < 1700 -- --fp-split 없음: S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) ──
+    // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 → 미완 경매 11332) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
+    let candles = candles.to_vec();
+    let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
+    let dt = crate::profile::build(&g, &candles, by_time);
+    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
+    let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
+    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
+    sc.add("bg", bg);
+    sc.add("fg", fg);
+    sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });
+    sc.add("lane", lane_fg);
+    sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
+    sc.add("ua", if dense { vec![] } else { crate::marks::unfinished(&sc.g, &candles, by_time, inp.bucket) });
+    sc.add("svg", svg);
+    sc.add("profile", dt.as_ref().map_or(vec![], |d| crate::profile::draw(&sc.g, d)));
+    sc.add("lane_text", lane_svg);
+    sc.add("pill", pill);
+    sc.liq = candles.iter().map(|c| inp.liq.get(&c.time).cloned()).collect();
+    (sc.candles, sc.bar_rows, sc.lane, sc.dt) = (candles, bar_rows, lane_rows, dt);
+    Some(sc)
+}
+
+/// 기하 8420-8603(데스크톱 넓은 화면 2단 · split 0 = 1단: 창 폭 < 1700 -- --fp-split 없음 · S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) + 세로 범위 8646-8689 + 행 크기 9040-9056
+fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64) -> Geo {
     let one = cfg.split == 0.0;
     let (w_all, h_all) = (cfg.w_all, cfg.h_all);
     let sub_w = if one { w_all } else if cfg.wide { 0.0 } else { ((w_all - 20.0) * cfg.split).round() + 35.0 }; // 8669 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
@@ -214,7 +256,8 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let quad_y = if one { plot_bottom + 6.0 } else { plot_bottom - lane_in + 4.0 }; // 8857
     let lane_top = if one { plot_bottom } else { quad_y - 8.0 }; // 9009
 
-    // ── 세로 범위: 8646-8689 ──
+    // ── 세로 범위: 8646-8689 ── 8257 currentPrice = latestLivePriceByAsset || 마지막 종가 · panned(과거 창)면 축에 안 넣는다(8649)
+    let (current, panned) = (inp.current, win.panned);
     let (mut min_p, mut max_p) = (f64::INFINITY, f64::NEG_INFINITY);
     for c in candles { min_p = min_p.min(c.low); max_p = max_p.max(c.high); }
     if current > 0.0 && !panned { min_p = min_p.min(current); max_p = max_p.max(current); }
@@ -229,60 +272,9 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     };
     let y_span = (y_max - y_min).max(1e-5);
     let slot = cw / nn; // 8700
-    let x_at = |i: usize| ml + (i as f64 + x0b) * slot;
-    let y_at = |v: f64| mt + (y_max - v) * ch / y_span;
     let bw = slot * 0.86; // 8704
-    let dense = slot < 8.0; // 8709
-    let mut bg: Vec<Prim> = vec![];
-    let mut fg: Vec<Prim> = vec![];
-    let mut svg: Vec<Prim> = vec![];
 
-    // ── 격자: 8983-8984 (가격 눈금 글자는 2026-09-09 에 없앴다 -- 선만) ──
-    for v in axis_ticks(y_min, y_max, 6.0) {
-        let y = y_at(v);
-        if y >= mt && y <= plot_bottom {
-            bg.push(Prim::Rect { x: ml, y: y - 0.5, w: w - mr - ml, h: 1.0, c: Col::Line, a: 0.82, rx: 0.0, clip: Clip::No }); // cvHLine 8191
-        }
-    }
-    // ── 현재가 선(칸 뒤 = 격자 바로 위): 8933-8937 · 10452-10462 ──
-    // 8960-8965 현재가 선: 축 밖이면 가장자리 2px 안(과거 창·세로 이동). ponytail: 빠른 갱신(4424)은 가장자리 그대로라 축 밖에서 80ms 사이만 2px 다르다
-    let raw_y = y_at(inp.shown);
-    let real_y = if raw_y < mt { mt + 2.0 } else if raw_y > plot_bottom { plot_bottom - 2.0 } else { raw_y };
-    bg.push(Prim::Line { pts: vec![[ml, real_y], [w - mr, real_y]], c: Col::Accent, a: 0.85, lw: 1.0, dash: Some(4.0), clip: Clip::No });
-
-    // ── 시간축: 8993-9034 (svg 층) ──
-    {
-        let last = candles.len() - 1;
-        let dated = last > 0 && candles[last].time - candles[0].time >= 86_400;
-        let min_tick_px = 52.0 * if dated { 1.7 } else { 1.0 };
-        let bar_sec = if candles.len() > 1 { candles[1].time - candles[0].time } else { 300 };
-        let tz = cfg.tz_off_min * 60;
-        let tick_sec = [300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172_800, 345_600].into_iter()
-            .find(|&qq| qq % bar_sec == 0 && (qq / bar_sec) as f64 * slot >= cw / 7.0).unwrap_or(604_800);
-        let mut idx: Vec<usize> = vec![];
-        for (i, c) in candles.iter().enumerate() {
-            let x = x_at(i) + bw / 2.0;
-            if x >= ml && x <= ml + cw && (c.time - tz) % tick_sec == 0 { idx.push(i); }
-        }
-        if !panned && !idx.contains(&last) { // 9004 실시간일 때만 최신 봉 시각도
-            match idx.last() {
-                Some(&p) if x_at(last) - x_at(p) < min_tick_px => { *idx.last_mut().unwrap() = last; }
-                _ => idx.push(last),
-            }
-        }
-        for i in idx {
-            let x = x_at(i) + bw / 2.0;
-            let (y1, y2, ty) = if one { (h - mb, h - mb + 5.0, h - mb + 21.0) } else { (h - mb - 19.0, h - mb - 16.0, h - mb - 3.0) }; // 9258-9264 플롯 안 바닥이면 글자 위 짧은 눈금
-            svg.push(Prim::Line { pts: vec![[x, y1], [x, y2]], c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No });
-            let t = candles[i].time - tz;
-            let mut s = format!("{:02}:{:02}", t.rem_euclid(86_400) / 3600, t.rem_euclid(3600) / 60);
-            if dated { let (m, d) = month_day(t.div_euclid(86_400)); s = format!("{m}/{d} {s}"); }
-            let tw = measure(&s, 13.0, 700);
-            svg.push(Prim::Text { x: x.max(2.0 + tw / 2.0), y: ty, s, size: 13.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
-        }
-    }
-
-    // ── 풋프린트 봉: 9040-9587 ──
+    // ── 행 크기: 9040-9056 ──
     let atr = {
         let trs: Vec<f64> = candles.iter().enumerate().map(|(i, c)| if i == 0 { c.high - c.low } else {
             (c.high - c.low).max((c.high - candles[i - 1].close).abs()).max((c.low - candles[i - 1].close).abs()) }).collect();
@@ -292,33 +284,79 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let row_size = q.max(min_row).max((0.2 * atr / q).round() * q); // 9049
     let row_px = row_size * ch / y_span;
     let off = q / 2.0; // 9056 행 경계 = 버킷 가장자리
-    let row_of = |p: f64| ((p + off) / row_size).floor() as i64;
-    let row_lo = |k: i64| k as f64 * row_size - off;
-    // 9376-9386 서버 버킷을 화면 행으로 묶기. ponytail: BTreeMap = 오름차순 -- 서버 칸이 가격 오름차순이라 JS Map 넣은 순서와 같다
-    let bar_rows: Vec<BTreeMap<i64, [f64; 2]>> = candles.iter().map(|c| {
-        let mut rows = BTreeMap::new();
-        if let Some(lv) = by_time.get(&c.time) {
-            for l in lv.iter() {
-                let cell = rows.entry(row_of(l[0])).or_insert([0.0, 0.0]);
-                cell[0] += l[1]; cell[1] += l[2];
-            }
+    let draw_cells = bw >= 14.0 && !fp_thin(bw, slot, cfg.window); // 9424 (mob = fpThin · 데스크톱)
+    Geo { w, h, ml, mr, mt, mb, cw, ch, plot_bottom, quad_y, lane_top, y_min, y_max, y_span, slot, x0b, bw, row_size, off, row_px, current, draw_cells,
+          trade_x0: ml + cw, trade_w, dt_w, c_tpo: w - mr - book_w + 6.0 - dt_g - dt_w, c_del: w - mr - book_w + 6.0 - 2.0 * (dt_g + dt_w),
+          t_anc: w - mr - book_w + 6.0 - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 } // 8829 cBook = w − mr − BOOK_W + 6 · 10601
+}
+
+/// 9403-9405 fpThin: 창이 12봉 넘고 칸 반쪽이 5px 밑
+fn fp_thin(bw: f64, slot: f64, window: f64) -> bool {
+    let fpc_wc = 3f64.max(8f64.min(slot * 0.14)); // 9403
+    window > 12.0 + 1e-6 && 2f64.max((bw - fpc_wc - 2.0) / 2.0 - 0.5) < 5.0
+}
+
+/// 격자: 8983-8984 (가격 눈금 글자는 2026-09-09 에 없앴다 -- 선만)
+fn grid(g: &Geo) -> Vec<Prim> {
+    axis_ticks(g.y_min, g.y_max, 6.0).into_iter().map(|v| g.y_at(v)).filter(|&y| y >= g.mt && y <= g.plot_bottom)
+        .map(|y| Prim::Rect { x: g.ml, y: y - 0.5, w: g.w - g.mr - g.ml, h: 1.0, c: Col::Line, a: 0.82, rx: 0.0, clip: Clip::No }).collect() // cvHLine 8191
+}
+
+/// 시간축: 8993-9034 (svg 층)
+fn time_axis(g: &Geo, candles: &[Candle], tz_off_min: i64, one: bool, panned: bool, measure: &dyn Fn(&str, f64, u16) -> f64) -> Vec<Prim> {
+    let (ml, cw, slot, bw, h, mb) = (g.ml, g.cw, g.slot, g.bw, g.h, g.mb);
+    let last = candles.len() - 1;
+    let dated = last > 0 && candles[last].time - candles[0].time >= 86_400;
+    let min_tick_px = 52.0 * if dated { 1.7 } else { 1.0 };
+    let bar_sec = if candles.len() > 1 { candles[1].time - candles[0].time } else { 300 };
+    let tz = tz_off_min * 60;
+    let tick_sec = [300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172_800, 345_600].into_iter()
+        .find(|&qq| qq % bar_sec == 0 && (qq / bar_sec) as f64 * slot >= cw / 7.0).unwrap_or(604_800);
+    let mut idx: Vec<usize> = vec![];
+    for (i, c) in candles.iter().enumerate() {
+        let x = g.x_at(i) + bw / 2.0;
+        if x >= ml && x <= ml + cw && (c.time - tz) % tick_sec == 0 { idx.push(i); }
+    }
+    if !panned && !idx.contains(&last) { // 9004 실시간일 때만 최신 봉 시각도
+        match idx.last() {
+            Some(&p) if g.x_at(last) - g.x_at(p) < min_tick_px => { *idx.last_mut().unwrap() = last; }
+            _ => idx.push(last),
         }
-        rows
-    }).collect();
+    }
+    let mut svg = vec![];
+    for i in idx {
+        let x = g.x_at(i) + bw / 2.0;
+        let (y1, y2, ty) = if one { (h - mb, h - mb + 5.0, h - mb + 21.0) } else { (h - mb - 19.0, h - mb - 16.0, h - mb - 3.0) }; // 9258-9264 플롯 안 바닥이면 글자 위 짧은 눈금
+        svg.push(Prim::Line { pts: vec![[x, y1], [x, y2]], c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No });
+        let t = candles[i].time - tz;
+        let mut s = format!("{:02}:{:02}", t.rem_euclid(86_400) / 3600, t.rem_euclid(3600) / 60);
+        if dated { let (m, d) = month_day(t.div_euclid(86_400)); s = format!("{m}/{d} {s}"); }
+        let tw = measure(&s, 13.0, 700);
+        svg.push(Prim::Text { x: x.max(2.0 + tw / 2.0), y: ty, s, size: 13.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
+    }
+    svg
+}
+
+/// 풋프린트 봉 9040-9587: 칸(행 → [매수, 매도]) · 옆 캔들 · 델타 글자 · POC 선 → (fg 층, 봉별 POC 행)
+fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], window: f64, dense: bool) -> (Vec<Prim>, Vec<Option<i64>>) {
+    let (mt, ch, plot_bottom, slot, bw, row_px, draw_cells) = (g.mt, g.ch, g.plot_bottom, g.slot, g.bw, g.row_px, g.draw_cells);
+    let x_at = |i: usize| g.x_at(i);
+    let y_at = |v: f64| g.y_at(v);
+    let row_lo = |k: i64| g.row_lo(k);
+    let mut fg: Vec<Prim> = vec![];
     let (mut max_buy, mut max_sell) = (0.0f64, 0.0f64); // 9390
-    for rows in &bar_rows { for c in rows.values() { max_buy = max_buy.max(c[0]); max_sell = max_sell.max(c[1]); } }
+    for rows in bar_rows { for c in rows.values() { max_buy = max_buy.max(c[0]); max_sell = max_sell.max(c[1]); } }
     const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // 164 FOOTPRINT_SHADE_DARK
     let shade = |v: f64, max: f64| SHADES[(((if max > 0.0 { v / max } else { 0.0 }) * 4.0).floor() as usize).min(3)];
     let font_px = 9f64.min((row_px - 3.0).max(6.0)); // 9397
     let fpc_wc = 3f64.max(8f64.min(slot * 0.14)); // 9403
-    let fp_thin = cfg.window > 12.0 + 1e-6 && 2f64.max((bw - fpc_wc - 2.0) / 2.0 - 0.5) < 5.0;
+    let fp_thin = fp_thin(bw, slot, window);
     let fpc = bw >= 14.0 || fp_thin; // 9405 "C"
     let mob = fp_thin; // 9410 (데스크톱)
     let fpc_w = if fpc { if fp_thin { bw } else { fpc_wc } } else { 0.0 }; // 9412
     let fpc_gap = if fpc { 2.0 } else { 0.0 };
     let half = 2f64.max((bw - fpc_w - fpc_gap) / 2.0 - 0.5); // 9413
     let show_qty = half >= 18.0; // 9416
-    let draw_cells = bw >= 14.0 && !mob; // 9424
     let mx_cell = max_sell.max(max_buy); // 9468
     let draw_cell = |out: &mut Vec<Prim>, cx: f64, y_top: f64, v: f64, other: f64, col: Col, edge_x: f64| { // 9437-9442
         if half > 0.0 && row_px > 0.0 { out.push(Prim::Rect { x: cx, y: y_top, w: half, h: row_px, c: col, a: shade(v, mx_cell), rx: 0.0, clip: Clip::Plot }); }
@@ -435,48 +473,26 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         seg.push(*p);
     }
     if seg.len() > 1 { fg.push(poc_line(seg)); }
+    (fg, pocs)
+}
 
-    let g = Geo { w, h, ml, mr, mt, mb, cw, ch, plot_bottom, quad_y, lane_top, y_min, y_max, y_span, slot, x0b, bw, row_size, off, row_px, current, draw_cells,
-                  trade_x0: ml + cw, trade_w, dt_w, c_tpo: w - mr - book_w + 6.0 - dt_g - dt_w, c_del: w - mr - book_w + 6.0 - 2.0 * (dt_g + dt_w),
-                  t_anc: w - mr - book_w + 6.0 - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 }; // 8829 cBook = w − mr − BOOK_W + 6 · 10601
-
-    // ── 현재가 알약: 10476-10528 (데스크톱 풋프린트 = 프로파일 오른쪽 끝에 오른쪽 정렬 · 채운 알약 · 14px 800 · 고정폭 숫자) ──
-    let mut pill = vec![];
-    {
-        let label_y = (mt + 9.0).max((plot_bottom - 9.0).min(real_y.max(mt + 9.0).min(plot_bottom - 9.0))); // declutterTagY 10351 + 10408
-        let s0 = to_fixed(inp.shown, cfg.dp); // fmtNum(v, pxDp()) · 10499 font-variant-numeric: tabular-nums
-        let s = tnum(&s0);
-        let tw = measure(&s, 14.0, 800);
-        let bw0 = (inp.pill_w)(tw, s0.len()); // pillW 4418
-        pill.push(Prim::Rect { x: g.x_rr - bw0, y: label_y - 9.0, w: bw0, h: 18.0, c: Col::Ink, a: 1.0, rx: 9.0, clip: Clip::No });
-        pill.push(Prim::Text { x: g.x_rr - 9.0, y: label_y + 4.5, s, size: 14.0, wt: 800, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
-
-        // 2026-11-29 마이크로 = 알약 테두리색(사용자 시안 B · book.rs qi_now · bookTicker |QI| ≥ 문턱 · 1~15초 앞 방향): 초록 = 매수 호가가 두껍다 · 진하기 = 세기
-        if let Some(qi) = crate::book::qi_now() {
-            pill.insert(0, Prim::Rect { x: g.x_rr - bw0 - 2.5, y: label_y - 11.5, w: bw0 + 5.0, h: 23.0, c: if qi > 0.0 { Col::Good } else { Col::Bad }, a: 0.4 + 0.6 * qi.abs().min(1.0), rx: 11.5, clip: Clip::No });
-        }
+/// 현재가 알약: 10476-10528 (데스크톱 풋프린트 = 프로파일 오른쪽 끝에 오른쪽 정렬 · 채운 알약 · 14px 800 · 고정폭 숫자)
+fn pill(g: &Geo, shown: f64, real_y: f64, dp: usize, pill_w: &dyn Fn(f64, usize) -> f64, measure: &dyn Fn(&str, f64, u16) -> f64) -> Vec<Prim> {
+    let (mt, plot_bottom) = (g.mt, g.plot_bottom);
+    let label_y = (mt + 9.0).max((plot_bottom - 9.0).min(real_y.max(mt + 9.0).min(plot_bottom - 9.0))); // declutterTagY 10351 + 10408
+    let s0 = to_fixed(shown, dp); // fmtNum(v, pxDp()) · 10499 font-variant-numeric: tabular-nums
+    let s = tnum(&s0);
+    let tw = measure(&s, 14.0, 800);
+    let bw0 = pill_w(tw, s0.len()); // pillW 4418
+    let mut pill = vec![
+        Prim::Rect { x: g.x_rr - bw0, y: label_y - 9.0, w: bw0, h: 18.0, c: Col::Ink, a: 1.0, rx: 9.0, clip: Clip::No },
+        Prim::Text { x: g.x_rr - 9.0, y: label_y + 4.5, s, size: 14.0, wt: 800, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No },
+    ];
+    // 2026-11-29 마이크로 = 알약 테두리색(사용자 시안 B · book.rs qi_now · bookTicker |QI| ≥ 문턱 · 1~15초 앞 방향): 초록 = 매수 호가가 두껍다 · 진하기 = 세기
+    if let Some(qi) = crate::book::qi_now() {
+        pill.insert(0, Prim::Rect { x: g.x_rr - bw0 - 2.5, y: label_y - 11.5, w: bw0 + 5.0, h: 23.0, c: if qi > 0.0 { Col::Good } else { Col::Bad }, a: 0.4 + 0.6 * qi.abs().min(1.0), rx: 11.5, clip: Clip::No });
     }
-
-    // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 → 미완 경매 11332) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
-    let candles = candles.to_vec();
-    let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
-    let dt = crate::profile::build(&g, &candles, by_time);
-    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
-    let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
-    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
-    sc.add("bg", bg);
-    sc.add("fg", fg);
-    sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });
-    sc.add("lane", lane_fg);
-    sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
-    sc.add("ua", if dense { vec![] } else { crate::marks::unfinished(&sc.g, &candles, by_time, q) });
-    sc.add("svg", svg);
-    sc.add("profile", dt.as_ref().map_or(vec![], |d| crate::profile::draw(&sc.g, d)));
-    sc.add("lane_text", lane_svg);
-    sc.add("pill", pill);
-    sc.liq = candles.iter().map(|c| inp.liq.get(&c.time).cloned()).collect();
-    (sc.candles, sc.bar_rows, sc.lane, sc.dt) = (candles, bar_rows, lane_rows, dt);
-    Some(sc)
+    pill
 }
 
 /// font-variant-numeric: tabular-nums -- Pretendard 는 고정폭 숫자(tnum)를 U+E071~E07A 로도 싣는다(cmap 확인) · egui 는 오픈타입 기능을 못 켜서 글자를 바꾼다
