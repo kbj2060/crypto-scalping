@@ -74,11 +74,13 @@ pub struct Chart {
     s1_last: Option<Vec<fp::Prim>>,
     /// «남은 매물» 카드(feed.rem_only): 기간 · 보기 · 끌기 · 마지막 자리
     pub rem: rem::Rem,
+    /// 청산 원 입력 기억: (tf, 받은 feed.liq, feed.week_liq) → byTs(초 → tf 봉) -- 셋이 그대로면 매 장 2천 봉 iso 글 읽기·복사를 건너뛴다
+    liq_by: LiqMemo,
 }
 
 impl Chart {
     pub fn new(feed: feed::Feed, cfg: fp::Cfg, origin: Pos2, bg: Color32) -> Self {
-        Self { feed, view: view::View::default(), cfg, origin, bg, fill: false, geo: None, pill_max: Default::default(), s1_last: None, rem: Default::default() }
+        Self { feed, view: view::View::default(), cfg, origin, bg, fill: false, geo: None, pill_max: Default::default(), s1_last: None, rem: Default::default(), liq_by: None }
     }
 
     /// 1초 수급 카드 한 장(feed.s1_only) -- 상자 = cfg.w_all×h_all(fill 이면 창)
@@ -301,7 +303,7 @@ impl Chart {
     }
 
     /// 마우스 → 창 상태(app.js 7935-8016 · 지난 그림의 자리로 잰다). t = 이 프레임 시각(ms)
-    fn input(&mut self, ui: &egui::Ui, t: f64) {
+    fn input(&mut self, ui: &egui::Ui, t: f64, full: &[data::Candle]) {
         let Some(g) = self.geo else { return };
         let o = self.origin;
         let sv = |p: Pos2| ((p.x - o.x) as f64, (p.y - o.y) as f64); // 화면 px → svg 좌표(데스크톱 배율 1)
@@ -311,14 +313,13 @@ impl Chart {
         let px = g.cw / g.n; // chartSlotPx
         let at = |p: Pos2| ((sv(p).0 - g.ml) / g.cw).clamp(0.0, 1.0);
         let (events, hover, down, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.pointer.primary_down(), i.pointer.button_double_clicked(PointerButton::Primary)));
-        let full = view::tf_candles(&self.feed.chart_full(), self.view.tf_k);
         for ev in events {
             match ev {
                 Event::MouseWheel { unit, delta, modifiers, .. } => {
                     let Some(p) = hover else { continue };
                     if modifiers.ctrl || !inbox(p) || sv(p).0 > g.side_x { continue; } // 7936-7937 (오른쪽 수급 칸은 풋프린트 줌을 안 건드린다)
                     let k = match unit { MouseWheelUnit::Line => 40.0, MouseWheelUnit::Page => 800.0, _ => 1.0 };
-                    self.view.wheel(&full, -delta.x as f64 * k, -delta.y as f64 * k, px, at(p));
+                    self.view.wheel(full, -delta.x as f64 * k, -delta.y as f64 * k, px, at(p));
                 }
                 Event::PointerButton { pos, button, pressed: true, modifiers, .. } => {
                     self.view.fling = None; // 7958 chartFlingStop(어느 단추든)
@@ -326,9 +327,9 @@ impl Chart {
                 }
                 Event::PointerMoved(pos) if self.view.drag.is_some() => {
                     if !down { self.view.drag = None; continue; } // 7993 !(ev.buttons & 1)
-                    self.view.drag_to(&full, pos.x as f64, pos.y as f64, t, px);
+                    self.view.drag_to(full, pos.x as f64, pos.y as f64, t, px);
                 }
-                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => self.view.release(&full, t),
+                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => self.view.release(full, t),
                 _ => {}
             }
         }
@@ -363,18 +364,17 @@ impl Chart {
             while wa - 20.0 - (((wa - 20.0) * 0.25).round() + 35.0) < target { wa += 1.0; }
             (self.cfg.w_all, self.cfg.h_all) = (wa, (r.height() - 2.0 * self.origin.y) as f64);
         }
-        self.input(ui, t);
-        if self.view.fling.is_some() {
-            let full = view::tf_candles(&self.feed.chart_full(), self.view.tf_k);
-            if self.view.fling_step(&full, t) { ui.ctx().request_repaint(); }
-        }
+        // chartFull · tf 봉 -- 한 장에 한 번(입력·플링·가공·겹침이 같은 것을 읽는다 · tf 는 이 아래에서 안 바뀐다)
+        let k = self.view.tf_k;
+        let c5 = self.feed.chart_full();
+        let full = view::tf_candles(&c5, k);
+        self.input(ui, t, &full);
+        if self.view.fling.is_some() && self.view.fling_step(&full, t) { ui.ctx().request_repaint(); }
         let want = self.view.want_week();
         self.feed.maybe_week(now, want); // 7287·7339·7302 옮기기·넓히기·더블클릭이 1주일을 부른다
         self.cfg.window = self.view.bars;
 
         // ── renderSnapshotChart 8245-8258 의 입력 ──
-        let k = self.view.tf_k;
-        let full = view::tf_candles(&self.feed.chart_full(), k);
         if full.is_empty() { return None; }
         let (bucket, merged) = self.feed.for_chart(want)?; // ponytail: 풋프린트가 없으면(웜업·첫 응답 전) 그리지 않는다 -- 지금 화면은 채운 캔들로 그린다
         let bars = self.feed.bars_now(want);
@@ -384,29 +384,32 @@ impl Chart {
         if let Some((tm, lv)) = &merged { by5.insert(*tm, lv); }
         let tf_cells = if k > 1 { Some(view::tf_levels(&by5, bucket, k)) } else { None };
         let by_time = match &tf_cells { Some(m) => m.iter().map(|(t, v)| (*t, v)).collect(), None => by5 };
+        let win = fp::Win { edge: self.view.edge(&full), panned: self.view.panned(), pan_y: self.view.pan_y };
+        // 레인·OI 는 보이는 봉 시각으로만 찾는다(lane::rows · marks::liq) -- 그 시각 범위 밖 봉은 넣지 않는다(찾는 값 그대로)
+        let (t0, t1) = fp::visible(full.len(), self.cfg.window, win.edge).map_or((1, 0), |(s0, s1)| full[s0..s1].iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.time), a.1.max(c.time))));
+        let vis = |t: i64| t >= t0 && t <= t1;
         // 8528 레인 = tfFpBars(fpBarsNow()) -- 서버 봉 그대로(형성 봉도 서버 값 · 30m/1h 면 dhl 없음)
         let tf_lane = if k > 1 { Some(view::tf_levels(&bars.iter().map(|b| (b.time, &b.levels)).collect(), bucket, k)) } else { None };
         let mut lane: HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)> = HashMap::new();
         match &tf_lane {
-            Some(m) => for (t, v) in m { lane.entry(*t).or_insert((v, None)); },
-            None => for b in &bars { lane.entry(b.time).or_insert((&b.levels, b.dhl.as_ref().filter(|d| d.len() >= 3).map(|d| [d[0], d[1], d[2]]))); },
+            Some(m) => for (t, v) in m.iter().filter(|e| vis(*e.0)) { lane.entry(*t).or_insert((v, None)); },
+            None => for b in bars.iter().filter(|b| vis(b.time)) { lane.entry(b.time).or_insert((&b.levels, b.dhl.as_ref().filter(|d| d.len() >= 3).map(|d| [d[0], d[1], d[2]]))); },
         }
-        let win = fp::Win { edge: self.view.edge(&full), panned: self.view.panned(), pan_y: self.view.pan_y };
         let last_close = { let n = full.len().min((win.edge - 1e-6).ceil().max(1.0) as usize); full[n - 1].close };
         let or_close = |v: f64| if v > 0.0 { v } else { last_close };
         let pill_w = |tw: f64, len: usize| { let w = ((tw + 18.0) / 4.0).ceil() * 4.0; let mut m = self.pill_max.borrow_mut(); let e = m.entry(len).or_insert(w); *e = e.max(w); *e };
-        let liq = view::tf_liq(&self.feed.liq_full(), k); // 8284 tfLiq(weekJoin("liq", latestLiquidation5mHist))
-        let liq = if m1.is_some() { vec![] } else { liq }; // 8524 청산 원 = 5분 원천 -- 1m 에선 끔
+        let none = HashMap::new();
+        let liq = if m1.is_some() { &none } else { liq_by(&mut self.liq_by, &self.feed, k) }; // 8524 청산 원 = 5분 원천 -- 1m 에선 끔
         // 8757 oiBars: 풋프린트 차트 · 흐름 코인 · 1m 아님 -- tfOi(weekJoin) · 같은 시각이면 뒤 것(new Map)
-        let oi: HashMap<i64, f64> = if m1.is_some() { HashMap::new() } else { view::tf_oi(&self.feed.oi_full(), k as i64).iter().map(|b| (b[0] as i64, b[1])).collect() };
-        let inp = fp::Input { full: &full, bucket, by_time, lane, oi, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq: &liq, pill_w: &pill_w };
+        let oi: HashMap<i64, f64> = if m1.is_some() { HashMap::new() } else { view::tf_oi(&self.feed.oi_full(), k as i64).iter().map(|b| (b[0] as i64, b[1])).filter(|b| vis(b.0)).collect() };
+        let inp = fp::Input { full: &full, bucket, by_time, lane, oi, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq, pill_w: &pill_w };
 
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
         self.add_side_columns(&mut sc, k);
-        let sc = ovl::add(sc, &self.feed.chart_full(), k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
+        let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
         { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
@@ -475,6 +478,16 @@ impl Chart {
         let v = &self.view;
         serde_json::json!({"bars": v.bars, "tfk": v.tf_k, "end": v.pan_end, "frac": v.pan_frac, "right": v.pan_right, "py": v.pan_y, "ypp": v.y_per_px})
     }
+}
+
+/// 8284 tfLiq(weekJoin("liq", latestLiquidation5mHist)) → 11248 byTs(초 → 봉 · 같은 초면 뒤 것) -- 받은 청산·tf 가 지난 장과 같으면 지난 것(Chart::liq_by)
+type LiqMemo = Option<(i64, Vec<data::LiqBar>, Vec<data::LiqBar>, HashMap<i64, data::LiqBar>)>;
+fn liq_by<'a>(memo: &'a mut LiqMemo, f: &feed::Feed, k: i64) -> &'a HashMap<i64, data::LiqBar> {
+    if !memo.as_ref().is_some_and(|m| m.0 == k && m.1 == f.liq && m.2 == f.week_liq) {
+        let by = view::tf_liq(&f.liq_full(), k).into_iter().filter_map(|b| Some((data::iso_sec(&b.ts)?, b))).collect();
+        *memo = Some((k, f.liq.clone(), f.week_liq.clone(), by));
+    }
+    &memo.as_ref().unwrap().3
 }
 
 pub fn new_ctx() -> Context {
@@ -560,3 +573,24 @@ thread_local! { /** 한 화면 프레임 나눠 재기(카드 11 + 앞 + 뒤 · 
 pub fn prof_add(k: usize, ms: f64) { PROF.with(|p| p.borrow_mut().0[k] += ms); }
 #[cfg(target_arch = "wasm32")]
 mod web;
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    /// 청산 byTs 기억: 받은 청산(꼬리·1주일)이나 tf 가 바뀌면 다시 만든다
+    #[test]
+    fn liq_memo_follows_input() {
+        let mut f = feed::Feed::new("eth", "ETHUSDT", feed::Source::Poll, feed::Urls::default(), false);
+        let bar = |t: i64, usd: f64| data::LiqBar { ts: data::iso_of(t), long_usd: usd, ..Default::default() };
+        f.liq = (0..4).map(|i| bar(1_800_000 + i * 300, 1.0)).collect();
+        let fresh = |f: &feed::Feed, k: i64| { let mut m = None; liq_by(&mut m, f, k).clone() };
+        let mut memo = None;
+        assert_eq!(liq_by(&mut memo, &f, 1), &fresh(&f, 1));
+        f.liq[3].long_usd = 7.0; // 꼬리 봉 금액이 바뀜
+        assert_eq!(liq_by(&mut memo, &f, 1)[&(1_800_000 + 900)].long_usd, 7.0);
+        f.week_liq = vec![bar(1_800_000 - 300, 2.0)]; // 1주일 몫이 붙음
+        assert_eq!(liq_by(&mut memo, &f, 1), &fresh(&f, 1));
+        assert_eq!(liq_by(&mut memo, &f, 6), &fresh(&f, 6)); // 30m
+        assert_ne!(fresh(&f, 6), fresh(&f, 1));
+    }
+}
