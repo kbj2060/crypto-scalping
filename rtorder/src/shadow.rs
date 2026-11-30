@@ -599,18 +599,8 @@ pub async fn replay(chs: &[Chain], symbol: &str, dir: &Path, exact: bool, secret
         let st = &c.start;
         *t.lock().unwrap() = st.get("t").and_then(Value::as_f64).unwrap_or(0.0);
         *wakes.lock().unwrap() = c.wakes.iter().copied().collect();
-        match st.get("file") {
-            Some(Value::Null) => {
-                let _ = std::fs::remove_file(&fpath);
-            }
-            Some(f) => std::fs::write(&fpath, serde_json::to_string(f).unwrap()).unwrap(),
-            None => {}
-        }
-        // 작업 칸: "entry"(위 칸) | "wait:<코인>"(대기 칸) -- 화면 입력(핸들러)이 그 칸을 본다
-        let sref = match st.get("slot_ref").and_then(Value::as_str) {
-            Some(k) if k.starts_with("wait:") => SlotRef::Wait(k[5..].to_string()),
-            _ => SlotRef::Entry,
-        };
+        restore_file(&fpath, st);
+        let sref = slot_ref_of(st);
         if let Some(s) = st.get("slot").and_then(Value::as_object) {
             *desk.lock().await.slot_obj(&sref) = s.clone();
         }
@@ -623,125 +613,172 @@ pub async fn replay(chs: &[Chain], symbol: &str, dir: &Path, exact: bool, secret
         *queue.lock().unwrap() = c.wire.iter().cloned().collect();
         srv.log.lock().unwrap().clear();
         calls.lock().unwrap().clear();
-        {
-            let mut m = inputs.lock().unwrap();
-            m.clear();
-            for i in &c.inputs {
-                m.entry(i["what"].as_str().unwrap_or("").to_string()).or_default().push_back(i.get("value").cloned().unwrap_or(Value::Null));
-            }
-        }
+        load_inputs(&inputs, &c.inputs);
         *handlers.lock().unwrap() = c.inputs.iter().filter(|i| i["what"] == "handler").cloned().collect();
         hdiffs.lock().unwrap().clear();
         last.lock().unwrap().clear();
         desk.lock().await.w.logs.clear();
-        match st.get("op").and_then(Value::as_str) {
-            Some("entry") => {
-                let plan = st.get("plan").and_then(Value::as_object).cloned().unwrap_or_default();
-                entry_then_bracket(&desk, &sref, &mut ex, &mut io, &mut quotes, &plan, st.get("limit").and_then(Value::as_bool).unwrap_or(false)).await;
-            }
-            Some("exit") => {
-                // 청산 접수(원본 settle(run_exit | exit_then_rearm)) -- `ff` «팝업 청산 50% → 익절 다시 → 100%»
-                let plan = st.get("plan").cloned().unwrap_or(Value::Null);
-                let mut slot = std::mem::take(desk.lock().await.slot_obj(&sref));
-                let tt = t.clone();
-                let r = run_exit_into(&mut ex, &plan, &mut slot, || iso_utc(*tt.lock().unwrap())).await;
-                if let Err(e) = r {
-                    slot.insert("phase".into(), json!("error"));
-                    slot.insert("error".into(), json!(format!("집행 오류 {e} — 거래소에서 직접 확인하세요")));
-                } else if st.get("rearm").and_then(Value::as_bool).unwrap_or(false) {
-                    let _ = desk.lock().await.w.partial_exit_rearm_tp(&mut io, plan.as_object().cloned().unwrap_or_default(), &mut slot).await;
-                }
-                *desk.lock().await.slot_obj(&sref) = slot;
-            }
-            Some("tick") => {
-                if let Err(e) = desk.lock().await.w.bracket_tick(&mut io).await {
-                    d.push(format!("감시 틱 예외 {e} (원본 {})", c.end.get("raised").unwrap_or(&Value::Null)));
-                }
-            }
-            x => d.push(format!("모르는 op {x:?}")),
+        if let Some(e) = run_op(&desk, &sref, &mut ex, &mut io, &mut quotes, &t, c).await {
+            d.push(e);
         }
         d.extend(hdiffs.lock().unwrap().drain(..));
         if !handlers.lock().unwrap().is_empty() {
             d.push(format!("화면 입력 {}건을 못 넣었다(그 시각까지 집행이 안 잤다)", handlers.lock().unwrap().len()));
         }
         let mut dk = desk.lock().await;
-        // 요청 열
-        let strip = |x: &str| if secret.is_some() { x.to_string() } else { x.split("&signature=").next().unwrap_or(x).to_string() }; // 비밀값을 모르면 서명은 비교 못 한다
-        let got: Vec<String> = srv.log.lock().unwrap().iter().map(|g| normalize(&g.method, &strip(&g.target), exact)).collect();
-        let want: Vec<String> = c.wire.iter().map(|w| normalize(w["method"].as_str().unwrap_or(""), &strip(w["target"].as_str().unwrap_or("")), exact)).collect();
-        if got != want {
-            let at = got.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(got.len().min(want.len()));
-            d.push(format!("요청 열 다름 #{at}/{}: 원본 {} · Rust {}", want.len(), want.get(at).map_or("없음", String::as_str), got.get(at).map_or("없음", String::as_str)));
-            wh.push(request_where(at, want.get(at), got.get(at)));
-        }
-        // 읽은 입력(종류·인자 · exact 면 시각까지)
-        let rs: Vec<Value> = calls.lock().unwrap().iter().map(|x| if exact { x.clone() } else { Value::Array(x.as_array().unwrap()[1..].to_vec()) }).collect();
-        let py: Vec<Value> = c.inputs.iter().map(|i| {
-            let mut a: Vec<Value> = if exact { vec![i.get("t").cloned().unwrap_or(Value::Null)] } else { vec![] };
-            a.push(i["what"].clone());
-            a.extend(i.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
-            Value::Array(a)
-        }).collect();
-        if !same(&json!(rs), &json!(py)) {
-            d.push(format!("읽은 입력: 원본 {} · Rust {}", json!(py), json!(rs)));
-            let at = rs.iter().zip(&py).position(|(a, b)| !same(a, b)).unwrap_or(rs.len().min(py.len()));
-            let kind = |v: Option<&Value>| v.and_then(|x| x.as_array()).and_then(|a| a.iter().find(|x| x.is_string())).map(crate::sign::py_str).unwrap_or_else(|| "없음".into());
-            wh.push(format!("읽은 입력 #{at}: 원본 {} · Rust {}", kind(py.get(at)), kind(rs.get(at))));
-        }
-        // 끝 상태
-        let tm = |v: &Value| if exact { v.clone() } else { drop_times(v) }; // 실기록(진짜 시계)은 시각 칸을 빼고 본다
-        if let Some(es) = c.end.get("slot") {
-            let rs_slot = dk.slot_obj(&sref).clone();
-            let n0 = d.len();
-            slot_diff(&tm(es), tm(&Value::Object(rs_slot)).as_object().unwrap(), &mut d);
-            for x in &d[n0..] {
-                wh.push(x.split(':').next().unwrap_or("칸").to_string()); // «칸 <이름>» -- 값은 ':' 뒤
-            }
-        }
-        if let Some(ef) = c.end.get("file") {
-            let file = std::fs::read_to_string(&fpath).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
-            if !same(&tm(ef), &tm(&file)) {
-                d.push(format!("무장 파일: 원본 {ef} · Rust {file}"));
-                let mut ps = vec![];
-                diff_paths(&tm(ef), &tm(&file), "", &mut ps);
-                wh.push(format!("무장 파일 {}", ps.join("·")));
-            }
-        }
-        if let Some(el) = c.end.get("limits") {
-            let mut names: Vec<String> = std::fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .filter(|n| n.starts_with("manual_limit_wait") && n.ends_with(".json")).collect()).unwrap_or_default();
-            names.sort();
-            if json!(names) != *el {
-                d.push(format!("복구 파일: 원본 {el} · Rust {names:?}"));
-                wh.push("복구 파일".into());
-            }
-        }
-        if let Some(lg) = c.end.get("logs") {
-            if json!(dk.w.logs) != *lg {
-                d.push(format!("로그: 원본 {lg} · Rust {:?}", dk.w.logs));
-                wh.push("로그".into());
-            }
-        }
-        if exact {
-            if let Some(te) = c.end.get("t").and_then(Value::as_f64) {
-                let now = *t.lock().unwrap();
-                if now != te {
-                    d.push(format!("끝 시각: 원본 {te} · Rust {now}"));
-                }
-            }
-        }
+        let (want, got) = compare_wire(&srv.log.lock().unwrap(), &c.wire, exact, secret, &mut d, &mut wh);
+        compare_inputs(&calls.lock().unwrap(), &c.inputs, exact, &mut d, &mut wh);
+        let rs_slot = dk.slot_obj(&sref).clone();
+        compare_end(&c.end, rs_slot, &dk.w.logs, &fpath, dir, exact, *t.lock().unwrap(), &mut d, &mut wh);
         drop(dk);
-        // 위에서 위치를 못 단 차이(감시 틱 예외·화면 입력·모르는 op·끝 시각 등) = 앞머리 이름만
-        for x in &d {
-            if !["요청 열", "읽은 입력", "칸 ", "무장 파일", "복구 파일", "로그"].iter().any(|p| x.starts_with(p)) {
-                // 감시 틱 예외 · 화면 입력 · 모르는 op · 끝 시각 등 = 앞머리 이름만(숫자는 지운다)
-                let head: String = x.split([':', '(']).next().unwrap_or("").chars().filter(|c| !c.is_ascii_digit()).collect();
-                wh.push(head.trim().to_string());
-            }
-        }
-        out.push(Report { chain: c.id.clone(), requests: want.len(), rust_requests: got.len(), diffs: d, where_: wh, op, assembly, refresh_clock, truncated: false });
+        unplaced_heads(&d, &mut wh);
+        out.push(Report { chain: c.id.clone(), requests: want, rust_requests: got, diffs: d, where_: wh, op, assembly, refresh_clock, truncated: false });
     }
     out
+}
+
+/// 시작 기록의 무장 파일로 맞춘다(null = 지움 · 칸 없음 = 그대로).
+fn restore_file(fpath: &Path, st: &Value) {
+    match st.get("file") {
+        Some(Value::Null) => {
+            let _ = std::fs::remove_file(fpath);
+        }
+        Some(f) => std::fs::write(fpath, serde_json::to_string(f).unwrap()).unwrap(),
+        None => {}
+    }
+}
+
+/// 작업 칸: "entry"(위 칸) | "wait:<코인>"(대기 칸) -- 화면 입력(핸들러)이 그 칸을 본다
+fn slot_ref_of(st: &Value) -> SlotRef {
+    match st.get("slot_ref").and_then(Value::as_str) {
+        Some(k) if k.starts_with("wait:") => SlotRef::Wait(k[5..].to_string()),
+        _ => SlotRef::Entry,
+    }
+}
+
+/// 기록된 입력을 종류별 줄로(재생이 차례로 꺼낸다).
+fn load_inputs(inputs: &Inputs, recorded: &[Value]) {
+    let mut m = inputs.lock().unwrap();
+    m.clear();
+    for i in recorded {
+        m.entry(i["what"].as_str().unwrap_or("").to_string()).or_default().push_back(i.get("value").cloned().unwrap_or(Value::Null));
+    }
+}
+
+/// 작업 하나를 돌린다(entry · exit · tick). 돌려주기 = 차이 한 줄(감시 틱 예외 · 모르는 op).
+async fn run_op(desk: &crate::runner::DeskCell, sref: &SlotRef, ex: &mut Vx, io: &mut Io, quotes: &mut Q, t: &Clock, c: &Chain) -> Option<String> {
+    let st = &c.start;
+    match st.get("op").and_then(Value::as_str) {
+        Some("entry") => {
+            let plan = st.get("plan").and_then(Value::as_object).cloned().unwrap_or_default();
+            entry_then_bracket(desk, sref, ex, io, quotes, &plan, st.get("limit").and_then(Value::as_bool).unwrap_or(false)).await;
+        }
+        Some("exit") => {
+            // 청산 접수(원본 settle(run_exit | exit_then_rearm)) -- `ff` «팝업 청산 50% → 익절 다시 → 100%»
+            let plan = st.get("plan").cloned().unwrap_or(Value::Null);
+            let mut slot = std::mem::take(desk.lock().await.slot_obj(sref));
+            let tt = t.clone();
+            let r = run_exit_into(ex, &plan, &mut slot, || iso_utc(*tt.lock().unwrap())).await;
+            if let Err(e) = r {
+                slot.insert("phase".into(), json!("error"));
+                slot.insert("error".into(), json!(format!("집행 오류 {e} — 거래소에서 직접 확인하세요")));
+            } else if st.get("rearm").and_then(Value::as_bool).unwrap_or(false) {
+                let _ = desk.lock().await.w.partial_exit_rearm_tp(io, plan.as_object().cloned().unwrap_or_default(), &mut slot).await;
+            }
+            *desk.lock().await.slot_obj(sref) = slot;
+        }
+        Some("tick") => {
+            if let Err(e) = desk.lock().await.w.bracket_tick(io).await {
+                return Some(format!("감시 틱 예외 {e} (원본 {})", c.end.get("raised").unwrap_or(&Value::Null)));
+            }
+        }
+        x => return Some(format!("모르는 op {x:?}")),
+    }
+    None
+}
+
+/// 요청 열(비밀값을 모르면 서명은 비교 못 한다) -- 돌려주기 = (원본 요청 수, Rust 요청 수).
+fn compare_wire(log: &[Got], wire: &[Value], exact: bool, secret: Option<&str>, d: &mut Vec<String>, wh: &mut Vec<String>) -> (usize, usize) {
+    let strip = |x: &str| if secret.is_some() { x.to_string() } else { x.split("&signature=").next().unwrap_or(x).to_string() };
+    let got: Vec<String> = log.iter().map(|g| normalize(&g.method, &strip(&g.target), exact)).collect();
+    let want: Vec<String> = wire.iter().map(|w| normalize(w["method"].as_str().unwrap_or(""), &strip(w["target"].as_str().unwrap_or("")), exact)).collect();
+    if got != want {
+        let at = got.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(got.len().min(want.len()));
+        d.push(format!("요청 열 다름 #{at}/{}: 원본 {} · Rust {}", want.len(), want.get(at).map_or("없음", String::as_str), got.get(at).map_or("없음", String::as_str)));
+        wh.push(request_where(at, want.get(at), got.get(at)));
+    }
+    (want.len(), got.len())
+}
+
+/// 읽은 입력(종류·인자 · exact 면 시각까지).
+fn compare_inputs(calls: &[Value], recorded: &[Value], exact: bool, d: &mut Vec<String>, wh: &mut Vec<String>) {
+    let rs: Vec<Value> = calls.iter().map(|x| if exact { x.clone() } else { Value::Array(x.as_array().unwrap()[1..].to_vec()) }).collect();
+    let py: Vec<Value> = recorded.iter().map(|i| {
+        let mut a: Vec<Value> = if exact { vec![i.get("t").cloned().unwrap_or(Value::Null)] } else { vec![] };
+        a.push(i["what"].clone());
+        a.extend(i.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
+        Value::Array(a)
+    }).collect();
+    if !same(&json!(rs), &json!(py)) {
+        d.push(format!("읽은 입력: 원본 {} · Rust {}", json!(py), json!(rs)));
+        let at = rs.iter().zip(&py).position(|(a, b)| !same(a, b)).unwrap_or(rs.len().min(py.len()));
+        let kind = |v: Option<&Value>| v.and_then(|x| x.as_array()).and_then(|a| a.iter().find(|x| x.is_string())).map(crate::sign::py_str).unwrap_or_else(|| "없음".into());
+        wh.push(format!("읽은 입력 #{at}: 원본 {} · Rust {}", kind(py.get(at)), kind(rs.get(at))));
+    }
+}
+
+/// 끝 상태: 칸 · 무장 파일 · 복구 파일 · 로그 · (exact 면) 끝 시각.
+#[allow(clippy::too_many_arguments)]
+fn compare_end(end: &Value, rs_slot: Obj, logs: &[String], fpath: &Path, dir: &Path, exact: bool, now: f64, d: &mut Vec<String>, wh: &mut Vec<String>) {
+    let tm = |v: &Value| if exact { v.clone() } else { drop_times(v) }; // 실기록(진짜 시계)은 시각 칸을 빼고 본다
+    if let Some(es) = end.get("slot") {
+        let n0 = d.len();
+        slot_diff(&tm(es), tm(&Value::Object(rs_slot)).as_object().unwrap(), d);
+        for x in &d[n0..] {
+            wh.push(x.split(':').next().unwrap_or("칸").to_string()); // «칸 <이름>» -- 값은 ':' 뒤
+        }
+    }
+    if let Some(ef) = end.get("file") {
+        let file = std::fs::read_to_string(fpath).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
+        if !same(&tm(ef), &tm(&file)) {
+            d.push(format!("무장 파일: 원본 {ef} · Rust {file}"));
+            let mut ps = vec![];
+            diff_paths(&tm(ef), &tm(&file), "", &mut ps);
+            wh.push(format!("무장 파일 {}", ps.join("·")));
+        }
+    }
+    if let Some(el) = end.get("limits") {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("manual_limit_wait") && n.ends_with(".json")).collect()).unwrap_or_default();
+        names.sort();
+        if json!(names) != *el {
+            d.push(format!("복구 파일: 원본 {el} · Rust {names:?}"));
+            wh.push("복구 파일".into());
+        }
+    }
+    if let Some(lg) = end.get("logs") {
+        if json!(logs) != *lg {
+            d.push(format!("로그: 원본 {lg} · Rust {logs:?}"));
+            wh.push("로그".into());
+        }
+    }
+    if exact {
+        if let Some(te) = end.get("t").and_then(Value::as_f64) {
+            if now != te {
+                d.push(format!("끝 시각: 원본 {te} · Rust {now}"));
+            }
+        }
+    }
+}
+
+/// 위에서 위치를 못 단 차이(감시 틱 예외·화면 입력·모르는 op·끝 시각 등) = 앞머리 이름만(숫자는 지운다).
+fn unplaced_heads(d: &[String], wh: &mut Vec<String>) {
+    for x in d {
+        if !["요청 열", "읽은 입력", "칸 ", "무장 파일", "복구 파일", "로그"].iter().any(|p| x.starts_with(p)) {
+            let head: String = x.split([':', '(']).next().unwrap_or("").chars().filter(|c| !c.is_ascii_digit()).collect();
+            wh.push(head.trim().to_string());
+        }
+    }
 }
 
 #[cfg(test)]
