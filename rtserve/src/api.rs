@@ -152,77 +152,8 @@ fn sr_lean_payload(d: &Path, now: f64) -> R<V> {
     let Some(st) = read_text(&d.join("ethusdt_state.json")).and_then(|s| py::loads(&s).ok()) else {
         return Ok(json!({"ok": false, "reason": "워커 기록 없음"}));
     };
-    // ev = {id: 사건} (dict: 같은 id 는 자리 그대로 값만 바뀜)
-    let mut ev: Vec<(String, Map<String, V>)> = Vec::new();
-    let mut late = 0i64;
-    let log = d.join("ethusdt.jsonl");
-    if log.exists() {
-        for ln in tail_lines(&log, SR_TAIL).unwrap_or_default() {
-            let mut line = || -> R<()> {
-                let r = py::loads(&ln)?;
-                let k = item(&r, "k")?;
-                let lag_pos = || -> R<bool> { py::gt(py::get(&r, "lag")?.unwrap_or(&json!(0)), &json!(0)) };
-                if k == "ev" && lag_pos()? {
-                    late += 1;
-                } else if k == "ev" {
-                    let mut e = Map::new();
-                    for f in ["a", "d", "side", "kind", "look", "L", "P", "grp"] {
-                        e.insert(f.into(), item(&r, f)?.clone());
-                    }
-                    let id = item(&r, "id")?;
-                    if matches!(id, Value::Object(_)) {
-                        return err("TypeError", "unhashable type: 'dict'");
-                    }
-                    e.insert("y".into(), Value::Null);
-                    e.insert("hit_s".into(), Value::Null);
-                    let key = py::hkey(id);
-                    match ev.iter_mut().find(|(k, _)| *k == key) {
-                        Some(slot) => slot.1 = e,
-                        None => ev.push((key, e)),
-                    }
-                } else if k == "res" {
-                    let key = py::hkey(item(&r, "id")?);
-                    if let Some(slot) = ev.iter_mut().find(|(k, _)| *k == key) {
-                        let (y, h) = (item(&r, "y")?.clone(), item(&r, "hit_s")?.clone());
-                        slot.1.insert("y".into(), y);
-                        slot.1.insert("hit_s".into(), h);
-                    }
-                }
-                Ok(())
-            };
-            match line() {
-                Err(PyErr(m)) if m.starts_with("JSONDecodeError") || m.starts_with("KeyError") || m.starts_with("TypeError") => {}
-                Err(e) => return Err(e),
-                Ok(()) => {}
-            }
-        }
-    }
-    // sorted(ev.values(), key=(a, look)) -- 안정 정렬 · 형이 섞이면 TypeError
-    let mut order: Vec<&Map<String, V>> = ev.iter().map(|(_, e)| e).collect();
-    let mut bad = None;
-    order.sort_by(|x, y| {
-        let kx = json!([x["a"], x["look"]]);
-        let ky = json!([y["a"], y["look"]]);
-        match (py::lt(&kx, &ky), py::lt(&ky, &kx)) {
-            (Ok(true), _) => std::cmp::Ordering::Less,
-            (Ok(false), Ok(true)) => std::cmp::Ordering::Greater,
-            (Ok(false), Ok(false)) => std::cmp::Ordering::Equal,
-            (Err(e), _) | (_, Err(e)) => {
-                bad = Some(e);
-                std::cmp::Ordering::Equal
-            }
-        }
-    });
-    if let Some(e) = bad {
-        return Err(e);
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut shown: Vec<&Map<String, V>> = Vec::new();
-    for e in order {
-        if e["grp"] != "mid" && seen.insert(py::hkey(&json!([e["a"], e["side"], e["grp"]]))) {
-            shown.push(e);
-        }
-    }
+    let (ev, late) = sr_events(&d.join("ethusdt.jsonl"))?;
+    let shown = sr_shown(&ev)?;
     let done: Vec<&&Map<String, V>> = shown.iter().filter(|e| !e["y"].is_null()).collect();
     let ok: Vec<i64> = done.iter().map(|e| i64::from(py::eq(&e["y"], &json!(1)) == (e["grp"] == "top"))).collect();
     let default_rate = json!({"top": [989, 1752], "bot": [1269, 2804]});
@@ -260,6 +191,88 @@ fn sr_lean_payload(d: &Path, now: f64) -> R<V> {
     Ok(json!({"ok": true, "now": f(now), "stale": stale, "warm_until": py::get(&st, "warm_until")?.cloned().unwrap_or(Value::Null),
               "pct": {"top": top, "bot": bot}, "ev": ev_out, "late": late, "mid48": mid48,
               "rec": {"n": ok.len(), "hit": ok.iter().sum::<i64>(), "recent": recent}}))
+}
+
+type SrEvents = Vec<(String, Map<String, V>)>;
+
+/// 워커 기록 꼬리(SR_TAIL 줄) → 사건 {id: 사건}(같은 id 는 자리 그대로 값만 바뀜 · res 줄이 y·hit_s 를 채움) + 늦은 사건 수(lag > 0).
+/// 원본처럼 JSONDecodeError·KeyError·TypeError 줄은 건너뛰고 그 밖의 오류는 그대로 낸다.
+fn sr_events(log: &Path) -> R<(SrEvents, i64)> {
+    let mut ev: SrEvents = Vec::new();
+    let mut late = 0i64;
+    if !log.exists() {
+        return Ok((ev, late));
+    }
+    for ln in tail_lines(log, SR_TAIL).unwrap_or_default() {
+        let mut line = || -> R<()> {
+            let r = py::loads(&ln)?;
+            let k = item(&r, "k")?;
+            let lag_pos = || -> R<bool> { py::gt(py::get(&r, "lag")?.unwrap_or(&json!(0)), &json!(0)) };
+            if k == "ev" && lag_pos()? {
+                late += 1;
+            } else if k == "ev" {
+                let mut e = Map::new();
+                for f in ["a", "d", "side", "kind", "look", "L", "P", "grp"] {
+                    e.insert(f.into(), item(&r, f)?.clone());
+                }
+                let id = item(&r, "id")?;
+                if matches!(id, Value::Object(_)) {
+                    return err("TypeError", "unhashable type: 'dict'");
+                }
+                e.insert("y".into(), Value::Null);
+                e.insert("hit_s".into(), Value::Null);
+                let key = py::hkey(id);
+                match ev.iter_mut().find(|(k, _)| *k == key) {
+                    Some(slot) => slot.1 = e,
+                    None => ev.push((key, e)),
+                }
+            } else if k == "res" {
+                let key = py::hkey(item(&r, "id")?);
+                if let Some(slot) = ev.iter_mut().find(|(k, _)| *k == key) {
+                    let (y, h) = (item(&r, "y")?.clone(), item(&r, "hit_s")?.clone());
+                    slot.1.insert("y".into(), y);
+                    slot.1.insert("hit_s".into(), h);
+                }
+            }
+            Ok(())
+        };
+        match line() {
+            Err(PyErr(m)) if m.starts_with("JSONDecodeError") || m.starts_with("KeyError") || m.starts_with("TypeError") => {}
+            Err(e) => return Err(e),
+            Ok(()) => {}
+        }
+    }
+    Ok((ev, late))
+}
+
+/// sorted(ev.values(), key=(a, look)) -- 안정 정렬 · 형이 섞이면 TypeError · 그다음 mid 빼고 (a, side, grp) 처음 것만.
+fn sr_shown(ev: &SrEvents) -> R<Vec<&Map<String, V>>> {
+    let mut order: Vec<&Map<String, V>> = ev.iter().map(|(_, e)| e).collect();
+    let mut bad = None;
+    order.sort_by(|x, y| {
+        let kx = json!([x["a"], x["look"]]);
+        let ky = json!([y["a"], y["look"]]);
+        match (py::lt(&kx, &ky), py::lt(&ky, &kx)) {
+            (Ok(true), _) => std::cmp::Ordering::Less,
+            (Ok(false), Ok(true)) => std::cmp::Ordering::Greater,
+            (Ok(false), Ok(false)) => std::cmp::Ordering::Equal,
+            (Err(e), _) | (_, Err(e)) => {
+                bad = Some(e);
+                std::cmp::Ordering::Equal
+            }
+        }
+    });
+    if let Some(e) = bad {
+        return Err(e);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut shown: Vec<&Map<String, V>> = Vec::new();
+    for e in order {
+        if e["grp"] != "mid" && seen.insert(py::hkey(&json!([e["a"], e["side"], e["grp"]]))) {
+            shown.push(e);
+        }
+    }
+    Ok(shown)
 }
 
 /// GET /api/sr-lean (server.py:2792 → sr_lean.sr_lean_payload)

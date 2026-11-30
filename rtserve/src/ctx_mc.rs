@@ -597,36 +597,11 @@ pub fn market_context_payload(i: &McIn, col: &Map<String, V>, hist: &History, pr
             _ => by_oi.clone(),
         }
     };
-    let truthy = |v: &V| v.as_f64().is_some_and(|x| x != 0.0) || v.as_str().is_some_and(|s| !s.is_empty());
-    let mut oi_all = V::Null;
-    if !oi_ser.is_empty() && oi_ven.iter().all(|k| truthy(&latest(k))) {
-        let tot = oi_ven.iter().fold(0.0, |s, k| s + latest(k).as_f64().unwrap_or(0.0));
-        let mut m = oi_stats(&oi_series_live(&oi_ser, now_s, tot));
-        m.insert("venues".into(), json!(oi_ven));
-        let by: Map<String, V> = oi_ven
-            .iter()
-            .map(|k| (k.clone(), if k == "binance" { oi["d1h_pct"].clone() } else { oi_stats(hist.oi_per.iter().find(|(n, _)| n == k).map_or(&[][..], |(_, r)| r))["d1h_pct"].clone() }))
-            .collect();
-        m.insert("by_venue".into(), V::Object(by));
-        let d1h = match (m["oi"].as_f64(), m["d1h_pct"].as_f64()) {
-            (Some(o), Some(p)) => json!(o * (1.0 - 1.0 / (1.0 + p / 100.0))),
-            _ => V::Null,
-        };
-        m.insert("d1h".into(), d1h);
-        oi_all = V::Object(m);
-    }
+    let oi_all = oi_all_venues(hist, &oi, &oi_ser, &oi_ven, now_s, &latest);
     let (okx_mark, okx_fund) = (one("okx_mark"), one("okx_fund"));
     let bp = |a: Option<f64>, b: Option<f64>| match (a.filter(|x| *x != 0.0), b.filter(|x| *x != 0.0)) {
         (Some(a), Some(b)) => json!((a / b - 1.0) * 1e4),
         _ => V::Null,
-    };
-    let ls: Vec<Vec<V>> = col.get("ls").and_then(V::as_array).map(|a| a.iter().filter_map(|r| r.as_array().cloned()).collect()).unwrap_or_default();
-    let lsv = |j: usize| ls.iter().rev().find(|r| !r[j].is_null()).map_or(V::Null, |r| r[j].clone());
-    let ls24 = |j: usize| -> V {
-        let target = i.now - 86400.0;
-        let best = ls.iter().filter(|r| !r[j].is_null()).map(|r| ((r[0].as_f64().unwrap_or(f64::NAN) - target).abs(), r[j].as_f64().unwrap_or(f64::NAN)))
-            .fold((1e9, None::<f64>), |b, c| if c.0 < b.0 || (c.0 == b.0 && b.1.is_some_and(|v| c.1 < v)) { (c.0, Some(c.1)) } else { b });
-        if best.0 <= 7200.0 { json!(best.1) } else { V::Null }
     };
     let sw = mp.get("sweep").filter(|v| !v.is_null());
     let basis_pct = pct_rank(dv.basis_bp, &hist.basis, 600);
@@ -662,8 +637,7 @@ pub fn market_context_payload(i: &McIn, col: &Map<String, V>, hist: &History, pr
                   "hl_premium_bp": hl.as_ref().and_then(|r| r[2].as_f64()).map_or(V::Null, |p| json!(p * 1e4))},
         "lev": lev_state(basis_pct, oiz),
         "oi": V::Object(oi_out),
-        "ls": if ls.is_empty() { V::Null } else { json!({"global": lsv(1), "top_pos": lsv(2), "taker": lsv(3), "global_24h": ls24(1), "top_pos_24h": ls24(2),
-                                                         "age_s": i.now - ls[ls.len() - 1][0].as_f64().unwrap_or(f64::NAN)}) },
+        "ls": ls_block(col, i.now),
         "quad": quad_1h(mx("move60").as_f64(), oi_all.get("d1h").and_then(V::as_f64).or_else(|| mx("oi60").as_f64()), mx("move60_p75").as_f64()),
         "move60": mx("move60"), "oi60": mx("oi60"),
         "flow": {"z60": mx("z60"), "z60h": mx("z60h"), "net60": mx("net60"), "cvd30_z": mx("cvd30_z"),
@@ -687,6 +661,29 @@ pub fn market_context_payload(i: &McIn, col: &Map<String, V>, hist: &History, pr
     })
 }
 
+/// 거래소 합산 OI(_mc_history oi_sum + 원본 market_context_payload 의 oi.all 몫): 합산 열이 있고 묶음 거래소의 마지막 값이 모두 참일 때만 ·
+/// 통계(oi_stats) + venues + 거래소별 1시간 변화율(바이낸스 = 1초 OI 판) + d1h(USD 변화량). 아니면 None(null).
+fn oi_all_venues(hist: &History, oi: &Map<String, V>, oi_ser: &[(i64, f64)], oi_ven: &[String], now_s: i64, latest: &dyn Fn(&str) -> V) -> V {
+    let truthy = |v: &V| v.as_f64().is_some_and(|x| x != 0.0) || v.as_str().is_some_and(|s| !s.is_empty());
+    if oi_ser.is_empty() || !oi_ven.iter().all(|k| truthy(&latest(k))) {
+        return V::Null;
+    }
+    let tot = oi_ven.iter().fold(0.0, |s, k| s + latest(k).as_f64().unwrap_or(0.0));
+    let mut m = oi_stats(&oi_series_live(oi_ser, now_s, tot));
+    m.insert("venues".into(), json!(oi_ven));
+    let by: Map<String, V> = oi_ven
+        .iter()
+        .map(|k| (k.clone(), if k == "binance" { oi["d1h_pct"].clone() } else { oi_stats(hist.oi_per.iter().find(|(n, _)| n == k).map_or(&[][..], |(_, r)| r))["d1h_pct"].clone() }))
+        .collect();
+    m.insert("by_venue".into(), V::Object(by));
+    let d1h = match (m["oi"].as_f64(), m["d1h_pct"].as_f64()) {
+        (Some(o), Some(p)) => json!(o * (1.0 - 1.0 / (1.0 + p / 100.0))),
+        _ => V::Null,
+    };
+    m.insert("d1h".into(), d1h);
+    V::Object(m)
+}
+
 /// api_market_context(2717~2732): 성공이면 그 값을 «마지막 성공»으로 · 실패(3초 넘김 포함)면 120초 안이면 묵은 값 + stale·stale_age_s·error, 넘으면 {available:false, error}.
 pub fn mc_response(r: Result<V, String>, last: &mut Option<(V, f64)>, now: f64) -> V {
     match r {
@@ -708,4 +705,21 @@ pub fn mc_response(r: Result<V, String>, last: &mut Option<(V, f64)>, now: f64) 
             }
         }
     }
+}
+
+/// 롱숏비(_mc_history ls 열 [ts, global, top_pos, taker]): 칸마다 마지막 값 · 24시간 전(±2시간 안 가장 가까운 행 · 같은 거리면 작은 값) · 나이. 행이 없으면 null.
+fn ls_block(col: &Map<String, V>, now: f64) -> V {
+    let ls: Vec<Vec<V>> = col.get("ls").and_then(V::as_array).map(|a| a.iter().filter_map(|r| r.as_array().cloned()).collect()).unwrap_or_default();
+    if ls.is_empty() {
+        return V::Null;
+    }
+    let lsv = |j: usize| ls.iter().rev().find(|r| !r[j].is_null()).map_or(V::Null, |r| r[j].clone());
+    let ls24 = |j: usize| -> V {
+        let target = now - 86400.0;
+        let best = ls.iter().filter(|r| !r[j].is_null()).map(|r| ((r[0].as_f64().unwrap_or(f64::NAN) - target).abs(), r[j].as_f64().unwrap_or(f64::NAN)))
+            .fold((1e9, None::<f64>), |b, c| if c.0 < b.0 || (c.0 == b.0 && b.1.is_some_and(|v| c.1 < v)) { (c.0, Some(c.1)) } else { b });
+        if best.0 <= 7200.0 { json!(best.1) } else { V::Null }
+    };
+    json!({"global": lsv(1), "top_pos": lsv(2), "taker": lsv(3), "global_24h": ls24(1), "top_pos_24h": ls24(2),
+           "age_s": now - ls[ls.len() - 1][0].as_f64().unwrap_or(f64::NAN)})
 }
