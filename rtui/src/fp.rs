@@ -20,8 +20,8 @@ pub struct Input<'a> {
     /// 축·미완 경매가 쓰는 현재가(latestLivePriceByAsset || 마지막 종가) · 선·알약이 그리는 값(80ms 규칙 -- feed::Feed::shown)
     pub current: f64,
     pub shown: f64,
-    /// 청산 5분봉(tfLiq(weekJoin("liq", latestLiquidation5mHist)) -- renderSnapshotChart 8283 liqBars) · 빈 목록 = 청산 동그라미 없음
-    pub liq: &'a [crate::data::LiqBar],
+    /// 청산 5분봉 byTs(11248 -- tfLiq(weekJoin("liq", latestLiquidation5mHist)) 를 초 → 봉 · 같은 초면 뒤 것 · lib.rs liq_by) · 빈 것 = 청산 동그라미 없음
+    pub liq: &'a HashMap<i64, crate::data::LiqBar>,
     /// 4418 pillW(글자 폭, 글자 수) -- 글자 수별로 본 가장 넓은 폭(4px 단위)을 기억하는 쪽(lib.rs Chart)
     pub pill_w: &'a dyn Fn(f64, usize) -> f64,
 }
@@ -166,18 +166,21 @@ pub(crate) fn month_day(days: i64) -> (i64, i64) {
     (if mp < 10 { mp + 3 } else { mp - 9 }, doy - (153 * mp + 2) / 5 + 1)
 }
 
-/// measure(글자, 크기px) = 글자 폭(px). app.js 는 캔버스 measureText(textW)·svg getComputedTextLength 로 잰다.
-pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) -> f64) -> Option<Scene> {
-    // ── 창 자르기: renderSnapshotChart 8264-8268 ──
-    let full = inp.full;
-    let len = full.len();
-    let n = cfg.window.min(len as f64);
-    let edge = win.edge;
+/// 창 자르기(renderSnapshotChart 8264-8268): 봉 len 개 · 창 window 봉 · 오른쪽 끝 edge(소수 봉 인덱스) → 보이는 [s0, s1) -- 비면 None
+pub fn visible(len: usize, window: f64, edge: f64) -> Option<(usize, usize)> {
+    let n = window.min(len as f64);
     let s0 = (edge - n + 1e-6).floor().max(0.0) as usize;
     let s1 = len.min((edge - 1e-6).ceil() as usize);
-    if s0 >= s1 { return None; }
+    (s0 < s1).then_some((s0, s1))
+}
+
+/// measure(글자, 크기px) = 글자 폭(px). app.js 는 캔버스 measureText(textW)·svg getComputedTextLength 로 잰다.
+pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) -> f64) -> Option<Scene> {
+    let full = inp.full;
+    let (s0, s1) = visible(full.len(), cfg.window, win.edge)?;
     let candles = &full[s0..s1];
-    let (nn, x0b) = (n, s0 as f64 - (edge - n)); // view.n · view.off
+    let nn = cfg.window.min(full.len() as f64);
+    let x0b = s0 as f64 - (win.edge - nn); // view.n · view.off
     let by_time = &inp.by_time;
     if by_time.is_empty() { return None; }
     // 8257 currentPrice = latestLivePriceByAsset || 마지막 종가 · panned(과거 창)면 축에 안 넣는다(8649)
@@ -459,7 +462,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
-    let liq_by: HashMap<i64, &crate::data::LiqBar> = inp.liq.iter().filter_map(|b| Some((crate::data::iso_sec(&b.ts)?, b))).collect(); // 11248 byTs(같은 초면 뒤 것)
+    let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
     let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
@@ -471,7 +474,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     sc.add("profile", dt.as_ref().map_or(vec![], |d| crate::profile::draw(&sc.g, d)));
     sc.add("lane_text", lane_svg);
     sc.add("pill", pill);
-    sc.liq = candles.iter().map(|c| liq_by.get(&c.time).map(|b| (*b).clone())).collect();
+    sc.liq = candles.iter().map(|c| inp.liq.get(&c.time).cloned()).collect();
     (sc.candles, sc.bar_rows, sc.lane, sc.dt) = (candles, bar_rows, lane_rows, dt);
     Some(sc)
 }
