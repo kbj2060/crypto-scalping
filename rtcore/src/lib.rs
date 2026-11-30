@@ -118,106 +118,16 @@ impl Cfg {
         }
     }
 }
-
-/// 수신 연결들과 화면 서버를 띄운다(tokio 런타임 안에서 부른다).
-/// 둘째 값은 수신 태스크 하나라도 끝나면(feed::run 은 영원히 돌므로 끝 = 패닉) 그 사유를 내는 핸들이다.
 /// 마지막 체결가(«모든 종목» Prices) 밀기 간격(ms). 원본 `/api/events` 는 1초 -- 화면 전광판이 1초마다 다시 그리므로 0.1초면 충분하다.
 pub const PRICES_MS: u64 = 100;
 
+/// 수신 연결들과 화면 서버를 띄운다(tokio 런타임 안에서 부른다).
+/// 둘째 값은 수신 태스크 하나라도 끝나면(feed::run 은 영원히 돌므로 끝 = 패닉) 그 사유를 내는 핸들이다.
 pub fn start(cfg: &Cfg, listener: TcpListener) -> (Arc<state::State>, tokio::task::JoinHandle<String>) {
     let mut all = cfg.symbols.clone();
     all.extend(cfg.quote_symbols.iter().filter(|q| !cfg.symbols.contains(q)).cloned());
-    let state = if cfg.snap_dir.is_empty() {
-        state::State::new(&all, RING_CAP, QUEUE_CAP)
-    } else {
-        // 순서: 스냅숏을 읽은 뒤(수신 전) 수신을 붙인다. 테이프 메우기는 각 연결의 첫 체결 뒤에 스레드에서(restore.rs 머리 주석 2).
-        let rc = restore::Cfg {
-            snap_dir: cfg.snap_dir.clone().into(),
-            tape: cfg.tape_db.clone().into(),
-            tries: 12,
-            wait: Duration::from_secs(5),
-            okx_tape: cfg.okx_tape_db.clone().into(),
-            okx_ctx: cfg.okx_ctx_db.clone().into(),
-            bn_ctx: cfg.bn_ctx_db.clone().into(),
-            bybit_liq: cfg.bybit_liq_db.clone().into(),
-        };
-        let (st, mut wake) = state::State::with_restore(&all, RING_CAP, QUEUE_CAP, rc, now_us());
-        let s2 = st.clone();
-        tokio::spawn(async move {
-            while let Some((sym, w)) = wake.recv().await {
-                let s3 = s2.clone();
-                // 심볼·일감마다 따로(기다림 최대 60초가 서로 안 막게)
-                tokio::task::spawn_blocking(move || match w {
-                    restore::Wake::Bn => s3.run_restore(&sym),
-                    restore::Wake::Okx => {
-                        let line = s3.run_restore_okx(&sym);
-                        // 풋프린트 봉 복원: 15초 뒤, 그다음 5분마다 최대 8번(원본 okx_footprint_restore · 이 스레드가 35분 산다)
-                        for i in 0..restore::OKX_FP_ATTEMPTS {
-                            std::thread::sleep(if i == 0 { restore::OKX_FP_FIRST } else { restore::OKX_FP_NEXT });
-                            if s3.run_restore_okx_fp(&sym, now_us()).is_none_or(|(_, done)| done) {
-                                break;
-                            }
-                        }
-                        line
-                    }
-                    restore::Wake::OkxOi => s3.run_restore_okx_oi(&sym),
-                });
-            }
-        });
-        // 원본 fp_dhl 테이프 가지(요청마다 · 화면 폴링 400ms) -- 코어는 5초마다(봉 dhl 이 그만큼 늦게 뜰 수 있다)
-        let s2 = st.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(5));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                tick.tick().await;
-                let s3 = s2.clone();
-                let _ = tokio::task::spawn_blocking(move || s3.retry_dhl(now_us())).await;
-            }
-        });
-        let s2 = st.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(restore::SNAP_EVERY);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            tick.tick().await;
-            loop {
-                tick.tick().await;
-                let s3 = s2.clone();
-                let _ = tokio::task::spawn_blocking(move || s3.write_snapshots()).await;
-            }
-        });
-        st
-    };
-    let mut feeds = Vec::new();
-    for s in &cfg.symbols {
-        for url in [
-            format!("{}{s}@trade", cfg.ws_base),
-            format!("{}{s}@bookTicker", cfg.ws_base),
-            format!("{}{s}@markPrice@1s", cfg.market_ws_base),
-            // 2026-11-21 마감 1분봉(1분 변동성·5분봉 종가 -- quote.rs). kline 은 market 경로(markPrice 와 같은 곳 -- 바이낸스 경로 분리 규칙, 실서버 대조 전)
-            format!("{}{s}@kline_1m", cfg.market_ws_base),
-        ] {
-            feeds.push((url.clone(), tokio::spawn(feed::run(url, state.clone(), cfg.silence))));
-        }
-    }
-    // 주문 심볼(USDC): 호가·1분봉만
-    for s in cfg.quote_symbols.iter().filter(|q| !cfg.symbols.contains(q)) {
-        for url in [format!("{}{s}@bookTicker", cfg.ws_base), format!("{}{s}@kline_1m", cfg.market_ws_base)] {
-            feeds.push((url.clone(), tokio::spawn(feed::run(url, state.clone(), cfg.silence))));
-        }
-    }
-    let st = state.clone();
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_millis(PRICES_MS));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            st.flush_prices();
-        }
-    });
-    for src in sources(cfg) {
-        feeds.push((src.url.clone(), tokio::spawn(feed::run_src(src, state.clone(), cfg.silence))));
-    }
+    let state = if cfg.snap_dir.is_empty() { state::State::new(&all, RING_CAP, QUEUE_CAP) } else { restoring_state(cfg, &all) };
+    let feeds = spawn_feeds(cfg, &state);
     tokio::spawn(hub::serve(listener, state.clone(), cfg.hub.clone()));
     // 2026-11-29 호가 기울기(tilt.rs) -- 끝없이 다시 붙으므로 first_exit 목록에 안 넣는다
     for s in cfg.tilt_symbols.iter().filter(|s| cfg.symbols.contains(s)) {
@@ -229,24 +139,105 @@ pub fn start(cfg: &Cfg, listener: TcpListener) -> (Arc<state::State>, tokio::tas
         tokio::spawn(bnoi::run(state.clone(), cfg.bn_ctx_db.clone().into(), cfg.symbols.clone()));
     }
     let st = state.clone();
+    every(Duration::from_millis(PRICES_MS), move || st.flush_prices());
+    let st = state.clone();
+    every(Duration::from_secs(1), move || st.situation_tick(now_us())); // 원본 micro-ref 1초 루프마다(SITUATION_EVERY_TICKS = 1)
+    let st = state.clone();
+    every(Duration::from_millis(state::FLUSH_MS), move || st.flush());
+    (state, tokio::spawn(first_exit(feeds)))
+}
+
+/// `period` 마다 `f`(첫 번은 바로) · 밀렸으면 몰아서 여러 번 돌지 않는다.
+fn every(period: Duration, f: impl Fn() + Send + 'static) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(1)); // 원본 micro-ref 1초 루프마다(SITUATION_EVERY_TICKS = 1)
+        let mut tick = tokio::time::interval(period);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            st.situation_tick(now_us());
+            f();
         }
     });
-    let st = state.clone();
+}
+
+/// `every` 의 파일·DB 일판: 첫 번은 `first` 에 · 블로킹 스레드에서 돌리고 끝날 때까지 다음 틱을 안 센다.
+fn every_blocking(first: tokio::time::Instant, period: Duration, f: impl Fn() + Send + Sync + 'static) {
+    let f = Arc::new(f);
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_millis(state::FLUSH_MS));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay); // 밀렸으면 몰아서 여러 번 돌지 않는다
+        let mut tick = tokio::time::interval_at(first, period);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            st.flush();
+            let f = f.clone();
+            let _ = tokio::task::spawn_blocking(move || f()).await;
         }
     });
-    (state, tokio::spawn(first_exit(feeds)))
+}
+
+/// 스냅숏을 읽은 상태(수신 전) + 복원 일감 깨우기 · dhl 다시 묻기 · 스냅숏 쓰기 주기.
+/// 순서: 스냅숏을 읽은 뒤(수신 전) 수신을 붙인다. 테이프 메우기는 각 연결의 첫 체결 뒤에 스레드에서(restore.rs 머리 주석 2).
+fn restoring_state(cfg: &Cfg, all: &[String]) -> Arc<state::State> {
+    let rc = restore::Cfg {
+        snap_dir: cfg.snap_dir.clone().into(),
+        tape: cfg.tape_db.clone().into(),
+        tries: 12,
+        wait: Duration::from_secs(5),
+        okx_tape: cfg.okx_tape_db.clone().into(),
+        okx_ctx: cfg.okx_ctx_db.clone().into(),
+        bn_ctx: cfg.bn_ctx_db.clone().into(),
+        bybit_liq: cfg.bybit_liq_db.clone().into(),
+    };
+    let (st, mut wake) = state::State::with_restore(all, RING_CAP, QUEUE_CAP, rc, now_us());
+    let s2 = st.clone();
+    tokio::spawn(async move {
+        while let Some((sym, w)) = wake.recv().await {
+            let s3 = s2.clone();
+            // 심볼·일감마다 따로(기다림 최대 60초가 서로 안 막게)
+            tokio::task::spawn_blocking(move || match w {
+                restore::Wake::Bn => s3.run_restore(&sym),
+                restore::Wake::Okx => {
+                    let line = s3.run_restore_okx(&sym);
+                    // 풋프린트 봉 복원: 15초 뒤, 그다음 5분마다 최대 8번(원본 okx_footprint_restore · 이 스레드가 35분 산다)
+                    for i in 0..restore::OKX_FP_ATTEMPTS {
+                        std::thread::sleep(if i == 0 { restore::OKX_FP_FIRST } else { restore::OKX_FP_NEXT });
+                        if s3.run_restore_okx_fp(&sym, now_us()).is_none_or(|(_, done)| done) {
+                            break;
+                        }
+                    }
+                    line
+                }
+                restore::Wake::OkxOi => s3.run_restore_okx_oi(&sym),
+            });
+        }
+    });
+    let now = tokio::time::Instant::now();
+    // 원본 fp_dhl 테이프 가지(요청마다 · 화면 폴링 400ms) -- 코어는 5초마다(봉 dhl 이 그만큼 늦게 뜰 수 있다)
+    let s2 = st.clone();
+    every_blocking(now, Duration::from_secs(5), move || { s2.retry_dhl(now_us()); });
+    let s2 = st.clone();
+    every_blocking(now + restore::SNAP_EVERY, restore::SNAP_EVERY, move || { s2.write_snapshots(); });
+    st
+}
+
+/// 바이낸스 수신 연결(종목마다 체결·호가·마크·1분봉 · 주문 심볼은 호가·1분봉) + 1초 수급 원천(`sources`). 반환 = first_exit 가 지켜볼 목록.
+fn spawn_feeds(cfg: &Cfg, state: &Arc<state::State>) -> Vec<(String, tokio::task::JoinHandle<()>)> {
+    let mut urls = vec![];
+    for s in &cfg.symbols {
+        urls.push(format!("{}{s}@trade", cfg.ws_base));
+        urls.push(format!("{}{s}@bookTicker", cfg.ws_base));
+        urls.push(format!("{}{s}@markPrice@1s", cfg.market_ws_base));
+        // 2026-11-21 마감 1분봉(1분 변동성·5분봉 종가 -- quote.rs). kline 은 market 경로(markPrice 와 같은 곳 -- 바이낸스 경로 분리 규칙, 실서버 대조 전)
+        urls.push(format!("{}{s}@kline_1m", cfg.market_ws_base));
+    }
+    // 주문 심볼(USDC): 호가·1분봉만
+    for s in cfg.quote_symbols.iter().filter(|q| !cfg.symbols.contains(q)) {
+        urls.push(format!("{}{s}@bookTicker", cfg.ws_base));
+        urls.push(format!("{}{s}@kline_1m", cfg.market_ws_base));
+    }
+    let mut feeds: Vec<_> = urls.into_iter().map(|url| (url.clone(), tokio::spawn(feed::run(url, state.clone(), cfg.silence)))).collect();
+    for src in sources(cfg) {
+        feeds.push((src.url.clone(), tokio::spawn(feed::run_src(src, state.clone(), cfg.silence))));
+    }
+    feeds
 }
 
 /// 1초 수급의 나머지 원천 연결: 강제청산 1(전 종목) · 현물 종목마다 1 · OKX 1 · Bybit 1.
