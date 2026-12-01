@@ -3,7 +3,8 @@
 #
 # 실행 파일: rtcollect/target/release/rtcollect 를 개발기에서 빌드해 옮긴 것(RTCOLLECT_BIN, 기본 $ROOT/bin/rtcollect).
 # 종류·심볼은 환경변수(수집기 실행 파일과 같은 이름) 또는 인자:
-#   bash scripts/ops/supervisor_rtcollect.sh <binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg> [심볼 쉼표 목록]
+#   bash scripts/ops/supervisor_rtcollect.sh <binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|macro_smile> [심볼 쉼표 목록]
+#   macro_smile(12-01 · live_macro_smile_worker 대체): 인자 = 쓰는 폴더(MACRO_SMILE_LIVE · 기본 data/live/rtcollect 그림자) · 키 FRED_API_KEY(없으면 저장소 점-env) · 일봉은 RTCOLLECT_REST=1
 #   RTCOLLECT_KIND=okx_tape OKX_TAPE_INST=ETH-USDT-SWAP,BTC-USDT-SWAP bash scripts/ops/supervisor_rtcollect.sh
 #   (binance_tape: TAPE_SYMBOL·TAPE_MARKET · bybit_liq: BYBIT_LIQ_SYMBOLS · bybit_tape: BYBIT_TAPE_SYMBOLS · okx_tape: OKX_TAPE_INST ·
 #    okx_ctx: OKX_CTX_INST · hl_ctx: HL_BT_COIN(쉼표 -- 원본은 코인마다 프로세스, 여기는 한 프로세스) · hl_bt: HL_BT_COIN(한 코인 -- 원본 supervisor_hyperliquid_book_ticker.sh 와 같은 인자 · 호가 .bt + 자산 맥락) · depth: DD_SYMBOL(한 종목 -- 원본과 같다, 폴더 DD_ROOT 기본 data/live/rtcollect/orderflow/depthdiff) · ob5m·bookdepth: OB_SYMBOL(depthdiff 파일을 읽기만 · 출력 data/live/rtcollect/<종류>/) · iceberg: ICEBERG_SYMBOL(ETHUSDT·XRPUSDT · depthdiff·hot 테이프 읽기만 · 출력 data/live/rtcollect/iceberg/) · raster: OF_SYMBOL(한 종목 · OF_ROOT 기본 data/live/rtcollect/orderflow/raster · 🔴RTCOLLECT_REST=1 없으면 모든 행 무효) · binance_ctx: BN_CTX_MARK_SYMBOLS(OI·청산 목록은 BN_CTX_OI_SYMBOLS·BN_CTX_OI_SLOW_SYMBOLS) · xyz: HL_XYZ_COINS)
@@ -43,7 +44,8 @@ case "$KIND" in
   ob5m)         VAR=OB_SYMBOL;          DEF=ETHUSDT ;;
   bookdepth)    VAR=OB_SYMBOL;          DEF=ETHUSDT ;;
   iceberg)      VAR=ICEBERG_SYMBOL;     DEF=ETHUSDT ;;
-  *) echo "[$(date -Iseconds)] 모르는 종류 '$KIND' -- binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg" >&2; exit 2 ;;
+  macro_smile)  VAR=MACRO_SMILE_LIVE;   DEF=data/live/rtcollect ;;   # 종목 없음 -- 쓰는 폴더가 열쇠(그림자 기본 · 전환 = data/live + RTCOLLECT_TAKEOVER=1)
+  *) echo "[$(date -Iseconds)] 모르는 종류 '$KIND' -- binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|macro_smile" >&2; exit 2 ;;
 esac
 if [ ! -x "$BIN" ]; then
   echo "[$(date -Iseconds)] 실행 파일이 없다: $BIN (rtcollect/SHADOW.md «실행 파일 두기»)" >&2
@@ -71,8 +73,8 @@ done
 
 # 넘기는 글자: 바이낸스는 소문자(파이썬 감독·매니페스트와 같은 글자), 나머지는 대문자 -- 매니페스트 `match` 는 environ 을 글자 그대로 비교한다
 # xyz 는 글자 그대로(HL 종목 이름은 대소문자를 가린다 · 원본도 split(",") 만 한다)
-OUT="$SYM"; [ "$KIND" != binance_tape ] || OUT="$(echo "$SYM" | tr '[:upper:]' '[:lower:]')"; [ "$KIND" != xyz ] || OUT="$RAW"
-KEY="${KIND}_${OUT//,/_}"; KEY="${KEY//:/_}"
+OUT="$SYM"; [ "$KIND" != binance_tape ] || OUT="$(echo "$SYM" | tr '[:upper:]' '[:lower:]')"; [ "$KIND" != xyz ] || OUT="$RAW"; [ "$KIND" != macro_smile ] || OUT="$RAW"
+KEY="${KIND}_${OUT//,/_}"; KEY="${KEY//:/_}"; KEY="${KEY//\//_}"
 [ "$KIND" != binance_tape ] || [ "$MKT" = futures ] || KEY="${KEY}_$MKT"
 export RTCOLLECT_KIND="$KIND" "$VAR=$OUT"
 [ "$KIND" != binance_tape ] || export TAPE_MARKET="$MKT"

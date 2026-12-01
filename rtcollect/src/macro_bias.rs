@@ -178,7 +178,7 @@ fn weekday(d: i64) -> i64 {
 }
 
 /// W-FRI 칸 이름 = 그 날 또는 다음 금요일.
-fn fri(d: i64) -> i64 {
+pub(crate) fn fri(d: i64) -> i64 {
     d + (4 - weekday(d)).rem_euclid(7)
 }
 
