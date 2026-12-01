@@ -258,7 +258,7 @@ impl Page {
             crate::set_cur(c.k.slot());
             let w = c.k == K::Main && c.ch.view.want_week();
             c.ch.feed.tick(now, hidden, w);
-            if c.k == K::Main && self.l.mode == Mode::Narrow { // 1단 호가 기둥·막대 계기(refreshFlowHeatmap -- 원본 2단은 그리지 않는다)
+            if c.k == K::Main && (self.l.mode == Mode::Narrow || crate::tick::on()) { // 1단 호가 기둥·막대 계기(refreshFlowHeatmap -- 원본 2단은 그리지 않는다) · 틱 보기 칸 안 호가벽(tick.rs · tick_charts.js latestFlowHeatmap.book)
                 let bar_s = if crate::fp1m::on() { 60.0 } else { 300.0 * c.ch.view.tf_k as f64 };
                 crate::bookcol::tick(now, hidden, &c.ch.feed.asset, &c.ch.feed.urls.api, crate::bookcol::agg(c.ch.view.bars, bar_s), &mut c.ch.feed.out);
             }
@@ -648,15 +648,19 @@ impl Page {
             .and_then(|g| g["currencies"][a.as_str()]["options"]["expiries"].as_array().cloned())
             .and_then(|es| es.into_iter().find(|e| e["exp_ms"].as_f64().is_some_and(|t| t > now)))
             .and_then(|e| e["pain"].as_f64());
-        let mut hl = vec![];
-        if let Some(mc) = card(K::Mc).and_then(|f| f.mc.as_ref()).filter(|m| m["available"] == true && m["asset"].as_str() == Some(self.asset.as_str())) {
+        let (mut hl, mut wv) = (vec![], [0.0; 3]);
+        let mc = card(K::Mc).and_then(|f| f.mc.as_ref()).filter(|m| m["asset"].as_str() == Some(self.asset.as_str()));
+        if let Some(pf) = mc.map(|m| &m["profile"]).filter(|p| crate::data::truthy(&p["available"])) { // 9898 주간·앵커 VWAP
+            for (k, q) in ["vwap_week", "avwap_hi", "avwap_lo"].into_iter().enumerate() { wv[k] = pf[q].as_f64().unwrap_or(0.0); }
+        }
+        if let Some(mc) = mc.filter(|m| m["available"] == true) {
             for (side, long) in [("below", true), ("above", false)] {
                 let mut v: Vec<(f64, f64)> = mc["hl_liq"][side].as_array().map(|a| a.iter().filter_map(|l| Some((l["px"].as_f64()?, l["usd"].as_f64().unwrap_or(0.0)))).collect()).unwrap_or_default();
                 v.sort_by(|x, y| y.1.total_cmp(&x.1));
                 hl.extend(v.into_iter().take(2).map(|(p, u)| (p, u, long)));
             }
         }
-        crate::ovl::Ext { pain, hl }
+        crate::ovl::Ext { pain, hl, wv }
     }
     fn set_side(&mut self, on: bool) {
         self.side = Some(on);
