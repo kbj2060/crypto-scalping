@@ -237,6 +237,13 @@ with sync_playwright() as pw:
             s2 = json.loads(pg.evaluate("rtui.ord_state()")); G2 = dict(zip(["ymax", "ymin", "mt", "pb", "ml", "cw", "e", "f"], s2["geo"]))
             if s2["geo"] == g: fails.append("틱 보기인데 주문 층 자리가 5분 차트 그대로")
             G.update(G2); steps.append(["geo", G2]); return
+        if a == "tickzoom":   # 주문 칸 위 휠 확대(12-01) → 가격 축이 바뀌고 주문 층이 새 축을 따른다(정답지에도 새 자리)
+            pg.mouse.move(round(G["e"] + G["ml"] + G["cw"] / 2), round(G["f"] + (G["mt"] + G["pb"]) / 2))
+            for _ in range(5): pg.mouse.wheel(0, -400); pg.wait_for_timeout(120)   # 끝까지(12봉 -- 지어낸 봉은 19봉 주기라 몇 번만으론 범위가 같다)
+            pg.wait_for_timeout(400)
+            G3 = dict(zip(["ymax", "ymin", "mt", "pb", "ml", "cw", "e", "f"], json.loads(pg.evaluate("rtui.ord_state()"))["geo"]))
+            if (G3["ymax"], G3["ymin"]) == (G["ymax"], G["ymin"]): fails.append("휠 확대 뒤에도 주문 칸 가격 축 그대로")
+            G.update(G3); steps.append(["geo", G3]); return
         name = {"toggle": lambda: f'Toggle("{st[1]}")', "go": lambda: "Go", "tx": lambda: "Tx", "taker": lambda: f'Taker("{st[1]}")', "cf": lambda: f"Cf({'true' if st[1] == 'go' else 'false'})",
                 "act": lambda: f'Act(false, "{st[2]}", None)', "pm": lambda: "Pm", "close": lambda: f"Close({float(st[1])})", "pct": lambda: None}[a]()
         if a == "pct":
@@ -265,7 +272,8 @@ with sync_playwright() as pw:
             ["wait", 3200], ["badge"], ["kclose", 50], ["wait", 1300],   # (늦게 온 옛 대기 조회가 지운 선을 되살려도 3초 조회가 다시 지운다) 차트 진입 배지 → MANAGE 막대 → 키보드 청산(src ep-key)
             ["toggle", "SHORT"], ["wait", 900], ["kgo"], ["kgo"], ["wait", 2500],   # 키보드 진입 = 두 번(첫 Enter = 확인 · 둘째 = 보냄)
             ["toggle", "SHORT"], ["wait", 900], ["tgo"], ["tgo"], ["wait", 2500],   # 터치 진입 = 두 번
-            ["tick"], ["down", "am:tp"], ["move", -20], ["up"], ["wait", 600]]   # 틱 보기 주문 칸 위 들어간 선 끌기 → 수정
+            ["tick"], ["down", "am:tp"], ["move", -20], ["up"], ["wait", 600],   # 틱 보기 주문 칸 위 들어간 선 끌기 → 수정
+            ["tickzoom"], ["down", "am:sl"], ["move", 15], ["up"], ["wait", 600]]   # 휠 확대 뒤 새 가격 축에서 손절선 끌기 → 수정
     for _ in range(100):   # 첫 대기 조회(켠 뒤 1.5초 -- 원본 setTimeout(manualWaitPoll, 1500))가 나간 뒤에 손을 댄다(정답지 첫 걸음 wait 1800 과 같은 차례)
         if any(u.startswith("/api/manual-entry/status?asset=") for _, u in srv.log): break
         pg.wait_for_timeout(50)
