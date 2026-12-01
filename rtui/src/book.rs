@@ -65,8 +65,10 @@ fn fresh<T>(f: impl FnOnce(&Tilt) -> T) -> Option<T> {
 }
 /// 현재가 알약 테두리(fp.rs)가 읽는 QI -- 문턱 아래·낡음 = None
 pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >= QI_MIN) }
-pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) {
-    let (mut v, i) = ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw(g, r, *sc); (v, Some(i)) }));
+pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) { draw_now_in(g, span(g)) }
+/// 같은 띠를 다른 가로 자리(x0, x1)에 -- 틱 보기 «호가» 기둥(tick.rs · 세로 = g 의 가격 축)
+pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) {
+    let (mut v, i) = ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw_in(g, r, *sc, xs); (v, Some(i)) }));
     if let Some(i) = &i {
         // 중간가 선(흰 Ink 선 하나)을 기울기 색 선으로 갈아 끼운다 -- 칸 위 · 글 아래 같은 자리
         if let Some(k) = v.iter().position(|p| matches!(p, Prim::Line { c: Col::Ink, .. })) {
@@ -121,8 +123,8 @@ pub struct Info { pub x0: f64, pub x1: f64, w: usize, k_lo: i64, nk: usize, bs: 
 
 fn txt(x: f64, y: f64, s: &str, anchor: Anchor) -> Prim { Prim::Mono { x, y, s: s.into(), size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor, halo: true, clip: Clip::No } }
 
-pub fn draw(g: &Geo, r: &Ras, scale: f64) -> (Vec<Prim>, Info) {
-    let (x0, x1) = span(g);
+pub fn draw(g: &Geo, r: &Ras, scale: f64) -> (Vec<Prim>, Info) { draw_in(g, r, scale, span(g)) }
+fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64)) -> (Vec<Prim>, Info) {
     let (top, bot) = (g.mt, g.plot_bottom);
     let w = (x1 - x0).floor().max(1.0) as usize;
     let bs = r.bs.max(g.row_size);

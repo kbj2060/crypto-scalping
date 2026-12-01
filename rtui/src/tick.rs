@@ -5,8 +5,8 @@
 //! 자료 = 원본과 같은 주소·주기: /api/tick-bars?asset=(1초 · since = 칸마다 마지막 봉 번호 + 1 · big = 마지막 고래 번호 + 1 · 답 오기 전엔 안 묻는다 · 숨으면 안 묻는다).
 //! 12-01: 호가벽(latestFlowHeatmap.book = bookcol.rs 가 받는 1초 판 -- 틱 보기면 2단에서도 묻는다 · page.rs) · 지표 선(EMA 5·20 · SMMA 21·50 · 볼린저 -- 지표 팝업 스위치 inp::line_on ·
 //!   색 --ma-* · 계산 ovl::ema·smma·bollinger)을 원본 그대로. 새 기능(원본 없음): 다섯 칸 오른쪽 «호가» 기둥(카드 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 세로 = 주문 칸 가격 범위 ·
-//!   그림 = 1단 호가 기둥 bookcol::draw 그대로 -- 겉·심·빗금·○·벽 수량) · 창이 좁으면(상자 < 1000) 안 그린다.
-//! 안 옮김: 지지/저항(srLevelsLive) · 선 굵기·모양·색 설정(mcLine.st -- 기본 LINE_DEF) · 호가 기둥 툴팁 · 좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
+//!   그림 = 풋프린트 «지난 5분 호가 띠» book::draw_now_in 그대로 -- 농도 4단 · 기울기 색 중간가 선) · 창이 좁으면(상자 < 1000) 안 그린다.
+//! 안 옮김: 지지/저항(srLevelsLive) · 선 굵기·모양·색 설정(mcLine.st -- 기본 LINE_DEF) · 호가 기둥 툴팁(book::tip) · 좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
 use crate::feed::{Kind, Req};
 use crate::fpd::{Op, G};
 use crate::data::to_fixed;
@@ -330,8 +330,8 @@ pub fn price_lines(acct: &Value, asset: &str, price: f64) -> Vec<Pl> {
 // ── 자리(styles.css .tkc: 위 44 · 6열 2줄 · 칸 사이 12·10 · 칸 = 위 테 1 + 4 + 제목 줄 · 나머지 캔버스) ──
 const PAD_TOP: f64 = 44.0;
 const TITLE_H: f64 = 17.0;
-/// 호가 기둥 폭(1단 BOOK_W 와 같은 84) · 칸과 사이 12 -- 상자 폭이 1000 미만이면 없음
-const COL_W: f64 = 84.0;
+/// 호가 기둥 폭(5분 300열 → 180px = 1.7초/px · 풋프린트 띠 ~260 보다 좁게) · 칸과 사이 12 -- 상자 폭이 1000 미만이면 없음
+const COL_W: f64 = 180.0;
 fn col_on(w: f64) -> bool { w >= 1000.0 }
 /// 칸 n 의 (칸 왼쪽 위, 칸 폭, 칸 높이) -- 상자 = 차트 svg 상자 w×h(상태 글이 있으면 그 줄 + 8 만큼 짧게 · 호가 기둥 몫 빼고)
 pub fn cells(w: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
@@ -383,9 +383,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         let mut st = s.borrow_mut();
         st.poll(now, false, &asset, &ch.feed.urls.api, &mut ch.feed.out);
         st.price = price;
-        let hm = crate::bookcol::now_hm(&asset);
         let ind = IND.iter().map(|x| x.0).chain(["bb"]).filter(|k| crate::inp::line_on(k)).collect();
-        let inp = In { now: price, lines: price_lines(&st.acct, &asset, price), dens, dp, tz: ch.cfg.tz_off_min, ord_layer: crate::ord::on(), ind, book: hm.as_ref().and_then(|h| h.book.clone()) };
+        let inp = In { now: price, lines: price_lines(&st.acct, &asset, price), dens, dp, tz: ch.cfg.tz_off_min, ord_layer: crate::ord::on(), ind, book: crate::bookcol::now_hm(&asset).and_then(|h| h.book) };
         let stat = if st.err.is_empty() { String::new() } else { format!("틱 봉 지연 ({})", st.err) };
         let cs = cells(w, h, !stat.is_empty());
         // 손: 캔버스 위 움직임 = 커서(다섯 칸 같은 시각) · 밖 = 지움 · 칸 제목 누르기 = 주문 칸
@@ -415,7 +414,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
             p.text(pos2(x + 8.0, ty + 0.5), Align2::LEFT_CENTER, &head, crate::draw::fid(11.0, 500), crate::draw::rgba(crate::fp::Col::Muted, 1.0));
             if let Some((g, v)) = g { geo.insert(*n, (g, v, [r.left() as f64, r.top() as f64])); }
         }
-        if col_on(w) { if let Some(h) = &hm { book_col(p, o, w, &cs, geo.get(&st.ord), h, price, dp); } }
+        if col_on(w) { book_col(p, o, w, &cs, geo.get(&st.ord), price, dp); }
         st.geo = geo;
         if !stat.is_empty() { p.text(o + vec2(0.0, (h - 9.0) as f32), Align2::LEFT_CENTER, &stat, crate::draw::fid(12.0, 400), crate::draw::rgba(crate::fp::Col::Muted, 1.0)); }
         if let Some(q) = hover { if cs.iter().any(|(_, c)| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0) as f32), vec2(c[2] as f32, TITLE_H as f32)).contains(q)) { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand); } }
@@ -423,35 +422,30 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000)); // setInterval(poll, 1000)
 }
 
-/// 호가 기둥(새 기능): 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 가격 = 주문 칸 가격 범위(그 칸에서 선·주문을 놓는 자리를 2배 높이로) ·
-///   행 = 호가 빈을 12px 안팎으로 묶음 · 그림 = bookcol::draw(1단 호가 기둥 -- 막대 계기는 뺌) + 머리 «호가» · 위·아래 끝 가격 · 지금가 점선
-fn book_col(p: &eframe::egui::Painter, o: eframe::egui::Pos2, w: f64, cs: &[(usize, [f64; 4])], ord: Option<&(Pg, Vw, [f64; 2])>, h: &crate::bookcol::Hm, price: f64, dp: usize) {
+/// 호가 기둥(새 기능 · 12-01 사용자 «풋프린트에 있는 시안으로»): 풋프린트 오른쪽 «지난 5분 호가 띠»(book.rs -- 가로 = 5분 전 → 지금 · 1초 호가 농도 4단 ·
+///   중간가 선 = OBI-25 기울기 방향색 · 머리 오른쪽 = 지금 기울기 · 바닥 «5분 전 … 지금»)를 같은 자료·같은 그림으로. 세로 = 주문 칸 가격 범위(그 칸에서 선·주문을 놓는 자리를 2배 높이로) ·
+///   위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 행 = 3px 안팎(호가 빈보다 작으면 빈).
+fn book_col(p: &eframe::egui::Painter, o: eframe::egui::Pos2, w: f64, cs: &[(usize, [f64; 4])], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize) {
     use crate::fp::{Anchor, Clip, Col, Prim};
     let (Some((_, v, _)), Some(c0), Some(c1)) = (ord, cs.first(), cs.last()) else { return };
-    let Some(bin) = h.book.as_ref().map(|b| b.1).filter(|b| *b > 0.0) else { return };
     let x = w - COL_W;
     let (g0, g1) = (panel_geo(c0.1[2], c0.1[3] - 5.0 - TITLE_H), panel_geo(c1.1[2], c1.1[3] - 5.0 - TITLE_H));
     let (mt, pb) = (c0.1[1] + 5.0 + TITLE_H + g0.top, c1.1[1] + 5.0 + TITLE_H + g1.top + g1.price_h);
     let (ch, span) = (pb - mt, v.hi - v.lo);
-    let row_size = bin * (12.0 / (bin * ch / span)).ceil().max(1.0);
-    let g = crate::fp::Geo { w: x + COL_W, h: pb, ml: x, mr: 6.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: v.lo, y_max: v.hi, y_span: span,
-        slot: 0.0, x0b: 0.0, bw: 0.0, row_size, off: 0.0, row_px: 0.0, current: price, draw_cells: false, trade_x0: x, trade_w: 0.0, dt_w: 0.0, c_tpo: x - 6.0, c_del: 0.0, t_anc: 0.0, x_rr: x + COL_W };
-    let (mut pr, _) = crate::bookcol::draw(&g, &crate::bookcol::Hm { sm: None, ..h.clone() });
-    let text = |x: f64, y: f64, s: String, c: Col, anchor: Anchor| Prim::Text { x, y, s, size: 10.0, wt: 400, c, a: 1.0, anchor, halo: true, clip: Clip::No };
-    pr.push(text(x + COL_W, mt + 10.0, to_fixed(v.hi, dp), Col::Muted, Anchor::End));
-    pr.push(text(x + COL_W, pb - 3.0, to_fixed(v.lo, dp), Col::Muted, Anchor::End));
-    if price >= v.lo && price <= v.hi {
-        let y = round(g.y_at(price)) + 0.5;
-        pr.push(Prim::Dashed { pts: vec![[x, y], [x + COL_W, y]], c: Col::Text, a: 0.9, lw: 1.2, on: 2.0, off: 3.0, clip: Clip::No });
-        pr.push(text(x + COL_W, y - 3.0, to_fixed(price, dp), Col::Text, Anchor::End));
-    }
+    let g = crate::fp::Geo { w, h: pb, ml: x, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: v.lo, y_max: v.hi, y_span: span,
+        slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: w };
+    let (mut pr, i) = crate::book::draw_now_in(&g, (x, w - 1.0));
+    if i.is_none() { return; }
+    let text = |y: f64, s: String| Prim::Text { x: x + 2.0, y, s, size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }; // 왼쪽(오른쪽 위 = 지금 기울기 값)
+    pr.push(text(mt + 10.0, to_fixed(v.hi, dp)));
+    pr.push(text(pb - 18.0, to_fixed(v.lo, dp))); // 바닥 «지금» 글 위
     crate::draw::paint(p, &pr, o, [x, mt, COL_W, ch], [x, mt, COL_W, ch], 1.0);
     // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
     use eframe::egui::{pos2, vec2, Align2};
     let ty = o.y + (c0.1[1] + 5.0 + TITLE_H / 2.0) as f32;
-    p.line_segment([o + vec2(x as f32, c0.1[1] as f32 + 0.5), o + vec2((x + COL_W) as f32, c0.1[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
+    p.line_segment([o + vec2(x as f32, c0.1[1] as f32 + 0.5), o + vec2(w as f32, c0.1[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
     p.text(pos2(o.x + x as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
-    p.text(pos2(o.x + x as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, "지금 깊이", crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
+    p.text(pos2(o.x + x as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, "지난 5분 · 기울기", crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
 }
 
 #[cfg(test)]
