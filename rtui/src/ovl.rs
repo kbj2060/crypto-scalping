@@ -439,6 +439,27 @@ fn vwap(i: &In, o: &mut Out) {
 /// 한 줄: band = 최대 고통 ±0.5%(화면 밖이면 데스크톱은 뺀다) · marker = 추세 전환(선 대신 플롯 오른쪽 끝 삼각형)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lv { pub val: f64, pub c: Col, pub label: String, pub width: f64, pub marker: bool, pub band: Option<[f64; 2]> }
+// ── 이동평균(app.js mcEma 6330 · mcSmma 6340 · mcBollinger 6317) -- 입력 [(봉 시각, 종가)] → [(봉 시각, 값)](n 봉째부터 · 원본 Map 넣은 차례). 틱 보기(tick.rs)가 쓴다 ──
+/// EMA(α = 2/(n+1) · 첫 값 = 처음 n봉 단순평균)
+pub fn ema(full: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
+    let (a, nf, mut e) = (2.0 / (n as f64 + 1.0), n as f64, 0.0);
+    full.iter().enumerate().filter_map(|(j, &(t, c))| { e = if j < n { e + c / nf } else { e + a * (c - e) }; (j + 1 >= n).then_some((t, e)) }).collect()
+}
+/// SMMA(Wilder RMA: 첫 값 = 처음 n봉 단순평균 · 그 뒤 (이전 × (n−1) + 종가) ÷ n)
+pub fn smma(full: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
+    let (nf, mut s) = (n as f64, 0.0);
+    full.iter().enumerate().filter_map(|(j, &(t, c))| { s = if j < n { s + c / nf } else { (s * (nf - 1.0) + c) / nf }; (j + 1 >= n).then_some((t, s)) }).collect()
+}
+/// 볼린저(n, k) -- [하단, 중앙, 상단](모분산 · 음수면 0)
+pub fn bollinger(full: &[(f64, f64)], n: usize, k: f64) -> Vec<(f64, [f64; 3])> {
+    let nf = n as f64;
+    (n.max(1) - 1..full.len()).map(|j| {
+        let (mut s, mut s2) = (0.0, 0.0);
+        for q in &full[j + 1 - n..=j] { s += q.1; s2 += q.1 * q.1; }
+        let (m, sd) = (s / nf, 0f64.max(s2 / nf - (s / nf) * (s / nf)).sqrt());
+        (full[j].0, [m - k * sd, m, m + k * sd])
+    }).collect()
+}
 fn pct_txt(r: f64) -> String { if r < 1.0 { "<1%".into() } else { format!("{r}%") } }
 fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
 /// reach24(v) = liqReach(코인, v, latestLivePriceByAsset) -- all = /api/liq-tab?asset=all(S.all) · live 없으면 없음

@@ -1135,6 +1135,7 @@ fn col(c: &str) -> Col {
     match c {
         "--good" => Col::Good, "--bad" => Col::Bad, "--warn" | "--amber" => Col::Amber, "--text" => Col::Text, "--accent" => Col::Accent, "--muted" => Col::Muted,
         "--line" => Col::Line, "--soft-line" => Col::SoftLine, "--chart-bg" => Col::ChartBg, "--spot" => Col::Spot, "--turnover" => Col::Turnover, "--on-fill" => Col::OnFill,
+        s if s.starts_with("--ma-") => crate::inp::CHIPS.iter().find(|c| c.1 == &s[5..]).and_then(|c| c.4).map_or(Col::Text, |x| x.0), // 이동평균 색(styles.css --ma-* = 지표 팝업 견본)
         s if s.starts_with("rgba(") => colr(s).0,
         s if s.starts_with("rgb(") => { let v: Vec<u8> = s[4..s.len() - 1].split(',').map(|x| x.trim().parse().unwrap_or(0)).collect(); Col::Rgb(v[0], v[1], v[2]) }
         s if s.starts_with('#') && s.len() == 7 => { let p = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(0); Col::Rgb(p(1), p(3), p(5)) }
