@@ -146,7 +146,7 @@ def load_chart_klines_frames():   # 3193
             braw = fetch_binance_json("https://fapi.binance.com/fapi/v1/klines", {"symbol": "BTCUSDT", "interval": "5m", "limit": 1500})
             if braw is not None:
                 bdf = pd.DataFrame(braw, columns=cols)
-                for c in ("open", "high", "low", "close"):
+                for c in ("open", "high", "low", "close", "volume"):   # 12-01: BTC 도 거래량·VWAP(rtserve mhist.rs 와 같게 · 원본은 뺌)
                     bdf[c] = bdf[c].astype("float64")
                 bdf["close_time"] = bdf["close_time"].astype("int64")
                 bdf["timestamp"] = pd.to_datetime(bdf["open_time"].astype("int64"), unit="ms", utc=True)
@@ -154,7 +154,7 @@ def load_chart_klines_frames():   # 3193
                 forming["btc"] = forming_kline(braw, now_ms)
                 if len(bdf) and int(bdf.iloc[-1]["close_time"]) >= now_ms:
                     bdf = bdf.iloc[:-1].reset_index(drop=True)
-                btc_df = bdf[["timestamp", "open", "high", "low", "close"]]
+                btc_df = bdf[["timestamp", "open", "high", "low", "close", "volume"]]
         except Exception as btc_exc:  # noqa: BLE001
             print(f"BTC leg failed: {btc_exc}")
         evidence_signal_cache["frames"] = (df[["timestamp", "open", "high", "low", "close", "volume", "taker_buy_base"]], btc_df, None)
