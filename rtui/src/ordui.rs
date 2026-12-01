@@ -206,11 +206,11 @@ impl Pen<'_> {
         r
     }
     /// 진입·대기 꼬리표(.lt-tag.en.lt-mini · 893 · 대기 728): 진입선 색 · 테 = 지정가(.lim) 실선 / 아니면 점선(dotted) · 손잡이 · 글 700 11.5 등폭 · 높이 19.8 ·
-    ///   덧칸(kind · 앞마다 flex gap 3): 0 PEG·TAKER(.lt-tkr 왼쪽 6 · 안쪽 1|7 · 테 1 · 10px 700 등폭 자간 .08em · 높이 15 · pg = 진입선 색 · 무장 = 채움) · 1 상자(.lt-unf 10px 700 · 테 55%) · 2 ✕(.lt-tx 왼쪽 4 · 안쪽 0|4 · 800)
+    ///   덧칸(kind · 앞마다 flex gap 3): 0 PEG·TAKER · 3 = 그 바쁨(«…» · 폭은 글 그대로 -- ✕ 가 안 밀린다)(.lt-tkr 왼쪽 6 · 안쪽 1|7 · 테 1 · 10px 700 등폭 자간 .08em · 높이 15 · pg = 진입선 색 · 무장 = 채움) · 1 상자(.lt-unf 10px 700 · 테 55%) · 2 ✕(.lt-tx 왼쪽 4 · 안쪽 0|4 · 800)
     ///   x = 왼쪽 끝(center 면 가운데) · 반환 = (꼬리표 상자, 덧칸 상자들)
     fn etag(&self, x: f32, center: bool, y: f32, text: &str, ex: &[(String, u8, Color32, bool)], col: Color32, solid: bool) -> (Rect, Vec<Rect>) {
         let (f, fk) = (mono(11.5, 700), mono(10.0, 700));
-        let ew = |q: &str, k: u8| 3.0 + match k { 0 => 6.0 + 8.0 + self.w(q, &fk) + 0.8 * q.chars().count() as f32 + 8.0, 1 => 6.0 + 8.0 + self.w(q, &fid(10.0, 700)) + 8.0, _ => 4.0 + 4.0 + self.w(q, &mono(11.5, 800)) + 4.0 }; // 3 = .lt-mini flex gap(3216 -- 11-30 빠져 있어 덧칸마다 3px 좁았다)
+        let ew = |q: &str, k: u8| 3.0 + match k { 0 | 3 => 6.0 + 8.0 + self.w(q, &fk) + 0.8 * q.chars().count() as f32 + 8.0, 1 => 6.0 + 8.0 + self.w(q, &fid(10.0, 700)) + 8.0, _ => 4.0 + 4.0 + self.w(q, &mono(11.5, 800)) + 4.0 }; // 3 = .lt-mini flex gap(3216 -- 11-30 빠져 있어 덧칸마다 3px 좁았다)
         let w = 1.0 + 5.0 + 4.0 + 3.0 + self.w(text, &f) + ex.iter().map(|e| ew(&e.0, e.1)).sum::<f32>() + 7.0 + 1.0;
         let r = Rect::from_min_size(pos2(if center { x - w / 2.0 } else { x }, y - 9.9), vec2(w, 19.8));
         if solid { self.p.rect(r, 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside); } else { self.p.rect_filled(r, 10.0, rgba(Col::ChartBg, 0.9)); dash_rrect(self.p, r, 10.0, col, 1.0, 1.5); }
@@ -224,8 +224,8 @@ impl Pen<'_> {
             let wq = ew(q, *k);
             let b = match k { 2 => Rect::from_min_size(pos2(cx + 7.0, y - 8.0), vec2(wq - 7.0, 16.0)), _ => Rect::from_min_size(pos2(cx + 9.0, y - 7.5), vec2(wq - 9.0, 15.0)) };
             match k {
-                0 => { if *armed { self.p.rect_filled(b, 7.5, *c); } else { self.p.rect_stroke(b, 7.5, Stroke::new(1.0, *c), StrokeKind::Inside); }
-                       self.t(b.center(), Align2::CENTER_CENTER, q, fk.clone(), if *armed { rgba(Col::OnFill, 1.0) } else { *c }); }
+                0 | 3 => { if *armed { self.p.rect_filled(b, 7.5, *c); } else { self.p.rect_stroke(b, 7.5, Stroke::new(1.0, *c), StrokeKind::Inside); }
+                       self.t(b.center(), Align2::CENTER_CENTER, if *k == 3 { "…" } else { q }, fk.clone(), if *armed { rgba(Col::OnFill, 1.0) } else { *c }); }
                 1 => { self.p.rect_stroke(b, 7.5, Stroke::new(1.0, c.gamma_multiply(0.55)), StrokeKind::Inside); self.t(b.center(), Align2::CENTER_CENTER, q, fid(10.0, 700), *c); }
                 _ => self.t(b.center(), Align2::CENTER_CENTER, q, mono(11.5, 800), *c),
             }
@@ -501,9 +501,9 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     let mut ex: Vec<(String, u8, Color32, bool)> = vec![];
     let mut acts: Vec<A> = vec![];
     if lim && t.placed && !t.trig {
-        ex.push((if t.busy && t.tk_k == "peg" { "…".into() } else { "PEG".into() }, 0, acc, false)); acts.push(A::Taker("peg"));
+        ex.push(("PEG".into(), if t.busy && t.tk_k == "peg" { 3 } else { 0 }, acc, false)); acts.push(A::Taker("peg"));
         let ma = s.taker_armed(now);
-        ex.push((if t.busy && t.tk_k != "peg" { "…".into() } else { "TAKER".into() }, 0, if ma { bad } else { amb }, ma)); acts.push(A::Taker("market"));
+        ex.push(("TAKER".into(), if t.busy && t.tk_k != "peg" { 3 } else { 0 }, if ma { bad } else { amb }, ma)); acts.push(A::Taker("market"));
     }
     if lim && t.placed && s.fold { ex.push(("상자".into(), 1, acc, false)); acts.push(A::Fold(false)); }
     if lim && t.placed { ex.push(("✕".into(), 2, acc, false)); acts.push(A::Tx); }
@@ -729,4 +729,27 @@ pub fn test_hits() -> String {
         let v: Vec<serde_json::Value> = u.borrow().hits.iter().map(|(r, a)| serde_json::json!([format!("{a:?}"), r.left(), r.top(), r.width(), r.height()])).collect();
         serde_json::Value::Array(v).to_string()
     })
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    /// 대기 꼬리표(가운데 정렬): PEG·TAKER 바쁨(«…») 전후로 꼬리표 폭·✕ 자리가 그대로(12-01 -- 전엔 TAKER 바쁨에 27.2px 줄어 ✕ 가 13.6px 왼쪽으로 와 손 밑에 놓였다)
+    #[test]
+    fn busy_keeps_x() {
+        let ctx = crate::new_ctx();
+        let mut got = vec![];
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let pen = Pen { p: ui.painter(), hits: vec![] };
+            let c = Color32::WHITE;
+            for (pk, tk) in [(0, 0), (0, 3), (3, 0)] {
+                let ex = [("PEG".to_string(), pk, c, false), ("TAKER".to_string(), tk, c, false), ("✕".to_string(), 2, c, false)];
+                let (r, xs) = pen.etag(800.0, true, 300.0, "SHORT 3,010.00", &ex, c, true);
+                got.push((r, xs[2]));
+            }
+        });
+        out.textures_delta.clear();
+        for g in &got[1..] { assert_eq!((g.0.left(), g.0.width(), g.1.left()), (got[0].0.left(), got[0].0.width(), got[0].1.left()), "바쁨 전후 ✕ x"); }
+        eprintln!("✕ x = {} (바쁨 전후 차이 0.0px)", got[0].1.left());
+    }
 }

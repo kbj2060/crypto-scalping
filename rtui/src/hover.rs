@@ -28,6 +28,13 @@ pub(crate) fn usd(v: f64) -> String { // 2064 fmtUsdCompact
     if v >= 1e6 { format!("${}M", to_fixed(v / 1e6, 2)) } else if v >= 1e3 { format!("${}k", to_fixed(v / 1e3, 1)) } else { format!("${}", to_fixed(v, 0)) }
 }
 
+/// 줄(글 · 색 · 굵기) → 툴팁(줄바꿈 360 · 빈 = 없음) -- 틱 보기 «호가» 기둥(tick.rs)도
+pub fn tip_rows(rows: Vec<Vec<(String, Option<(Col, f64)>, u16)>>, at: [f64; 2]) -> Option<Tip> {
+    (!rows.is_empty()).then(|| Tip {
+        lines: rows.into_iter().map(|r| line(r.into_iter().map(|(s, c, wt)| (s, c.map_or(Tc::White, |(c, a)| Tc::C(c, a as f32)), wt)).collect())).collect(),
+        wrap: Some(360.0), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+}
+
 /// (mx, my) = svg 좌표 · at = 마우스 화면 px(툴팁 자리) · measure = 글자 폭
 pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measure: &dyn Fn(&str, f64, u16) -> f64) -> Hover {
     let g = &sc.g;
@@ -45,9 +52,7 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
         prims.push(Prim::Text { x: g.x_rr - 9.0, y: by + 13.0, s, size: 12.0, wt: 700, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: n });
     }
     let (d_x0, _, t_x0) = profile::cols(g);
-    let tip_of = |rows: Vec<Vec<(String, Option<(Col, f64)>, u16)>>| (!rows.is_empty()).then(|| Tip {
-        lines: rows.into_iter().map(|r| line(r.into_iter().map(|(s, c, wt)| (s, c.map_or(Tc::White, |(c, a)| Tc::C(c, a as f32)), wt)).collect())).collect(),
-        wrap: Some(360.0), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+    let tip_of = |rows| tip_rows(rows, at);
     let wrap_tip = |rows: Vec<crate::bookcol::Line>, wd: f32| Some(Tip { lines: rows.into_iter().map(line).collect(), wrap: Some(wd), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
     if let Some((bi, sm, asset)) = &sc.bcol { // 1단(bookcol.rs): 11021 막대 계기 넷 위 = 그 설명 · 11109 호가 기둥 위 = 커서 가격 칸(없으면 가장 가까운 칸) 풀이
         let s = crate::bookcol::stats_geo(g);

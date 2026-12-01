@@ -66,6 +66,10 @@ const CASES = [
   { ind: true, k: 120, hover: { n: 500, i: 60, y: 90 }, acct: { tp_level: 3020, sl_level: 2985 } },
   { ind: true, k: 30, dens: false, hover: null, W: [400, 400, 400, 600, 600], H: [240, 240, 240, 240, 240] },
   { asset: "xrp", p0: 0.62, dp: 4, vol: 0.002, ind: true, k: 60, hover: null, big: null },
+  // 12-01 지지/저항 점선(srLevelsLive(3) 모양 {res, sup} -- 지금가 기준 지어낸 값 · 셋째 = 보이는 범위 밖 · 0 = 건너뜀) -- 앞 열 입력은 그대로(끝에만 · 난수 안 씀)
+  { sr: true, hover: { n: 500, i: 40, y: 100 }, acct: { tp_level: 3020, sl_level: 2985 } },
+  { sr: true, ind: true, dens: false, hover: null, W: [400, 400, 400, 600, 600], H: [240, 240, 240, 240, 240] },
+  { sr: true, asset: "xrp", p0: 0.62, dp: 4, vol: 0.002, k: 60, hover: null, big: null },
 ].map((c) => ({ ...base, ...c }));
 
 // ── 가짜 캔버스(bbm_js.mjs 와 같은 꼴 · 글꼴 굵기 없음 = 400) ──
@@ -122,6 +126,8 @@ function run(c) {
   const acct = c.acct ? ACCT(price, c.acct) : null, dens = c.dens ? DENS(price) : null;
   const bs = c.dp > 2 ? 0.0005 : 0.5, b0 = Math.floor(price * 0.994 / bs);   // 호가 빈: 지금가 아래 + 매수 · 위 − 매도 · 가끔 0 · 큰 벽 몇
   if (c.ind) env.mcLine = { st: {}, ema5: true, ema20: true, smma21: true, smma50: true, bb: true };
+  const sr = c.sr ? { res: [1.0008, 1.0025, 1.05].map((k) => r2(price * k, c.dp)), sup: [0.9992, 0.998].map((k) => r2(price * k, c.dp)).concat([0]) } : null;
+  if (sr) env.srLevelsLive = (n) => (n === 3 ? { cur: price, res: sr.res.map((p) => ({ price: p, weight_pct: 0.1 })), sup: sr.sup.map((p) => ({ price: p, weight_pct: 0.1 })) } : null);
   env.latestFlowHeatmap = null;   // 칸 안 호가벽은 rtui 에서 뺐다(12-01)
   env.latestLivePriceByAsset[c.asset] = price; env.latestBinanceAccount = acct;
   env.liquidationDensityHistory = () => (dens ? [{ tsMs: 0, ...dens }] : []);
@@ -143,7 +149,7 @@ function run(c) {
     L.pointermove({ clientX: x, clientY: y });
     out.at.push([n, x, S.hover ? S.hover.t : null]);
   }
-  return { inp: { asset: c.asset, ord: c.ord, err: c.err, d, big, hover, acct, price, dens, W: c.W, H: c.H, at, ...(c.ind ? { ind: true } : {}) }, out };
+  return { inp: { asset: c.asset, ord: c.ord, err: c.err, d, big, hover, acct, price, dens, W: c.W, H: c.H, at, ...(c.ind ? { ind: true } : {}), ...(sr ? { sr } : {}) }, out };
 }
 
 const res = CASES.map(run);

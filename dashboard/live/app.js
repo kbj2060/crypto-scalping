@@ -895,8 +895,8 @@ function renderLineTool() {
   //   마우스를 누른 사이 새 노드로 바뀐다 -- 클릭이 ✕ 가 아닌 부모로 가 취소가 안 나갔다(하네스 재현: 누름~뗌 사이 다시 그리기 1번 = 취소 0). 글이 바뀔 때만 쓴다.
   const mkArmed = Date.now() < (t.tkArm || 0) && t.tkK !== "peg";
   const enH = `<span class="lt-grip" aria-hidden="true"></span>${side === "SHORT" ? "SHORT" : "LONG"}${t.add ? " 추가" : ""}${stp ? " 감시" : ""}${lim && t.placed ? " " + lineFmt(ref) : ""}`
-    + (lim && t.placed && !t.trig ? `<span class="lt-tkr pg" data-a="peg" role="button" tabindex="0" aria-label="지금 호가 peg 로 진입(maker)" title="누르면 바로: 걸린 지정가를 취소하고 남은 수량을 지금 최우선 호가 peg(메이커)로 따라갑니다 — 120초 · 남은 수량 버림 · 시장가 전환 없음">${t.busy && t.tkK === "peg" ? "…" : "PEG"}</span>` : "")
-    + (lim && t.placed && !t.trig ? `<span class="lt-tkr${mkArmed ? " arm" : ""}" role="button" tabindex="0" aria-label="${mkArmed ? "빨간색 = 한 번 더 누르면 시장가로 진입" : "지금 시장가로 진입(taker)"}" title="걸린 지정가를 취소하고 남은 수량을 시장가(테이커 4bp)로 진입 — 두 번 눌러 확인(첫 클릭 = 빨간색, 5초)">${t.busy && t.tkK !== "peg" ? "…" : "TAKER"}</span>` : "")
+    + (lim && t.placed && !t.trig ? `<span class="lt-tkr pg${t.busy && t.tkK === "peg" ? " busy" : ""}" data-a="peg" role="button" tabindex="0" aria-label="지금 호가 peg 로 진입(maker)" title="누르면 바로: 걸린 지정가를 취소하고 남은 수량을 지금 최우선 호가 peg(메이커)로 따라갑니다 — 120초 · 남은 수량 버림 · 시장가 전환 없음">PEG</span>` : "")
+    + (lim && t.placed && !t.trig ? `<span class="lt-tkr${mkArmed ? " arm" : ""}${t.busy && t.tkK !== "peg" ? " busy" : ""}" role="button" tabindex="0" aria-label="${mkArmed ? "빨간색 = 한 번 더 누르면 시장가로 진입" : "지금 시장가로 진입(taker)"}" title="걸린 지정가를 취소하고 남은 수량을 시장가(테이커 4bp)로 진입 — 두 번 눌러 확인(첫 클릭 = 빨간색, 5초)">TAKER</span>` : "")
     + (lim && t.placed && lineFold ? `<span class="lt-unf" role="button" tabindex="0" aria-label="주문 상자 펼치기" title="주문 상자 펼치기">상자</span>` : "")
     + (lim && t.placed ? `<span class="lt-tx" role="button" tabindex="0" aria-label="지정가 주문 취소" title="주문 취소">✕</span>` : "");
   if (en._h !== enH) { en.innerHTML = enH; en._h = enH; }
