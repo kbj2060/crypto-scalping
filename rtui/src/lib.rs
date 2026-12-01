@@ -401,7 +401,7 @@ impl Chart {
         let none = HashMap::new();
         let liq = if m1.is_some() { &none } else { liq_by(&mut self.liq_by, &self.feed, k) }; // 8524 청산 원 = 5분 원천 -- 1m 에선 끔
         // 8757 oiBars: 풋프린트 차트 · 흐름 코인 · 1m 아님 -- tfOi(weekJoin) · 같은 시각이면 뒤 것(new Map)
-        let oi: HashMap<i64, f64> = if m1.is_some() { HashMap::new() } else { view::tf_oi(&self.feed.oi_full(), k as i64).iter().map(|b| (b[0] as i64, b[1])).filter(|b| vis(b.0)).collect() };
+        let oi: HashMap<i64, [f64; 2]> = if m1.is_some() { HashMap::new() } else { view::tf_oi(&self.feed.oi_full(), k as i64).iter().map(|b| (b[0] as i64, [b[1], b[2]])).filter(|b| vis(b.0)).collect() };
         let inp = fp::Input { full: &full, bucket, by_time, lane, oi, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq, pill_w: &pill_w };
 
         let p = ui.painter();
