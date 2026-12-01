@@ -108,7 +108,7 @@ if [ -x "$DBIN" ]; then
       else upd market_data TAIL_SYMBOLS=ETHUSDT BOT_SYMBOLS=ETHUSDT,BTCUSDT,SOLUSDT; fi
     fi
     if [ "${RTDUCK_SHADOW_REST:-}" = 1 ]; then
-      echo "$CT" | grep -q 'supervisor_oi_lsratio_worker.sh' && upd oi_lsratio RTDUCK_REST=1 BOT_SYMBOLS=ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT
+      echo "$CT" | grep -q 'supervisor_oi_lsratio_worker.sh' && upd oi_lsratio RTDUCK_REST=1 BOT_SYMBOLS=ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT,SNDKUSDT,SOXLUSDT,SKHYNIXUSDT,MUUSDT
       while IFS= read -r l; do [ -n "$l" ] || continue
         c="$(val "$l" HL_POS_COINS)"; upd hl_positions "HL_POS_COINS=${c:-ETH}" RTDUCK_REST=1 HL_ROOT="$ROOT/data/live/rtduck/orderflow/hyperliquid"
       done <<< "$(echo "$CT" | grep 'supervisor_hyperliquid_positions.sh')"
