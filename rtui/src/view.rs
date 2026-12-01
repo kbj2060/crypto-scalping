@@ -234,15 +234,16 @@ mod t {
 
 /// 6821 tfLiq: 청산 봉을 tf 봉으로(금액·건수·거래소 몫 합 · 진행 중·okx = 하나라도) -- 5m 이면 그대로(tfMemo). 순서 = 처음 본 tf 봉 순
 /// 7055 tfOi: tf 봉 ΔOI = 그 안 5분 Δ 합 · 5분 Δ 가 k 개 모자란 tf 봉은 뺀다(마지막 봉은 둔다) -- k = 1 이면 그대로
-pub fn tf_oi(bars: &[[f64; 2]], k: i64) -> Vec<[f64; 2]> {
+/// [시각, ΔOI 합, OI 수준 = 묶음 마지막 5분 값]
+pub fn tf_oi(bars: &[[f64; 3]], k: i64) -> Vec<[f64; 3]> {
     if k == 1 { return bars.to_vec(); }
-    let mut m: Vec<(i64, f64, i64)> = vec![];
+    let mut m: Vec<(i64, f64, i64, f64)> = vec![];
     for b in bars {
         let t = tft(k, b[0] as i64);
-        match m.iter_mut().find(|e| e.0 == t) { Some(e) => { e.1 += b[1]; e.2 += 1; } None => m.push((t, b[1], 1)) }
+        match m.iter_mut().find(|e| e.0 == t) { Some(e) => { e.1 += b[1]; e.2 += 1; e.3 = b[2]; } None => m.push((t, b[1], 1, b[2])) }
     }
     let n = m.len();
-    m.into_iter().enumerate().filter(|(i, e)| e.2 >= k || *i == n - 1).map(|(_, e)| [e.0 as f64, e.1]).collect()
+    m.into_iter().enumerate().filter(|(i, e)| e.2 >= k || *i == n - 1).map(|(_, e)| [e.0 as f64, e.1, e.3]).collect()
 }
 pub fn tf_liq(bars: &[crate::data::LiqBar], k: i64) -> Vec<crate::data::LiqBar> {
     use crate::data::{LiqBar, LiqVenue, iso_of, iso_sec};

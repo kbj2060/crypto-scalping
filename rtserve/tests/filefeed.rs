@@ -39,6 +39,7 @@ fn file_bytes_and_failure_shapes() {
     let unavail = r#"{"ok": false, "reason": "deribit_unavailable"}"#;
     assert_eq!(get("/api/opt-smile?asset=xrp"), unavail); // 660초 넘음
     assert_eq!(get("/api/opt-smile?asset=btc"), unavail); // 파일 없음
-    assert_eq!(get("/api/opt-smile?asset=sol"), r#"{"ok": false, "reason": "eth_btc_xrp_only"}"#);
+    assert_eq!(get("/api/opt-smile?asset=sol"), unavail); // 2026-12-01 sol 허용 · 파일 없음
+    assert_eq!(get("/api/opt-smile?asset=hype"), r#"{"ok": false, "reason": "eth_btc_xrp_only"}"#);
     assert_eq!(get("/api/opt-smile?asset="), r#"{"ok": false, "reason": "eth_btc_xrp_only"}"#);
 }

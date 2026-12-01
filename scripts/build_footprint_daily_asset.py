@@ -14,6 +14,8 @@ OI: 로컬 패널(5분, 2022-01-01~2026-09-14) + 일별 metrics 아카이브(그
 🔴아카이브 aggTrades 에 같은 agg_trade_id 가 여러 번 든 날이 있다(2022-09-11~13 거래량 2~4배) -- id 로 하나만 남긴다.
   월 파일에 통째로 빠진 날(2022-08-28~30·09-01·10-29·11-07·11-14)은 일 파일로 채운다.
   재실행: --redo YYYY-MM[,YYYY-MM…] 는 그 달 조각을 지우고 다시 받는다.
+🔴2026-12-01 SOL 2025-07-16 16:42~17:05 UTC 행 수량이 100배(월·일 파일 둘 다 같음 -- 일 파일로 다시 받아도 안 고쳐짐, 일봉 대비 +70.6%).
+  그날 합이 1분봉 합과 5% 넘게 어긋나면, 1분봉 거래량과 5% 넘게 어긋난 분만 그 분의 1분봉 테이커 매수/매도로 비례 축척한다.
 
 실행: nice python scripts/build_eth_footprint_daily_20261008.py [--selftest]
 2026-10-20 코인 인자: FP_SYM=XRPUSDT FP_OUT=… FP_WORK=… nice python -I <이 파일>
@@ -53,8 +55,8 @@ FIRST_MONTH = os.environ.get("FP_FIRST", {"SNDKUSDT": "2026-04", "SOXLUSDT": "20
 AGG_SQL = """
 WITH r AS (SELECT * FROM {src}
            QUALIFY row_number() OVER (PARTITION BY agg_trade_id ORDER BY transact_time) = 1),   -- 아카이브 중복 행(2022-09-11~13 실측 2~4배)
-     t AS (SELECT CAST(epoch_ms(transact_time) AS DATE) AS day, price, quantity AS q, transact_time AS ts,
-                  NOT is_buyer_maker AS buy FROM r)
+     t AS (SELECT CAST(epoch_ms(transact_time) AS DATE) AS day, price, quantity * coalesce(fac.f, 1) AS q, transact_time AS ts,
+                  NOT is_buyer_maker AS buy FROM r LEFT JOIN fac ON fac.m = r.transact_time // 60000 AND fac.buy = NOT r.is_buyer_maker)
 SELECT {sel} FROM t GROUP BY {grp}"""
 CELL_SEL = (f"day, CAST(floor(round(price / {TICK}) / {CELL_TICKS}) AS BIGINT) AS bin, "
             "sum(CASE WHEN buy THEN q ELSE 0 END) AS buy, "
@@ -63,6 +65,13 @@ DAY_SEL = ("day, arg_min(price, ts) AS open, max(price) AS high, min(price) AS l
            "sum(CASE WHEN buy THEN q ELSE 0 END) AS buy_qty, sum(CASE WHEN buy THEN 0 ELSE q END) AS sell_qty, "
            "sum(CASE WHEN buy THEN q * price ELSE 0 END) AS buy_quote, sum(CASE WHEN buy THEN 0 ELSE q * price END) AS sell_quote, "
            "count(*) AS n", "day")
+# 1분봉과 어긋난 분의 축척(매수·매도 따로) -- 그날 합이 5% 넘게 어긋난 날만 채운다
+FAC_SQL = """
+INSERT INTO fac
+WITH r AS (SELECT * FROM {src} QUALIFY row_number() OVER (PARTITION BY agg_trade_id ORDER BY transact_time) = 1),
+     a AS (SELECT transact_time // 60000 AS m, NOT is_buyer_maker AS buy, sum(quantity) AS q FROM r GROUP BY ALL),
+     j AS (SELECT a.*, sum(q) OVER (PARTITION BY m) AS mq, k.v, k.tb FROM a JOIN k USING (m))
+SELECT m, buy, (CASE WHEN buy THEN tb ELSE v - tb END) / q FROM j WHERE abs(mq - v) > 0.05 * v AND q > 0"""
 DUCK_COLS = ("{'agg_trade_id': 'BIGINT', 'price': 'DOUBLE', 'quantity': 'DOUBLE', 'first_trade_id': 'BIGINT', "
              "'last_trade_id': 'BIGINT', 'transact_time': 'BIGINT', 'is_buyer_maker': 'BOOLEAN'}")
 
@@ -76,8 +85,9 @@ def _get(url: str, dest: Path) -> bool:
     return True
 
 
-def aggregate(csv_path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """aggTrades CSV 하나 → (cells, days). 헤더 유무는 첫 줄로 판단(2022 전 파일은 헤더 없음)."""
+def aggregate(csv_path: Path, k1m: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """aggTrades CSV 하나 → (cells, days). 헤더 유무는 첫 줄로 판단(2022 전 파일은 헤더 없음).
+    k1m(m=분 번호·v·tb, 같은 기간 1분봉): 있으면 그날 합이 5% 넘게 어긋난 날의 어긋난 분을 1분봉에 맞춘다."""
     with open(csv_path) as fh:
         h = "true" if not fh.readline()[:1].isdigit() else "false"
     # 2026-10-31 BTC: 한 달 CSV(최대 6.3GB) 통째 QUALIFY 는 3GB 에서 메모리 초과 -- 디스크 표로 한 번 싣고 날마다 중복 제거·집계
@@ -90,8 +100,21 @@ def aggregate(csv_path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     con.execute(f"CREATE TABLE raw AS SELECT *, CAST(epoch_ms(transact_time) AS DATE) AS d "
                 f"FROM read_csv('{csv_path}', header={h}, columns={DUCK_COLS})")
     days = [r[0] for r in con.execute("SELECT DISTINCT d FROM raw ORDER BY d").fetchall()]
-    out = [pd.concat([con.execute(AGG_SQL.format(src=f"(SELECT * EXCLUDE d FROM raw WHERE d = DATE '{d}')", sel=sel, grp=grp)).df()
-                      for d in days]) for sel, grp in (CELL_SEL, DAY_SEL)]
+    con.execute("CREATE TABLE fac (m BIGINT, buy BOOLEAN, f DOUBLE)")
+    k = k1m if k1m is not None else pd.DataFrame({"m": pd.Series(dtype="int64"), "v": 0.0, "tb": 0.0})
+    con.register("k", k)
+    out = [[], []]
+    for d in days:
+        src = f"(SELECT * EXCLUDE d FROM raw WHERE d = DATE '{d}')"
+        con.execute("DELETE FROM fac")
+        q, v = con.execute(f"SELECT (SELECT sum(quantity) FROM {src}), "
+                           f"(SELECT sum(v) FROM k WHERE CAST(epoch_ms(m * 60000) AS DATE) = DATE '{d}')").fetchone()
+        if v and abs(q - v) > 0.05 * v:      # 중복 행 날(2022-09-11~13)도 걸리지만 FAC_SQL 은 중복 제거 뒤 분 단위로 다시 본다
+            con.execute(FAC_SQL.format(src=src))
+            print(d, "1분봉 축척 분·쪽", con.execute("SELECT count(*) FROM fac").fetchone()[0], flush=True)
+        for i, (sel, grp) in enumerate((CELL_SEL, DAY_SEL)):
+            out[i].append(con.execute(AGG_SQL.format(src=src, sel=sel, grp=grp)).df())
+    out = [pd.concat(o) for o in out]
     con.close()
     db.unlink()
     for df in out:
@@ -111,7 +134,9 @@ def _ingest(name: str, url: str) -> bool:
         while chunk := fi.read(1 << 24):
             fo.write(chunk)
     z.unlink()
-    cells, days = aggregate(csv)
+    k = zrows(url.replace(f"aggTrades/{SYM}/{SYM}-aggTrades-", f"klines/{SYM}/1m/{SYM}-1m-"))
+    k1m = pd.DataFrame({"m": [int(r[0]) // 60000 for r in k], "v": [float(r[5]) for r in k], "tb": [float(r[9]) for r in k]})
+    cells, days = aggregate(csv, k1m)
     csv.unlink()
     cells.to_parquet(pc); days.to_parquet(pdy)
     print(name, "일", len(days), "칸", len(cells), flush=True)
@@ -190,16 +215,19 @@ def check(days: pd.DataFrame, cells: pd.DataFrame) -> None:
           f"테이커 매수 최대 {relb.max():.2e}", flush=True)
 
 
+def zrows(url: str) -> list[list[str]]:
+    """vision klines zip(메모리에서만 연다) -> 헤더 뺀 행. 없으면 []."""
+    try:
+        raw = urllib.request.urlopen(url, timeout=60).read()
+    except urllib.error.URLError:
+        return []
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    return [r.split(",") for r in z.read(z.namelist()[0]).decode().splitlines() if r[:1].isdigit()]
+
+
 def klines_1d() -> pd.DataFrame:
     """vision 1d klines(월 파일, 이번 달은 일 파일) -> day 색인 v(거래량)·tb(테이커 매수). zip 은 메모리에서만 연다."""
     rows, m, last = [], pd.Period(FIRST_MONTH, "M"), pd.Period(date.today(), "M")
-    def zrows(url):
-        try:
-            raw = urllib.request.urlopen(url, timeout=60).read()
-        except urllib.error.URLError:
-            return []
-        z = zipfile.ZipFile(io.BytesIO(raw))
-        return [r.split(",") for r in z.read(z.namelist()[0]).decode().splitlines() if r[:1].isdigit()]
     while m <= last:
         got = zrows(f"{BASE}/monthly/klines/{SYM}/1d/{SYM}-1d-{m}.zip") if m != last else []
         if not got:
@@ -234,8 +262,15 @@ def selftest() -> None:
     f.write_text("agg_trade_id,price,quantity,first_trade_id,last_trade_id,transact_time,is_buyer_maker\n"
                  "1,100.4,2,1,1,%d,false\n" % t0)               # 헤더 있는 파일
     assert len(aggregate(f)[1]) == 1
+    m0 = t0 // 60000                                             # 1분봉: 그 분 거래량 5(매수 2·매도 3) -- 아카이브는 매수 200(100배 행)
+    f.write_text("1,100.4,200,1,1,%d,false\n2,100.9,3,2,2,%d,true\n" % (t0, t0 + 1000))
+    k1m = pd.DataFrame({"m": [m0], "v": [5.0], "tb": [2.0]})
+    r = aggregate(f, k1m)[1].iloc[0]
+    assert abs(r.buy_qty - 2) < 1e-9 and abs(r.sell_qty - 3) < 1e-9
+    k1m.loc[0, "v"] = 203.0; k1m.loc[0, "tb"] = 200.0            # 맞는 날은 손대지 않는다
+    assert aggregate(f, k1m)[1].iloc[0].buy_qty == 200
     f.unlink()
-    print("selftest OK -- 공격자 방향·$1 칸·OHLC·거래대금·UTC 날짜·헤더 유무")
+    print("selftest OK -- 공격자 방향·$1 칸·OHLC·거래대금·UTC 날짜·헤더 유무·1분봉 축척")
 
 
 if __name__ == "__main__":

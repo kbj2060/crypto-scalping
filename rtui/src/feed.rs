@@ -84,7 +84,7 @@ pub struct Feed {
     /// fpWeek.pre(volPre -- VWMA 100 앞 100시간)
     pub week_pre: Vec<[f64; 3]>,
     /// 신규계약 5분 Δ(app.js latestOi5m.bars → [시각, ΔOI] · 실패 = None) · 1주일 몫(fpWeek.oi) · 물은 시각
-    pub oi: Option<Vec<[f64; 2]>>, pub week_oi: Vec<[f64; 2]>, oi_at: f64,
+    pub oi: Option<Vec<[f64; 3]>>, pub week_oi: Vec<[f64; 3]>, oi_at: f64,
     pub live: Live,
     pub price: f64,                     // latestLivePriceByAsset
     pub price_ts_ms: Option<f64>,       // latestLivePriceTsByAsset
@@ -290,11 +290,11 @@ impl Feed {
     }
     /// 5543-5550 ok 아니거나 못 읽으면 null · bars 가 배열일 때만(8758) · [Number(b[0]), Number(b[1]) || 0]
     pub fn on_oi(&mut self, body: Option<&str>) {
-        self.oi = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).and_then(|v| v["bars"].as_array().map(|a| a.iter().map(|b| [b[0].as_f64().unwrap_or(f64::NAN), b[1].as_f64().unwrap_or(0.0)]).collect()));
+        self.oi = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).and_then(|v| v["bars"].as_array().map(|a| a.iter().map(|b| [b[0].as_f64().unwrap_or(f64::NAN), b[1].as_f64().unwrap_or(0.0), b[2].as_f64().unwrap_or(f64::NAN)]).collect()));
         self.dirty = true;
     }
     /// 8758 weekJoin("oi", latestOi5m.bars) -- 응답이 없으면 빈 목록(리본 = OI 모름)
-    pub fn oi_full(&self) -> Vec<[f64; 2]> {
+    pub fn oi_full(&self) -> Vec<[f64; 3]> {
         let Some(live) = &self.oi else { return vec![] };
         let t0 = live.first().map_or(f64::INFINITY, |b| b[0]);
         self.week_oi.iter().filter(|b| b[0] < t0).chain(live.iter()).copied().collect()
@@ -480,7 +480,7 @@ impl Feed {
         self.week = Some((w.candles, w.bars.into_iter().map(|b| (b.time, b)).collect()));
         self.week_liq = w.liq;
         self.week_pre = w.vol_pre;
-        self.week_oi = w.oi.iter().filter(|b| !b.is_empty()).map(|b| [b[0], b.get(1).copied().unwrap_or(0.0)]).collect();
+        self.week_oi = w.oi.iter().filter(|b| !b.is_empty()).map(|b| [b[0], b.get(1).copied().unwrap_or(0.0), b.get(2).copied().unwrap_or(f64::NAN)]).collect();
         self.week_at = now;
         self.dirty = true;
     }

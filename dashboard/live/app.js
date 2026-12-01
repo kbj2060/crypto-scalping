@@ -5464,7 +5464,7 @@ async function refreshGex() {
     if (!res.ok) throw new Error(`gex ${res.status}`);
     latestGex = await res.json();
     const cur = optData().cur;   // 2026-10-08 닿음 등고선용 스마일(ETH·BTC · 10-31 XRP USDC 선형) -- 실패하면 등고선만 빠진다
-    if (["ETH", "BTC", "XRP"].includes(cur)) {   // 서버 api_opt_smile 이 받는 코인
+    if (["ETH", "BTC", "XRP", "SOL"].includes(cur)) {   // 서버 api_opt_smile 이 받는 코인(2026-12-01 SOL)
       try {
         const sm = await fetch(`/api/opt-smile?asset=${cur.toLowerCase()}`, { cache: "no-cache" });
         if (sm.ok) latestSmile[cur] = await sm.json();

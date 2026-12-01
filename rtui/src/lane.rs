@@ -1,21 +1,23 @@
 //! 풋프린트 아래 레인(플롯 안 바닥 · 데스크톱 2단 LANE_IN): 봉 색 줄(리본) · CVD 캔들(11-23) · 거래대금 선 · 범례. app.js 11405-11478.
+//! 12-01 겹친 OI 선(사용자 시안 A · 원본 없음): OI 수준 주황 선(제 축) + 끝 값 «OI ±x.xx%» -- 있으면 거래대금 선은 흐리게.
 //! 리본 = 델타 부호 색 · 신규(OI↑) = 꽉 찬 칸(이름 on-fill) · 정리(OI↓) = 옅은 칸 + 둥근 테두리 · OI 모름 = 흐린 칸(«매수/매도 우위»).
 //! DENSE(봉 칸 8px 밑): 리본·델타 몸통 = 색·농도별 한 칠(cvUnion 8199) -- 여기선 같은 순서의 사각형 목록(겹치는 1px 밑 델타 몸통은 egui 가 겹쳐 칠해 조금 진하다: 1주일 창만).
 use crate::data::{Candle, lv};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
 use std::collections::HashMap;
 
-pub struct Row { pub turn: f64, pub delta: f64, pub dhl: Option<[f64; 3]>, /** 11392 oiByTs 에 그 봉이 있으면 ΔOI(없으면 모름) */ pub oi: Option<f64> }
+pub struct Row { pub turn: f64, pub delta: f64, pub dhl: Option<[f64; 3]>, /** 11392 oiByTs 에 그 봉이 있으면 ΔOI(없으면 모름) */ pub oi: Option<f64>, /** OI 수준(바이낸스+OKX 코인 수량 -- 겹친 OI 선) */ pub lvl: Option<f64> }
 
 /// laneBarsOf 11134-11147 + supplyFlowOfBar 6852 (더하는 순서까지 같게 -- 델타 = 고래 + 중형 + 리테일)
 /// by_t = fpBars 시각 → (칸, 봉 안 델타) -- 부르는 쪽이 같은 시각이면 먼저 온 것으로 만든다(11136)
-pub fn rows(by_t: &HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)>, oi: &HashMap<i64, f64>, candles: &[Candle]) -> Vec<Option<Row>> {
+pub fn rows(by_t: &HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)>, oi: &HashMap<i64, [f64; 2]>, candles: &[Candle]) -> Vec<Option<Row>> {
     candles.iter().map(|c| by_t.get(&c.time).map(|&(levels, dhl)| {
         let (mut buy, mut sell, mut wb, mut ws, mut rb, mut rs, mut turn) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         for l in levels { buy += lv(l, 1); sell += lv(l, 2); wb += lv(l, 3); ws += lv(l, 4); rb += lv(l, 5); rs += lv(l, 6); }
         for l in levels { turn += lv(l, 0) * (lv(l, 1) + lv(l, 2)); }
         let (whale, retail, mid) = (wb - ws, rb - rs, (buy - wb - rb) - (sell - ws - rs));
-        Row { turn, delta: whale + mid + retail, dhl, oi: oi.get(&c.time).copied() }
+        let o = oi.get(&c.time);
+        Row { turn, delta: whale + mid + retail, dhl, oi: o.map(|v| v[0]), lvl: o.map(|v| v[1]).filter(|v| v.is_finite()) }
     })).collect()
 }
 
@@ -106,15 +108,44 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
             }
         }
     }
+    let (ta, tw) = if rows.iter().flatten().any(|r| r.lvl.is_some()) { (0.55, 1.0) } else { (0.9, 1.4) }; // OI 선이 있으면 거래대금은 뒤로(OI 선이 앞)
     for pts in runs {
-        if pts.len() > 1 { fg.push(Prim::Line { pts, c: Col::Turnover, a: 0.9, lw: 1.4, dash: None, clip: l }); }
-        else { fg.push(rect(pts[0][0] - 1.0, pts[0][1] - 1.0, 2.0, 2.0, Col::Turnover, 0.9, 0.0)); }
+        if pts.len() > 1 { fg.push(Prim::Line { pts, c: Col::Turnover, a: ta, lw: tw, dash: None, clip: l }); }
+        else { fg.push(rect(pts[0][0] - 1.0, pts[0][1] - 1.0, 2.0, 2.0, Col::Turnover, ta, 0.0)); }
     }
+    let oi_tag = oi_line(g, rows, &cx, y0, lh, &mut fg, &mut svg);
     // 11215-11216 범례(svg 10px · 두 tspan -- 겹 빈칸은 하나로 접힌다)
     let (lx, ly, t1) = (g.ml + 4.0, chart_top + 9.0, "▮ CVD 캔들 (창 시작부터 누적 · 시가 = 앞 봉 종가 · 꼬리 = 봉 안 최고·최저)");
     svg.push(Prim::Text { x: lx, y: ly, s: t1.into(), size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400), y: ly, s: " ─ 거래대금".into(), size: 10.0, wt: 400, c: Col::Turnover, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
+    if !oi_tag.is_empty() { svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400) + measure(" ─ 거래대금", 10.0, 400), y: ly, s: oi_tag.into(), size: 10.0, wt: 700, c: Col::Amber, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
     (fg, svg)
+}
+
+/// 끊긴 줄 조각(값 없는 봉에서 끊는다)
+fn runs(v: impl Iterator<Item = Option<[f64; 2]>>) -> Vec<Vec<[f64; 2]>> {
+    let mut out: Vec<Vec<[f64; 2]>> = vec![];
+    let mut open = false;
+    for p in v { match p { None => open = false, Some(p) => { if !open { out.push(vec![]); open = true; } out.last_mut().unwrap().push(p); } } }
+    out
+}
+
+/// 겹친 OI 선(12-01 사용자 시안 A): OI 수준(바이낸스+OKX) · 제 축(보이는 최저~최고) · 끝 값 = 창 시작 대비 % · 수준 없는 봉에서 끊음 -- 범례 꼬리 글(없으면 "")
+fn oi_line(g: &Geo, rows: &[Option<Row>], cx: &dyn Fn(usize) -> f64, y0: f64, lh: f64, fg: &mut Vec<Prim>, svg: &mut Vec<Prim>) -> &'static str {
+    let lv: Vec<Option<f64>> = rows.iter().map(|r| r.as_ref().and_then(|r| r.lvl)).collect();
+    let (lo, hi) = lv.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(*v), m.1.max(*v)));
+    if !lo.is_finite() { return ""; }
+    let sp = (hi - lo).max(1e-9);
+    let ya = |v: f64| y0 + 3.0 + (hi - v) / sp * (lh - 6.0);
+    for pts in runs(lv.iter().enumerate().map(|(i, v)| v.map(|v| [cx(i), ya(v)]))) {
+        fg.push(if pts.len() > 1 { Prim::Line { pts, c: Col::Amber, a: 0.95, lw: 1.6, dash: None, clip: Clip::Lane } } else { Prim::Rect { x: pts[0][0] - 1.0, y: pts[0][1] - 1.0, w: 2.0, h: 2.0, c: Col::Amber, a: 0.95, rx: 0.0, clip: Clip::Lane } });
+    }
+    let first = lv.iter().flatten().next().copied().unwrap_or(lo);
+    if let Some(v) = lv.iter().rev().find_map(|v| *v) {
+        let y = ya(v);
+        svg.push(Prim::Text { x: g.ml + g.cw - 4.0, y: if y < y0 + 14.0 { y + 13.0 } else { y - 5.0 }, s: format!("OI {:+.2}%", (v / first - 1.0) * 100.0), size: 11.0, wt: 700, c: Col::Amber, a: 1.0, anchor: Anchor::End, halo: true, clip: Clip::No });
+    }
+    " ─ OI 수준(제 축 · 끝 = 창 시작 대비)"
 }
 
 /// 둥근 사각형 테두리 길(캔버스 roundRect 와 같은 모양 · 모서리 4 마디) -- 닫힌 선
@@ -125,4 +156,25 @@ fn round_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
     }
     v.push(v[0]);
     v
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    /// 겹친 OI 선: 수준 없는 봉에서 끊는다(2점 선 + 1점 사각형) · 끝 값 = 창 시작 대비 % · 수준이 하나도 없으면 아무것도 안 그림
+    #[test]
+    fn oi_line_breaks_and_tags() {
+        let g = Geo { w: 400.0, h: 300.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 400.0, ch: 200.0, plot_bottom: 300.0, quad_y: 200.0, lane_top: 200.0, y_min: 0.0, y_max: 1.0, y_span: 1.0,
+            slot: 10.0, x0b: 0.0, bw: 6.0, row_size: 1.0, off: 0.0, row_px: 3.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 400.0 };
+        let r = |lvl: Option<f64>| Some(Row { turn: 1.0, delta: 1.0, dhl: None, oi: Some(0.0), lvl });
+        let cx = |i: usize| i as f64 * 10.0;
+        let (mut fg, mut svg) = (vec![], vec![]);
+        let tag = oi_line(&g, &[r(Some(100.0)), r(Some(101.0)), r(None), r(Some(102.0))], &cx, 0.0, 100.0, &mut fg, &mut svg);
+        assert!(!tag.is_empty());
+        assert!(matches!(&fg[0], Prim::Line { pts, .. } if pts.len() == 2) && matches!(fg[1], Prim::Rect { .. }) && fg.len() == 2, "끊긴 두 조각");
+        assert!(matches!(&svg[0], Prim::Text { s, .. } if s == "OI +2.00%"), "끝 값");
+        let (mut fg, mut svg) = (vec![], vec![]);
+        assert_eq!(oi_line(&g, &[r(None), r(None)], &cx, 0.0, 100.0, &mut fg, &mut svg), "");
+        assert!(fg.is_empty() && svg.is_empty());
+    }
 }
