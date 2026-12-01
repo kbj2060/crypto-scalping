@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 
-const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|macro_daily|macro_bias";
+const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|macro_daily|macro_bias|macro_smile";
 
 fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -105,6 +105,7 @@ fn main() {
             "soxl_weekend" => run_soxl_weekend(),
             "news" => run_news(),
             "macro_daily" | "macro_bias" => run_macro(&kind),
+            "macro_smile" => run_macro_smile(),
             k => die(2, &format!("RTCOLLECT_KIND={k} -- {KINDS}")),
         }
     });
@@ -648,6 +649,66 @@ fn run_macro(kind: &str) -> ! {
         mb::record(&out, &frozen, key.as_deref(), now, &mut get, &mut sleep)
     };
     std::process::exit(code)
+}
+
+/// 매크로 추세·옵션 스마일 파일 워커(live_macro_smile_worker_20261128 -- 상주 · 스마일 60초 · 매크로 3600초 · 각자 실패해도 다음 주기에 다시).
+///   MACRO_SMILE_LIVE(기본 data/live/rtcollect -- 원본 자리 data/live 는 RTCOLLECT_TAKEOVER=1 일 때만) · MACRO_TREND_VERDICT(기본 판정표 CSV) · 키 = fred_key().
+///   시간 제한 = 원본(Deribit 6 · FRED 15 · DefiLlama 25 · 바이낸스 일봉 20초) · 🔴바이낸스 일봉은 RTCOLLECT_REST=1 일 때만(밴 파일 지킴 -- 원본은 안 본다).
+///   주소 바꿔 끼우기(시험 = 127.0.0.1): RTCOLLECT_DERIBIT_BASE · _FRED_BASE · _LLAMA_BASE · _BINANCE_BASE · MACRO_SMILE_ONCE=1 = 한 바퀴만(시험은 RTCOLLECT_NOW 시계).
+fn run_macro_smile() -> ! {
+    use rtcollect::macro_smile as ms;
+    let live = PathBuf::from(env_s("MACRO_SMILE_LIVE", "data/live/rtcollect"));
+    if live.ends_with("data/live") && env_s("RTCOLLECT_TAKEOVER", "") != "1" {
+        die(2, "🔴data/live 는 파이썬 워커(live_macro_smile_worker)의 자리다 -- 그림자는 다른 폴더에. 전환이면 RTCOLLECT_TAKEOVER=1");
+    }
+    std::fs::create_dir_all(&live).unwrap_or_else(|e| die(1, &format!("{}: {e}", live.display())));
+    let verdict = PathBuf::from(env_s("MACRO_TREND_VERDICT", "docs/experiments/macro_crypto_correlation_20261027/L_p3_trend_verdict.csv"));
+    let once = env_s("MACRO_SMILE_ONCE", "") == "1";
+    let now = || if env_s("RTCOLLECT_TEST", "") == "1" { env_f("RTCOLLECT_NOW", rtbase::wall_s()) } else { rtbase::wall_s() };
+    let kline_host = ms::FAPI_HOST;
+    let mk_get = || {
+        let (rest, ban) = (env_s("RTCOLLECT_REST", "") == "1", PathBuf::from(env_s("RTCOLLECT_BAN_FILE", "data/live/binance_ban_until")));
+        let hosts: Vec<(&str, String, ureq::Agent)> = [("https://www.deribit.com", "RTCOLLECT_DERIBIT_BASE", 6), ("https://api.stlouisfed.org", "RTCOLLECT_FRED_BASE", 15),
+            ("https://stablecoins.llama.fi", "RTCOLLECT_LLAMA_BASE", 25), (kline_host, "RTCOLLECT_BINANCE_BASE", 20)]
+            .into_iter().map(|(d, v, t)| (d, rtcollect::cron::base(v, d), rtcollect::rest::agent(Duration::from_secs(t)))).collect();
+        move |u: &str, ua: &str| -> Result<(u16, String, Vec<u8>), String> {
+            let (d, b, agent) = hosts.iter().find(|h| u.starts_with(h.0)).ok_or_else(|| format!("모르는 주소 {u}"))?;
+            let kl = *d == kline_host;
+            if kl && (!rest || rtbase::ban_left(&ban, rtbase::wall_s()) > 0.0) {
+                return Err("REST 꺼짐(RTCOLLECT_REST) 또는 IP 밴".into());
+            }
+            let mut r = agent.get(&format!("{b}{}", &u[d.len()..])).header("User-Agent", ua).call().map_err(|e| rtcollect::macro_daily::scrub(&e.to_string()))?;
+            let st = r.status();
+            let mut body = vec![];
+            std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut body).map_err(|e| rtcollect::macro_daily::scrub(&e.to_string()))?;
+            if kl {
+                rtbase::ban_note(&ban, st.as_u16(), &String::from_utf8_lossy(&body), None, rtbase::wall_s());
+            }
+            Ok((st.as_u16(), st.canonical_reason().unwrap_or("").to_string(), body))
+        }
+    };
+    // 원본 loop(every, fn): 걸린 시간을 빼고 쉼(최소 1초) · 오류는 찍고 계속
+    let every = move |sec: f64, mut f: Box<dyn FnMut() -> Result<(), String> + Send>| loop {
+        let t0 = rtbase::wall_s();
+        if let Err(e) = f() {
+            println!("[macro_smile] {e}");
+        }
+        if once {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs_f64((sec - (rtbase::wall_s() - t0)).max(1.0)));
+    };
+    println!("rtcollect macro_smile → {} · smile={:?}", live.display(), ms::SMILE.map(|s| s.0));
+    let (live2, key) = (live.clone(), fred_key());
+    let mut g1 = mk_get();
+    let macro_t = std::thread::spawn(move || every(3600.0, Box::new(move || {
+        let v = ms::macro_body(&mut g1, &mut |s| std::thread::sleep(Duration::from_secs_f64(s)), key.as_deref(), &verdict, now());
+        ms::write(&live2, "macro_trend.json", &v).map_err(|e| format!("OSError: {e}"))
+    })));
+    let mut g2 = mk_get();
+    every(60.0, Box::new(move || ms::smile_cycle(&mut g2, &live, &mut || now())));
+    let _ = macro_t.join(); // MACRO_SMILE_ONCE 일 때만 여기 온다
+    std::process::exit(0)
 }
 
 /// 청산지도 전진 점수(live_liqmap_scorer_20261008 -- cron 매시 07분 · 한 번 돌고 끝). LIQMAP_OUT(기본 data/live/rtcollect/liqmap_score.jsonl) ·

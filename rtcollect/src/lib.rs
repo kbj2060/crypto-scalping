@@ -28,6 +28,7 @@ pub mod iceberg;
 pub mod liqmap_scorer;
 pub mod macro_bias;
 pub mod macro_daily;
+pub mod macro_smile;
 pub mod ob5m;
 pub mod okx;
 pub mod okx_ctx;
