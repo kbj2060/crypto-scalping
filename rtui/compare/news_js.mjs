@@ -70,6 +70,8 @@ const inputs = [
   { now: NA, asset: "eth", w: W, h: H, view: { relevant: true, coin: false }, news: small(NA), mc: mc(NA, { off: true }), gex: gex(NA), events: evs(NA) },
   { now: NA, asset: "sol", w: W, h: H, view: { relevant: true, coin: true }, news: full(NA, 40), mc: mc(NA, { asset: "sol" }), gex: gex(NA, "SOL", 140), events: evs(NA) },
   { now: NA, asset: "eth", w: W, h: H, view: { relevant: false, coin: false }, news: full(NA, 12), mc: mc(NA), gex: gex(NA), events: evs(NA).slice(0, 2) },
+  // 12-01 SOL ⑤ 켬 -- «⑤ 숨김» 대조는 주식(SNDK)으로
+  { now: NA, asset: "sndk", w: W, h: H, view: { relevant: true, coin: true }, news: full(NA, 40), mc: mc(NA, { asset: "sndk" }), gex: gex(NA), events: evs(NA) },
 ];
 fs.writeFileSync(here + "fixture/news_in.json", JSON.stringify(inputs) + "\n");
 const MAINW = 1426;   // .nw-main 폭(1838 − 380 − 32) -- news_layout.py 가 잰 값과 맞대 본다
