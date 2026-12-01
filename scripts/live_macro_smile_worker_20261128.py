@@ -19,7 +19,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = ROOT / "data/live"
-SMILE_CURS = ("ETH", "BTC", "XRP")   # 원본 asset 허용 목록 {"eth","btc","xrp"}
+SMILE_CURS = ("ETH", "BTC", "XRP", "SOL")   # 원본 asset 허용 목록 {"eth","btc","xrp"} · 2026-12-01 SOL(USDC 선형 -- XRP 와 같은 목록)
 
 
 def write(live: Path, name: str, payload: dict) -> None:

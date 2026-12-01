@@ -24,12 +24,12 @@ pub struct Io { pub on: bool, pub gex: Option<Value>, pub smile: HashMap<String,
 impl Io { pub fn due(&mut self, now: f64) -> bool { if now - self.asked < GEX_POLL_MS { return false; } self.asked = now; true } }
 
 impl crate::feed::Feed {
-    /// 5462 응답: 받으면 그 코인 스마일을 묻는다(ETH·BTC·XRP) · 실패 = 받아 둔 값에 error 만 싣는다(처음이면 그대로 없음)
+    /// 5462 응답: 받으면 그 코인 스마일을 묻는다(ETH·BTC·XRP · 12-01 SOL) · 실패 = 받아 둔 값에 error 만 싣는다(처음이면 그대로 없음)
     pub fn on_gex(&mut self, body: Option<&str>, now: f64) {
         match body.and_then(|b| serde_json::from_str::<Value>(b).ok()) {
             Some(v) => {
                 self.opt.gex = Some(v);
-                if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC", "XRP"].contains(&c.as_str())) {
+                if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC", "XRP", "SOL"].contains(&c.as_str())) {
                     self.out.push(crate::feed::Req::Get { kind: crate::feed::Kind::Smile, url: format!("{}/api/opt-smile?asset={}", self.urls.api, cur.to_lowercase()) });
                 }
             }
@@ -1087,6 +1087,9 @@ mod t {
         assert!(f.opt.smile.is_empty());
         let mut s = Feed::new("sol", "SOLUSDT", Source::Push, Urls::default(), false);
         s.on_gex(Some(r#"{"available":true,"currencies":{"SOL":{}}}"#), 1.0);
-        assert!(gets(&mut s).is_empty(), "SOL 은 스마일 없음");
+        assert_eq!(gets(&mut s), vec![(Kind::Smile, "/api/opt-smile?asset=sol".into())], "2026-12-01 SOL 스마일(USDC 선형)");
+        let mut h = Feed::new("hype", "HYPEUSDT", Source::Push, Urls::default(), false);
+        h.on_gex(Some(r#"{"available":true,"currencies":{"HYPE":{}}}"#), 1.0);
+        assert!(gets(&mut h).is_empty(), "HYPE 는 스마일 없음");
     }
 }

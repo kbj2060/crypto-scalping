@@ -34,10 +34,10 @@ fn api_macro_trend(cfg: &Config, _: &Req) -> Resp {
     }
 }
 
-/// 원본 api_opt_smile: asset 허용 eth·btc·xrp · swr 60 · max_stale STALE_GRACE_SECONDS(600) · 실패 = deribit_unavailable
+/// 원본 api_opt_smile: asset 허용 eth·btc·xrp(2026-12-01 + sol -- 워커 SMILE_CURS) · swr 60 · max_stale STALE_GRACE_SECONDS(600) · 실패 = deribit_unavailable
 fn api_opt_smile(cfg: &Config, req: &Req) -> Resp {
     let a = req.q("asset").unwrap_or("eth").to_lowercase();
-    if !matches!(a.as_str(), "eth" | "btc" | "xrp") {
+    if !matches!(a.as_str(), "eth" | "btc" | "xrp" | "sol") {
         return Resp::json(&json!({"ok": false, "reason": "eth_btc_xrp_only"}));
     }
     match read_fresh(cfg, &format!("opt_smile_{a}.json"), 60.0 + 600.0) {
