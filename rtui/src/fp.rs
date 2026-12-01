@@ -16,7 +16,7 @@ pub struct Input<'a> {
     /// 레인 입력(fpBars = tfFpBars(fpBarsNow()) -- 서버 봉 그대로, 형성 봉도 서버 값) 시각 → (칸, 봉 안 델타)
     pub lane: HashMap<i64, (&'a Vec<Vec<f64>>, Option<[f64; 3]>)>,
     /// 신규계약 Δ(oiBars = tfOi(weekJoin("oi", latestOi5m.bars)) · 8758) 시각 → ΔOI -- 없으면 리본 = OI 모름
-    pub oi: HashMap<i64, f64>,
+    pub oi: HashMap<i64, [f64; 2]>, // [ΔOI, OI 수준(NaN = 모름)]
     /// 축·미완 경매가 쓰는 현재가(latestLivePriceByAsset || 마지막 종가) · 선·알약이 그리는 값(80ms 규칙 -- feed::Feed::shown)
     pub current: f64,
     pub shown: f64,

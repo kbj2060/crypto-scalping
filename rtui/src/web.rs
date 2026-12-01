@@ -169,6 +169,9 @@ pub fn tf(k: i32) { with(|c| c.tf(k as i64, date_now())); }
 /// 카드 머리 보기·봉 단추 줄을 켠다(혼자 뜨는 풋프린트 페이지 · tabs.rs -- 차트 상자를 줄 높이만큼 내린다)
 #[wasm_bindgen]
 pub fn tabs_on() { with(crate::tabs::enable); }
+/// 시안(11-12-01 OI 레인): ?oi=a|b|c -- lane.rs MOCK
+#[wasm_bindgen]
+pub fn oi_mock(m: &str) { crate::lane::set_mock(m); CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 /// localStorage 값(JSON {snapPins, mcLine, dashTheme, ncSeenAt} · 없으면 null) -- start 바로 뒤(inp.rs init)
 #[wasm_bindgen]
 pub fn inp_init(json: &str) { let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default(); crate::tick::init(&v); with(|c| { crate::inp::with(|s| s.init(&v)); c.feed.dirty = true; }); }
