@@ -155,7 +155,8 @@ pub fn tf_candles(full: &[Candle], k: i64) -> Vec<Candle> {
                 // Object.assign: c 에 없는 키(형성 봉의 sma·veto 등)는 앞 5분봉 값이 남는다
                 let o = |x: Option<f64>, y: Option<f64>| x.or(y);
                 *a = Candle { time: t, open, high, low, volume: vol, partial, sma: o(c.sma, a.sma), atr: o(c.atr, a.atr), veto: o(c.veto, a.veto), drop: o(c.drop, a.drop), vn: o(c.vn, a.vn), vk: o(c.vk, a.vk),
-                              vwap: o(c.vwap, a.vwap), vsd: o(c.vsd, a.vsd), vcum: o(c.vcum, a.vcum), ..*c };
+                              vwap: o(c.vwap, a.vwap), vsd: o(c.vsd, a.vsd), vcum: o(c.vcum, a.vcum),
+                              svwap: o(c.svwap, a.svwap), svsd: o(c.svsd, a.svsd), svcum: o(c.svcum, a.svcum), sstart: o(c.sstart, a.sstart), sname: c.sname.or(a.sname), ..*c };
             }
             _ => out.push(Candle { time: t, ..*c }),
         }

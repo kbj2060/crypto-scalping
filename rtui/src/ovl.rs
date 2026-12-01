@@ -1,15 +1,17 @@
 //! 풋프린트 차트 겹침(데스크톱 2단 · 지표 스위치 기본값) -- app.js renderCandleSvg «③ 일봉 SMA50 · 1h·30m 큰 스윙» 조각 · renderDirMarks(dirCalc · 뉴욕 개장 · CCI 1h · RSI2) · dirPill ·
-//! 그리고 그 결과로 채운 «지표 방향» 판(renderDirBoard = dirb::board). 자료 = 원본과 같은 주소·주기: /api/trend?asset= 60초 · /api/swing-lines?asset= 60초(ETH·BTC·SOL·XRP · 실패면 마지막 정상값) ·
+//! 그리고 그 결과로 채운 «지표 방향» 판(renderDirBoard = dirb::board). 자료 = 원본과 같은 주소·주기: /api/trend?asset= 60초 · /api/swing-lines?asset= 60초(모든 자산 · 실패면 마지막 정상값) ·
 //! /api/situation 1초(판 «지금 읽기» · ETH) · 캔들 = chartFull(5분봉 1주일).
 //! 11-29 여덟째: 하루 VWAP ±1·2σ(③ VWAP 조각 · formingVwap) · 추세 veto 띠(SMA144 ±K·ATR · 형성 봉 한 칸 전진 · 꼬리표) · 오더블록(obFvgCalc · renderObFvg -- 판 줄 · 버팀/깨짐 알약) ·
 //!   «레벨 5분» 표식(renderSrLean · /api/sr-lean 2초 ETH 만 · 응답은 Feed::on_srl 이 받는다).
 //! 11-29 아홉째: 선 이름 꼬리표 칸(fpNotes · VWAP·SMA50·스윙 이름 → 현재가 꼬리표와 겹침 회피 · 제자리 색 눈금 + 지시선 · 플롯 위 두 줄 범례 -- notes · add_notes).
-//!   ponytail: 범례 왼쪽 끝 = ml + 8(원본은 «선» 단추 오른쪽 + 14 -- 9px 로 줄이는 문턱만 바뀐다) · CODE(앵커·HL 줄임)는 옮긴 이름에 안 걸려 뺐다 · 화면 밖 이름(↑↓)은 원본도 안 넣는다.
+//!   ponytail: 범례 왼쪽 끝 = ml + 8(원본은 «선» 단추 오른쪽 + 14 -- 9px 로 줄이는 문턱만 바뀐다) · CODE(앵커·HL 줄임)는 이름을 넣을 때 미리 줄인다 · 화면 밖 이름(↑↓)은 원본도 안 넣는다.
 //! 11-29 열둘째: 가격 꼬리표 칸 통째(priceLabels -- levels = 지지1~3·저항1~3(srLevelsLive · 24시간 닿을 확률) · 12h·1일·1주·1달 최대 고통(painFarLevels · ±0.5% 띠) ·
 //!   추세 전환(trendFlipLevels · 삼각형) → tags = 화면 밖 빼기 · declutterTagY · 판 옆 왼쪽 상자 · 지시선 · 현재가 알약 자리 + 남이 피할 글 상자(.edge-l · OB·방향 표식·레벨 5분)).
 //!   자료 = 1일 지도(Feed::fpl_maps[0]) · /api/liq-tab?asset=all(10분 · S.all) · /api/trend. ponytail: 진입선(«진입» -- 계좌 진입가)·옵션 max pain(fpNotes)은 안 옮김.
-//! 안 옮김(ponytail: 기본 끔 = 원본 화면에 안 보임): FVG(mcLine.fvg 끔 · 빗금 칠) · 시장 세션 VWAP(vsess 끔) · EMA·VWMA·SMMA·볼린저·주간 VWAP·RSI 다이버전스 그림(rdiv 사건 계산은 한다) ·
-//!   툴팁(fpTipOn) · 스위치·선 모양 설정(mcLine.st) · 체결 수량으로 키우는 형성 봉 거래량(lvol -- rtui 는 0 으로 본다).
+//! 12-01: 기본 끔 지표 여덟(볼린저 · EMA 5·20 · VWMA 100(volPre 이어 붙임) · SMMA 21·50 · 주간·앵커 VWAP(market-context profile -- Ext.wv) · 시장 세션 VWAP(vsess = svwap 칸))
+//!   -- 계산 ema·smma·bollinger 는 pub(틱 차트도 쓴다) · 스윙 묻기를 모든 자산으로(순수 계산 · OB·방향 표식·레벨 5분은 검정된 코인만 그대로).
+//! 안 옮김(ponytail: 기본 끔 = 원본 화면에 안 보임): FVG(mcLine.fvg 끔 · 빗금 칠) · RSI 다이버전스 그림(rdiv 사건 계산은 한다) ·
+//!   툴팁(fpTipOn) · 스위치·선 모양 설정(mcLine.st -- 선은 LINE_DEF 기본 모양) · 체결 수량으로 키우는 형성 봉 거래량(lvol -- rtui 는 0 으로 본다).
 use crate::data::{fixed_num, to_fixed, Candle};
 use crate::dirb::{Cond, Row};
 use crate::feed::{Kind, Req};
@@ -157,9 +159,9 @@ pub struct Out { pub rows: Vec<Row>, pub cond: Vec<Cond>, pub lines: Vec<E>, pub
                  /** fpNotes(가격 · 이름 · 색) -- 원본 넣는 차례 */ pub notes: Vec<(f64, String, Col)>, /** 가격 꼬리표 칸(tags) */ pub tags: Tags }
 
 thread_local! { static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; static EXT: std::cell::RefCell<Ext> = std::cell::RefCell::new(Ext::default()); }
-/// 다른 카드가 받은 자료로 그리는 선(page.rs 가 매 장): pain = 옵션 가까운 만기 max pain(10325 optFront · /api/gex) · hl = HL 고래 실측 청산가(9997 · /api/market-context hl_liq) (가격, 금액, 롱인가)
+/// 다른 카드가 받은 자료로 그리는 선(page.rs 가 매 장): pain = 옵션 가까운 만기 max pain(10325 optFront · /api/gex) · hl = HL 고래 실측 청산가(9997 · /api/market-context hl_liq) (가격, 금액, 롱인가) · wv = 주간·앵커 VWAP
 #[derive(Clone, Default)]
-pub struct Ext { pub pain: Option<f64>, pub hl: Vec<(f64, f64, bool)> }
+pub struct Ext { pub pain: Option<f64>, pub hl: Vec<(f64, f64, bool)>, /** 주간 VWAP · 앵커 VWAP 전일고 · 전일저(market-context profile -- 0 = 없음) */ pub wv: [f64; 3] }
 pub fn set_ext(e: Ext) { EXT.with(|x| *x.borrow_mut() = e); }
 /// 전체화면(page.rs) -- 지표 방향 판 위 16(8666 fpBoard top FPW ? 16 : 6 · 떠 있는 도구 줄 아래)
 pub fn set_wide(on: bool) { WIDE.with(|w| w.set(on)); }
@@ -174,6 +176,8 @@ pub struct In<'a> {
     pub board: [f64; 4],
     /// 현재가 알약 값(없음 = 알약 없음) · riskLevels(levels)
     pub cur: Option<f64>, pub lv: &'a [Lv],
+    /// fpWeek.pre(VWMA 앞 100시간 [시각, 종가, 거래량] -- 1m 보기 = 빈 것)
+    pub pre: &'a [[f64; 3]],
 }
 
 /// measDur(초) -- 25분 · 1시간 30분 · 2일 3시간
@@ -236,6 +240,7 @@ pub fn build(i: &In, m: Measure) -> Out {
     let f1 = |v: f64| fixed_num(v, 1);
     let last = &bars[bars.len() - 1];
     if crate::inp::line_on("vwap") { vwap(i, &mut o); } // 지표 팝업 스위치(inp.rs mcLine)
+    more(i, &mut o);
     // ── 일봉 SMA50 (/api/trend sma50 = [{t ms, v, c}] · 날 바뀐 곳은 수직) ──
     let s50 = i.trend.filter(|t| t["ok"] == true && crate::inp::line_on("sma50")).and_then(|t| t["sma50"].as_array());
     if let Some(s50) = s50.filter(|s| !s.is_empty() && last.close > 0.0) {
@@ -389,15 +394,18 @@ pub fn forming_vwap(cs: &mut [Candle]) -> bool {
     let c = &mut cs[n - 1];
     let v = (if c.volume.is_nan() { 0.0 } else { c.volume }).max(0.0);
     let tp = (c.high + c.low + c.close) / 3.0;
-    let new_day = c.time.div_euclid(86_400) != p.time.div_euclid(86_400);
-    let (m, sd, cc) = if new_day { (Some(0.0), 0.0, 0.0) } else { (p.vwap, tru(p.vsd).unwrap_or(0.0), p.vcum.unwrap_or(f64::NAN)) };
-    match m.filter(|_| cc >= 0.0 && cc + v > 0.0) {
-        Some(m) => {
-            let n = cc + v;
-            let m1 = (m * cc + tp * v) / n;
-            (c.vwap, c.vsd, c.vcum) = (Some(m1), Some(((cc * (sd * sd + m * m) + tp * tp * v) / n - m1 * m1).max(0.0).sqrt()), Some(n));
-        }
-        None => c.vwap = None,
+    let new_day = c.time.div_euclid(86_400) != p.time.div_euclid(86_400); // UTC 00시 = 하루 VWAP·아시아 세션이 같이 다시 시작
+    let step = |m: Option<f64>, sd: Option<f64>, cc: Option<f64>| {
+        let (m, sd, cc) = if new_day { (Some(0.0), 0.0, 0.0) } else { (m, tru(sd).unwrap_or(0.0), cc.unwrap_or(f64::NAN)) };
+        let m = m.filter(|_| cc >= 0.0 && cc + v > 0.0)?;
+        let n = cc + v;
+        let m1 = (m * cc + tp * v) / n;
+        Some((m1, ((cc * (sd * sd + m * m) + tp * tp * v) / n - m1 * m1).max(0.0).sqrt(), n))
+    };
+    match step(p.vwap, p.vsd, p.vcum) { Some((m, sd, n)) => (c.vwap, c.vsd, c.vcum) = (Some(m), Some(sd), Some(n)), None => c.vwap = None }
+    match step(p.svwap, p.svsd, p.svcum) {
+        Some((m, sd, n)) => (c.svwap, c.svsd, c.svcum, c.sstart, c.sname) = (Some(m), Some(sd), Some(n), if new_day { Some((c.time.div_euclid(86_400) * 86_400) as f64) } else { p.sstart }, if new_day { Some(0) } else { p.sname }),
+        None => c.svwap = None,
     }
     true
 }
@@ -410,6 +418,8 @@ pub fn live_bars(c5: &[Candle], bars: &[Candle], k: i64) -> Vec<Candle> {
     if let Some(b) = v.last_mut().filter(|b| b.time == crate::view::tft(k, z.time)) {
         b.vwap = z.vwap;
         if z.vwap.is_some() { (b.vsd, b.vcum) = (z.vsd, z.vcum); }
+        b.svwap = z.svwap;
+        if z.svwap.is_some() { (b.svsd, b.svcum, b.sstart, b.sname) = (z.svsd, z.svcum, z.sstart, z.sname); }
     }
     v
 }
@@ -417,21 +427,90 @@ fn vwap(i: &In, o: &mut Out) {
     let (g, bars) = (i.g, i.bars);
     let f1 = |v: f64| fixed_num(v, 1);
     let cx = |k: usize| f1(g.x_at(k) + g.bw / 2.0);
-    let vws: Vec<Option<(f64, f64, i64)>> = bars.iter().map(|c| tru(c.vwap).map(|v| (v, tru(c.vsd).unwrap_or(0.0), c.time.div_euclid(86_400)))).collect();
+    let ses = crate::inp::line_on("vsess"); // mcVwapOf: 켜면 시장 세션 개장부터(seg = 개장 시각 · 이름) · 끄면 하루(seg = UTC 날)
+    let vws: Vec<Option<(f64, f64, f64, &str)>> = bars.iter().map(|c| if ses { tru(c.svwap).map(|v| (v, tru(c.svsd).unwrap_or(0.0), c.sstart.unwrap_or(-1.0), c.sname.map_or("세션", |k| crate::data::SESS[k as usize]))) }
+                                                             else { tru(c.vwap).map(|v| (v, tru(c.vsd).unwrap_or(0.0), c.time.div_euclid(86_400) as f64, "하루")) }).collect();
     for (k, c, a, dash, w) in [(0.0, Col::Ink, 0.9, None, 2.0), (1.0, Col::Muted, 0.45, Some([1.0, 4.0]), 1.0), (-1.0, Col::Muted, 0.45, Some([1.0, 4.0]), 1.0),
                                (2.0, Col::Muted, 0.35, Some([1.0, 6.0]), 1.0), (-2.0, Col::Muted, 0.35, Some([1.0, 6.0]), 1.0)] {
         let (mut seg, mut pts) = (None, vec![]);
         let mut flush = |pts: &mut Vec<[f64; 2]>| { if pts.len() > 1 { o.lines.push(E::Poly { pts: std::mem::take(pts), c, a, w, dash }); } pts.clear(); };
         for (j, v) in vws.iter().enumerate() {
-            let Some((v, sd, s)) = *v else { continue };
+            let Some((v, sd, s, _)) = *v else { continue };
             if seg != Some(s) { flush(&mut pts); seg = Some(s); }
             pts.push([cx(j), f1(g.y_at(v + k * sd))]);
         }
         flush(&mut pts);
     }
-    if let Some((v, _, _)) = vws.iter().rev().find_map(|v| *v) {
+    if let Some((v, _, _, nm)) = vws.iter().rev().find_map(|v| *v) {
         let y = g.y_at(v);
-        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, "VWAP".into(), Col::Muted)); }
+        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, if ses { format!("VWAP·{nm}") } else { "VWAP".into() }, Col::Muted)); }
+    }
+}
+
+// ── ③ 볼린저 · 이동평균 다섯(mcBollinger · mcEma · mcSmma · mcVwma -- 지금 tf 전체 이력에서 센다) · 주간·앵커 VWAP ──
+// 계산 ema·smma·bollinger 는 아래 «이동평균» 묶음(틱 보기와 같이 쓴다)
+/// mcVwma: Σ(종가 × 거래량) ÷ Σ거래량 · n봉 중 하나라도 거래량이 없으면 그 점은 없다 -- rows = [(시각, 종가, 거래량)]
+fn vwma(rows: &[(f64, f64, f64)], n: usize) -> Vec<(f64, f64)> {
+    let (mut pv, mut v, mut have) = (0.0, 0.0, 0);
+    rows.iter().enumerate().filter_map(|(j, &(t, c, q))| {
+        if q > 0.0 { pv += q * c; v += q; have += 1; }
+        if let Some(&(_, oc, qo)) = j.checked_sub(n).map(|k| &rows[k]).filter(|o| o.2 > 0.0) { pv -= qo * oc; v -= qo; have -= 1; }
+        (have == n).then(|| (t, pv / v))
+    }).collect()
+}
+/// 1주일 첫 봉 앞 = 서버 volPre(100시간)를 tf 봉으로 묶어 이어 붙인다(이어질 때만 -- 라이브 16시간만 볼 땐 사이가 빈다)
+fn vwma_rows(full: &[Candle], pre: &[[f64; 3]], tf_k: i64) -> Vec<(f64, f64, f64)> {
+    let (t0, mut rows) = (full.first().map_or(0, |c| c.time) as f64, Vec::<(f64, f64, f64)>::new());
+    for &[t, c, q] in pre {
+        let tt = crate::view::tft(tf_k, t as i64) as f64;
+        if tt >= t0 { continue; }
+        match rows.last_mut() { Some(a) if a.0 == tt => { a.1 = c; a.2 += q; } _ => rows.push((tt, c, q)) }
+    }
+    if rows.last().is_none_or(|a| a.0 + (300 * tf_k) as f64 != t0) { rows.clear(); }
+    rows.extend(full.iter().map(|c| (c.time as f64, c.close, c.volume)));
+    rows
+}
+fn val_at(m: &[(f64, f64)], t: f64) -> Option<f64> { m.binary_search_by(|e| e.0.total_cmp(&t)).ok().map(|k| m[k].1) }
+/// 볼린저(20, 2σ) · EMA 5·20 · VWMA 100 · SMMA 21·50 · 주간·앵커 VWAP -- 원본 그리는 차례 · 선 모양 = LINE_DEF 기본(mcLine.st 설정은 안 옮김)
+fn more(i: &In, o: &mut Out) {
+    let on = crate::inp::line_on;
+    let (g, bars) = (i.g, i.bars);
+    let f1 = |v: f64| fixed_num(v, 1);
+    let cx = |k: usize| f1(g.x_at(k) + g.bw / 2.0);
+    let full = crate::view::tf_candles(i.c5, i.tf_k); // chartTfFull
+    let tc: Vec<(f64, f64)> = full.iter().map(|c| (c.time as f64, c.close)).collect();
+    if on("bb") {
+        let bb = bollinger(&tc, 20, 2.0);
+        for j in [0, 2] {
+            let pts: Vec<[f64; 2]> = bars.iter().enumerate().filter_map(|(k, c)| bb.binary_search_by(|e| e.0.total_cmp(&(c.time as f64))).ok().map(|q| [cx(k), f1(g.y_at(bb[q].1[j]))])).collect();
+            if pts.len() > 1 { o.lines.push(E::Poly { pts, c: Col::Muted, a: 0.55, w: 1.0, dash: Some([3.0, 3.0]) }); }
+        }
+    }
+    // --ma-*(styles.css 62~67 -- 밝은 테마는 draw.rs light_rgba 가 바꾼다 · 지표 칩 견본과 같은 색)
+    let ma: [(&str, &str, f64, Col); 5] = [("ema5", "EMA 5", 1.2, Col::Rgb(0xe6, 0xd3, 0x6e)), ("ema20", "EMA 20", 1.4, Col::Rgb(0xf0, 0x8f, 0xc6)),
+        ("vwma", "VWMA 100", 1.6, Col::Rgb(0xd3, 0xc2, 0xff)), ("smma21", "SMMA 21", 1.4, Col::Rgb(0xc3, 0xe8, 0x8d)), ("smma50", "SMMA 50", 1.6, Col::Rgb(0x8e, 0xcb, 0xff))];
+    for (k, nm, w, c) in ma {
+        if !on(k) { continue; }
+        let m = match k {
+            "ema5" => ema(&tc, 5), "ema20" => ema(&tc, 20), "smma21" => smma(&tc, 21), "smma50" => smma(&tc, 50),
+            _ => vwma(&vwma_rows(&full, i.pre, i.tf_k), 100),
+        };
+        let pts: Vec<[f64; 2]> = bars.iter().enumerate().filter_map(|(q, b)| val_at(&m, b.time as f64).map(|v| [cx(q), f1(g.y_at(v))])).collect();
+        if pts.len() > 1 { o.lines.push(E::Poly { pts, c, a: 0.85, w, dash: None }); }
+        let Some(v) = bars.iter().rev().find_map(|b| val_at(&m, b.time as f64)) else { continue };
+        let y = g.y_at(v);
+        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, nm.into(), c)); }
+    }
+    // 주간·앵커 VWAP(/api/market-context profile -- 지금 값 하나라 가로선 · 위에서 아래 차례)
+    if !on("wvwap") { return; }
+    let wv = EXT.with(|e| e.borrow().wv);
+    let mut rows: Vec<(f64, &str, Col, [f64; 2], f64, f64)> = [(wv[0], "주간 VWAP", Col::Ink, [8.0, 4.0], 0.55), (wv[1], "앵커 VWAP·전일고", Col::Muted, [2.0, 3.0], 0.7), (wv[2], "앵커 VWAP·전일저", Col::Muted, [2.0, 3.0], 0.7)]
+        .into_iter().filter(|r| r.0 > 0.0).map(|(v, nm, c, d, a)| (v, nm, c, d, a, g.y_at(v))).collect();
+    rows.sort_by(|a, b| a.5.total_cmp(&b.5));
+    for (v, nm, c, dash, a, y) in rows {
+        if y < g.mt || y > g.plot_bottom { continue; }
+        o.lines.push(E::Poly { pts: vec![[g.ml, f1(y)], [g.ml + g.cw, f1(y)]], c, a, w: 1.2, dash: Some(dash) });
+        o.notes.push((v, nm.replace("앵커 VWAP·", "앵커 "), Col::Muted)); // 원본 «앵커·전일고» → 꼬리표·범례 CODE 가 «앵커 전일고»
     }
 }
 
@@ -439,7 +518,7 @@ fn vwap(i: &In, o: &mut Out) {
 /// 한 줄: band = 최대 고통 ±0.5%(화면 밖이면 데스크톱은 뺀다) · marker = 추세 전환(선 대신 플롯 오른쪽 끝 삼각형)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lv { pub val: f64, pub c: Col, pub label: String, pub width: f64, pub marker: bool, pub band: Option<[f64; 2]> }
-// ── 이동평균(app.js mcEma 6330 · mcSmma 6340 · mcBollinger 6317) -- 입력 [(봉 시각, 종가)] → [(봉 시각, 값)](n 봉째부터 · 원본 Map 넣은 차례). 틱 보기(tick.rs)가 쓴다 ──
+// ── 이동평균(app.js mcEma 6330 · mcSmma 6340 · mcBollinger 6317) -- 입력 [(봉 시각, 종가)] → [(봉 시각, 값)](n 봉째부터 · 원본 Map 넣은 차례). 틱 보기(tick.rs)·5분 겹침(more)이 쓴다 ──
 /// EMA(α = 2/(n+1) · 첫 값 = 처음 n봉 단순평균)
 pub fn ema(full: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
     let (a, nf, mut e) = (2.0 / (n as f64 + 1.0), n as f64, 0.0);
@@ -535,7 +614,7 @@ pub fn levels(map: Option<&Value>, all: Option<&Value>, trend: Option<&Value>, l
 #[derive(Default, Clone)]
 pub struct Tags { pub v: Vec<E>, pub band: Vec<E>, pub cur_y: Option<f64>, pub edge: Vec<[f64; 4]> }
 /// priceLabels(9166~ · 10588~ · 데스크톱 풋프린트 · legOn · LBL "C"): 현재가(cur = 알약 값) · 레벨(lv) · 선 이름(ns) → 화면 밖 지지·저항·고통 빼기 →
-///   겹침 회피(declutterTagY -- 선 이름이 있으면 19 · 없으면 22) → 차례대로 그리기 · 위 범례 두 줄. ponytail: CODE(앵커·HL 줄임)는 이 이름들엔 안 걸려 뺐다
+///   겹침 회피(declutterTagY -- 선 이름이 있으면 19 · 없으면 22) → 차례대로 그리기 · 위 범례 두 줄. CODE(앵커·HL 줄임)는 이름을 넣는 쪽이 미리 줄인다
 #[allow(clippy::too_many_arguments)]
 pub fn tags(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, lv: &[Lv], board: [f64; 4], dp: usize, m: Measure) -> Tags {
     let (mt, pb, f1) = (g.mt, g.plot_bottom, |v: f64| fixed_num(v, 1));
@@ -946,13 +1025,13 @@ struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, a
 thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 5], ..Default::default() }); }
 /// 코인을 바꾸면(inp.rs switch) 받은 것·묻기 시각을 비운다(S.all 은 둔다 -- 원본 fetchAll 도 안 지운다)
 pub fn reset() { ST.with(|s| { let mut s = s.borrow_mut(); let (all, at) = (s.all.take(), s.at[4]); *s = Store { all, ..Default::default() }; s.at = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, at]; }); }
-/// refreshTrend · refreshSwing(OB_ASSETS 만) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) · refreshSrLean(2초 · ETH 만 · 응답 = Kind::Srl → Feed::on_srl) ·
+/// refreshTrend · refreshSwing(모든 자산 -- 12-01 순수 계산 지표) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) · refreshSrLean(2초 · ETH 만 · 응답 = Kind::Srl → Feed::on_srl) ·
 ///   liq_tab.js fetchAll(10분 · 탭이 꺼져도 -- 풋프린트 «지지1 58%»·최대 고통) -- 숨으면 안 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
     if hidden { return; }
     ST.with(|s| {
         let mut s = s.borrow_mut();
-        for (k, (kind, gap, on, path)) in [(Kind::OvlTrend, 60e3, true, format!("/api/trend?asset={asset}")), (Kind::OvlSwing, 60e3, OB_ASSETS.contains(&asset), format!("/api/swing-lines?asset={asset}")),
+        for (k, (kind, gap, on, path)) in [(Kind::OvlTrend, 60e3, true, format!("/api/trend?asset={asset}")), (Kind::OvlSwing, 60e3, true, format!("/api/swing-lines?asset={asset}")),
                                           (Kind::OvlSit, 1e3, asset == "eth", "/api/situation".into()), (Kind::Srl, 2e3, asset == "eth", "/api/sr-lean".into()),
                                           (Kind::LiqAll, 600e3, true, "/api/liq-tab?asset=all".into())].into_iter().enumerate() {
             if on && now - s.at[k] >= gap { s.at[k] = now; out.push(Req::Get { kind, url: format!("{api}{path}") }); }
@@ -976,7 +1055,7 @@ pub fn on_get(kind: &str, body: Option<&str>) {
 /// 장면에 얹기(층 = 알약 뒤: 겹침 선 → 돌파 알약 → 추세 veto → #obfvg → #dirmk → 판 · 그 위 꼬리표 칸 = add_notes · 레벨 5분 = add_srl) -- c5 = chartFull · now = Date.now() ·
 ///   price = latestLivePriceByAsset · shown = 현재가 알약 값 · map = 1일 지도(latestLiquidationMap) · cs = candleHistoryByAsset(5분봉)
 #[allow(clippy::too_many_arguments)]
-pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, price: f64, shown: f64, asset: &str, map: Option<&Value>, cs: &[Candle], now: f64, m: Measure) -> crate::fp::Scene {
+pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, price: f64, shown: f64, asset: &str, map: Option<&Value>, cs: &[Candle], pre: &[[f64; 3]], now: f64, m: Measure) -> crate::fp::Scene {
     let (o, read) = ST.with(|s| {
         let s = s.borrow();
         let read = crate::dirb::read_now(s.sit.as_ref(), asset, now);
@@ -984,7 +1063,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
         let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) }]; // fpBoardBox(접힘 = 48)
         let bars = live_bars(c5, &sc.candles, tf_k);
         let lv = levels(map, s.all.as_ref(), s.trend.as_ref(), price, cs, tf_k, asset, &sc.candles);
-        let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv };
+        let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv, pre };
         (build(&i, m), read)
     });
     ST.with(|s| { let mut s = s.borrow_mut();
@@ -1036,7 +1115,8 @@ mod t {
               row_size: 1.0, off: 0.0, row_px: 1.0, current: 0.0, draw_cells: false, trade_x0: ml + cw, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: g["xrr"].as_f64().unwrap_or(0.0) }
     }
     fn nm(c: Col) -> &'static str {
-        match c { Col::Good => "good", Col::Bad => "bad", Col::Muted => "muted", Col::Neutral => "neutral", Col::Text => "text", Col::OnFill => "on-fill", Col::ChartBg => "chart-bg", Col::Ink => "ink", Col::Accent => "accent", BG => "bg", _ => "?" }
+        match c { Col::Good => "good", Col::Bad => "bad", Col::Muted => "muted", Col::Neutral => "neutral", Col::Text => "text", Col::OnFill => "on-fill", Col::ChartBg => "chart-bg", Col::Ink => "ink", Col::Accent => "accent", BG => "bg",
+                  Col::Rgb(0xe6, 0xd3, 0x6e) => "ma-ema5", Col::Rgb(0xf0, 0x8f, 0xc6) => "ma-ema20", Col::Rgb(0xd3, 0xc2, 0xff) => "ma-vwma", Col::Rgb(0xc3, 0xe8, 0x8d) => "ma-smma21", Col::Rgb(0x8e, 0xcb, 0xff) => "ma-smma50", _ => "?" }
     }
     /// 요소 → [종류, 수, 글](정답지 ovl_js.mjs flat 과 같은 모양)
     fn norm(e: &E) -> (String, Vec<f64>, String) {
@@ -1094,6 +1174,9 @@ mod t {
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js.as_array().unwrap()).enumerate() {
             let (c5, bars, g) = (candles(&s["c5"]), candles(&d["bars"]), geo(&s["G"]));
             crate::inp::set_lines(&s["ml"]); // 지표 팝업 스위치(없으면 기본값)
+            let pf = &s["mctx"]["profile"]; // 주간·앵커 VWAP(page.rs ext 가 market-context 에서 고르는 것)
+            set_ext(Ext { wv: ["vwap_week", "avwap_hi", "avwap_lo"].map(|q| pf[q].as_f64().unwrap_or(0.0)), ..Default::default() });
+            let pre: Vec<[f64; 3]> = serde_json::from_value(s["pre"].clone()).unwrap_or_default();
             // 사건
             let ev = dir_calc(&c5, c5[c5.len() - 1].time);
             let je = d["ev"].as_array().unwrap();
@@ -1125,14 +1208,15 @@ mod t {
             }
             n_lv += lv.len();
             let i = In { g: &g, bars: &bars, c5: &c5, tf_k, asset, panned: s["panned"].as_bool().unwrap(), price,
-                         dp: 1, trend: nn("trend"), swing: nn("swing"), board, cur: (price > 0.0).then_some(price), lv: &lv };
+                         dp: 1, trend: nn("trend"), swing: nn("swing"), board, cur: (price > 0.0).then_some(price), lv: &lv, pre: &pre };
             // 보이는 봉 = tfCandles(Object.assign) + formingVwap -- 정답지 봉과 필드까지 같아야 한다
             let tfb = crate::view::tf_candles(&c5, i.tf_k);
             let mine = live_bars(&c5, &tfb[tfb.len() - bars.len()..], i.tf_k);
             for (a, b) in mine.iter().zip(&bars) {
                 let q = |x: Option<f64>, y: Option<f64>| match (x, y) { (Some(x), Some(y)) => (x - y).abs() < 1e-9, (None, None) => true, _ => false };
                 assert!(a.time == b.time && [(a.open, b.open), (a.high, b.high), (a.low, b.low), (a.close, b.close), (a.volume, b.volume)].iter().all(|(x, y)| (x - y).abs() < 1e-9)
-                        && [(a.sma, b.sma), (a.atr, b.atr), (a.veto, b.veto), (a.drop, b.drop), (a.vn, b.vn), (a.vk, b.vk), (a.vwap, b.vwap), (a.vsd, b.vsd), (a.vcum, b.vcum)].iter().all(|(x, y)| q(*x, *y)), "입력 {k} 봉\nrtui {a:?}\n원본 {b:?}");
+                        && [(a.sma, b.sma), (a.atr, b.atr), (a.veto, b.veto), (a.drop, b.drop), (a.vn, b.vn), (a.vk, b.vk), (a.vwap, b.vwap), (a.vsd, b.vsd), (a.vcum, b.vcum),
+                           (a.svwap, b.svwap), (a.svsd, b.svsd), (a.svcum, b.svcum), (a.sstart, b.sstart)].iter().all(|(x, y)| q(*x, *y)) && a.sname == b.sname, "입력 {k} 봉\nrtui {a:?}\n원본 {b:?}");
             }
             let o = build(&i, &fw);
             let rows: Vec<Row> = serde_json::from_value(d["rows"].clone()).unwrap();
@@ -1181,12 +1265,40 @@ mod t {
         assert_eq!(rsi(&[1.0, 2.0, 1.0], 2)[1..], [100.0, 100.0 - 100.0 / 1.5]); // 둘째: 위 .25 · 아래 .5
     }
 
-    /// 묻기: 트렌드·스윙 60초 · 상황 1초 · 스윙은 4코인만 · 상황은 ETH 만 · 스윙 실패 = 마지막 정상값
+    /// 이동평균·볼린저 = 원본 mcEma·mcSmma·mcBollinger·mcVwma 를 같은 입력(ovl_in.json 0번 c5 · volPre 흉내 30봉)으로 node 에서 돌린 값(1e-9)
+    #[test]
+    fn ma_js_parity() {
+        let c5 = candles(&fx("ovl_in.json")[0]["c5"]);
+        let tc: Vec<(f64, f64)> = c5.iter().map(|c| (c.time as f64, c.close)).collect();
+        let t0 = c5[0].time as f64;
+        let pre: Vec<[f64; 3]> = (0..30).map(|k| [t0 - 300.0 * (30 - k) as f64, 3000.0 + k as f64, 10.0 + k as f64]).collect();
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs().max(1.0);
+        // (이름, 값, 개수, 첫, 가운데, 끝, 합) -- 볼린저 값 = 하단 + 2 × 중앙 + 3 × 상단
+        let one = |nm: &str, v: Vec<(f64, f64)>, n: usize, pts: [(f64, f64); 3], sum: f64| {
+            assert_eq!(v.len(), n, "{nm} 개수");
+            for (t, x) in pts { assert!(near(val_at(&v, t).unwrap(), x), "{nm} {t}: {:?} vs {x}", val_at(&v, t)); }
+            assert!(near(v.iter().map(|e| e.1).sum(), sum), "{nm} 합");
+            assert_eq!(v[0].0, pts[0].0, "{nm} 첫 봉");
+        };
+        one("ema5", ema(&tc, 5), 2294, [(1793146800.0, 3004.442), (1793491200.0, 3058.532358551861), (1793835300.0, 3020.0542587937734)], 7433475.547482418);
+        one("ema20", ema(&tc, 20), 2279, [(1793151300.0, 3002.5245000000004), (1793493300.0, 3056.0722641874486), (1793835300.0, 3019.130288830888)], 7388318.819506104);
+        one("smma21", smma(&tc, 21), 2278, [(1793151600.0, 3002.6719047619044), (1793493600.0, 3057.3815982149263), (1793835300.0, 3021.0584653519913)], 7385103.370692947);
+        one("smma50", smma(&tc, 50), 2249, [(1793160300.0, 3007.001800000001), (1793497800.0, 3076.848643915646), (1793835300.0, 3044.3464287310967)], 7296351.564992174);
+        one("vwma", vwma(&vwma_rows(&c5, &pre, 1), 100), 2229, [(1793166300.0, 3014.281840903629), (1793500800.0, 3058.4168565121417), (1793835300.0, 3032.6128050397892)], 7237264.949595586);
+        let bb: Vec<(f64, f64)> = bollinger(&tc, 20, 2.0).into_iter().map(|(t, b)| (t, b[0] + 2.0 * b[1] + 3.0 * b[2])).collect();
+        one("bb", bb, 2279, [(1793151300.0, 2997.4629212934833 + 2.0 * 3002.5245 + 3.0 * 3007.5860787065167), (1793493300.0, 3051.3538522336253 + 2.0 * 3057.157 + 3.0 * 3062.960147766375),
+                             (1793835300.0, 3013.7035388458016 + 2.0 * 3018.6075 + 3.0 * 3023.5114611541985)], 44414182.69685614);
+        // 양성 대조: volPre 가 안 이어지면(한 봉 빈다) 첫 점이 69봉 → 99봉 뒤로
+        assert_eq!(vwma(&vwma_rows(&c5, &pre[..29], 1), 100)[0].0, t0 + 99.0 * 300.0);
+    }
+
+    /// 묻기: 트렌드·스윙 60초 · 상황 1초 · 스윙은 모든 자산(주식도) · 상황은 ETH 만 · 스윙 실패 = 마지막 정상값
     #[test]
     fn poll() {
         let mut out = vec![];
         tick(1e6, false, "soxl", "", &mut out);
-        assert_eq!(out, vec![Req::Get { kind: Kind::OvlTrend, url: "/api/trend?asset=soxl".into() }, Req::Get { kind: Kind::LiqAll, url: "/api/liq-tab?asset=all".into() }]);
+        assert_eq!(out, vec![Req::Get { kind: Kind::OvlTrend, url: "/api/trend?asset=soxl".into() }, Req::Get { kind: Kind::OvlSwing, url: "/api/swing-lines?asset=soxl".into() },
+                             Req::Get { kind: Kind::LiqAll, url: "/api/liq-tab?asset=all".into() }]);
         out.clear();
         tick(1e6 + 60e3, true, "eth", "", &mut out);
         tick(1e6 + 60e3, false, "eth", "", &mut out);
