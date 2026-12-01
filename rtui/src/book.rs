@@ -21,8 +21,11 @@ const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // fp.rs 칸과 같은 단
 
 /// 기울기(/api/tilt): 센 초 · OBI-25 · QI · [(초, OBI-25)]
 pub struct Tilt { pub ts: f64, pub obi25: f64, pub qi: Option<f64>, pub hist: Vec<(f64, f64)> }
-struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt> }
-thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None, tbusy: false, tilt: None }) }; }
+/// 틱 보기 바닥 긴 띠(12-01 시안): 열쇠 "코인/agg" · 지난 묻기 · 답 대기 · 래스터(cols 900 × agg 초)
+struct Long { key: String, at: f64, busy: bool, ras: Option<(Ras, f64)> }
+struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt>, long: Long }
+thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None, tbusy: false, tilt: None,
+    long: Long { key: String::new(), at: f64::NEG_INFINITY, busy: false, ras: None } }) }; }
 /// 선 세기 끝 = |OBI| 0.5 · 기울기가 «지금»보다 이만큼 넘게 묵으면 안 칠한다(초)
 const FULL: f64 = 0.5;
 const STALE_S: f64 = 5.0;
@@ -37,6 +40,25 @@ pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) 
         (s.busy, s.at) = (true, now);
         out.push(Req::Get { kind: Kind::Book, url: format!("{api}/api/flow/heatmap?symbol={asset}usdt&cols=300&agg=1") });
         if !s.tbusy { s.tbusy = true; out.push(Req::Get { kind: Kind::Tilt, url: format!("{api}/api/tilt?asset={asset}") }); }
+    });
+}
+/// 긴 띠 묻기(틱 보기가 켜졌을 때만 tick.rs 가 부른다): agg 초마다(열 하나가 새로 차는 주기) · 코인·길이가 바뀌면 비우고 바로 · 답 전엔 다시 안 묻는다
+pub fn tick_long(now: f64, asset: &str, api: &str, agg: u32, out: &mut Vec<Req>) {
+    ST.with(|t| {
+        let l = &mut t.borrow_mut().long;
+        let key = format!("{asset}/{agg}");
+        if key != l.key { *l = Long { key, at: f64::NEG_INFINITY, busy: false, ras: None }; }
+        if l.busy || now - l.at < agg as f64 * 1000.0 { return; }
+        (l.busy, l.at) = (true, now);
+        out.push(Req::Get { kind: Kind::BookLong, url: format!("{api}/api/flow/heatmap?symbol={asset}usdt&cols=900&agg={agg}") });
+    });
+}
+/// 긴 띠 답: 실패 = 옛 래스터 그대로
+pub fn on_long(body: Option<&str>) {
+    ST.with(|t| {
+        let l = &mut t.borrow_mut().long;
+        l.busy = false;
+        if let Some(j) = body.and_then(|b| serde_json::from_str::<Value>(b).ok()) { if let Some(r) = ras(&j) { l.ras = Some((r, j["scale"].as_f64().unwrap_or(f64::NAN))); } }
     });
 }
 /// 답: 실패·못 읽음 = 옛 래스터 그대로 · scale = 그 판의 int8 눈금(±127 에 해당하는 수량)
@@ -67,15 +89,19 @@ fn fresh<T>(f: impl FnOnce(&Tilt) -> T) -> Option<T> {
 pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >= QI_MIN) }
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) { draw_now_in(g, span(g)) }
 /// 받은 띠의 (지난 창 중간가 최저, 최고, 호가 칸) -- 틱 보기 «호가» 기둥이 제 세로 범위로 쓴다(12-01 · 없으면 None)
-pub fn mid_range() -> Option<(f64, f64, f64)> {
-    ST.with(|t| t.borrow().ras.as_ref().and_then(|(r, _)| {
-        let (lo, hi) = r.mid.iter().filter(|m| m.is_finite() && **m > 0.0).fold((f64::INFINITY, f64::NEG_INFINITY), |a, m| (a.0.min(*m), a.1.max(*m)));
-        lo.is_finite().then_some((lo, hi, r.bs))
-    }))
+pub fn mid_range() -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().ras.as_ref().and_then(|(r, _)| mid_of(r))) }
+/// 긴 띠의 같은 값(틱 보기 바닥 띠 세로 범위)
+pub fn long_range() -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().long.ras.as_ref().and_then(|(r, _)| mid_of(r))) }
+fn mid_of(r: &Ras) -> Option<(f64, f64, f64)> {
+    let (lo, hi) = r.mid.iter().filter(|m| m.is_finite() && **m > 0.0).fold((f64::INFINITY, f64::NEG_INFINITY), |a, m| (a.0.min(*m), a.1.max(*m)));
+    lo.is_finite().then_some((lo, hi, r.bs))
 }
 /// 같은 띠를 다른 가로 자리(x0, x1)에 -- 틱 보기 «호가» 기둥(tick.rs · 세로 = g 의 가격 축)
-pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) {
-    let (mut v, i) = ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw_in(g, r, *sc, xs); (v, Some(i)) }));
+pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, false) }
+/// 긴 띠(틱 보기 바닥) -- 기울기 색은 5분 띠와 같은 이력(/api/tilt 330초)이라 오른쪽 끝 몇 px 만 칠해진다
+pub fn draw_long_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, true) }
+fn draw_sel(g: &Geo, xs: (f64, f64), long: bool) -> (Vec<Prim>, Option<Info>) {
+    let (mut v, i) = ST.with(|t| { let s = t.borrow(); if long { s.long.ras.as_ref() } else { s.ras.as_ref() }.map_or((vec![], None), |(r, sc)| { let (v, i) = draw_in(g, r, *sc, xs, long); (v, Some(i)) }) });
     if let Some(i) = &i {
         // 중간가 선(흰 Ink 선 하나)을 기울기 색 선으로 갈아 끼운다 -- 칸 위 · 글 아래 같은 자리
         if let Some(k) = v.iter().position(|p| matches!(p, Prim::Line { c: Col::Ink, .. })) {
@@ -89,7 +115,7 @@ pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) {
 pub fn tint(g: &Geo, i: &Info, pts: &[[f64; 2]], t: &Tilt) -> Vec<Prim> {
     let span = i.cols as f64 * i.dt / i.w as f64;
     let obi = |x: f64| {
-        let tc = i.t0 + (x - i.x0) / i.w as f64 * i.cols as f64 * i.dt;
+        let tc = i.t0 + (x - i.x0) / (i.w as f64 * i.sx) * i.cols as f64 * i.dt;
         let v: Vec<f64> = t.hist.iter().filter(|h| (h.0 + 0.5 - tc).abs() < span.max(1.0) / 2.0).map(|h| h.1).collect();
         (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
     };
@@ -126,14 +152,17 @@ pub fn tint(g: &Geo, i: &Info, pts: &[[f64; 2]], t: &Tilt) -> Vec<Prim> {
 pub fn span(g: &Geo) -> (f64, f64) { (g.trade_x0 + 4.0, crate::profile::cols(g).0 - 6.0) }
 
 /// 호버가 읽는 칸 격자
-pub struct Info { pub x0: f64, pub x1: f64, w: usize, k_lo: i64, nk: usize, bs: f64, off: f64, sum: Vec<[f64; 2]>, t0: f64, dt: f64, cols: usize, scale: f64 }
+/// sx = 칸 하나의 화면 폭(띠 폭이 열 수보다 넓으면 열 하나 = 칸 하나를 늘린다 · 아니면 1)
+pub struct Info { pub x0: f64, pub x1: f64, w: usize, k_lo: i64, nk: usize, bs: f64, off: f64, sum: Vec<[f64; 2]>, pub t0: f64, pub dt: f64, pub cols: usize, scale: f64, sx: f64 }
 
 fn txt(x: f64, y: f64, s: &str, anchor: Anchor) -> Prim { Prim::Mono { x, y, s: s.into(), size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor, halo: true, clip: Clip::No } }
 
-pub fn draw(g: &Geo, r: &Ras, scale: f64) -> (Vec<Prim>, Info) { draw_in(g, r, scale, span(g)) }
-fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64)) -> (Vec<Prim>, Info) {
+pub fn draw(g: &Geo, r: &Ras, scale: f64) -> (Vec<Prim>, Info) { draw_in(g, r, scale, span(g), false) }
+/// stretch = 띠 폭이 열 수보다 넓으면 열을 늘린다(긴 띠만 -- 5분 띠는 정답지대로 빈 1px)
+fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64), stretch: bool) -> (Vec<Prim>, Info) {
     let (top, bot) = (g.mt, g.plot_bottom);
-    let w = (x1 - x0).floor().max(1.0) as usize;
+    let wf = (x1 - x0).floor().max(1.0) as usize;
+    let (w, sx) = if stretch && wf > r.cols { (r.cols, (x1 - x0) / r.cols as f64) } else { (wf, 1.0) }; // 틱 보기 바닥 띠(~1800px · 900열) -- 빈 1px 줄무늬 대신 열을 늘림
     let bs = r.bs.max(g.row_size);
     let k_of = |i: usize| (((r.blo + i as f64) * r.bs + r.bs / 2.0 + g.off + 1e-9) / bs).floor() as i64;
     let k_lo = k_of(0);
@@ -155,18 +184,19 @@ fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64)) -> (Vec<Prim>, In
             let a = SHADES[(((s / n).abs() / 127.0 * 4.0).floor() as usize).min(3)];
             let (y_t, y_b) = (top.max(g.y_at(p + bs / 2.0)), bot.min(g.y_at(p - bs / 2.0)));
             if y_b - y_t < 0.5 { continue; }
-            v.push(Prim::Rect { x: x0 + px as f64, y: y_t, w: 1.0, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
+            v.push(Prim::Rect { x: x0 + px as f64 * sx, y: y_t, w: sx, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
         }
     }
     // 중간가 = 그 1px 열에 든 초들의 평균(1초 값 그대로면 열마다 튀어 띠를 가린다)
     let mut ms = vec![[0.0f64; 2]; w];
     for c in 0..r.cols { let m = r.mid[c]; if m.is_finite() && m > 0.0 { ms[px_of(c)][0] += m; ms[px_of(c)][1] += 1.0; } }
-    let pts: Vec<[f64; 2]> = (0..w).filter(|&px| ms[px][1] > 0.0).map(|px| [x0 + px as f64 + 0.5, top.max(bot.min(g.y_at(ms[px][0] / ms[px][1])))]).collect();
+    let pts: Vec<[f64; 2]> = (0..w).filter(|&px| ms[px][1] > 0.0).map(|px| [x0 + (px as f64 + 0.5) * sx, top.max(bot.min(g.y_at(ms[px][0] / ms[px][1])))]).collect();
     if pts.len() > 1 { v.push(Prim::Line { pts, c: Col::Ink, a: 0.9, lw: 1.2, dash: None, clip: Clip::No }); }
-    v.push(txt(x0, bot - 5.0, &format!("{}분 전", (r.cols as f64 * r.dt / 60.0).round()), Anchor::Start));
+    let m = r.cols as f64 * r.dt / 60.0;
+    v.push(txt(x0, bot - 5.0, &if m >= 90.0 { format!("{}시간 전", (m / 6.0).round() / 10.0) } else { format!("{}분 전", m.round()) }, Anchor::Start));
     v.push(txt(x1, bot - 5.0, "지금", Anchor::End));
     v.push(Prim::Line { pts: vec![[x1 + 0.5, top], [x1 + 0.5, bot]], c: Col::SoftLine, a: 1.0, lw: 1.0, dash: None, clip: Clip::No });
-    (v, Info { x0, x1, w, k_lo, nk, bs, off: g.off, sum, t0: r.t0, dt: r.dt, cols: r.cols, scale })
+    (v, Info { x0, x1, w, k_lo, nk, bs, off: g.off, sum, t0: r.t0, dt: r.dt, cols: r.cols, scale, sx })
 }
 
 fn fq(q: f64) -> String { if q >= 1000.0 { format!("{}k", to_fixed(q / 1000.0, 1)) } else if q >= 10.0 { to_fixed(q, 0) } else { to_fixed(q, 1) } } // app.js 11260 fmtQ
@@ -174,8 +204,8 @@ fn hms(t: f64, tz_off_min: i64) -> String { let d = ((t.floor() as i64) - tz_off
 
 /// 칸 위 툴팁 줄(빈 = 숨김 · 원본 툴팁 문법: 첫 줄 = 쪽 색 굵은 값 · 흰 풀이 · 끝 = 흐린 .7 주석) -- (mx, 가격) = svg 좌표·커서 가격
 pub fn tip(f: &Info, mx: f64, price: f64, tz_off_min: i64, dp: usize, unit: &str) -> Vec<Vec<(String, Option<(Col, f64)>, u16)>> {
-    if !(mx >= f.x0 && mx < f.x0 + f.w as f64) { return vec![]; }
-    let px = ((mx - f.x0).floor() as usize).min(f.w - 1);
+    if !(mx >= f.x0 && mx < f.x0 + f.w as f64 * f.sx) { return vec![]; }
+    let px = (((mx - f.x0) / f.sx).floor() as usize).min(f.w - 1);
     let k = ((price + f.off) / f.bs).floor() as i64;
     if k < f.k_lo || k >= f.k_lo + f.nk as i64 { return vec![]; }
     let [s, n] = f.sum[px * f.nk + (k - f.k_lo) as usize];
@@ -206,7 +236,7 @@ mod t {
                       y_min: 1600.0, y_max: 1700.0, y_span: 100.0, slot: 10.0, x0b: 0.0, bw: 8.0, row_size: 0.5, off: 0.0, row_px: 4.0, current: 1650.0, draw_cells: true,
                       trade_x0: 1201.0, trade_w: 66.0, dt_w: 48.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 1490.0 };
         // 열 4개(x0 = 100 · 열 하나 = 1초) · 초 0·1 은 이력 없음 · 2 = +0.5(세기 4) · 3 = −0.1(세기 1)
-        let i = Info { x0: 100.0, x1: 104.0, w: 4, k_lo: 0, nk: 1, bs: 0.5, off: 0.0, sum: vec![], t0: 0.0, dt: 1.0, cols: 4, scale: 1.0 };
+        let i = Info { x0: 100.0, x1: 104.0, w: 4, k_lo: 0, nk: 1, bs: 0.5, off: 0.0, sum: vec![], t0: 0.0, dt: 1.0, cols: 4, scale: 1.0, sx: 1.0 };
         let pts: Vec<[f64; 2]> = (0..4).map(|px| [100.0 + px as f64 + 0.5, 400.0]).collect();
         let t = Tilt { ts: 3.0, obi25: -0.1, qi: None, hist: vec![(2.0, 0.5), (3.0, -0.1)] };
         let v = tint(&g, &i, &pts, &t);
