@@ -66,6 +66,13 @@ fn fresh<T>(f: impl FnOnce(&Tilt) -> T) -> Option<T> {
 /// 현재가 알약 테두리(fp.rs)가 읽는 QI -- 문턱 아래·낡음 = None
 pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >= QI_MIN) }
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) { draw_now_in(g, span(g)) }
+/// 받은 띠의 (지난 창 중간가 최저, 최고, 호가 칸) -- 틱 보기 «호가» 기둥이 제 세로 범위로 쓴다(12-01 · 없으면 None)
+pub fn mid_range() -> Option<(f64, f64, f64)> {
+    ST.with(|t| t.borrow().ras.as_ref().and_then(|(r, _)| {
+        let (lo, hi) = r.mid.iter().filter(|m| m.is_finite() && **m > 0.0).fold((f64::INFINITY, f64::NEG_INFINITY), |a, m| (a.0.min(*m), a.1.max(*m)));
+        lo.is_finite().then_some((lo, hi, r.bs))
+    }))
+}
 /// 같은 띠를 다른 가로 자리(x0, x1)에 -- 틱 보기 «호가» 기둥(tick.rs · 세로 = g 의 가격 축)
 pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) {
     let (mut v, i) = ST.with(|t| t.borrow().ras.as_ref().map_or((vec![], None), |(r, sc)| { let (v, i) = draw_in(g, r, *sc, xs); (v, Some(i)) }));
