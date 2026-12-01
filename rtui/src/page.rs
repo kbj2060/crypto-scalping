@@ -258,7 +258,7 @@ impl Page {
             crate::set_cur(c.k.slot());
             let w = c.k == K::Main && c.ch.view.want_week();
             c.ch.feed.tick(now, hidden, w);
-            if c.k == K::Main && self.l.mode == Mode::Narrow { // 1단 호가 기둥·막대 계기(refreshFlowHeatmap -- 원본 2단은 그리지 않는다)
+            if c.k == K::Main && (self.l.mode == Mode::Narrow || crate::tick::on()) { // 1단 호가 기둥·막대 계기(refreshFlowHeatmap -- 원본 2단은 그리지 않는다) · 틱 보기 호가벽·호가 기둥(tick.rs)
                 let bar_s = if crate::fp1m::on() { 60.0 } else { 300.0 * c.ch.view.tf_k as f64 };
                 crate::bookcol::tick(now, hidden, &c.ch.feed.asset, &c.ch.feed.urls.api, crate::bookcol::agg(c.ch.view.bars, bar_s), &mut c.ch.feed.out);
             }

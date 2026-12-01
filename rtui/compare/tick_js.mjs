@@ -13,7 +13,8 @@ const cut = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
 const fn = (name) => { const m = new RegExp("\\n(async )?function " + name + "\\(").exec(app); if (!m) throw name; return app.slice(m.index, app.indexOf("\n}\n", m.index) + 3); };
 const APP = [cut("const ASSET_CONFIG = {", "\n// 풋프린트·1초"), "const pxDp = " + cut("const pxDp = ", "\n").slice("const pxDp = ".length),
   fn("execSymbolFor"), fn("snapshotAccountPosition"), fn("entryUsdt"), fn("armedBasis"), fn("armedLinesNow"),
-  cut("const DENSITY_STOPS_DARK", "\n// 가격 꼬리표"), cut("function clamp01(v) {", "\nfunction clampNum")].join("\n");
+  cut("const DENSITY_STOPS_DARK", "\n// 가격 꼬리표"), cut("function clamp01(v) {", "\nfunction clampNum"),
+  cut("const LINE_DEF = {", "\nlet lineCfg"), fn("mcBollinger"), fn("mcEma"), fn("mcSmma")].join("\n");
 
 // ── 지어낸 입력 ──
 let seed = 23;
@@ -61,6 +62,10 @@ const CASES = [
   { flat: true, zeroVol: true, hover: { n: 5000, i: 20, y: 200 }, acct: { tp_level: 3000.5, sl_level: 2999.5 } },
   { k: 260, hover: { n: 100, i: 250, y: 30 }, W: [700, 700, 700, 1060, 1060], H: [420, 420, 420, 420, 420] },
   { tie: true, hover: null, dens: false },
+  // 12-01 지표 선(EMA·SMMA·볼린저 -- mcLine 켬) · 호가벽(latestFlowHeatmap.book) -- 앞 열 입력은 그대로(새 경우는 끝에만 · 난수 차례 안 바뀜)
+  { ind: true, book: true, k: 120, hover: { n: 500, i: 60, y: 90 }, acct: { tp_level: 3020, sl_level: 2985 } },
+  { ind: true, book: true, k: 30, dens: false, hover: null, W: [400, 400, 400, 600, 600], H: [240, 240, 240, 240, 240] },
+  { asset: "xrp", p0: 0.62, dp: 4, vol: 0.002, ind: true, book: true, k: 60, hover: null, big: null },
 ].map((c) => ({ ...base, ...c }));
 
 // ── 가짜 캔버스(bbm_js.mjs 와 같은 꼴 · 글꼴 굵기 없음 = 400) ──
@@ -99,7 +104,7 @@ function run(c) {
   };
   env.window = env;
   const px = new Proxy(env, { has: (t, k) => k !== Symbol.unscopables, get: (t, k) => (k in t ? t[k] : globalThis[k]), set: (t, k, v) => { t[k] = v; return true; } });
-  new Function("px", `with (px) { ${APP}\n window.densityColor = densityColor; window.snapshotAccountPosition = snapshotAccountPosition; window.entryUsdt = entryUsdt; window.armedLinesNow = armedLinesNow; window.pxDp = pxDp; }`)(px);
+  new Function("px", `with (px) { ${APP}\n window.lineSt = lineSt; window.mcEma = mcEma; window.mcSmma = mcSmma; window.mcBollinger = mcBollinger; window.densityColor = densityColor; window.snapshotAccountPosition = snapshotAccountPosition; window.entryUsdt = entryUsdt; window.armedLinesNow = armedLinesNow; window.pxDp = pxDp; }`)(px);
   new Function("px", `with (px) { ${src} }`)(px);
   const S = env.__S, d = {};
   let id0 = 100;
@@ -115,6 +120,11 @@ function run(c) {
   if (c.hover) { const rs = all(c.hover.n), r = rs[Math.min(c.hover.i, rs.length - 1)]; hover = { t: c.hover.before ? r[1] - 1 : r[1], n: c.hover.n, y: c.hover.y }; }
   if (c.hover && c.hover.onBig && big.length) hover.t = big.find((b) => b[1] >= all(c.hover.n)[0][1])[1];
   const acct = c.acct ? ACCT(price, c.acct) : null, dens = c.dens ? DENS(price) : null;
+  const bs = c.dp > 2 ? 0.0005 : 0.5, b0 = Math.floor(price * 0.994 / bs);   // 호가 빈: 지금가 아래 + 매수 · 위 − 매도 · 가끔 0 · 큰 벽 몇
+  const book = c.book ? { bin_lo: b0, bin_size: bs, q: Array.from({ length: Math.ceil(price * 0.012 / bs) }, (_, i) => { const pr = (b0 + i + 0.5) * bs, v = rnd() < 0.15 ? 0 : r2(rnd() * (rnd() < 0.05 ? 400 : 30), 3); return pr < price ? v : -v; }) } : null;
+  if (book) { const nb = Math.floor((price - b0 * bs) / bs); book.q[nb - 3] = book.q[nb - 9] = 500; }   // 매수 쪽 가장 큰 벽 동률(먼저 넘은 것 = 가로선)
+  if (c.ind) env.mcLine = { st: {}, ema5: true, ema20: true, smma21: true, smma50: true, bb: true };
+  env.latestFlowHeatmap = book ? { asset: c.asset, book } : null;
   env.latestLivePriceByAsset[c.asset] = price; env.latestBinanceAccount = acct;
   env.liquidationDensityHistory = () => (dens ? [{ tsMs: 0, ...dens }] : []);
   Object.assign(S, { on: true, asset: c.asset, d: JSON.parse(JSON.stringify(d)), big: JSON.parse(JSON.stringify(big)), hover, err: c.err, ord: c.ord });
@@ -135,7 +145,7 @@ function run(c) {
     L.pointermove({ clientX: x, clientY: y });
     out.at.push([n, x, S.hover ? S.hover.t : null]);
   }
-  return { inp: { asset: c.asset, ord: c.ord, err: c.err, d, big, hover, acct, price, dens, W: c.W, H: c.H, at }, out };
+  return { inp: { asset: c.asset, ord: c.ord, err: c.err, d, big, hover, acct, price, dens, W: c.W, H: c.H, at, ...(c.ind ? { ind: true } : {}), ...(book ? { book } : {}) }, out };
 }
 
 const res = CASES.map(run);
