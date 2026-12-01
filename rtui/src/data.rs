@@ -34,7 +34,7 @@ pub struct MarketHistory {
     pub candles: Vec<Candle>,
 }
 
-/// /api/footprint-week (app.js maybeFetchFpWeek 가 읽는 칸 중 이 카드가 쓰는 것 -- oi·volPre 는 범위 밖 레인)
+/// /api/footprint-week (app.js maybeFetchFpWeek 가 읽는 칸 중 이 카드가 쓰는 것 -- oi 는 OI 레인 · volPre 는 VWMA)
 #[derive(Deserialize)]
 pub struct Week {
     #[serde(default)]
@@ -46,6 +46,9 @@ pub struct Week {
     /// 신규계약 5분 [시각, ΔOI, …](fpWeek.oi)
     #[serde(default)]
     pub oi: Vec<Vec<f64>>,
+    /// 1주일 첫 봉 앞 100시간 5분봉 [시각, 종가, 거래량](VWMA 100 이 1주일 첫 봉부터 서게 -- mcVwma)
+    #[serde(default, rename = "volPre")]
+    pub vol_pre: Vec<[f64; 3]>,
 }
 
 /// /api/liquidation-5m-history 응답(app.js refreshLiquidation5mSignal 3257 · 꼬리 3215) -- warmed_up 이 아니면 빈 목록
@@ -186,6 +189,24 @@ pub struct Candle {
     pub vsd: Option<f64>,
     #[serde(default)]
     pub vcum: Option<f64>,
+    /// 시장 세션 VWAP(vsess 켬 -- 아시아·유럽·미국 개장부터 · sstart = 개장 시각 초 · sname = 세션 이름)
+    #[serde(default)]
+    pub svwap: Option<f64>,
+    #[serde(default)]
+    pub svsd: Option<f64>,
+    #[serde(default)]
+    pub svcum: Option<f64>,
+    #[serde(default)]
+    pub sstart: Option<f64>,
+    /// SESS 의 몇째(글자를 두면 Copy 가 깨진다)
+    #[serde(default, deserialize_with = "de_sess")]
+    pub sname: Option<u8>,
+}
+/// 세션 이름(rtserve mhist.rs SESSIONS)
+pub const SESS: [&str; 3] = ["아시아", "유럽", "미국"];
+/// 모르는 이름 = None(원본 mcVwapOf 의 «세션»)
+fn de_sess<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.and_then(|s| SESS.iter().position(|n| *n == s)).map(|k| k as u8))
 }
 
 impl Candle {

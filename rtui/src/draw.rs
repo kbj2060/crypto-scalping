@@ -46,6 +46,9 @@ fn light_rgba(c: Col) -> Option<(u8, u8, u8, f64)> {
         Col::HoverLine => (20, 26, 40, 0.30), Col::Spot => (0x6b, 0x46, 0xc9, 1.0), Col::Neutral => (0x14, 0x1a, 0x28, 1.0), Col::White => (20, 26, 40, 1.0),
         Col::Lev25 => (0x4a, 0x52, 0xb8, 1.0), Col::Lev50 => (0x9a, 0x7a, 0x12, 1.0),
         Col::Rgb(46, 52, 62) => (255, 255, 255, 0.72 / 0.92), // --panel-strong(다크 .92 를 a 로 넘기는 곳들 -- 글래스 rgba(255,255,255,.72))
+        // --ma-ema5·ema20·vwma·smma21·smma50(styles.css 132~136 -- 이동평균 선·지표 칩 견본)
+        Col::Rgb(0xe6, 0xd3, 0x6e) => (0x6b, 0x5c, 0x00, 1.0), Col::Rgb(0xf0, 0x8f, 0xc6) => (0xa1, 0x30, 0x6e, 1.0), Col::Rgb(0xd3, 0xc2, 0xff) => (0x5a, 0x3f, 0xae, 1.0),
+        Col::Rgb(0xc3, 0xe8, 0x8d) => (0x4a, 0x6a, 0x00, 1.0), Col::Rgb(0x8e, 0xcb, 0xff) => (0x1f, 0x5c, 0x99, 1.0),
         _ => return None,
     })
 }

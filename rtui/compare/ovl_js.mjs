@@ -15,11 +15,11 @@ const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i <
 const lib = [cut("// DIRCALC-BEGIN", "// DIRCALC-END"), fn("measIdx"), fn("measDur"), fn("dirTri"), fn("dirPill"), fn("dirReadNow"), line("const dirReadH = "), line("const fpBoardBox = "),
   line("const FPB_W = "), line("const OB_ASSETS = "), line("const DIRMK_ASSETS = "), line("const dirOn = "), line("const dirWant = "), line("let dirMemo = "), line("const mcLine = "),
   cut("\nconst LINE_DEF = ", "\nconst LS_DASH"), line("const LS_DASH = "), line("const LS_COL = "), fn("lineSt"), fn("renderDirMarks"),
-  fn("formingVwap"), line("const tfT = "), line("const tfCMemo = "), fn("tfCandles"), fn("mcVwapOf"), line("const obWant = "), line("const OB_N = "), line("const obMemo = "), line("const OB_STAT = "),
+  fn("formingVwap"), line("const tfT = "), line("const barSecs = "), line("const chartTfFull = "), fn("mcBollinger"), fn("mcEma"), fn("mcSmma"), fn("mcVwma"), line("const tfCMemo = "), fn("tfCandles"), fn("mcVwapOf"), line("const obWant = "), line("const OB_N = "), line("const obMemo = "), line("const OB_STAT = "),
   fn("obFvgCalc"), fn("renderObFvg"), line("const SR_LEAN_POLL_MS = "), line("let latestSrLean = "), line("const srLeanNowS = "), fn("srLeanRead"), fn("renderSrLean"),
   fn("reach24"), line("const pctTxt = "), line("const lineDig = "), line("const lineFmt = "), fn("srLevelsLive"), fn("liqSweepIdx"), fn("liqMapKnownUntilSec"), fn("painFarLevels"),
   fn("nearestLiquidationLevel"), fn("trendFlipLevels"), line("const MARKER_W = "), fn("markerPoints")].join("\n");
-const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ③ 볼린저") + cut("      // ③ 일봉 SMA50", "      // ④ HL 고래");   // VWAP ±σ 포함
+const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ④ HL 고래");   // VWAP ±σ · 볼린저 · 이동평균 다섯 · 주간·앵커 VWAP 포함(12-01)
 const vetoSnip = cut("  // ── 추세 veto", "\n  // ── 청산맵 신호 마커");
 // 선 이름 꼬리표 칸(fpNotes): 현재가 꼬리표 자리 미리 셈(+ 첫 겹침 회피) · 꼬리표 칸 합류·다시 겹침 회피 · 범례/색 눈금 정의 · 색 눈금 갈래(legOn) · 위 범례 두 줄
 // 11-29 열둘째: riskLevels 넣기(최대 고통 띠 = bgI) · 화면 밖 지지·저항·고통 빼기 · 레벨 꼬리표 그리기(지지·저항 띠 · 고통 점선 · 추세 전환 삼각형 · 판 옆 왼쪽 상자)까지 루프 통째
@@ -119,7 +119,22 @@ const cases = [
   { tfK: 1, n: 60, endAt: 0, ml: { vwap: false }, trend: { ok: true, sma50: sma(0, 3000) }, swing: null, price: 3001.2, ypad: [0, -45] },
   { src: c5k, tfK: 6, n: 40, endAt: 0, trend: { ok: true, sma50: sma(0) }, swing: swing(), price: 3001.2, ypad: [-30, -20] },
   { src: c5r, tfK: 1, n: 90, endAt: 300, ml: { vwap: false }, trend: { ok: true, sma50: sma(0, 3000) }, swing: null, price: 0 },
+  // 12-01 기본 끔 지표 여덟: 5분(볼린저 · 이동평균 다섯 · 주간·앵커 VWAP 셋 중 화면 안 둘) · 1시간 1주일(volPre 이어 붙인 VWMA · 시장 세션 VWAP + 형성 봉 세션 잇기 · 앵커 하나 화면 밖)
+  { tfK: 1, n: 120, endAt: 0, ml: { bb: true, ema5: true, ema20: true, vwma: true, smma21: true, smma50: true, wvwap: true }, pre: true, mctx: { available: true, vwap_week: 3010.5, avwap_hi: 3030.25, avwap_lo: 2500 },
+    trend: { ok: true, sma50: sma(0, 3000) }, swing: swing(), price: 3001.2 },
+  { tfK: 12, n: 168, endAt: 0, formVwap: true, sess: true, ml: { vsess: true, vwma: true, ema20: true, smma50: true, bb: true, wvwap: true }, pre: true, mctx: { available: true, vwap_week: 3000, avwap_hi: 0, avwap_lo: 2980.5 },
+    trend: { ok: false }, swing: null, price: 0 },
 ];
+// 시장 세션 VWAP 칸(지어낸 것 -- 8시간 묶음 = 아시아·유럽·미국 · 묶음마다 다시 센다)
+const addSess = (cs) => { let m = 0, s2 = 0, C = 0, st = null;
+  for (const c of cs) {
+    const s0 = c.time - (c.time % 28800), tp = (c.high + c.low + c.close) / 3, v = c.volume;
+    if (s0 !== st) { m = s2 = C = 0; st = s0; }
+    const n = C + v, m1 = (m * C + tp * v) / n; s2 = Math.sqrt(Math.max(0, (C * (s2 * s2 + m * m) + tp * tp * v) / n - m1 * m1)); m = m1; C = n;
+    Object.assign(c, { svwap: m, svsd: s2, svcum: C, sstart: s0, sname: ["아시아", "유럽", "미국"][(s0 % 86400) / 28800] });
+  } };
+// volPre 흉내: 첫 봉 앞 100시간 5분봉 [시각, 종가, 거래량]
+const mkPre = (t0) => Array.from({ length: 1200 }, (_, j) => [t0 - 300 * (1200 - j), 2990 + Math.sin(j / 37) * 12, 20 + (j * 7) % 50]);
 // 가짜 요소: _t = 제 글 · textContent = 제 글 + 아이들 글(<title> 포함 -- 진짜 DOM) · 쓰면 아이들을 지운다 · firstChild = 글 마디
 const mkEl = (tag) => { const e = { tag, attrs: {}, kids: [], _t: "", style: {}, dataset: {}, cls: new Set(),
   get textContent() { return this._t + this.kids.map((k) => k.textContent).join(""); }, set textContent(v) { this._t = String(v); this.kids = []; },
@@ -193,12 +208,13 @@ const inputs = [], outs = [];
 for (const k of cases) {
   const src = k.src || c5, endAt = k.endAt === "day" ? src.length - 1 - src.findLastIndex((c, i) => c.time % 86400 === 0 && i < src.length - 30) : k.endAt;
   const full = src.slice(0, src.length - endAt).map((c) => ({ ...c })), z = full[full.length - 1];
+  if (k.sess) addSess(full);
   for (const q of ["sma", "atr", "veto", "drop", "vn", "vk"]) delete z[q];   // 형성 봉 = 서버가 veto 를 안 붙인다
-  if (k.formVwap) for (const q of ["vwap", "vsd", "vcum"]) delete z[q];      // 화면이 직접 민 형성 봉(formingVwap 이 잇는다)
+  if (k.formVwap) for (const q of ["vwap", "vsd", "vcum", "svwap", "svsd", "svcum", "sstart", "sname"]) delete z[q];      // 화면이 직접 민 형성 봉(formingVwap 이 잇는다)
   if (k.zeroVol) z.volume = 0;
   if (k.vetoZero) for (const c of full) if (c.veto != null) { c.veto = 0; delete c.drop; }   // 워밍업 측면 · 형성 봉 한 칸 전진 없음
   if (k.noVeto) for (const c of full) for (const q of ["sma", "atr", "veto", "drop", "vn", "vk"]) delete c[q];
-  const c5in = JSON.parse(JSON.stringify(full));
+  const c5in = JSON.parse(JSON.stringify(full)), preIn = k.pre ? mkPre(full[0].time) : null, mctx = k.mctx ? { asset: k.asset || "eth", profile: k.mctx } : null;
   const pre = new Proxy({ chartTfK: k.tfK, F: full }, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
   const bars = new Function("px", `with (px) { ${lib}\n formingVwap(F); return tfCandles(F); }`)(pre).slice(-k.n);
   const nowS0 = full[full.length - 1].time + 40 + (k.skew || 0), T5 = z.time, P5 = z.close;
@@ -209,7 +225,7 @@ for (const k of cases) {
   const { map: lvMap, all: lvAll } = lvIn(k, inputs.length, full, bars, k.asset || "eth"), bgI = [];
   const xrr = ml + cw + 190, cur = k.price > 0 ? [{ val: k.price, color: "var(--accent)", label: "현재", dashed: true, width: 1, marker: false, behindCells: true }] : [], cur0 = cur[0];   // cur 는 declutterTagY 가 제자리 정렬한다 -- 현재가 꼬리표는 cur0
   const fpBoard = { rows: [], cond: [], top: 6 };
-  const env = { el: (id) => (id === "fpLineBtn" ? null : svg), priceLabels: cur, w: xrr + 10, mr: 8, LBL: "C", TRADE_W: 66, BOOK_W: 0, __k2: 0, __k3: 0, chartGeo: { ml, cw, n: k.n, mt, pb: mt + ch, ymin: lo, ymax: hi, off: x0b, bars }, chartFull: () => full, fpAltOn: () => false, chartTfK: k.tfK,
+  const env = { el: (id) => (id === "fpLineBtn" ? null : svg), priceLabels: cur, w: xrr + 10, mr: 8, LBL: "C", TRADE_W: 66, BOOK_W: 0, __k2: 0, __k3: 0, chartGeo: { ml, cw, n: k.n, mt, pb: mt + ch, ymin: lo, ymax: hi, off: x0b, bars }, chartFull: () => full, fpAltOn: () => false, chartTfK: k.tfK, chart1m: false, fpWeekFor: () => (preIn ? { pre: preIn } : null), latestMarketCtx: mctx,
     activeSnapshotAsset: asset, fpBoard, dirFold: false, latestSituation: k.sit || null, measureTextW: fw, document: { createElementNS: (ns, t) => mkEl(t) }, fpTipOn() {}, showTooltip() {}, hideTooltip() {},
     Date: { now: () => nowMs, parse: Date.parse }, latestTrend: k.trend, latestSwing: k.swing ? { ...k.swing, asset } : null, latestLivePriceByAsset: { [asset]: k.price }, ASSET_CONFIG: { [asset]: { dp: 1 } },
     chartPanEnd: k.pan ? 5 : null, candles: bars, xAt: (i) => ml + (i + x0b) * slot, yAt: (q) => mt + ((hi - q) * ch) / ySpan, bw: slot * 0.86, mt, plotBottom: mt + ch, ml, cw,
@@ -229,7 +245,7 @@ for (const k of cases) {
     pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)),
     notes: noteFlat(svg.kids.slice(env.__k2, env.__k3)), curY: cur0 ? cur0.adjustedY : null,
     lv: env.__lv.map((l) => ({ val: l.val, c: v(l.color), label: l.label, width: l.width, marker: !!l.marker, band: l.band || null })), band: bgI.filter((q) => !("y0" in q)).flatMap((q) => { const o = []; q.p(o); return o; }), obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
-  inputs.push({ map: lvMap, all: lvAll, c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr, quadY: mt + ch - 132 + 4 }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs, ml: k.ml || null });
+  inputs.push({ map: lvMap, all: lvAll, c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr, quadY: mt + ch - 132 + 4 }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs, ml: k.ml || null, ...(preIn ? { pre: preIn } : {}), ...(mctx ? { mctx } : {}) });
 }
 if (!process.env.OUT) fs.writeFileSync(here + "fixture/ovl_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/ovl_js.json", JSON.stringify(outs) + "\n");

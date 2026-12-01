@@ -81,6 +81,8 @@ pub struct Feed {
     liq_gen: u64, liq_tail_gen: u64, liq_at: f64, liq_tail_at: f64,
     /// 6651 fpWeek.liq
     pub week_liq: Vec<LiqBar>,
+    /// fpWeek.pre(volPre -- VWMA 100 앞 100시간)
+    pub week_pre: Vec<[f64; 3]>,
     /// 신규계약 5분 Δ(app.js latestOi5m.bars → [시각, ΔOI] · 실패 = None) · 1주일 몫(fpWeek.oi) · 물은 시각
     pub oi: Option<Vec<[f64; 2]>>, pub week_oi: Vec<[f64; 2]>, oi_at: f64,
     pub live: Live,
@@ -183,7 +185,7 @@ impl Feed {
     pub fn new(asset: &str, symbol: &str, source: Source, urls: Urls, week_always: bool) -> Self {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
-               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
+               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
                liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
                fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
@@ -477,6 +479,7 @@ impl Feed {
         if w.candles.is_empty() { self.week_tried_at = now + 270e3; return; } // 6652 빈 몸 = 300초 뒤 다시
         self.week = Some((w.candles, w.bars.into_iter().map(|b| (b.time, b)).collect()));
         self.week_liq = w.liq;
+        self.week_pre = w.vol_pre;
         self.week_oi = w.oi.iter().filter(|b| !b.is_empty()).map(|b| [b[0], b.get(1).copied().unwrap_or(0.0)]).collect();
         self.week_at = now;
         self.dirty = true;

@@ -34,8 +34,6 @@ pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 21] = [
     (4, "sw1h", "1h 스윙", false, Some((Col::Ink, true))), (4, "sw30m", "30m 스윙", false, Some((Col::Ink, true))),
     (5, "orb", "뉴욕 개장 범위", false, None), (5, "cci", "CCI 1h", false, None), (5, "rsi2", "RSI2 눌림", false, None), (5, "rdiv", "RSI 다이버전스", false, None), (5, "srl", "레벨 5분", false, None),
 ];
-/// rtui 가 아직 안 그리는 선(켜고 끄기·저장만)
-const NO_DRAW: [&str; 8] = ["ema5", "ema20", "vwma", "smma21", "smma50", "bb", "wvwap", "vsess"];
 
 // ── 코인 ──
 /// 흐름 코인(app.js SNAPSHOT_ASSET_KEYS 중 rtui 가 그리는 것 -- HYPE 는 흐름 코인이 아니라 뺌 = 서버가 hidden 으로 내보낸 것과 같다)
@@ -567,7 +565,7 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     for r in &rows {
         let mut cx = px + 12.0;
         for c in r {
-            let (w, on, dis, nd) = (chip_w(c), s.on(c.1), s.disabled(c.1), NO_DRAW.contains(&c.1));
+            let (w, on, dis) = (chip_w(c), s.on(c.1), s.disabled(c.1));
             let a = if dis { 0.4 } else { 1.0 };
             if on { bx(pv, cx, cy, w, 26.0, Col::Text, 0.07 * a, 999.0); }
             ol(pv, cx, cy, w, 26.0, if on { Col::Text } else { Col::Line }, if on { 0.22 * a } else { a }, 999.0);
@@ -577,7 +575,7 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
                 if dash { for q in 0..2 { bx(pv, tx + q as f64 * 7.0, cy + 12.0, 4.0, 2.0, sc, ka, 0.0); } } else { bx(pv, tx, cy + 11.5, 14.0, 3.0, sc, ka, 2.0); }
                 tx += 19.0;
             }
-            txt(pv, tx, cy + 7.0, c.2, 11.0, 600, if on { Col::Text } else { Col::Muted }, a * if nd { 0.55 } else { 1.0 });
+            txt(pv, tx, cy + 7.0, c.2, 11.0, 600, if on { Col::Text } else { Col::Muted }, a);
             o.hits.push(([cx, cy, w, 26.0], Hit::Chip(c.1)));
             cx += w + 4.0;
         }

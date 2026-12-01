@@ -5591,8 +5591,8 @@ async function refreshTrend() {
   if (asset !== activeSnapshotAsset) return;   // 그 사이 코인이 바뀌었다
   latestTrend = got;
 }
-async function refreshSwing() {   // 2026-11-15 «1h·30m 스윙» -- 검증한 4코인만(OB_ASSETS)
-  if (activePageTab !== "snapshot" || document.hidden || !(mcLine.sw1h || mcLine.sw30m) || !OB_ASSETS.has(activeSnapshotAsset)) return;
+async function refreshSwing() {   // 2026-11-15 «1h·30m 스윙» · 12-01 순수 계산 지표라 모든 코인·주식(ETH 와 같은 구성 -- 서버가 아는 자산이면 다 낸다)
+  if (activePageTab !== "snapshot" || document.hidden || !(mcLine.sw1h || mcLine.sw30m)) return;
   const now = Date.now();
   if (now - swingLastFetchAt < TREND_POLL_MS) return;
   swingLastFetchAt = now;
