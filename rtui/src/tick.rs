@@ -322,12 +322,12 @@ pub fn price_lines(acct: &Value, asset: &str, price: f64) -> Vec<Pl> {
 // ── 자리(styles.css .tkc: 위 44 · 6열 2줄 · 칸 사이 12·10 · 칸 = 위 테 1 + 4 + 제목 줄 · 나머지 캔버스) ──
 const PAD_TOP: f64 = 44.0;
 const TITLE_H: f64 = 17.0;
-/// 바닥 호가 띠(12-01 시안 · 사용자 «바닥에 최대 너비 · 길이 최대»): 높이 = 격자 높이의 28%(150~260) -- 1920×1080 에서 ~245 → 띠 행 3px 이 ~70줄(15시간 중간가 범위면 행 하나 ≈ 1달러) ·
+/// 바닥 호가 띠(12-01 사용자 «바닥에 최대 너비» · 길이 2시간): 높이 = 격자 높이의 28%(150~260) -- 1920×1080 에서 ~245 → 띠 행 3px 이 ~70줄 ·
 ///   다섯 칸 캔버스는 ~400 → ~290(캔들 가격 영역 ~230 · 지금 칸 높이의 72%) · 칸 사이 10 -- 상자 폭이 1000 미만이면 없음
 fn band_h(gh: f64) -> f64 { (gh * 0.28).clamp(150.0, 260.0) }
 fn col_on(w: f64) -> bool { w >= 1000.0 }
-// 띠 길이(시안 스위치 ?bandh=15|1.5 → agg 60|6 초 · cols 900 = 15시간|1.5시간 · 서버 최대 = 900 × 60)
-thread_local! { static AGG: std::cell::Cell<u32> = const { std::cell::Cell::new(60) }; }
+/// 띠 길이 = cols 900 × AGG 초 = 2시간(12-01 사용자 «2시간으로» · 서버 최대 = 900 × 60 = 15시간) · 묻기도 AGG 초마다(열 하나가 새로 차는 주기)
+const AGG: u32 = 8;
 /// 격자 높이(상태 글이 있으면 그 줄 + 8 만큼 짧게) · 바닥 띠 [x, y, w, h](없으면 None)
 fn band_rect(w0: f64, h: f64, status: bool) -> (f64, Option<[f64; 4]>) {
     let gh = h - PAD_TOP - if status { 26.0 } else { 0.0 };
@@ -349,7 +349,7 @@ thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 2000, ..Default:
 pub fn on() -> bool { ST.with(|s| s.borrow().on) }
 pub fn set_on(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = on; if !on { s.geo.clear(); } }); }
 /// 기억(localStorage tickOrd)
-pub fn init(v: &Value) { if v["bandh"].as_str() == Some("1.5") { AGG.with(|a| a.set(6)); } if let Some(n) = v["tickOrd"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
+pub fn init(v: &Value) { if let Some(n) = v["tickOrd"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
 pub fn on_get(body: Option<&str>) { ST.with(|s| s.borrow_mut().on_get(body)); }
 pub fn on_acct(body: Option<&str>) { let j: Value = body.and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null); ST.with(|s| s.borrow_mut().acct = if crate::ord::truthy(&j["ok"]) { j } else { Value::Null }); }
 pub fn take_out() -> Vec<Value> { ST.with(|s| std::mem::take(&mut s.borrow_mut().out)) }
@@ -384,7 +384,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     ST.with(|s| {
         let mut st = s.borrow_mut();
         st.poll(now, false, &asset, &ch.feed.urls.api, &mut ch.feed.out);
-        crate::book::tick_long(now, &asset, &ch.feed.urls.api, AGG.with(|a| a.get()), &mut ch.feed.out);
+        crate::book::tick_long(now, &asset, &ch.feed.urls.api, AGG, &mut ch.feed.out);
         st.price = price;
         let ind = IND.iter().map(|x| x.0).chain(["bb"]).filter(|k| crate::inp::line_on(k)).collect();
         let inp = In { now: price, lines: price_lines(&st.acct, &asset, price), dens, dp, tz: ch.cfg.tz_off_min, ord_layer: crate::ord::on(), ind, sr };
@@ -435,9 +435,9 @@ fn band_span(mid: Option<(f64, f64, f64)>, price: f64, fallback: (f64, f64)) -> 
 }
 /// 시각 눈금 간격(초): 창 길이에 8개 안쪽으로 들어가는 첫 값 -- 15시간 = 2시간 · 1.5시간 = 15분
 fn tick_step(total_s: f64) -> f64 { [300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0].into_iter().find(|s| total_s / s <= 8.0).unwrap_or(43200.0) }
-/// 바닥 호가 띠(12-01 시안 · 사용자 «호가 5분 프로파일을 바닥에 최대 너비 · 길이 최대»): 풋프린트 «지난 5분 호가 띠»(book.rs 농도 4단 · 기울기 색 중간가 선 · 툴팁)를
-///   카드 전폭 · cols 900 × agg 60초(15시간 -- 서버 최대) 래스터로. 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 오른쪽 가격 눈금 84 앞(위 칸 가격 축과 줄 맞춤) ·
-///   세로 = 15시간 중간가 범위(band_span) · 오른쪽 눈금 = 위·아래 끝 + 지금가 알약 · 바닥 = 시각 눈금(tick_step).
+/// 바닥 호가 띠(12-01 사용자 «호가 5분 프로파일을 바닥에 최대 너비» · 시안 15시간 → «2시간으로»): 풋프린트 «지난 5분 호가 띠»(book.rs 농도 4단 · 기울기 색 중간가 선 · 툴팁)를
+///   카드 전폭 · cols 900 × agg 8초(2시간) 래스터로. 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 오른쪽 가격 눈금 84 앞(위 칸 가격 축과 줄 맞춤) ·
+///   세로 = 2시간 중간가 범위(band_span) · 오른쪽 눈금 = 위·아래 끝 + 지금가 알약 · 바닥 = 시각 눈금(tick_step).
 #[allow(clippy::too_many_arguments)]
 fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str) {
     use crate::fp::{Anchor, Clip, Col, Prim};
@@ -449,7 +449,7 @@ fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Opt
     let (ch, span) = (pb - mt, hi - lo);
     // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
     let ty = o.y + (b[1] + 5.0 + TITLE_H / 2.0) as f32;
-    let hrs = AGG.with(|a| a.get()) as f64 * 900.0 / 3600.0;
+    let hrs = AGG as f64 * 900.0 / 3600.0;
     p.line_segment([o + vec2(b[0] as f32, b[1] as f32 + 0.5), o + vec2((b[0] + b[2]) as f32, b[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
     p.text(pos2(o.x + b[0] as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
     p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("지난 {hrs}시간 · 1px ≈ {}초 · 기울기", (hrs * 3600.0 / (x1 - x0)).round()), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));

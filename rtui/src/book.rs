@@ -21,7 +21,7 @@ const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // fp.rs 칸과 같은 단
 
 /// 기울기(/api/tilt): 센 초 · OBI-25 · QI · [(초, OBI-25)]
 pub struct Tilt { pub ts: f64, pub obi25: f64, pub qi: Option<f64>, pub hist: Vec<(f64, f64)> }
-/// 틱 보기 바닥 긴 띠(12-01 시안): 열쇠 "코인/agg" · 지난 묻기 · 답 대기 · 래스터(cols 900 × agg 초)
+/// 틱 보기 바닥 긴 띠(12-01 · 2시간): 열쇠 "코인/agg" · 지난 묻기 · 답 대기 · 래스터(cols 900 × agg 초)
 struct Long { key: String, at: f64, busy: bool, ras: Option<(Ras, f64)> }
 struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt>, long: Long }
 thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None, tbusy: false, tilt: None,
@@ -184,7 +184,7 @@ fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64), stretch: bool) ->
             let a = SHADES[(((s / n).abs() / 127.0 * 4.0).floor() as usize).min(3)];
             let (y_t, y_b) = (top.max(g.y_at(p + bs / 2.0)), bot.min(g.y_at(p - bs / 2.0)));
             if y_b - y_t < 0.5 { continue; }
-            // 긴 띠: 칸 끝을 화면 px 에 붙인다(분수 끝끼리 겹친 반투명 테가 3px 마다 가는 줄무늬로 보였다 -- 12-01 시안 캡처)
+            // 긴 띠: 칸 끝을 화면 px 에 붙인다(분수 끝끼리 겹친 반투명 테가 3px 마다 가는 줄무늬로 보였다 -- 정수 칸은 draw.rs 가 깃털 없이 칠한다)
             let (xa, xb, y_t, y_b) = if stretch { ((x0 + px as f64 * sx).round(), (x0 + (px + 1) as f64 * sx).round(), y_t.round(), y_b.round()) } else { (x0 + px as f64, x0 + px as f64 + 1.0, y_t, y_b) };
             if y_b <= y_t { continue; }
             v.push(Prim::Rect { x: xa, y: y_t, w: xb - xa, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
