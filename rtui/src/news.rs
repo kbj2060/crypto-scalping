@@ -95,7 +95,8 @@ impl Cx<'_> {
         if !force && self.w(s, z, wt, 0.0) <= max { return (s.into(), false); }
         let cs: Vec<char> = s.chars().collect();
         let e = self.w("…", z, wt, 0.0);
-        let n = (0..cs.len()).rev().find(|&n| self.w(&cs[..n].iter().collect::<String>(), z, wt, 0.0) + e <= max).unwrap_or(0);
+        // 앞 n 글자 폭은 n 따라 늘어난다 → 이분 탐색(12-01: 끝에서 한 글자씩 줄이며 재던 것이 1679자 제목에서 글 배치 ~140만 자 = 뉴스 카드 한 장 1.6초 · 레일 전환 렉)
+        let n = (1..cs.len()).collect::<Vec<_>>().partition_point(|&n| self.w(&cs[..n].iter().collect::<String>(), z, wt, 0.0) + e <= max);
         (cs[..n].iter().collect(), true)
     }
     /// 줄바꿈(한 꼴 · 빈칸 뒤 · 한글 사이 -- mt::brk) → 줄들(줄 끝 빈칸 뺌)
@@ -767,6 +768,20 @@ mod t {
         }
         assert!(n > 1900 && nums > 900, "{n} {nums}");
         eprintln!("news js_parity: 단위 {n} · svg 수 {nums}");
+    }
+
+    /// 말줄임 재기 횟수: 긴 제목(실서비스 1679자)도 글 배치 글자 수가 제목 길이의 몇 배 안쪽(한 글자씩 줄이던 때 = 길이²/2 · 뉴스 카드 한 장 1.6초)
+    #[test]
+    fn cut_cost() {
+        let laid = std::cell::Cell::new(0usize);
+        let m = |s: &str, _z: f64, _wt: u16, _mono: bool| { laid.set(laid.get() + s.chars().count()); 7.0 * s.chars().count() as f64 };
+        let cx = Cx { m: &m, v: vec![] };
+        let title = "가".repeat(2000);
+        let (vis, cut) = cx.cut(&title, 12.0, 400, 700.0, false);
+        assert!(cut && vis.chars().count() == 99, "{}", vis.chars().count()); // 99 × 7 + «…» 7 = 700
+        assert!(laid.get() < 40_000, "글 배치 {} 자", laid.get());
+        assert_eq!(cx.cut("가나다", 12.0, 400, 100.0, true).0, "가나", "force = 다 들어가도 마지막 한 글자는 뺀다(옛 동작)");
+        assert_eq!(cx.cut("가나다", 12.0, 400, 5.0, false).0, "", "하나도 안 들어가면 빈 글");
     }
 
     /// JS 수 글(optQ · toLocaleString · newsAgo) · 미국장(서머타임 경계) · 같은 분 일정 합치기 · 오늘·내일(지역 날짜)
