@@ -448,26 +448,7 @@ fn vwap(i: &In, o: &mut Out) {
 }
 
 // ── ③ 볼린저 · 이동평균 다섯(mcBollinger · mcEma · mcSmma · mcVwma -- 지금 tf 전체 이력에서 센다) · 주간·앵커 VWAP ──
-// 입력 = [(봉 시각, 종가)] · 출력 = 값이 선 봉만 [(봉 시각, 값)] -- 틱 차트(tick.rs)도 쓴다
-/// mcEma: α = 2/(n+1) · 첫 값 = 처음 n봉 단순평균
-pub fn ema(cs: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
-    let (a, nf, mut e) = (2.0 / (n as f64 + 1.0), n as f64, 0.0);
-    cs.iter().enumerate().filter_map(|(j, &(t, c))| { e = if j < n { e + c / nf } else { e + a * (c - e) }; (j + 1 >= n).then_some((t, e)) }).collect()
-}
-/// mcSmma(트레이딩뷰 SMMA = Wilder RMA): 첫 값 = 처음 n봉 단순평균 · 그 뒤 (이전 × (n−1) + 종가) ÷ n
-pub fn smma(cs: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
-    let (nf, mut s) = (n as f64, 0.0);
-    cs.iter().enumerate().filter_map(|(j, &(t, c))| { s = if j < n { s + c / nf } else { (s * (nf - 1.0) + c) / nf }; (j + 1 >= n).then_some((t, s)) }).collect()
-}
-/// mcBollinger: [하단, 중앙, 상단] = 평균 ∓ k × 모표준편차(n봉)
-pub fn bollinger(cs: &[(f64, f64)], n: usize, k: f64) -> Vec<(f64, [f64; 3])> {
-    (n.max(1) - 1..cs.len()).map(|j| {
-        let (s, s2) = cs[j + 1 - n..=j].iter().fold((0.0, 0.0), |(s, s2), &(_, v)| (s + v, s2 + v * v));
-        let (m, nf) = (s / n as f64, n as f64);
-        let sd = (s2 / nf - m * m).max(0.0).sqrt();
-        (cs[j].0, [m - k * sd, m, m + k * sd])
-    }).collect()
-}
+// 계산 ema·smma·bollinger 는 아래 «이동평균» 묶음(틱 보기와 같이 쓴다)
 /// mcVwma: Σ(종가 × 거래량) ÷ Σ거래량 · n봉 중 하나라도 거래량이 없으면 그 점은 없다 -- rows = [(시각, 종가, 거래량)]
 fn vwma(rows: &[(f64, f64, f64)], n: usize) -> Vec<(f64, f64)> {
     let (mut pv, mut v, mut have) = (0.0, 0.0, 0);
@@ -537,7 +518,7 @@ fn more(i: &In, o: &mut Out) {
 /// 한 줄: band = 최대 고통 ±0.5%(화면 밖이면 데스크톱은 뺀다) · marker = 추세 전환(선 대신 플롯 오른쪽 끝 삼각형)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lv { pub val: f64, pub c: Col, pub label: String, pub width: f64, pub marker: bool, pub band: Option<[f64; 2]> }
-// ── 이동평균(app.js mcEma 6330 · mcSmma 6340 · mcBollinger 6317) -- 입력 [(봉 시각, 종가)] → [(봉 시각, 값)](n 봉째부터 · 원본 Map 넣은 차례). 틱 보기(tick.rs)가 쓴다 ──
+// ── 이동평균(app.js mcEma 6330 · mcSmma 6340 · mcBollinger 6317) -- 입력 [(봉 시각, 종가)] → [(봉 시각, 값)](n 봉째부터 · 원본 Map 넣은 차례). 틱 보기(tick.rs)·5분 겹침(more)이 쓴다 ──
 /// EMA(α = 2/(n+1) · 첫 값 = 처음 n봉 단순평균)
 pub fn ema(full: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
     let (a, nf, mut e) = (2.0 / (n as f64 + 1.0), n as f64, 0.0);
