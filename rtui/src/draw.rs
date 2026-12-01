@@ -49,6 +49,7 @@ fn light_rgba(c: Col) -> Option<(u8, u8, u8, f64)> {
         // --ma-ema5·ema20·vwma·smma21·smma50(styles.css 132~136 -- 이동평균 선·지표 칩 견본)
         Col::Rgb(0xe6, 0xd3, 0x6e) => (0x6b, 0x5c, 0x00, 1.0), Col::Rgb(0xf0, 0x8f, 0xc6) => (0xa1, 0x30, 0x6e, 1.0), Col::Rgb(0xd3, 0xc2, 0xff) => (0x5a, 0x3f, 0xae, 1.0),
         Col::Rgb(0xc3, 0xe8, 0x8d) => (0x4a, 0x6a, 0x00, 1.0), Col::Rgb(0x8e, 0xcb, 0xff) => (0x1f, 0x5c, 0x99, 1.0),
+        Col::Rgb(0x0e, 0x9f, 0x4f) => (0x00, 0x6b, 0x30, 1.0), Col::Rgb(0xd9, 0x2d, 0x20) => (0xa8, 0x00, 0x0f, 1.0), Col::Rgb(0xe0, 0x8a, 0x00) => (0x8f, 0x54, 0x00, 1.0), // --ob-bid·ask·fake(styles.css 126~128)
         _ => return None,
     })
 }
@@ -171,7 +172,7 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
     let cut = |r: [f64; 4]| p.with_clip_rect(Rect::from_min_size(pt(r[0], r[1]), vec2(r[2] as f32, r[3] as f32)).intersect(p.clip_rect()));
     let (plot, lane) = (cut(plot), cut(lane));
     for pr in prims {
-        let clip = match pr { Prim::Rect { clip, .. } | Prim::StrokeRect { clip, .. } | Prim::Line { clip, .. } | Prim::Text { clip, .. } | Prim::Circle { clip, .. } | Prim::Dashed { clip, .. } | Prim::Mono { clip, .. } | Prim::Ring { clip, .. } => *clip, Prim::Area { .. } | Prim::Diamond { .. } => Clip::No };
+        let clip = match pr { Prim::Rect { clip, .. } | Prim::StrokeRect { clip, .. } | Prim::Line { clip, .. } | Prim::Text { clip, .. } | Prim::Circle { clip, .. } | Prim::Dashed { clip, .. } | Prim::Mono { clip, .. } | Prim::Ring { clip, .. } | Prim::Fill { clip, .. } => *clip, Prim::Area { .. } | Prim::Diamond { .. } => Clip::No };
         let pa = match clip { Clip::No => p, Clip::Plot => &plot, Clip::Lane => &lane };
         match pr {
             &Prim::Rect { x, y, w, h, c, a, rx, .. } => {
@@ -187,6 +188,7 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
                 let o = pt(x, y);
                 pa.add(egui::Shape::convex_polygon(vec![o + egui::vec2(0.0, -d), o + egui::vec2(d, 0.0), o + egui::vec2(0.0, d), o + egui::vec2(-d, 0.0)], rgba(c, 1.0), egui::Stroke::new(1.0, rgba(edge, 1.0))));
             }
+            Prim::Fill { pts, c, a, .. } => { pa.add(egui::Shape::convex_polygon(pts.iter().map(|q| pt(q[0], q[1])).collect(), rgba(*c, *a), Stroke::NONE)); }
             Prim::Line { pts, c, a, lw, dash, .. } => {
                 let v: Vec<Pos2> = pts.iter().map(|q| pt(q[0], q[1])).collect();
                 let s = Stroke::new(*lw as f32, rgba(*c, *a));
@@ -214,6 +216,12 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
                 let (len, step) = (p0.distance(p1), (*on + *off) as f32);
                 let k = (len / step).floor() as usize;
                 for i in 0..=k { pa.circle_filled(p0 + (p1 - p0) * (i as f32 * step / len.max(1e-3)), *lw as f32 / 2.0, rgba(*c, *a)); }
+            }
+            // 가로 두 점 = 맞대기 끝 사각형(위 Line 점선과 같은 까닭 -- egui 대시는 끝이 깃털만큼 늘어 «2 3» 호가벽 점이 이어져 보인다)
+            Prim::Dashed { pts, c, a, lw, on, off, .. } if pts.len() == 2 && pts[0][1] == pts[1][1] => {
+                let (y, half, x1) = (pts[0][1], lw / 2.0, pts[1][0]);
+                let mut t = pts[0][0];
+                while t < x1 { pa.rect_filled(Rect::from_min_max(pt(t, y - half), pt((t + on).min(x1), y + half)), 0.0, rgba(*c, *a)); t += on + off; }
             }
             Prim::Dashed { pts, c, a, lw, on, off, .. } => {
                 let v: Vec<Pos2> = pts.iter().map(|q| pt(q[0], q[1])).collect();

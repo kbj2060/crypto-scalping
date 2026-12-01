@@ -33,6 +33,7 @@ pub mod mt;
 pub mod opt;
 pub mod ord;
 pub mod ordui;
+pub mod ob5m;
 pub mod ovl;
 pub mod news;
 pub mod acc;
@@ -408,6 +409,14 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
+        if m1.is_none() { // 5분 호가 요약(호가벽 점선 · ▲▼◆ -- 청산 원 뒤 · 미완 경매 앞 · 1m 봉엔 안 얹는다) -- ob5m.rs
+            let liq_top: HashMap<u64, f64> = sc.groups.iter().find(|q| q.0 == "liq").map_or(HashMap::new(), |q| sc.prims[q.1..q.2].iter().filter_map(|p| if let fp::Prim::Circle { x, y, r, .. } = p { Some((x.to_bits(), y - r)) } else { None }).collect());
+            let (g, cs) = (&sc.g, &sc.candles);
+            let boxes = g.draw_cells && !inp.lane.is_empty();
+            let ext = |t: i64| inp.lane.get(&t).map_or((f64::NEG_INFINITY, f64::INFINITY), |(lv, _)| ob5m::ext_of(lv));
+            let v = ob5m::with(&self.feed.asset, |ob| ob5m::draw(g, cs, k, ob, &ext, &|i| liq_top.get(&(g.x_at(i) + g.bw / 2.0).to_bits()).copied(), boxes)).unwrap_or_default();
+            sc.insert_before("ua", "ob5m", v);
+        }
         self.add_side_columns(&mut sc, k);
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
@@ -528,6 +537,7 @@ pub fn prims_json(prims: &[fp::Prim], groups: &[(&str, usize, usize)]) -> Vec<se
         Area { pts, base, c, a } => serde_json::json!({"g": g, "k": "area", "pts": pts, "base": base, "c": format!("{c:?}"), "a": a}),
         Diamond { x, y, r, c, edge } => serde_json::json!({"g": g, "k": "diamond", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "edge": format!("{edge:?}")}),
         Ring { x, y, r, c, lw, .. } => serde_json::json!({"g": g, "k": "ring", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "lw": lw}),
+        Fill { pts, c, a, .. } => serde_json::json!({"g": g, "k": "fill", "pts": pts, "c": format!("{c:?}"), "a": a}),
         Mono { x, y, s, size, wt, c, a, anchor, halo, .. } => serde_json::json!({"g": g, "k": "text", "mono": true, "x": x, "y": y, "s": s, "size": size, "wt": wt, "c": format!("{c:?}"), "a": a, "anchor": format!("{anchor:?}"), "halo": halo}),
     }}).collect()
 }
