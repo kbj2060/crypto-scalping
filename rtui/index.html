@@ -60,7 +60,8 @@ if (q.get("mode") === "bench") {
     const k = `${opt.cache} ${url}`, w = waiting.get(k);
     if (w) { w.push([kind, at]); return; }
     const list = [[kind, at]]; waiting.set(k, list);
-    fetch(url, opt).then(read).catch(() => null).then((t) => { waiting.delete(k); for (const [kd, a] of list) m.on_get(kd, t, a); });
+    // 12-01 «오래 켜 두면 호가 띠가 검정»: 시간 제한 없는 fetch 가 하나 매달리면 같은 주소의 뒤 요청이 전부 여기 얹혀 영원히 기다리고(Rust 쪽 «답 전엔 다시 안 묻는다») 그 자료가 멈춘다 → 20초면 끊고 실패로 돌려준다(Rust 가 다음 주기에 다시 묻는다)
+    fetch(url, { ...opt, signal: AbortSignal.timeout(20000) }).then(read).catch(() => null).then((t) => { waiting.delete(k); for (const [kd, a] of list) m.on_get(kd, t, a); });
   };
   window.rtui_io = (json, at = 0) => {
     for (const r of JSON.parse(json)) {
