@@ -4,7 +4,7 @@
 //! 주문 칸(칸 제목 누르기 · 기본 2000 · 기억 tickOrd) = 주문 층(ordui.rs)의 자리(원본 fpTickFrame → ordFrame) -- 선 도구·들어간 선·초안·peg 가 그 칸 위에서 같은 함수·같은 주소로.
 //! 자료 = 원본과 같은 주소·주기: /api/tick-bars?asset=(1초 · since = 칸마다 마지막 봉 번호 + 1 · big = 마지막 고래 번호 + 1 · 답 오기 전엔 안 묻는다 · 숨으면 안 묻는다).
 //! 12-01: 지표 선(EMA 5·20 · SMMA 21·50 · 볼린저 -- 지표 팝업 스위치 inp::line_on ·
-//!   색 --ma-* · 계산 ovl::ema·smma·bollinger)을 원본 그대로. 새 기능(원본 없음): 다섯 칸 왼쪽 «호가» 기둥(12-01 사용자 «오른쪽 → 왼쪽»)(카드 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 세로 = 주문 칸 가격 범위 ·
+//!   색 --ma-* · 계산 ovl::ema·smma·bollinger)을 원본 그대로. 새 기능(원본 없음): 다섯 칸 왼쪽 «호가» 기둥(12-01 사용자 «오른쪽 → 왼쪽»)(카드 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 세로 = 띠 자신의 지난 5분 중간가 범위(12-01 · band_span) ·
 //!   그림 = 풋프린트 «지난 5분 호가 띠» book::draw_now_in 그대로 -- 농도 4단 · 기울기 색 중간가 선) · 창이 좁으면(상자 < 1000) 안 그린다.
 //! 12-01 지지/저항 점선(원본 overlays srLevelsLive(3) -- 자료 = ovl::sr_live · 청산맵 배경 뒤 POC 앞) · 호가 기둥 툴팁(풋프린트 띠와 같은 book::tip · hover::tip_rows).
 //! 안 옮김: 칸 안 호가벽(latestFlowHeatmap.book -- 12-01 사용자 «칸별 호가 프로파일 제거») · 선 굵기·모양·색 설정(mcLine.st -- 기본 LINE_DEF) · 좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
@@ -417,25 +417,34 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
 }
 
 /// 호가 기둥(새 기능 · 12-01 사용자 «풋프린트에 있는 시안으로»): 풋프린트 오른쪽 «지난 5분 호가 띠»(book.rs -- 가로 = 5분 전 → 지금 · 1초 호가 농도 4단 ·
-///   중간가 선 = OBI-25 기울기 방향색 · 머리 오른쪽 = 지금 기울기 · 바닥 «5분 전 … 지금»)를 같은 자료·같은 그림으로. 세로 = 주문 칸 가격 범위(그 칸에서 선·주문을 놓는 자리를 2배 높이로) ·
+///   중간가 선 = OBI-25 기울기 방향색 · 머리 오른쪽 = 지금 기울기 · 바닥 «5분 전 … 지금»)를 같은 자료·같은 그림으로. 세로 = 띠 자신의 지난 5분 중간가 범위(band_span · 12-01 실화면에서 주문 칸 범위는 너무 좁았다) ·
 ///   위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 행 = 3px 안팎(호가 빈보다 작으면 빈).
 ///   마우스 = 풋프린트 띠와 같은 툴팁(book::tip -- 그 1px 열 × 행의 시각·가격·잔량 · 빈 칸이면 없음).
 #[allow(clippy::too_many_arguments)]
+/// 호가 기둥 세로 범위(12-01 실화면: 주문 칸(100틱 등) 범위면 2~3달러라 행이 몇 덩어리뿐이고 지난 5분 중간가가 범위 밖 → 띠 자신의 범위로):
+///   지난 5분 중간가 최저~최고 ∪ 지금가 · 위아래 여유 = max(폭 15%, 호가 칸 3개) · 띠가 아직 없으면 주문 칸 범위
+fn band_span(mid: Option<(f64, f64, f64)>, price: f64, fallback: (f64, f64)) -> (f64, f64) {
+    let Some((mlo, mhi, bs)) = mid else { return fallback };
+    let (lo, hi) = if price > 0.0 { (mlo.min(price), mhi.max(price)) } else { (mlo, mhi) };
+    let pad = ((hi - lo) * 0.15).max(bs * 3.0);
+    (lo - pad, hi + pad)
+}
 fn book_col(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, cs: &[(usize, [f64; 4])], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str) {
     use crate::fp::{Anchor, Clip, Col, Prim};
     let p = ui.painter();
     let (Some((_, v, _)), Some(c0), Some(c1)) = (ord, cs.first(), cs.last()) else { return };
+    let (lo, hi) = band_span(crate::book::mid_range(), price, (v.lo, v.hi));
     let x = 0.0;
     let (g0, g1) = (panel_geo(c0.1[2], c0.1[3] - 5.0 - TITLE_H), panel_geo(c1.1[2], c1.1[3] - 5.0 - TITLE_H));
     let (mt, pb) = (c0.1[1] + 5.0 + TITLE_H + g0.top, c1.1[1] + 5.0 + TITLE_H + g1.top + g1.price_h);
-    let (ch, span) = (pb - mt, v.hi - v.lo);
-    let g = crate::fp::Geo { w: COL_W, h: pb, ml: x, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: v.lo, y_max: v.hi, y_span: span,
+    let (ch, span) = (pb - mt, hi - lo);
+    let g = crate::fp::Geo { w: COL_W, h: pb, ml: x, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: lo, y_max: hi, y_span: span,
         slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: COL_W };
     let (mut pr, i) = crate::book::draw_now_in(&g, (x, COL_W - 1.0));
     let Some(i) = i else { return };
     let text = |y: f64, s: String| Prim::Text { x: x + 2.0, y, s, size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }; // 왼쪽(오른쪽 위 = 지금 기울기 값)
-    pr.push(text(mt + 10.0, to_fixed(v.hi, dp)));
-    pr.push(text(pb - 18.0, to_fixed(v.lo, dp))); // 바닥 «지금» 글 위
+    pr.push(text(mt + 10.0, to_fixed(hi, dp)));
+    pr.push(text(pb - 18.0, to_fixed(lo, dp))); // 바닥 «지금» 글 위
     crate::draw::paint(p, &pr, o, [x, mt, COL_W, ch], [x, mt, COL_W, ch], 1.0);
     // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
     use eframe::egui::{pos2, vec2, Align2};
@@ -501,6 +510,15 @@ mod t {
         eprintln!("tick js_parity: 명령 {n}");
     }
     /// 받기: since 없음 → 칸마다 마지막 + 1 · big · 답 오기 전엔 안 묻는다 · 240·2000 자르기 · 실패 글 · 코인이 바뀌면 비움
+    /// 호가 기둥 세로 범위: 띠의 5분 중간가 ∪ 지금가 + 여유(폭 15% 와 칸 3개 중 큰 것) · 띠가 없으면 주문 칸 범위
+    #[test]
+    fn band_span_own_range() {
+        assert_eq!(band_span(None, 1700.0, (1699.0, 1701.0)), (1699.0, 1701.0));
+        let (lo, hi) = band_span(Some((1690.0, 1700.0, 0.1)), 1705.0, (0.0, 0.0));
+        assert!((lo - 1687.75).abs() < 1e-9 && (hi - 1707.25).abs() < 1e-9, "{lo} {hi}"); // 1690~1705 · 여유 2.25
+        let (lo, hi) = band_span(Some((1700.0, 1700.2, 0.5)), 1700.1, (0.0, 0.0));
+        assert!((lo - 1698.5).abs() < 1e-9 && (hi - 1701.7).abs() < 1e-9, "좁으면 칸 3개 여유 {lo} {hi}");
+    }
     #[test]
     fn fetch_flow() {
         let gets = |o: &mut Vec<Req>| o.drain(..).map(|r| match r { Req::Get { url, .. } => url, _ => panic!() }).collect::<Vec<_>>();
