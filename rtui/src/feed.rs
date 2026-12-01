@@ -95,7 +95,7 @@ pub struct Feed {
     fp_last_fetch: f64, fp_in_flight: bool,
     hist_last_fetch: f64, hist_retry_at: f64,
     week_at: f64, week_tried_at: f64, week_in_flight: bool,
-    ws: bool, ws_retry_at: f64,
+    ws: bool, ws_retry_at: f64, /** 소켓이 마지막으로 말한(또는 연) 때 -- 조용한 멈춤 감지 */ ws_last: f64,
     /// 허브: 지금 연결에서 마지막으로 받은 seq(None = 스냅숏 전) -- 빈 번호면 끊고 다시 붙어 새 스냅숏을 받는다(proto.rs Stamped.seq)
     hub_seq: Option<u64>,
     /// 허브 Footprint.holes(복원이 못 메운 봉 시작 시각 · 메시지마다 전체 목록). 들고만 있다 -- 그리지 않는다(지금 화면에 없는 표시)
@@ -186,7 +186,7 @@ impl Feed {
     pub fn new(asset: &str, symbol: &str, source: Source, urls: Urls, week_always: bool) -> Self {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
-               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
+               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
                liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
                fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
@@ -529,8 +529,14 @@ impl Feed {
             if self.ws { self.ws = false; self.out.push(Req::WsClose); }
             return;
         }
+        // 12-01 «오래 켜 두면 캔들과 체결 박스가 안 맞는다»: 닫히지 않은 채 조용해진 소켓(절전 복귀·망 끊김)은 체결·칸 증분만 멈추고 캔들(주기 묻기)은 계속 가 어긋난다 →
+        //   허브는 초마다 «모든 종목» 가격을 보내니 20초 · 직결 체결 소켓은 조용한 코인을 감안해 60초 말이 없으면 끊고 다시 붙는다
+        if self.ws && now - self.ws_last > if self.source == Source::Push { 20_000.0 } else { 60_000.0 } {
+            self.out.push(Req::WsClose); self.ws = false; self.ws_retry_at = 0.0; self.hub_seq = None; self.prices_seq = None;
+        }
         if self.ws || now < self.ws_retry_at { return; }
         self.ws_retry_at = now + 5000.0;
+        self.ws_last = now;
         self.live.since = f64::INFINITY;
         self.ws = true;
         let sym = self.symbol.to_lowercase();
@@ -547,6 +553,7 @@ impl Feed {
     pub fn on_ws_close(&mut self) { self.ws = false; }
     /// 4591 ws.onmessage -- 한 체결(Poll) · 허브 메시지 하나(Push)
     pub fn on_ws(&mut self, text: &str, now: f64) {
+        self.ws_last = now;
         if self.source == Source::Push { return self.on_hub(text, now); }
         let Ok(d) = serde_json::from_str::<serde_json::Value>(text) else { return };
         if d["e"] != "trade" { return; }
@@ -754,5 +761,21 @@ mod t {
         assert_eq!((f.price, f.out.drain(..).collect::<Vec<_>>()), (1.0, vec![Req::WsClose]));
         f.tick(1.0, false, false);
         assert!(f.out.contains(&Req::WsOpen("/rt".into())));
+    }
+    /// 12-01: 닫히지 않고 조용해진 소켓 = 끊고 다시(허브 20초 · 직결 60초) · 말이 오는 동안은 그대로
+    #[test]
+    fn silent_socket_reconnects() {
+        for (src, quiet, msg) in [(Source::Push, 20_000.0, r#"{"s":"*","seq":1,"type":"prices"}"#), (Source::Poll, 60_000.0, "{}")] {
+            let mut f = Feed::new("eth", "ETHUSDT", src, Urls::default(), false);
+            f.ensure_ws(1000.0, false);
+            f.out.clear();
+            f.on_ws(msg, 1000.0 + quiet - 1.0);
+            f.ensure_ws(1000.0 + quiet * 1.5, false);
+            assert!(f.out.is_empty(), "말이 왔으면 그대로");
+            f.ensure_ws(1000.0 + quiet * 2.0 + 1.0, false);
+            let o: Vec<_> = f.out.drain(..).collect();
+            assert_eq!(o.first(), Some(&Req::WsClose), "{o:?}");
+            assert!(o.iter().any(|r| matches!(r, Req::WsOpen(_))), "같은 장에 다시 연다 {o:?}");
+        }
     }
 }
