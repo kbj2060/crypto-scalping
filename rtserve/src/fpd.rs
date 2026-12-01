@@ -19,6 +19,7 @@ pub const ASSETS: &[(&str, &str, f64, f64, usize)] = &[
     ("eth", "ETHUSDT", 0.1, 1.0, 4),
     ("xrp", "XRPUSDT", 0.0001, 0.0005, 6),
     ("btc", "BTCUSDT", 1.0, 30.0, 2),
+    ("sol", "SOLUSDT", 0.01, 0.03, 4),
     ("sndk", "SNDKUSDT", 0.05, 0.5, 2),
     ("soxl", "SOXLUSDT", 0.01, 0.03, 2),
     ("skhynix", "SKHYNIXUSDT", 0.1, 0.4, 2),

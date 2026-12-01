@@ -41,7 +41,8 @@ SYM = os.environ.get("FP_SYM", "ETHUSDT")
 # 칸(가격 폭)·틱: ETH $1 ≈ 4bp(2026 $2.5k) · XRP 0.0005 ≈ 3.5bp($1.4) -- 라이브 테이프 칸(ETH 0.1 · XRP 0.0001)의 정수배(10 · 5)
 #   2026-10-31 BTC $30 ≈ 3.9bp($77.5k) -- 테이프 칸 1.0 의 30배 · 틱 0.1
 #   2026-11-03 주식 선물: SNDK $1,130 → 칸 $0.5(≈4.4bp · 테이프 칸 0.05 의 10배 · 틱 0.01 의 50배) · SOXL $78 → 칸 $0.03(≈3.8bp · 테이프 칸 0.01 의 3배)
-TICK, CELL_TICKS = {"ETHUSDT": (0.01, 100), "XRPUSDT": (0.0001, 5), "BTCUSDT": (0.1, 300), "SNDKUSDT": (0.01, 50), "SOXLUSDT": (0.01, 3),
+#   2026-12-01 SOL $72 → 칸 $0.03(≈4.1bp · 테이프 칸 0.01 의 3배) · 틱 0.001(2020~21 초기 가격이 소수 셋째 자리 -- 0.01 로 나누면 반올림돼 칸 경계가 샌다)
+TICK, CELL_TICKS = {"ETHUSDT": (0.01, 100), "XRPUSDT": (0.0001, 5), "BTCUSDT": (0.1, 300), "SNDKUSDT": (0.01, 50), "SOXLUSDT": (0.01, 3), "SOLUSDT": (0.001, 30),
                      "SKHYNIXUSDT": (0.01, 40), "MUUSDT": (0.01, 30)}[SYM]   # 2026-11-13 SKHYNIX 칸 $0.4 · MU $0.3 (≈4bp)
 OUT = Path(os.environ.get("FP_OUT", str(MAIN / "data/footprint_daily")))
 # 2026-11-13 🔴기본 작업 폴더를 종목별로 -- 공용 tmp/fp_daily_build(ETH 조각)를 MU 가 «끝난 기간»으로 건너뛰어 ETH 를 MU 결과로 내보냈다(대조 assert 가 잡음). ETH 는 옛 경로 그대로.

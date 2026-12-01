@@ -237,8 +237,8 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     // ── 오른쪽(.nw-main): 12시간 축 svg · 목록 · ⑤ ──
     let (mx, mw) = (SW + 32.0, w - SW - 32.0);
     let lane_h = lane(&mut cx, p, &judged, now, &coin, mx, mw);
-    // ⑤ 가 있으면(지금 코인 응답이 available · ETH·XRP -- styles.css body.not-eth:not([data-coin=xrp]) #mcWhen 숨김) 목록 바닥이 그만큼 올라간다
-    let when = i.mc.is_some_and(|d| truthy(&d["available"]) && d["asset"] == i.asset) && (i.asset == "eth" || i.asset == "xrp");
+    // ⑤ 가 있으면(지금 코인 응답이 available · ETH·XRP·BTC -- styles.css body.not-eth:not([data-coin=xrp]):not([data-coin=btc]) #mcWhen 숨김) 목록 바닥이 그만큼 올라간다
+    let when = i.mc.is_some_and(|d| truthy(&d["available"]) && d["asset"] == i.asset) && matches!(i.asset, "eth" | "xrp" | "btc");
     let ly0 = TOP0 + lane_h + 6.0;
     let wy = h - when_h;
     let lhh = if when { wy - 10.0 - ly0 } else { h - ly0 };

@@ -173,11 +173,10 @@ pub fn kline_candles(rows: &[Kline], now_ms: f64, nd: usize, veto_tail: usize) -
     rows.iter().map(|k| { let t = k.open_ms.div_euclid(1000); candle(k, true, &[veto.get(&t), vwap.get(&t)], k.close_ms as f64 >= now_ms) }).collect()
 }
 
-/// load_market_history_from_evidence_cache 의 행 조립: tail 200 · veto(프레임 tail 720) · VWAP(tail 600 · 거래량 있을 때만)
-fn frame_candles(src: &[Kline], vol: bool) -> Vec<V> {
-    let veto = trend_veto_rows(src, VETO_TAIL);
-    let vwap = if vol { vwap_rows(&src[src.len().saturating_sub(600)..], 4) } else { BTreeMap::new() };
-    src[src.len().saturating_sub(200)..].iter().map(|k| { let t = k.open_ms.div_euclid(1000); candle(k, vol, &[veto.get(&t), vwap.get(&t)], false) }).collect()
+/// load_market_history_from_evidence_cache 의 행 조립: tail 200 · veto(프레임 tail 720) · VWAP(tail 600) -- BTC 도 거래량·VWAP(12-01 ETH 와 같은 화면 · 원본은 BTC 거래량 뺌)
+fn frame_candles(src: &[Kline]) -> Vec<V> {
+    let (veto, vwap) = (trend_veto_rows(src, VETO_TAIL), vwap_rows(&src[src.len().saturating_sub(600)..], 4));
+    src[src.len().saturating_sub(200)..].iter().map(|k| { let t = k.open_ms.div_euclid(1000); candle(k, true, &[veto.get(&t), vwap.get(&t)], false) }).collect()
 }
 
 /// forming_kline(raw, now_ms): 마지막 행이 아직 안 닫혔으면(시작 + 300 > 지금) partial 캔들
@@ -206,7 +205,7 @@ fn produce_frames(cfg: &Config) -> R<V> {
             None
         }
     };
-    Ok(json!({"eth": frame_candles(&frame, true), "btc": btc.as_ref().map(|b| frame_candles(&b.0, false)),
+    Ok(json!({"eth": frame_candles(&frame), "btc": btc.as_ref().map(|b| frame_candles(&b.0)),
               "forming": {"eth": forming(&eth, now_ms), "btc": btc.as_ref().map_or(V::Null, |b| forming(&b.1, now_ms))}}))
 }
 
