@@ -1029,7 +1029,7 @@ impl St {
         let Some(t) = self.tool.as_ref() else { return String::new() };
         let p = self.price; let side = Self::line_side(t, p); let lim = t.entry > 0.0; let stp = lim && Self::line_stop(t, p); let r = Self::line_ref(t, p);
         let mut s = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim && t.placed { format!(" {}", line_fmt(r)) } else { String::new() });
-        if lim && t.placed && !t.trig { s += if t.busy && t.tk_k == "peg" { "…" } else { "PEG" }; s += if t.busy && t.tk_k != "peg" { "…" } else { "TAKER" }; }
+        if lim && t.placed && !t.trig { s += "PEGTAKER"; } // 바쁨 «…» 는 그림만(원본 .lt-tkr.busy::after · 글은 그대로 -- 폭 고정)
         if lim && t.placed && self.fold { s += "상자"; }
         if lim && t.placed { s += "✕"; }
         s

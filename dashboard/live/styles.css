@@ -2682,6 +2682,8 @@ html.fit1 #newsBody .nw-main:has(> #mcWhen) .nw-list { max-height: none; }
 .lt-tag .lt-tkr.pg { border-color: currentColor; color: inherit; }   /* 2026-11-09 PEG = 메이커(진입선 색) · TAKER 의 경고색과 구별 */
 .lt-tag .lt-tkr.pg:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
 .lt-tag .lt-tkr.pg.arm { border-color: var(--accent); background: var(--accent); color: var(--on-fill); }   /* 무장 = 채움(TAKER 무장 빨강과 같은 문법) */
+.lt-tag .lt-tkr.busy { position: relative; -webkit-text-fill-color: transparent; }   /* 2026-12-01 보내는 중 «…»: 글(PEG·TAKER)은 숨겨 폭을 그대로 -- 가운데 정렬 꼬리표가 줄어 ✕(즉시 취소)가 손 밑으로 밀려오지 않게 */
+.lt-tag .lt-tkr.busy::after { content: "…"; position: absolute; inset: 0; display: grid; place-items: center; letter-spacing: 0; -webkit-text-fill-color: currentColor; }
 .lt-tag .lt-tx { margin-left: 4px; padding: 0 4px; border-radius: 4px; font-weight: 800; cursor: pointer; }
 .lt-tag .lt-tx:hover { background: rgb(var(--lift) / .16); }
 .lt-tag.lt-peg { cursor: pointer; border-style: solid; font: 600 12px/1.3 var(--font-sans); }
