@@ -182,9 +182,9 @@ async fn t1_events_in_order_with_three_stamps() {
         assert_eq!(m.s, "ethusdt");
         assert!(m.seq > last_seq, "seq 증가");
         last_seq = m.seq;
-        // rx_us·tx_us 는 벽시계(선 위 계약 -- proto.rs) · 순서는 seq 가 본다. 12-01: 개발기 WSL 벽시계가 부하 때 0.5~2.9초 뒤로 뛰어
-        // 받은 뒤·보내기 전에 뛰면 tx < rx 가 된다(부하 때만 실패하던 까닭) -- 뜀 폭(5초)까지는 받아 준다
-        assert!(m.ex_ms > 1_600_000_000_000 && m.rx_us > 0 && m.tx_us > 0 && m.tx_us - m.rx_us > -5_000_000, "시각 셋: {m:?}");
+        // rx_us·tx_us 는 벽시계(선 위 계약 -- proto.rs). 12-01 오전: 개발기 WSL 벽시계가 부하 때 0.5~2.9초 뒤로 뛰어(시계 동기화 둘이 다툼) 5초를 봐줬다가,
+        // 같은 날 systemd-timesyncd 를 꺼(Hyper-V 하나) 부하 60초에도 뜀 0 -- 다시 엄격하게(받은 뒤에 보낸다 · 찍는 차례가 바뀌는 결함을 잡는다)
+        assert!(m.ex_ms > 1_600_000_000_000 && m.rx_us > 0 && m.tx_us >= m.rx_us, "시각 셋: {m:?}");
         match &m.ev {
             Event::Trade { id, px, qty, sell } => {
                 assert_eq!(m.ex_ms, 1_700_000_000_000 + *id as i64);
