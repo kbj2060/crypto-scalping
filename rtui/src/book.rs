@@ -90,13 +90,17 @@ pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >=
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) { draw_now_in(g, span(g)) }
 /// 받은 띠의 (지난 창 중간가 최저, 최고, 호가 칸) -- 틱 보기 «호가» 기둥이 제 세로 범위로 쓴다(12-01 · 없으면 None)
 pub fn mid_range() -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().ras.as_ref().and_then(|(r, _)| mid_of(r))) }
-/// 긴 띠의 같은 값(틱 보기 바닥 띠 세로 범위) -- last = 오른쪽(지금) 끝 몇 열만(휠 확대 · 받은 열 수 이상 = 통째)
-pub fn long_range(last: usize) -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().long.ras.as_ref().and_then(|(r, _)| mid_of(&tail(r, last)))) }
-/// 래스터의 오른쪽 끝 k 열(시작 시각도 그만큼 민다) -- k ≥ 열 수 = 그대로
-fn tail(r: &Ras, k: usize) -> std::borrow::Cow<'_, Ras> {
+/// 긴 띠의 같은 값(틱 보기 바닥 띠 세로 범위) -- (k, skip) = 오른쪽 끝에서 skip 열 앞까지 k 열만(휠 확대·끌기 · tail)
+pub fn long_range(k: usize, skip: usize) -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().long.ras.as_ref().and_then(|(r, _)| mid_of(&tail(r, k, skip)))) }
+/// 긴 띠 (첫 열 시각, 열 초, 열 수) -- 틱 보기 띠 끌기가 시각으로 창을 붙든다
+pub fn long_meta() -> Option<(f64, f64, usize)> { ST.with(|t| t.borrow().long.ras.as_ref().map(|(r, _)| (r.t0, r.dt, r.cols))) }
+/// 래스터의 열 [cols − skip − k, cols − skip)(시작 시각도 그만큼 민다 · skip 은 cols − k 까지) -- 통째면 그대로
+fn tail(r: &Ras, k: usize, skip: usize) -> std::borrow::Cow<'_, Ras> {
+    let k = k.max(1);
     if k >= r.cols { return std::borrow::Cow::Borrowed(r); }
-    let c0 = r.cols - k.max(1);
-    std::borrow::Cow::Owned(Ras { t0: r.t0 + c0 as f64 * r.dt, dt: r.dt, cols: r.cols - c0, bs: r.bs, blo: r.blo, nb: r.nb, q: r.q[c0 * r.nb..].to_vec(), mid: r.mid[c0..].to_vec() })
+    let skip = skip.min(r.cols - k);
+    let (c0, c1) = (r.cols - skip - k, r.cols - skip);
+    std::borrow::Cow::Owned(Ras { t0: r.t0 + c0 as f64 * r.dt, dt: r.dt, cols: k, bs: r.bs, blo: r.blo, nb: r.nb, q: r.q[c0 * r.nb..c1 * r.nb].to_vec(), mid: r.mid[c0..c1].to_vec() })
 }
 fn mid_of(r: &Ras) -> Option<(f64, f64, f64)> {
     let (lo, hi) = r.mid.iter().filter(|m| m.is_finite() && **m > 0.0).fold((f64::INFINITY, f64::NEG_INFINITY), |a, m| (a.0.min(*m), a.1.max(*m)));
@@ -104,10 +108,10 @@ fn mid_of(r: &Ras) -> Option<(f64, f64, f64)> {
 }
 /// 같은 띠를 다른 가로 자리(x0, x1)에 -- 틱 보기 «호가» 기둥(tick.rs · 세로 = g 의 가격 축)
 pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, None) }
-/// 긴 띠(틱 보기 바닥 · last = 오른쪽 끝 몇 열만 -- long_range 와 같은 뜻) -- 기울기 색은 5분 띠와 같은 이력(/api/tilt 330초)이라 오른쪽 끝 몇 px 만 칠해진다
-pub fn draw_long_in(g: &Geo, xs: (f64, f64), last: usize) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, Some(last)) }
-fn draw_sel(g: &Geo, xs: (f64, f64), long: Option<usize>) -> (Vec<Prim>, Option<Info>) {
-    let (mut v, i) = ST.with(|t| { let s = t.borrow(); if long.is_some() { s.long.ras.as_ref() } else { s.ras.as_ref() }.map_or((vec![], None), |(r, sc)| { let (v, i) = draw_in(g, &tail(r, long.unwrap_or(usize::MAX)), *sc, xs, long.is_some()); (v, Some(i)) }) });
+/// 긴 띠(틱 보기 바닥 · (k, skip) -- long_range 와 같은 뜻) -- 기울기 색은 5분 띠와 같은 이력(/api/tilt 330초)이라 오른쪽 끝 몇 px 만 칠해진다
+pub fn draw_long_in(g: &Geo, xs: (f64, f64), k: usize, skip: usize) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, Some((k, skip))) }
+fn draw_sel(g: &Geo, xs: (f64, f64), long: Option<(usize, usize)>) -> (Vec<Prim>, Option<Info>) {
+    let (mut v, i) = ST.with(|t| { let s = t.borrow(); if long.is_some() { s.long.ras.as_ref() } else { s.ras.as_ref() }.map_or((vec![], None), |(r, sc)| { let (k, skip) = long.unwrap_or((usize::MAX, 0)); let (v, i) = draw_in(g, &tail(r, k, skip), *sc, xs, long.is_some()); (v, Some(i)) }) });
     if let Some(i) = &i {
         // 중간가 선(흰 Ink 선 하나)을 기울기 색 선으로 갈아 끼운다 -- 칸 위 · 글 아래 같은 자리
         if let Some(k) = v.iter().position(|p| matches!(p, Prim::Line { c: Col::Ink, .. })) {
@@ -329,15 +333,18 @@ mod t {
         check(c, j, &raster(c), "④ 같은 입력은 맞는다");
     }
 
-    /// 긴 띠 휠 확대: 오른쪽 끝 k 열 = 시작 시각·칸·중간가를 같이 자름 · k ≥ 열 수 = 그대로(빌림)
+    /// 긴 띠 휠 확대·끌기: 오른쪽 끝에서 skip 열 앞까지 k 열 = 시작 시각·칸·중간가를 같이 자름 · skip 은 맨 왼쪽까지 · 통째 = 그대로(빌림)
     #[test]
     fn tail_crop() {
         let r = Ras { t0: 100.0, dt: 8.0, cols: 4, bs: 0.5, blo: 10.0, nb: 2, q: vec![1, 2, 3, 4, 5, 6, 7, 8], mid: vec![1.0, 2.0, 3.0, 4.0] };
-        let c = tail(&r, 2);
+        let c = tail(&r, 2, 0);
         assert_eq!((c.t0, c.cols, c.q.clone(), c.mid.clone()), (116.0, 2, vec![5, 6, 7, 8], vec![3.0, 4.0]));
         assert_eq!(mid_of(&c), Some((3.0, 4.0, 0.5)));
-        assert!(matches!(tail(&r, 4), std::borrow::Cow::Borrowed(_)) && matches!(tail(&r, 900), std::borrow::Cow::Borrowed(_)));
-        assert_eq!(tail(&r, 0).cols, 1);
+        let c = tail(&r, 2, 1);
+        assert_eq!((c.t0, c.cols, c.q.clone(), c.mid.clone()), (108.0, 2, vec![3, 4, 5, 6], vec![2.0, 3.0]), "한 열 과거로");
+        assert_eq!(tail(&r, 2, 99).mid, vec![1.0, 2.0], "맨 왼쪽까지만");
+        assert!(matches!(tail(&r, 4, 0), std::borrow::Cow::Borrowed(_)) && matches!(tail(&r, 900, 5), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(tail(&r, 0, 0).cols, 1);
     }
     /// 1초마다 묻고 · 답 전엔 다시 안 묻고 · 숨으면 안 묻는다 · 실패 = 옛 래스터
     #[test]
