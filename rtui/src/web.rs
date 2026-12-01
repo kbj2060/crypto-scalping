@@ -131,6 +131,7 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
         "Situation" => { crate::dirb::on_get(body.as_deref()); c.feed.dirty = true; }
         "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
         "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body.as_deref()); c.feed.dirty = true; }
+        "Ob5m" => { crate::ob5m::on_get(body.as_deref(), &c.feed.asset.clone()); c.feed.dirty = true; }
         "Fp1m" => { crate::fp1m::on_get(body.as_deref(), &c.feed.asset.clone()); c.feed.dirty = true; }
         "FpdPp" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body.as_deref(), &api, &mut c.feed.out); c.feed.dirty = true; }
         "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body.as_deref(), &api, &mut c.feed.out); c.feed.dirty = true; }

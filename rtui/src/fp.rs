@@ -61,6 +61,8 @@ pub enum Prim {
     Diamond { x: f64, y: f64, r: f64, c: Col, edge: Col },
     /// 빈 원(svg circle fill none -- 청산 기둥 HL 고래)
     Ring { x: f64, y: f64, r: f64, c: Col, lw: f64, clip: Clip },
+    /// 칠한 볼록 다각형(캔버스 moveTo·lineTo…fill -- 5분 호가 ▲▼◆ ob5m.rs)
+    Fill { pts: Vec<[f64; 2]>, c: Col, a: f64, clip: Clip },
 }
 
 pub struct Cfg {

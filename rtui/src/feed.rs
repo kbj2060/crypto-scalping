@@ -30,6 +30,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi
     /** 일봉 오른쪽 벽 «청산 대기»(fpd.rs): /api/position-profile */ FpdPp,
     /** 호가 띠 «지금» 저울(book.rs · 2026-11-29): /api/tilt */ Tilt,
     /** 1분봉 풋프린트(fp1m.rs): /api/footprint?tf=1m */ Fp1m,
+    /** 5분 호가 요약 덧그림(ob5m.rs): /api/ob5m */ Ob5m,
     /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
     /** 체결 버블(bbm.rs): /api/bubble-tape · /api/flow/heatmap 1초판·2초판 */ BbmTape, BbmHeatF, BbmHeatC,
     /** 틱 보기(tick.rs): /api/tick-bars */ TickBars,
@@ -258,6 +259,7 @@ impl Feed {
         self.maybe_fpl(now);
         crate::book::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out);
         crate::ovl::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); // 차트 겹침(SMA50·스윙·지표 방향 판)
+        crate::ob5m::tick(now, &self.asset, &self.urls.api, &mut self.out); // 11832 refreshOb5m(호가벽 점선 · ▲▼◆)
     }
     /// 풋프린트 청산 기둥 입력: 1일 지도 30초(3269 refreshLiquidationMap) · 7·30일 60초(liq_profile.js fetchExt -- 곡선이 셋을 다 부른다) ·
     /// liq-tab 10분(liq_tab.js tick fetchData -- 탭이 꺼져도 beta 때문에) · 시장 맥락 1초(6259 refreshMarketCtx)
