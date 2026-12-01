@@ -1,7 +1,7 @@
 //! 틱 보기(tick_charts.js) -- 카드 머리 보기 «틱»(tabs.rs)이 켠다. 100·500·1000·2000·5000틱 다섯 칸(5분 차트 svg 상자 전체 · 위 44 = 위 줄 자리 · 6열 2줄 격자 -- 위 셋 · 아래 둘).
 //! 칸 그림 = 원본 drawPanel 을 캔버스 명령 하나씩 그대로(fpd.rs 가짜 붓 G): 가격 눈금 · 청산맵 배경(1일 지도 마지막 판 · densityColor) · POC · 거래량(델타 부호 색) · 캔들 ·
 //!   고래 버블(같은 봉·가격·방향 합침 · 큰 것 40) · 가격선(진입 · 무장 익절·손절 · 지금가 -- 주문 칸은 주문 층이 그린다) · 시각 눈금 · 커서(다섯 칸이 같은 체결 시각) · 봉 정보 한 줄.
-//! 주문 칸(칸 제목 누르기 · 기본 2000 · 기억 tickOrd) = 주문 층(ordui.rs)의 자리(원본 fpTickFrame → ordFrame) -- 선 도구·들어간 선·초안·peg 가 그 칸 위에서 같은 함수·같은 주소로.
+//! 주문 칸(칸 제목 누르기 · 기본 5000 · 기억 tickOrd5k -- 12-01 사용자 «SL/TP 를 5000틱에서»: 5000틱 범위라야 SL·TP 가 보여 끌 수 있다 · 옛 기억 tickOrd(2000·100 등)는 새 열쇠로 한 번 버린다) = 주문 층(ordui.rs)의 자리(원본 fpTickFrame → ordFrame) -- 선 도구·들어간 선·초안·peg 가 그 칸 위에서 같은 함수·같은 주소로.
 //! 자료 = 원본과 같은 주소·주기: /api/tick-bars?asset=(1초 · since = 칸마다 마지막 봉 번호 + 1 · big = 마지막 고래 번호 + 1 · 답 오기 전엔 안 묻는다 · 숨으면 안 묻는다).
 //! 12-01: 지표 선(EMA 5·20 · SMMA 21·50 · 볼린저 -- 지표 팝업 스위치 inp::line_on ·
 //!   색 --ma-* · 계산 ovl::ema·smma·bollinger)을 원본 그대로. 새 기능(원본 없음): 다섯 칸 왼쪽 «호가» 기둥(12-01 사용자 «오른쪽 → 왼쪽»)(카드 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 세로 = 띠 자신의 지난 5분 중간가 범위(12-01 · band_span) ·
@@ -52,7 +52,7 @@ pub struct St {
     pub hover: Option<(f64, usize, Option<f64>)>, pub ord: usize, at: f64, req_asset: String,
     /// 칸마다 지난 그림(원본 cell._geo) · 캔버스 화면 자리
     pub geo: HashMap<usize, (Pg, Vw, [f64; 2])>, pub price: f64, pub acct: Value,
-    /// 할 일(기억 tickOrd)
+    /// 할 일(기억 tickOrd5k)
     pub out: Vec<Value>,
 }
 impl St {
@@ -285,7 +285,7 @@ impl St {
         Some((v.rows[i as usize].v[1], n, Some(yy)))
     }
     /// 주문 칸 고르기(칸 제목) -- 기억
-    pub fn pick(&mut self, n: usize) { if n == self.ord { return; } self.ord = n; self.out.push(serde_json::json!({"Store": {"key": "tickOrd", "val": n.to_string()}})); }
+    pub fn pick(&mut self, n: usize) { if n == self.ord { return; } self.ord = n; self.out.push(serde_json::json!({"Store": {"key": "tickOrd5k", "val": n.to_string()}})); }
 }
 pub fn panel_geo(w: f64, h: f64) -> Pg {
     let narrow = w < 420.0;
@@ -345,11 +345,11 @@ pub fn cells(w: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
     }).collect()
 }
 
-thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 2000, ..Default::default() }); }
+thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 5000, ..Default::default() }); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) }
 pub fn set_on(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = on; if !on { s.geo.clear(); } }); }
-/// 기억(localStorage tickOrd)
-pub fn init(v: &Value) { if let Some(n) = v["tickOrd"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
+/// 기억(localStorage tickOrd5k)
+pub fn init(v: &Value) { if let Some(n) = v["tickOrd5k"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
 pub fn on_get(body: Option<&str>) { ST.with(|s| s.borrow_mut().on_get(body)); }
 pub fn on_acct(body: Option<&str>) { let j: Value = body.and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null); ST.with(|s| s.borrow_mut().acct = if crate::ord::truthy(&j["ok"]) { j } else { Value::Null }); }
 pub fn take_out() -> Vec<Value> { ST.with(|s| std::mem::take(&mut s.borrow_mut().out)) }
