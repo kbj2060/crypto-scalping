@@ -4,7 +4,7 @@
 #
 # 실행 파일: rtduck/target/release/rtduck 을 개발기에서 빌드해 옮긴 것(RTDUCK_BIN, 기본 $ROOT/bin/rtduck).
 #   bash scripts/ops/supervisor_rtduck.sh <oi_lsratio|hl_trades|hl_positions|market_data|deribit> [목록]
-#   oi_lsratio: BOT_SYMBOLS(기본 ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT -- 서버 supervisor_oi_lsratio_worker.sh 와 같은 목록) · 🔴RTDUCK_REST=1 없으면 아무것도 안 쓴다
+#   oi_lsratio: BOT_SYMBOLS(기본 8종 ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT,SNDKUSDT,SOXLUSDT,SKHYNIXUSDT,MUUSDT · 12-01 주식 4종 -- 서버 supervisor_oi_lsratio_worker.sh 와 같은 목록) · 🔴RTDUCK_REST=1 없으면 아무것도 안 쓴다
 #               · 쓰는 곳 기본 data/live/rtduck/oi_lsratio.duckdb(파이썬 파일 data/live/oi_lsratio.duckdb 는 실행 파일이 거부 -- 전환 때만 RTDUCK_TAKEOVER=1)
 #   hl_trades:  HL_COINS(기본 ETH -- 원본처럼 코인마다 하나) · 쓰는 곳 기본 data/live/rtduck/orderflow/hyperliquid/<코인_코인>/<날짜>.duckdb
 #   market_data: TAIL_SYMBOLS(기본 ETHUSDT -- 서버 supervisor_market_data_worker.sh 와 같다) · 청산 요격기 + dashboard_state.json
@@ -22,7 +22,7 @@ cd "$ROOT"
 BIN="${RTDUCK_BIN:-$ROOT/bin/rtduck}"
 KIND="${1:-${RTDUCK_KIND:-oi_lsratio}}"
 case "$KIND" in
-  oi_lsratio) VAR=BOT_SYMBOLS; DEF=ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT ;;
+  oi_lsratio) VAR=BOT_SYMBOLS; DEF=ETHUSDT,BTCUSDT,SOLUSDT,XRPUSDT,SNDKUSDT,SOXLUSDT,SKHYNIXUSDT,MUUSDT ;;
   hl_trades)  VAR=HL_COINS;    DEF=ETH ;;
   hl_positions) VAR=HL_POS_COINS; DEF=ETH ;;
   market_data) VAR=TAIL_SYMBOLS; DEF=ETHUSDT ;;
