@@ -117,6 +117,7 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
         "FplMap30" => c.feed.on_fpl_map(2, body.as_deref()),
         "Book" => { crate::book::on_get(body.as_deref()); c.feed.dirty = true; }
         "BookLong" => { crate::book::on_long(body.as_deref()); c.feed.dirty = true; }
+        "BookFine" => { crate::book::on_fine(body.as_deref()); c.feed.dirty = true; }
         "BookCol" => { crate::bookcol::on_get(body.as_deref(), &c.feed.asset); c.feed.dirty = true; }
         "Tilt" => { crate::book::on_tilt(body.as_deref()); c.feed.dirty = true; }
         "LiqAll" => { crate::ovl::on_get(kind, body.as_deref()); c.feed.dirty = true; if let Some(x) = c.feed.liqx.as_mut() { x.on_all(body.as_deref()) } } // 풋프린트 꼬리표도 쓴다(ovl.rs)

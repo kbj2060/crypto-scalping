@@ -8,6 +8,7 @@
 //!   그림 = 풋프린트 «지난 5분 호가 띠» book::draw_now_in 그대로 -- 농도 4단 · 기울기 색 중간가 선) · 창이 좁으면(상자 < 1000) 안 그린다.
 //! 12-01 휠 확대(새 기능 · 원본 없음): 칸 위 = 그 칸 보이는 봉 수(12 ~ 받은 봉 · 240) · 바닥 띠 위 = 시간 창(10분 ~ 2시간) · 배율 = 풋프린트 휠(view.rs) · 오른쪽 끝 = 최신 고정(끌어 옮긴 창은 커서 밑 고정) · 더블클릭 = 기본.
 //! 12-01 끌기 이동(새 기능): 칸 플롯·띠 플롯을 잡고 끌면 창이 과거로(칸 = 봉 폭 단위 + 세로 가격 밀기 · 띠 = 받은 2시간 안 시각) · 옮긴 창은 새 봉이 와도 그 자리 · 끝까지 끌면 실시간 · 주문 층이 잡는 자리 제외 · 관성 없음.
+//! 12-01 선명도: 띠를 확대하면 보이는 창만 촘촘히 다시 받는다(fine_want · 휠·끌기가 멈춘 뒤 0.4초 · agg 초마다 갱신 · 답 전·범위 밖 = 거친 2시간 자료) · 진하기 = 보이는 칸 10~97 백분위 연속 · 10px 넘는 가격 행 사이 1px 틈.
 //! 12-01 지지/저항 점선(원본 overlays srLevelsLive(3) -- 자료 = ovl::sr_live · 청산맵 배경 뒤 POC 앞) · 호가 기둥 툴팁(풋프린트 띠와 같은 book::tip · hover::tip_rows).
 //! 안 옮김: 칸 안 호가벽(latestFlowHeatmap.book -- 12-01 사용자 «칸별 호가 프로파일 제거») · 선 굵기·모양·색 설정(mcLine.st -- 기본 LINE_DEF) · 좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
 use crate::feed::{Kind, Req};
@@ -60,6 +61,30 @@ pub struct St {
     pub zoom: HashMap<usize, f64>, pub band: Option<f64>,
     /// 끌기 이동(12-01 사용자 «마우스로 잡고 이동»): 칸마다 창(오른쪽 끝 봉 번호 · 세로 가격 밀기) · 띠 오른쪽 끝 시각(초 · 없음 = 지금) · 끄는 중
     pub pan: HashMap<usize, Pan>, pub band_end: Option<f64>, pub drag: Option<Drag>,
+    /// 촘촘한 띠 묻기 디바운스: (원하는 (agg, cols), 그렇게 바뀐 시각 ms) -- FINE_WAIT_MS 동안 그대로여야 묻는다
+    fine_w: (Option<(u32, usize)>, f64),
+}
+/// 휠·끌기가 멈춘 뒤 이만큼(ms) 그대로면 촘촘한 띠를 묻는다(그 전엔 거친 2시간 자료로 그린다)
+const FINE_WAIT_MS: f64 = 400.0;
+/// 촘촘한 띠 자료(12-01 «선명도»): 보이는 창 win 초 + 지금부터 창 끝까지 back 초 → (agg, cols) · 2시간 통째·거친 자료보다 안 촘촘함 = None ·
+///   agg = max(1, ⌈창 / 900⌉) · cols = ⌈(창 + back) / agg⌉ 를 60열 단위로 올림(끌어 옮기는 동안 열쇠가 덜 바뀌게) · 900(서버 한도) 넘으면 None(거친 자료로)
+fn fine_want(win_s: f64, back_s: f64) -> Option<(u32, usize)> {
+    let agg = (win_s / 900.0).ceil().max(1.0);
+    if win_s >= BAND_COLS * AGG as f64 || agg >= AGG as f64 { return None; }
+    let cols = (((win_s + back_s.max(0.0)) / agg / 60.0).ceil() * 60.0).max(60.0);
+    (cols <= 900.0).then_some((agg as u32, cols as usize))
+}
+/// 띠 그릴 자료: (촘촘?, 보일 열 k, 오른쪽 끝에서 건너뛸 열, 창 초, 지금부터 창 끝까지 초) -- 촘촘한 자료가 창을 다 덮을 때만(지금 창이면 거친 자료 끝보다 한 열 넘게 안 묵은 것) · 아니면 거친 자료(k_c, skip_c)
+///   end = 붙든 오른쪽 끝 시각(None = 지금) · 촘촘한 자료로 그리면 끌기도 8초 단위가 아니라 그 열(1·2·4초) 단위로 움직인다
+fn band_pick(coarse: Option<(f64, f64, usize)>, fine: Option<(f64, f64, usize)>, k_c: usize, skip_c: usize, end: Option<f64>) -> (bool, usize, usize, f64, f64) {
+    let win = k_c as f64 * AGG as f64;
+    let ce = coarse.map(|(t0, dt, cols)| t0 + cols as f64 * dt);
+    if let Some((t0, dt, cols)) = fine.filter(|f| f.1 < AGG as f64 && k_c < BAND_COLS as usize) {
+        let fe = t0 + cols as f64 * dt;
+        let (e, ok) = match end { None => (fe, ce.is_none_or(|c| fe >= c - AGG as f64)), Some(t) => (t, t <= fe + dt / 2.0) };
+        if ok && t0 <= e - win + dt / 2.0 { return (true, (win / dt).round() as usize, ((fe - e) / dt).round().max(0.0) as usize, win, ce.map_or(0.0, |c| (c - e).max(0.0))); }
+    }
+    (false, k_c, skip_c, win, skip_c as f64 * AGG as f64)
 }
 /// 칸 창 옮김(풋프린트 chartPanEnd · chartPanY): end = 오른쪽 끝 봉 번호(None = 실시간 · 새 봉이 와도 붙든 봉 그대로) · y = 가격 밀기(세로 끌기)
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -366,6 +391,13 @@ impl St {
         }
         true
     }
+    /// 촘촘한 띠 디바운스: 원하는 것이 바뀌면 그 시각부터 다시 셈 · FINE_WAIT_MS 동안 그대로 + 끄는 중 아님 = Ok(묻기·갱신) · 아니면 Err(남은 ms · 끄는 중 = 0)
+    fn fine_due(&mut self, want: Option<(u32, usize)>, now: f64) -> Result<(), f64> {
+        if want != self.fine_w.0 { self.fine_w = (want, now); }
+        if self.drag.as_ref().is_some_and(|d| d.moved) { return Err(0.0); }
+        let left = FINE_WAIT_MS - (now - self.fine_w.1);
+        if left > 0.0 { Err(left) } else { Ok(()) }
+    }
     /// 더블클릭 = 처음(기본 봉 수 · 최신 · 세로 밀기 없음) -- 칸
     pub fn home_cell(&mut self, n: usize) { self.zoom.remove(&n); self.pan.remove(&n); }
     /// 띠가 보이는 열 수(정수)
@@ -496,7 +528,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         let on_band = |q: eframe::egui::Pos2| band.is_some_and(|b| Rect::from_min_size(o + vec2(b[0] as f32, b[1] as f32), vec2(b[2] as f32, b[3] as f32)).contains(q));
         let cell_at = |q: eframe::egui::Pos2| cs.iter().find(|(_, c)| canvas(c).contains(q)).map(|(n, c)| (*n, canvas(c)));
         // 끌기(12-01): 칸 플롯(가격 눈금 칸 빼고 · 거래량까지) · 띠 플롯 위 누르기 = 잡기 -- 주문 층이 잡는 자리(선·초안·들어간 선 꼬리표 · ordui::grabs)는 주문 층 몫(그 누르기는 ordui 가 먼저 지운다)
-        let meta = crate::book::long_meta();
+        let meta = crate::book::long_meta(false);
         let bp = band.map(band_plot);
         let in_bp = |q: eframe::egui::Pos2| bp.is_some_and(|b| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] });
         let down = ui.input(|i| i.pointer.primary_down());
@@ -541,7 +573,15 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
             p.text(pos2(x + 8.0, ty + 0.5), Align2::LEFT_CENTER, &head, crate::draw::fid(11.0, 500), crate::draw::rgba(crate::fp::Col::Muted, 1.0));
             if let Some((g, v)) = g { geo.insert(*n, (g, v, [r.left() as f64, r.top() as f64])); }
         }
-        if let Some(b) = band { book_band(ui, o, b, geo.get(&st.ord), price, dp, hover, ch.cfg.tz_off_min, &ch.cfg.unit, (st.band_cols(), st.band_skip(meta))); }
+        // 촘촘한 띠: 원하는 (agg, cols) 가 FINE_WAIT_MS 동안 그대로이고 끄는 중이 아니면 묻는다(그 뒤로는 agg 초마다 갱신) · 답 전엔 거친 자료
+        let ce = meta.map(|(t0, dt, c)| t0 + c as f64 * dt);
+        let want = fine_want(st.band_cols() as f64 * AGG as f64, st.band_end.zip(ce).map_or(0.0, |(t, c)| c - t));
+        match st.fine_due(want, now) {
+            Ok(()) => crate::book::tick_fine(now, &asset, &ch.feed.urls.api, want, &mut ch.feed.out),
+            Err(ms) => if ms > 0.0 { ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms as u64 + 50)); },
+        }
+        let bw = band_pick(meta, crate::book::long_meta(true), st.band_cols(), st.band_skip(meta), st.band_end);
+        if let Some(b) = band { book_band(ui, o, b, geo.get(&st.ord), price, dp, hover, ch.cfg.tz_off_min, &ch.cfg.unit, bw); }
         st.geo = geo;
         if st.drag.as_ref().is_some_and(|d| d.moved) { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grabbing); }
         if !stat.is_empty() { p.text(o + vec2(0.0, (h - 9.0) as f32), Align2::LEFT_CENTER, &stat, crate::draw::fid(12.0, 400), crate::draw::rgba(crate::fp::Col::Muted, 1.0)); }
@@ -570,23 +610,22 @@ fn px_secs(v: f64) -> String { if v >= 1.0 { format!("{}", v.round()) } else { t
 ///   카드 전폭 · cols 900 × agg 8초(2시간) 래스터로. 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 오른쪽 가격 눈금 84 앞(위 칸 가격 축과 줄 맞춤) ·
 ///   세로 = 보이는 창 중간가 범위(band_span) · cols = 보이는 열(휠 확대 · 오른쪽 끝 = 지금) · 오른쪽 눈금 = 위·아래 끝 + 지금가 알약 · 바닥 = 시각 눈금(tick_step).
 #[allow(clippy::too_many_arguments)]
-fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str, (cols, skip): (usize, usize)) {
+fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str, (fine, cols, skip, secs, back): (bool, usize, usize, f64, f64)) {
     use crate::fp::{Anchor, Clip, Col, Prim};
     use eframe::egui::{pos2, vec2, Align2};
     let p = ui.painter();
     let [x0, mt, x1, pb] = band_plot(b);
-    let (lo, hi) = band_span(crate::book::long_range(cols, skip), price, ord.map_or((price - 1.0, price + 1.0), |(_, v, _)| (v.lo, v.hi)));
+    let (lo, hi) = band_span(crate::book::long_range(fine, cols, skip), price, ord.map_or((price - 1.0, price + 1.0), |(_, v, _)| (v.lo, v.hi)));
     let (ch, span) = (pb - mt, hi - lo);
     // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
     let ty = o.y + (b[1] + 5.0 + TITLE_H / 2.0) as f32;
-    let secs = AGG as f64 * cols as f64; // 보이는 창(휠 확대 · 기본 = 900열 = 2시간)
     p.line_segment([o + vec2(b[0] as f32, b[1] as f32 + 0.5), o + vec2((b[0] + b[2]) as f32, b[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
     p.text(pos2(o.x + b[0] as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
-    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("{} · 1px ≈ {}초 · 기울기", if skip == 0 { format!("지난 {}", span_txt(secs)) } else { format!("{} 창 · {} 전까지", span_txt(secs), span_txt(skip as f64 * AGG as f64)) }, px_secs(secs / (x1 - x0))), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
+    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("{} · 1px ≈ {}초 · 기울기", if back < 1.0 { format!("지난 {}", span_txt(secs)) } else { format!("{} 창 · {} 전까지", span_txt(secs), span_txt(back)) }, px_secs(secs / (x1 - x0))), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
     if !(span > 0.0) || !(ch > 20.0) { return; }
     let g = crate::fp::Geo { w: b[2], h: pb, ml: x0, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: lo, y_max: hi, y_span: span,
         slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: x1 };
-    let (mut pr, i) = crate::book::draw_long_in(&g, (x0, x1), cols, skip);
+    let (mut pr, i) = crate::book::draw_long_in(&g, (x0, x1), fine, cols, skip);
     let Some(i) = i else {
         p.text(pos2(o.x + ((x0 + x1) / 2.0) as f32, o.y + ((mt + pb) / 2.0) as f32), Align2::CENTER_CENTER, "호가 띠를 불러오는 중", crate::draw::fid(12.0, 400), crate::draw::rgba(Col::Muted, 1.0));
         return;
@@ -614,7 +653,7 @@ fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Opt
         t += st;
     }
     let end = ((t0 + tot) as i64 - tz * 60).rem_euclid(86_400); // 끌어 옮긴 창 = 오른쪽 끝 시각
-    pr.push(Prim::Mono { x: x1, y: pb + 13.0, s: if skip == 0 { "지금".into() } else { format!("{:02}:{:02}", end / 3600, end / 60 % 60) }, size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
+    pr.push(Prim::Mono { x: x1, y: pb + 13.0, s: if back < 1.0 { "지금".into() } else { format!("{:02}:{:02}", end / 3600, end / 60 % 60) }, size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
     crate::draw::paint(p, &pr, o, [b[0], b[1], b[2], b[3]], [x0, mt, x1 - x0, ch], 1.0);
     // 툴팁(풋프린트 띠와 같은 book::tip) -- 주문 층 단추 위면 없음
     let Some(q) = hover.filter(|q| !crate::ordui::grabs(*q)) else { return };
@@ -784,6 +823,32 @@ mod t {
         st.press_band(1000.0, 1660.0, meta);
         st.drag_to(1300.0, 0.0, meta);
         assert_eq!((st.band_end, st.band_skip(meta)), (None, 0), "2시간 전부 보일 땐 이동 없음");
+    }
+    /// 선명도(12-01): 창 → (agg, cols) · 옮긴 창은 끝까지 담게 cols 를 늘림 · 900 넘으면 거친 자료 · 촘촘한 자료가 창을 덮을 때만 그걸로(지금 창은 한 열 넘게 안 묵은 것)
+    #[test]
+    fn fine_pick() {
+        assert_eq!(fine_want(7200.0, 0.0), None, "2시간 통째 = 거친 자료");
+        assert_eq!(fine_want(600.0, 0.0), Some((1, 600)), "10분 = 1초 600열");
+        assert_eq!(fine_want(1800.0, 0.0), Some((2, 900)), "30분 = 2초 900열");
+        assert_eq!(fine_want(3600.0, 0.0), Some((4, 900)), "1시간 = 4초");
+        assert_eq!(fine_want(600.0, 100.0), Some((1, 720)), "100초 옮김 = 700 → 60열 단위 720");
+        assert_eq!(fine_want(600.0, 400.0), None, "1초 900열 넘음 = 거친 자료");
+        assert_eq!(fine_want(6500.0, 0.0), None, "agg 8 = 거친 자료와 같음");
+        let c = Some((0.0, 8.0, 900)); // 거친 자료 끝 = 7200
+        assert_eq!(band_pick(c, None, 75, 0, None), (false, 75, 0, 600.0, 0.0), "촘촘한 자료 없음");
+        assert_eq!(band_pick(c, Some((6602.0, 1.0, 600)), 75, 0, None), (true, 600, 0, 600.0, 0.0), "지금 창 = 촘촘한 자료 끝(7202)까지");
+        assert_eq!(band_pick(c, Some((6000.0, 1.0, 600)), 75, 0, None).0, false, "끝 6600 = 거친 자료보다 한 열 넘게 묵음");
+        assert_eq!(band_pick(c, Some((6402.0, 1.0, 800)), 75, 12, Some(7100.0)), (true, 600, 102, 600.0, 100.0), "옮긴 창(끝 7100) = 102열 건너뜀 · 100초 전까지");
+        assert_eq!(band_pick(c, Some((6602.0, 1.0, 600)), 75, 12, Some(7100.0)).0, false, "창 시작 6500 이 촘촘한 자료 밖 = 거친 자료");
+        assert_eq!(band_pick(c, Some((6602.0, 1.0, 600)), 900, 0, None).0, false, "2시간 통째 = 거친 자료");
+        // 디바운스: 바뀐 뒤 400ms 그대로여야 · 또 바뀌면 처음부터 · 끄는 중이면 안 묻음
+        let mut st = St::default();
+        assert_eq!(st.fine_due(Some((1, 600)), 1000.0), Err(400.0));
+        assert_eq!(st.fine_due(Some((1, 600)), 1300.0), Err(100.0));
+        assert_eq!(st.fine_due(Some((2, 900)), 1350.0), Err(400.0), "또 바뀜 = 처음부터");
+        assert_eq!(st.fine_due(Some((2, 900)), 1750.0), Ok(()));
+        st.drag = Some(Drag { n: None, x: 0.0, y: 0.0, e0: 0.0, per: 1.0, py0: 0.0, ypp: 0.0, moved: true });
+        assert_eq!(st.fine_due(Some((2, 900)), 1800.0), Err(0.0), "끄는 중");
     }
     #[test]
     fn fetch_flow() {

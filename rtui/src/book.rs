@@ -23,9 +23,10 @@ const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // fp.rs 칸과 같은 단
 pub struct Tilt { pub ts: f64, pub obi25: f64, pub qi: Option<f64>, pub hist: Vec<(f64, f64)> }
 /// 틱 보기 바닥 긴 띠(12-01 · 2시간): 열쇠 "코인/agg" · 지난 묻기 · 답 대기 · 래스터(cols 900 × agg 초)
 struct Long { key: String, at: f64, busy: bool, ras: Option<(Ras, f64)> }
-struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt>, long: Long }
+/// fine = 확대한 창만 촘촘히(12-01 사용자 «확대해보니 선명도가 너무 안 좋다» · 열쇠 "코인/agg/cols" · tick_fine)
+struct St { at: f64, busy: bool, ras: Option<(Ras, f64)>, tbusy: bool, tilt: Option<Tilt>, long: Long, fine: Long }
 thread_local! { static ST: RefCell<St> = const { RefCell::new(St { at: f64::NEG_INFINITY, busy: false, ras: None, tbusy: false, tilt: None,
-    long: Long { key: String::new(), at: f64::NEG_INFINITY, busy: false, ras: None } }) }; }
+    long: Long { key: String::new(), at: f64::NEG_INFINITY, busy: false, ras: None }, fine: Long { key: String::new(), at: f64::NEG_INFINITY, busy: false, ras: None } }) }; }
 /// 선 세기 끝 = |OBI| 0.5 · 기울기가 «지금»보다 이만큼 넘게 묵으면 안 칠한다(초)
 const FULL: f64 = 0.5;
 const STALE_S: f64 = 5.0;
@@ -53,14 +54,33 @@ pub fn tick_long(now: f64, asset: &str, api: &str, agg: u32, out: &mut Vec<Req>)
         out.push(Req::Get { kind: Kind::BookLong, url: format!("{api}/api/flow/heatmap?symbol={asset}usdt&cols=900&agg={agg}") });
     });
 }
-/// 긴 띠 답: 실패 = 옛 래스터 그대로
-pub fn on_long(body: Option<&str>) {
+/// 촘촘한 띠 묻기(tick.rs 가 창이 멈춘 뒤에만 want 를 넘긴다 · None = 안 묻음): agg 초마다(1초 아래로는 안 감) · 열쇠가 바뀌면 바로 묻되 옛 래스터는 새 답까지 둔다(쓸지는 덮는 범위로 tick.rs 가 고름) · 코인이 바뀌면 비움
+pub fn tick_fine(now: f64, asset: &str, api: &str, want: Option<(u32, usize)>, out: &mut Vec<Req>) {
+    let Some((agg, cols)) = want else { return };
     ST.with(|t| {
-        let l = &mut t.borrow_mut().long;
+        let l = &mut t.borrow_mut().fine;
+        let key = format!("{asset}/{agg}/{cols}");
+        if key != l.key {
+            if !l.key.starts_with(&format!("{asset}/")) { l.ras = None; }
+            (l.key, l.at) = (key, f64::NEG_INFINITY);
+        }
+        if l.busy || now - l.at < (agg as f64 * 1000.0).max(POLL_MS) { return; }
+        (l.busy, l.at) = (true, now);
+        out.push(Req::Get { kind: Kind::BookFine, url: format!("{api}/api/flow/heatmap?symbol={asset}usdt&cols={cols}&agg={agg}") });
+    });
+}
+/// 긴 띠·촘촘한 띠 답: 실패 = 옛 래스터 그대로
+pub fn on_long(body: Option<&str>) { on_l(body, false) }
+pub fn on_fine(body: Option<&str>) { on_l(body, true) }
+fn on_l(body: Option<&str>, fine: bool) {
+    ST.with(|t| {
+        let mut s = t.borrow_mut();
+        let l = if fine { &mut s.fine } else { &mut s.long };
         l.busy = false;
         if let Some(j) = body.and_then(|b| serde_json::from_str::<Value>(b).ok()) { if let Some(r) = ras(&j) { l.ras = Some((r, j["scale"].as_f64().unwrap_or(f64::NAN))); } }
     });
 }
+fn long_of(s: &St, fine: bool) -> Option<&(Ras, f64)> { if fine { s.fine.ras.as_ref() } else { s.long.ras.as_ref() } }
 /// 답: 실패·못 읽음 = 옛 래스터 그대로 · scale = 그 판의 int8 눈금(±127 에 해당하는 수량)
 pub fn on_get(body: Option<&str>) {
     ST.with(|t| {
@@ -90,10 +110,10 @@ pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >=
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) { draw_now_in(g, span(g)) }
 /// 받은 띠의 (지난 창 중간가 최저, 최고, 호가 칸) -- 틱 보기 «호가» 기둥이 제 세로 범위로 쓴다(12-01 · 없으면 None)
 pub fn mid_range() -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().ras.as_ref().and_then(|(r, _)| mid_of(r))) }
-/// 긴 띠의 같은 값(틱 보기 바닥 띠 세로 범위) -- (k, skip) = 오른쪽 끝에서 skip 열 앞까지 k 열만(휠 확대·끌기 · tail)
-pub fn long_range(k: usize, skip: usize) -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().long.ras.as_ref().and_then(|(r, _)| mid_of(&tail(r, k, skip)))) }
-/// 긴 띠 (첫 열 시각, 열 초, 열 수) -- 틱 보기 띠 끌기가 시각으로 창을 붙든다
-pub fn long_meta() -> Option<(f64, f64, usize)> { ST.with(|t| t.borrow().long.ras.as_ref().map(|(r, _)| (r.t0, r.dt, r.cols))) }
+/// 긴 띠의 같은 값(틱 보기 바닥 띠 세로 범위) -- fine = 촘촘한 띠 · (k, skip) = 오른쪽 끝에서 skip 열 앞까지 k 열만(휠 확대·끌기 · tail)
+pub fn long_range(fine: bool, k: usize, skip: usize) -> Option<(f64, f64, f64)> { ST.with(|t| long_of(&t.borrow(), fine).and_then(|(r, _)| mid_of(&tail(r, k, skip)))) }
+/// 긴 띠 (첫 열 시각, 열 초, 열 수) -- 틱 보기 띠 끌기가 시각으로 창을 붙든다 · 촘촘한 띠를 쓸지 고른다
+pub fn long_meta(fine: bool) -> Option<(f64, f64, usize)> { ST.with(|t| long_of(&t.borrow(), fine).map(|(r, _)| (r.t0, r.dt, r.cols))) }
 /// 래스터의 열 [cols − skip − k, cols − skip)(시작 시각도 그만큼 민다 · skip 은 cols − k 까지) -- 통째면 그대로
 fn tail(r: &Ras, k: usize, skip: usize) -> std::borrow::Cow<'_, Ras> {
     let k = k.max(1);
@@ -109,9 +129,9 @@ fn mid_of(r: &Ras) -> Option<(f64, f64, f64)> {
 /// 같은 띠를 다른 가로 자리(x0, x1)에 -- 틱 보기 «호가» 기둥(tick.rs · 세로 = g 의 가격 축)
 pub fn draw_now_in(g: &Geo, xs: (f64, f64)) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, None) }
 /// 긴 띠(틱 보기 바닥 · (k, skip) -- long_range 와 같은 뜻) -- 기울기 색은 5분 띠와 같은 이력(/api/tilt 330초)이라 오른쪽 끝 몇 px 만 칠해진다
-pub fn draw_long_in(g: &Geo, xs: (f64, f64), k: usize, skip: usize) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, Some((k, skip))) }
-fn draw_sel(g: &Geo, xs: (f64, f64), long: Option<(usize, usize)>) -> (Vec<Prim>, Option<Info>) {
-    let (mut v, i) = ST.with(|t| { let s = t.borrow(); if long.is_some() { s.long.ras.as_ref() } else { s.ras.as_ref() }.map_or((vec![], None), |(r, sc)| { let (k, skip) = long.unwrap_or((usize::MAX, 0)); let (v, i) = draw_in(g, &tail(r, k, skip), *sc, xs, long.is_some()); (v, Some(i)) }) });
+pub fn draw_long_in(g: &Geo, xs: (f64, f64), fine: bool, k: usize, skip: usize) -> (Vec<Prim>, Option<Info>) { draw_sel(g, xs, Some((fine, k, skip))) }
+fn draw_sel(g: &Geo, xs: (f64, f64), long: Option<(bool, usize, usize)>) -> (Vec<Prim>, Option<Info>) {
+    let (mut v, i) = ST.with(|t| { let s = t.borrow(); match long { Some((f, ..)) => long_of(&s, f), None => s.ras.as_ref() }.map_or((vec![], None), |(r, sc)| { let (_, k, skip) = long.unwrap_or((false, usize::MAX, 0)); let (v, i) = draw_in(g, &tail(r, k, skip), *sc, xs, long.is_some()); (v, Some(i)) }) });
     if let Some(i) = &i {
         // 중간가 선(흰 Ink 선 하나)을 기울기 색 선으로 갈아 끼운다 -- 칸 위 · 글 아래 같은 자리
         if let Some(k) = v.iter().position(|p| matches!(p, Prim::Line { c: Col::Ink, .. })) {
@@ -184,21 +204,29 @@ fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64), stretch: bool) ->
         let px = px_of(c);
         for i in 0..r.nb { let e = &mut sum[px * nk + kk[i]]; e[0] += r.q[c * r.nb + i] as f64; e[1] += 1.0; }
     }
-    let mut v = vec![];
+    let mut cells = vec![]; // (px, 평균 int8, 위, 아래)
     for px in 0..w {
         for ki in 0..nk {
             let p = ((k_lo + ki as i64) as f64 + 0.5) * bs - g.off;
             if p + bs / 2.0 < g.y_min || p - bs / 2.0 > g.y_max { continue; }
             let [s, n] = sum[px * nk + ki];
             if n == 0.0 || s == 0.0 { continue; }
-            let a = SHADES[(((s / n).abs() / 127.0 * 4.0).floor() as usize).min(3)];
             let (y_t, y_b) = (top.max(g.y_at(p + bs / 2.0)), bot.min(g.y_at(p - bs / 2.0)));
             if y_b - y_t < 0.5 { continue; }
-            // 긴 띠: 칸 끝을 화면 px 에 붙인다(분수 끝끼리 겹친 반투명 테가 3px 마다 가는 줄무늬로 보였다 -- 정수 칸은 draw.rs 가 깃털 없이 칠한다)
-            let (xa, xb, y_t, y_b) = if stretch { ((x0 + px as f64 * sx).round(), (x0 + (px + 1) as f64 * sx).round(), y_t.round(), y_b.round()) } else { (x0 + px as f64, x0 + px as f64 + 1.0, y_t, y_b) };
-            if y_b <= y_t { continue; }
-            v.push(Prim::Rect { x: xa, y: y_t, w: xb - xa, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
+            cells.push((px, s / n, y_t, y_b));
         }
+    }
+    // 진하기: 5분 띠 = 4단(정답지) · 긴 띠 = 보이는 칸 |평균| 10~97 백분위를 0.06~0.68 로 곧게 펴 연속(12-01 «선명도» -- 창마다 대비를 끝까지 씀 ·
+    //   √ 곡선은 실자료에서 칸 대부분이 진한 쪽으로 몰려 벽이 안 보였다 -- 서버 int8 가 이미 창 97 백분위로 눌러 둔 값이라)
+    let (lo_q, top_q) = if stretch { let mut a: Vec<f64> = cells.iter().map(|c| c.1.abs()).collect(); a.sort_by(f64::total_cmp); let q = |p: usize| a.get((a.len() * p / 100).min(a.len().saturating_sub(1))).copied(); (q(10).unwrap_or(0.0), q(97).unwrap_or(127.0)) } else { (0.0, 127.0) };
+    let mut v = vec![];
+    for (px, m, y_t, y_b) in cells {
+        let a = if stretch { long_shade(m, lo_q, top_q) } else { SHADES[((m.abs() / 127.0 * 4.0).floor() as usize).min(3)] };
+        // 긴 띠: 칸 끝을 화면 px 에 붙인다(분수 끝끼리 겹친 반투명 테가 3px 마다 가는 줄무늬로 보였다 -- 정수 칸은 draw.rs 가 깃털 없이 칠한다) ·
+        //   가격 행이 10px 이상이면 행 사이 1px 틈(확대한 좁은 가격 범위에서 0.5 달러 칸 경계가 보이게 · 더 얇은 행엔 줄무늬가 돼 안 넣음)
+        let (xa, xb, y_t, y_b) = if stretch { let (t, b) = (y_t.round(), y_b.round()); ((x0 + px as f64 * sx).round(), (x0 + (px + 1) as f64 * sx).round(), t, if b - t >= 10.0 { b - 1.0 } else { b }) } else { (x0 + px as f64, x0 + px as f64 + 1.0, y_t, y_b) };
+        if y_b <= y_t { continue; }
+        v.push(Prim::Rect { x: xa, y: y_t, w: xb - xa, h: y_b - y_t, c: if m > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
     }
     // 중간가 = 그 1px 열에 든 초들의 평균(1초 값 그대로면 열마다 튀어 띠를 가린다)
     let mut ms = vec![[0.0f64; 2]; w];
@@ -212,6 +240,8 @@ fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64), stretch: bool) ->
     (v, Info { x0, x1, w, k_lo, nk, bs, off: g.off, sum, t0: r.t0, dt: r.dt, cols: r.cols, scale, sx })
 }
 
+/// 긴 띠 칸 진하기: |m| 를 [lo, top](보이는 칸 10·97 백분위) 에서 곧게 0.06 ~ 0.68 로(밖은 끝에 붙음)
+fn long_shade(m: f64, lo: f64, top: f64) -> f64 { 0.06 + 0.62 * ((m.abs() - lo) / (top - lo).max(1e-9)).clamp(0.0, 1.0) }
 fn fq(q: f64) -> String { if q >= 1000.0 { format!("{}k", to_fixed(q / 1000.0, 1)) } else if q >= 10.0 { to_fixed(q, 0) } else { to_fixed(q, 1) } } // app.js 11260 fmtQ
 fn hms(t: f64, tz_off_min: i64) -> String { let d = ((t.floor() as i64) - tz_off_min * 60).rem_euclid(86_400); format!("{:02}:{:02}:{:02}", d / 3600, d / 60 % 60, d % 60) }
 
@@ -345,6 +375,46 @@ mod t {
         assert_eq!(tail(&r, 2, 99).mid, vec![1.0, 2.0], "맨 왼쪽까지만");
         assert!(matches!(tail(&r, 4, 0), std::borrow::Cow::Borrowed(_)) && matches!(tail(&r, 900, 5), std::borrow::Cow::Borrowed(_)));
         assert_eq!(tail(&r, 0, 0).cols, 1);
+    }
+    /// 긴 띠 진하기: 10~97 백분위 사이를 곧게 · 밖은 끝에 붙음 · 부호 무관
+    #[test]
+    fn long_shade_curve() {
+        assert!((long_shade(10.0, 10.0, 50.0) - 0.06).abs() < 1e-12 && (long_shade(-50.0, 10.0, 50.0) - 0.68).abs() < 1e-12);
+        assert!(long_shade(120.0, 10.0, 50.0) == long_shade(50.0, 10.0, 50.0) && long_shade(2.0, 10.0, 50.0) == 0.06);
+        assert!((long_shade(30.0, 10.0, 50.0) - 0.37).abs() < 1e-12, "가운데 = 가운데");
+    }
+    /// 긴 띠 그림: 보이는 칸 97 백분위가 가장 진함(0.68) · 10 백분위가 가장 옅음(0.06) · 10px 넘는 가격 행 사이 1px 틈 -- 5분 띠(stretch false)는 4단·틈 없음 그대로
+    #[test]
+    fn long_draw_sharp() {
+        let r = Ras { t0: 0.0, dt: 1.0, cols: 4, bs: 0.5, blo: 3400.0, nb: 2, q: vec![10, -20, 40, -80, 5, 0, 127, -3], mid: vec![1700.2; 4] };
+        let g = Geo { w: 500.0, h: 100.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 400.0, ch: 100.0, plot_bottom: 100.0, quad_y: 0.0, lane_top: 0.0, y_min: 1699.5, y_max: 1701.5, y_span: 2.0,
+                      slot: 0.0, x0b: 0.0, bw: 0.0, row_size: 0.06, off: 0.0, row_px: 3.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 400.0 };
+        let rects = |stretch: bool| -> Vec<(f64, f64)> { draw_in(&g, &r, 50.0, (0.0, 400.0), stretch).0.iter().filter_map(|p| if let Prim::Rect { h, a, .. } = p { Some((*h, *a)) } else { None }).collect() };
+        let v = rects(true);
+        assert_eq!(v.len(), 7);
+        assert!(v.iter().all(|x| x.0 == 24.0), "25px 행 → 1px 틈 {v:?}");
+        let (lo, hi) = v.iter().fold((1.0f64, 0.0f64), |a, x| (a.0.min(x.1), a.1.max(x.1)));
+        assert!((hi - 0.68).abs() < 1e-12 && (lo - 0.06).abs() < 1e-12, "{lo} {hi}");
+        let v = rects(false);
+        assert!(v.iter().all(|x| SHADES.contains(&x.1)), "5분 띠 = 4단 그대로");
+    }
+    /// 촘촘한 띠 묻기: 열쇠(코인/agg/cols) · agg 초마다(1초 아래 안 감) · 답 전 안 묻음 · 열쇠 바뀌면 바로 · 옛 래스터는 같은 코인이면 둠 · None = 안 묻음
+    #[test]
+    fn fine_poll() {
+        let mut o = vec![];
+        let n = |o: &mut Vec<Req>| { let v: Vec<String> = o.iter().filter_map(|r| match r { Req::Get { kind: Kind::BookFine, url } => Some(url.clone()), _ => None }).collect(); o.clear(); v };
+        tick_fine(0.0, "eth", "", None, &mut o); assert!(n(&mut o).is_empty());
+        tick_fine(0.0, "eth", "", Some((1, 660)), &mut o); assert_eq!(n(&mut o), ["/api/flow/heatmap?symbol=ethusdt&cols=660&agg=1"]);
+        tick_fine(500.0, "eth", "", Some((1, 660)), &mut o); assert!(n(&mut o).is_empty(), "답 전");
+        on_fine(Some(r#"{"t0_ms":100000,"dt_s":1,"cols":2,"bin_size":0.5,"bin_lo":6000,"n_bins":2,"scale":50,"qty_i8":"AX+Agw==","mid_b64":"AAC4RQAAyEU="}"#));
+        tick_fine(900.0, "eth", "", Some((1, 660)), &mut o); assert!(n(&mut o).is_empty(), "1초 안");
+        tick_fine(1000.0, "eth", "", Some((1, 660)), &mut o); assert_eq!(n(&mut o).len(), 1);
+        on_fine(None);
+        tick_fine(1100.0, "eth", "", Some((2, 480)), &mut o); assert_eq!(n(&mut o), ["/api/flow/heatmap?symbol=ethusdt&cols=480&agg=2"], "열쇠 바뀜 = 바로");
+        assert_eq!(long_meta(true), Some((100.0, 1.0, 2)), "같은 코인 = 옛 래스터 둠");
+        on_fine(None);
+        tick_fine(1200.0, "btc", "", Some((2, 480)), &mut o); assert_eq!(n(&mut o).len(), 1);
+        assert_eq!(long_meta(true), None, "코인 바뀜 = 비움");
     }
     /// 1초마다 묻고 · 답 전엔 다시 안 묻고 · 숨으면 안 묻는다 · 실패 = 옛 래스터
     #[test]
