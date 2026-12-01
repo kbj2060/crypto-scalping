@@ -244,6 +244,18 @@ with sync_playwright() as pw:
             G3 = dict(zip(["ymax", "ymin", "mt", "pb", "ml", "cw", "e", "f"], json.loads(pg.evaluate("rtui.ord_state()"))["geo"]))
             if (G3["ymax"], G3["ymin"]) == (G["ymax"], G["ymin"]): fails.append("휠 확대 뒤에도 주문 칸 가격 축 그대로")
             G.update(G3); steps.append(["geo", G3]); return
+        geo_now = lambda: dict(zip(["ymax", "ymin", "mt", "pb", "ml", "cw", "e", "f"], json.loads(pg.evaluate("rtui.ord_state()"))["geo"]))
+        if a == "geochk":   # 들어간 선 꼬리표 끌기가 칸 이동(끌기 · 12-01)으로 새지 않았나 = 주문 칸 가격 축 그대로
+            if geo_now() != G: fails.append(f"선 끌기가 칸을 옮겼다 {G} → {geo_now()}")
+            steps.append(["wait", 0]); return
+        if a == "tickpan":   # 주문 칸 빈 캔버스 잡고 끌기(12-01) → 창·가격 축 이동 · 주문 요청 없음 · 주문 층이 새 축을 따른다(정답지에도 새 자리)
+            x, y = round(G["e"] + G["ml"] + 30), round(G["f"] + G["mt"] + 30)
+            pg.mouse.move(x, y); pg.mouse.down()
+            for k in range(1, 9): pg.mouse.move(x + 6 * k, y + 5 * k); pg.wait_for_timeout(30)
+            pg.mouse.up(); pg.wait_for_timeout(400)
+            G4 = geo_now()
+            if (G4["ymax"], G4["ymin"]) == (G["ymax"], G["ymin"]): fails.append("빈 캔버스 끌기인데 주문 칸 가격 축 그대로")
+            G.update(G4); steps.append(["geo", G4]); return
         name = {"toggle": lambda: f'Toggle("{st[1]}")', "go": lambda: "Go", "tx": lambda: "Tx", "taker": lambda: f'Taker("{st[1]}")', "cf": lambda: f"Cf({'true' if st[1] == 'go' else 'false'})",
                 "act": lambda: f'Act(false, "{st[2]}", None)', "pm": lambda: "Pm", "close": lambda: f"Close({float(st[1])})", "pct": lambda: None}[a]()
         if a == "pct":
@@ -272,8 +284,8 @@ with sync_playwright() as pw:
             ["wait", 3200], ["badge"], ["kclose", 50], ["wait", 1300],   # (늦게 온 옛 대기 조회가 지운 선을 되살려도 3초 조회가 다시 지운다) 차트 진입 배지 → MANAGE 막대 → 키보드 청산(src ep-key)
             ["toggle", "SHORT"], ["wait", 900], ["kgo"], ["kgo"], ["wait", 2500],   # 키보드 진입 = 두 번(첫 Enter = 확인 · 둘째 = 보냄)
             ["toggle", "SHORT"], ["wait", 900], ["tgo"], ["tgo"], ["wait", 2500],   # 터치 진입 = 두 번
-            ["tick"], ["down", "am:tp"], ["move", -20], ["up"], ["wait", 600],   # 틱 보기 주문 칸 위 들어간 선 끌기 → 수정
-            ["tickzoom"], ["down", "am:sl"], ["move", 15], ["up"], ["wait", 600]]   # 휠 확대 뒤 새 가격 축에서 손절선 끌기 → 수정
+            ["tick"], ["down", "am:tp"], ["move", -20], ["up"], ["wait", 600], ["geochk"],   # 틱 보기 주문 칸 위 들어간 선 끌기 → 수정(칸은 안 옮겨짐)
+            ["tickpan"], ["tickzoom"], ["down", "am:sl"], ["move", 15], ["up"], ["wait", 600], ["geochk"]]   # 빈 캔버스 끌기 · 휠 확대 뒤 새 가격 축에서 손절선 끌기 → 수정
     for _ in range(100):   # 첫 대기 조회(켠 뒤 1.5초 -- 원본 setTimeout(manualWaitPoll, 1500))가 나간 뒤에 손을 댄다(정답지 첫 걸음 wait 1800 과 같은 차례)
         if any(u.startswith("/api/manual-entry/status?asset=") for _, u in srv.log): break
         pg.wait_for_timeout(50)

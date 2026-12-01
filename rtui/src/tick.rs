@@ -6,7 +6,8 @@
 //! 12-01: 지표 선(EMA 5·20 · SMMA 21·50 · 볼린저 -- 지표 팝업 스위치 inp::line_on ·
 //!   색 --ma-* · 계산 ovl::ema·smma·bollinger)을 원본 그대로. 새 기능(원본 없음): 다섯 칸 왼쪽 «호가» 기둥(12-01 사용자 «오른쪽 → 왼쪽»)(카드 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 세로 = 띠 자신의 지난 5분 중간가 범위(12-01 · band_span) ·
 //!   그림 = 풋프린트 «지난 5분 호가 띠» book::draw_now_in 그대로 -- 농도 4단 · 기울기 색 중간가 선) · 창이 좁으면(상자 < 1000) 안 그린다.
-//! 12-01 휠 확대(새 기능 · 원본 없음): 칸 위 = 그 칸 보이는 봉 수(12 ~ 받은 봉 · 240) · 바닥 띠 위 = 시간 창(10분 ~ 2시간) · 배율 = 풋프린트 휠(view.rs) · 오른쪽 끝 = 최신 고정 · 더블클릭 = 기본.
+//! 12-01 휠 확대(새 기능 · 원본 없음): 칸 위 = 그 칸 보이는 봉 수(12 ~ 받은 봉 · 240) · 바닥 띠 위 = 시간 창(10분 ~ 2시간) · 배율 = 풋프린트 휠(view.rs) · 오른쪽 끝 = 최신 고정(끌어 옮긴 창은 커서 밑 고정) · 더블클릭 = 기본.
+//! 12-01 끌기 이동(새 기능): 칸 플롯·띠 플롯을 잡고 끌면 창이 과거로(칸 = 봉 폭 단위 + 세로 가격 밀기 · 띠 = 받은 2시간 안 시각) · 옮긴 창은 새 봉이 와도 그 자리 · 끝까지 끌면 실시간 · 주문 층이 잡는 자리 제외 · 관성 없음.
 //! 12-01 지지/저항 점선(원본 overlays srLevelsLive(3) -- 자료 = ovl::sr_live · 청산맵 배경 뒤 POC 앞) · 호가 기둥 툴팁(풋프린트 띠와 같은 book::tip · hover::tip_rows).
 //! 안 옮김: 칸 안 호가벽(latestFlowHeatmap.book -- 12-01 사용자 «칸별 호가 프로파일 제거») · 선 굵기·모양·색 설정(mcLine.st -- 기본 LINE_DEF) · 좁은 화면(한 줄 다섯 칸) 배치. ponytail: 상태는 이 파일의 thread_local(bbm.rs 와 같은 꼴).
 use crate::feed::{Kind, Req};
@@ -57,7 +58,15 @@ pub struct St {
     pub out: Vec<Value>,
     /// 휠 확대(12-01 사용자 «휠로 확대/축소»): 칸마다 보이는 봉 수(소수 · 없음 = 칸 폭에 맞춘 기본) · 바닥 띠 보이는 열 수(없음 = 받은 2시간 통째)
     pub zoom: HashMap<usize, f64>, pub band: Option<f64>,
+    /// 끌기 이동(12-01 사용자 «마우스로 잡고 이동»): 칸마다 창(오른쪽 끝 봉 번호 · 세로 가격 밀기) · 띠 오른쪽 끝 시각(초 · 없음 = 지금) · 끄는 중
+    pub pan: HashMap<usize, Pan>, pub band_end: Option<f64>, pub drag: Option<Drag>,
 }
+/// 칸 창 옮김(풋프린트 chartPanEnd · chartPanY): end = 오른쪽 끝 봉 번호(None = 실시간 · 새 봉이 와도 붙든 봉 그대로) · y = 가격 밀기(세로 끌기)
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Pan { pub end: Option<f64>, pub y: f64 }
+/// 끄는 중: n = 칸(None = 바닥 띠) · 누른 자리 · e0 = 누를 때 오른쪽 끝(칸 = 배타 봉 인덱스 · 띠 = 시각 초) · per = px 당 그 단위 · py0·ypp = 세로(칸만)
+#[derive(Clone, Debug)]
+pub struct Drag { n: Option<usize>, x: f64, y: f64, e0: f64, per: f64, py0: f64, ypp: f64, moved: bool }
 /// 휠 한 번의 배율 = 풋프린트(view.rs wheel)와 같은 exp(dy · 0.0025) · dy = 픽셀(위로 굴림 = 음수 = 확대) · 한 번에 ±400 까지
 fn wheel_k(dy: f64) -> f64 { (dy.clamp(-400.0, 400.0) * 0.0025).exp() }
 /// 칸 봉 수 한계: 12(풋프린트 최소와 같음) ~ 받은 봉 수(풋프린트처럼 받은 만큼까지만 넓힘 · 기본이 더 넓으면 기본까지) · 보관 240
@@ -66,7 +75,7 @@ const ZOOM_MIN: f64 = 12.0;
 const BAND_MIN: f64 = 75.0;
 const BAND_COLS: f64 = 900.0;
 impl St {
-    fn reset(&mut self, a: &str) { self.asset = a.into(); self.d.clear(); self.big.clear(); self.hover = None; self.err.clear(); self.busy = false; } // busy: 옛 코인 답은 web.rs 가 버린다(inp stale)
+    fn reset(&mut self, a: &str) { self.asset = a.into(); self.d.clear(); self.big.clear(); self.hover = None; self.err.clear(); self.busy = false; self.pan.clear(); self.band_end = None; self.drag = None; } // busy: 옛 코인 답은 web.rs 가 버린다(inp stale)
     pub fn rows_of(&self, n: usize) -> Vec<Row> { self.d.get(&n).map_or(vec![], |x| { let mut v = x.rows.clone(); if let Some(c) = &x.cur { v.push(c.clone()); } v }) }
     /// poll(1초 setInterval) -- since = 칸마다 마지막 봉 번호 + 1(없으면 빈 칸) · 하나도 없으면 since 없음
     pub fn poll(&mut self, now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
@@ -278,24 +287,87 @@ impl St {
         }
         (c.ops, head, Some((g, v)))
     }
-    /// 보이는 봉 = 칸 폭에 맞춘 최근 봉(봉당 7px 안팎 · 최소 30 · 휠로 바꾼 칸은 그 수) · 오른쪽 끝 = 최신 봉 · 위아래 여유 14%(보이는 봉으로)
+    /// 보이는 봉 = 칸 폭에 맞춘 봉 수(봉당 7px 안팎 · 최소 30 · 휠로 바꾼 칸은 그 수) · 오른쪽 끝 = 최신 봉(끌어 옮긴 칸은 붙든 봉) · 위아래 여유 14%(보이는 봉으로) + 세로 끌기
     pub fn view(&self, n: usize, g: &Pg) -> Vw {
         let rows = self.rows_of(n);
         let cnt = self.zoom.get(&n).map_or(auto_cnt(g.plot_w), |b| b.round());
-        let v: Vec<Row> = rows[rows.len().saturating_sub(cnt as usize)..].to_vec();
+        let e = self.edge(n, &rows, cnt);
+        let v: Vec<Row> = rows[e.saturating_sub(cnt as usize)..e].to_vec();
         let (lo, hi) = v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| (lo.min(r.v[5]), hi.max(r.v[4])));
         let pad = { let p = (hi - lo) * 0.14; if p == 0.0 || p.is_nan() { 1.0 } else { p } };
-        Vw { rows: v, cnt, lo: lo - pad, hi: hi + pad, slot: g.plot_w / cnt }
+        let py = self.pan.get(&n).map_or(0.0, |p| p.y);
+        Vw { rows: v, cnt, lo: lo - pad + py, hi: hi + pad + py, slot: g.plot_w / cnt }
     }
-    /// 휠(칸 위): 보이는 봉 수 × wheel_k -- 오른쪽 끝 = 최신 봉 고정(풋프린트 실시간 창과 같음 · 틱 보기는 옮기기 없음)
-    pub fn wheel_cell(&mut self, n: usize, dy: f64, plot_w: f64) {
-        let auto = auto_cnt(plot_w);
-        let hi = (self.rows_of(n).len() as f64).max(auto).min(240.0);
-        let b = self.zoom.get(&n).copied().unwrap_or(auto);
-        self.zoom.insert(n, (b * wheel_k(dy)).clamp(ZOOM_MIN, hi));
+    /// 칸 창 오른쪽 끝(배타 인덱스): 실시간 = 끝 · 옮김 = 붙든 봉 번호까지 · 왼쪽 끝은 첫 봉 앞으로 못 감(풋프린트 chartPanEdge)
+    fn edge(&self, n: usize, rows: &[Row], cnt: f64) -> usize {
+        let len = rows.len();
+        match self.pan.get(&n).and_then(|p| p.end) { None => len, Some(b) => rows.iter().position(|r| r.v[0] > b).unwrap_or(len).max((cnt as usize).min(len)) }
     }
-    /// 휠(바닥 띠 위): 보이는 열 수 × wheel_k -- 오른쪽 끝 = 지금 고정
-    pub fn wheel_band(&mut self, dy: f64) { self.band = Some((self.band.unwrap_or(BAND_COLS) * wheel_k(dy)).clamp(BAND_MIN, BAND_COLS)); }
+    /// 오른쪽 끝을 e 로(반올림 · 왼쪽 한계 · 끝 이상 = 실시간으로 돌아감 -- 풋프린트 chartPanTo)
+    fn set_edge(&mut self, n: usize, rows: &[Row], cnt: f64, e: f64) {
+        let len = rows.len();
+        let e = e.round().clamp((cnt as usize).min(len) as f64, len as f64) as usize;
+        self.pan.entry(n).or_default().end = (e < len).then(|| rows[e - 1].v[0]);
+    }
+    /// 휠(칸 위): 보이는 봉 수 × wheel_k -- 실시간 = 오른쪽 끝(최신 봉) 고정 · 옮긴 창 = 커서 밑 봉 고정(at = 플롯 안 커서 비율 · 풋프린트 chartZoomAt)
+    pub fn wheel_cell(&mut self, n: usize, dy: f64, plot_w: f64, at: f64) {
+        let rows = self.rows_of(n);
+        let (auto, len) = (auto_cnt(plot_w), rows.len() as f64);
+        let hi = len.max(auto).min(240.0);
+        let b0 = self.zoom.get(&n).copied().unwrap_or(auto);
+        let b1 = (b0 * wheel_k(dy)).clamp(ZOOM_MIN, hi);
+        let e0 = self.edge(n, &rows, b0.round()) as f64;
+        self.zoom.insert(n, b1);
+        if self.pan.get(&n).is_some_and(|p| p.end.is_some()) { self.set_edge(n, &rows, b1.round(), e0 + (1.0 - at) * (b1.round().min(len) - b0.round().min(len))); }
+    }
+    /// 휠(바닥 띠 위): 보이는 열 수 × wheel_k -- 지금 = 오른쪽 끝 고정 · 옮긴 창 = 커서 밑 시각 고정(칸과 같은 규칙) · meta = book::long_meta
+    pub fn wheel_band(&mut self, dy: f64, at: f64, meta: Option<(f64, f64, usize)>) {
+        let k0 = self.band_cols() as f64;
+        self.band = Some((self.band.unwrap_or(BAND_COLS) * wheel_k(dy)).clamp(BAND_MIN, BAND_COLS));
+        if let (Some(t), Some((_, dt, _))) = (self.band_end, meta) { self.set_band_end(t + (1.0 - at) * (self.band_cols() as f64 - k0) * dt, meta); }
+    }
+    /// 띠 오른쪽 끝을 시각 t 로(끝 열 반 칸 안 = 지금으로 돌아감 · 왼쪽 = 받은 첫 열 + 보이는 창)
+    fn set_band_end(&mut self, t: f64, meta: Option<(f64, f64, usize)>) {
+        let Some((t0, dt, cols)) = meta else { return };
+        let k = self.band_cols().min(cols) as f64;
+        self.band_end = (k < cols as f64 && t < t0 + cols as f64 * dt - dt / 2.0).then(|| t.max(t0 + k * dt));
+    }
+    /// 띠가 오른쪽 끝에서 건너뛰는 열(붙든 시각 → 새 열이 와도 그 시각 · 0 = 지금)
+    fn band_skip(&self, meta: Option<(f64, f64, usize)>) -> usize {
+        let (Some(t), Some((t0, dt, cols))) = (self.band_end, meta) else { return 0 };
+        let k = self.band_cols().min(cols);
+        (cols as i64 - ((t - t0) / dt).round() as i64).clamp(0, (cols - k) as i64) as usize
+    }
+    /// 누르기(풋프린트 press): 칸 = 그 칸 지난 그림 자리로(px 당 봉 · 가격) · 띠 = (오른쪽 끝 시각, px 당 초)
+    fn press_cell(&mut self, n: usize, x: f64, y: f64) {
+        let Some((g, v, _)) = self.geo.get(&n) else { return };
+        let e0 = self.edge(n, &self.rows_of(n), v.cnt) as f64;
+        self.drag = Some(Drag { n: Some(n), x, y, e0, per: 1.0 / v.slot, py0: self.pan.get(&n).map_or(0.0, |p| p.y), ypp: (v.hi - v.lo) / g.price_h, moved: false });
+    }
+    fn press_band(&mut self, x: f64, plot_w: f64, meta: Option<(f64, f64, usize)>) {
+        let Some((t0, dt, cols)) = meta else { return };
+        let k = self.band_cols().min(cols);
+        self.drag = Some(Drag { n: None, x, y: 0.0, e0: t0 + (cols - self.band_skip(meta)) as f64 * dt, per: k as f64 * dt / plot_w, py0: 0.0, ypp: 0.0, moved: false });
+    }
+    /// 끌기(풋프린트 drag_to): 5px 넘어야 시작 · 오른쪽으로 끌면 과거 · 칸은 세로로 가격도(아래로 끌면 그림이 내려감) -- 반환 = 옮겼나
+    fn drag_to(&mut self, cx: f64, cy: f64, meta: Option<(f64, f64, usize)>) -> bool {
+        let Some(d) = self.drag.as_mut() else { return false };
+        if !d.moved && (cx - d.x).hypot(cy - d.y) < 5.0 { return false; }
+        d.moved = true;
+        let (n, e, py) = (d.n, d.e0 - (cx - d.x) * d.per, d.py0 + (cy - d.y) * d.ypp);
+        match n {
+            Some(n) => {
+                let rows = self.rows_of(n);
+                let cnt = self.geo.get(&n).map_or(auto_cnt(0.0), |g| g.1.cnt);
+                self.set_edge(n, &rows, cnt, e);
+                self.pan.entry(n).or_default().y = py;
+            }
+            None => self.set_band_end(e, meta),
+        }
+        true
+    }
+    /// 더블클릭 = 처음(기본 봉 수 · 최신 · 세로 밀기 없음) -- 칸
+    pub fn home_cell(&mut self, n: usize) { self.zoom.remove(&n); self.pan.remove(&n); }
     /// 띠가 보이는 열 수(정수)
     fn band_cols(&self) -> usize { self.band.unwrap_or(BAND_COLS).round() as usize }
     /// 커서: 그 칸 캔버스 안 x·y → 그 봉 첫 체결 시각(다섯 칸이 함께)
@@ -423,20 +495,36 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         let band = band_rect(w, h, !stat.is_empty()).1;
         let on_band = |q: eframe::egui::Pos2| band.is_some_and(|b| Rect::from_min_size(o + vec2(b[0] as f32, b[1] as f32), vec2(b[2] as f32, b[3] as f32)).contains(q));
         let cell_at = |q: eframe::egui::Pos2| cs.iter().find(|(_, c)| canvas(c).contains(q)).map(|(n, c)| (*n, canvas(c)));
+        // 끌기(12-01): 칸 플롯(가격 눈금 칸 빼고 · 거래량까지) · 띠 플롯 위 누르기 = 잡기 -- 주문 층이 잡는 자리(선·초안·들어간 선 꼬리표 · ordui::grabs)는 주문 층 몫(그 누르기는 ordui 가 먼저 지운다)
+        let meta = crate::book::long_meta();
+        let bp = band.map(band_plot);
+        let in_bp = |q: eframe::egui::Pos2| bp.is_some_and(|b| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] });
+        let down = ui.input(|i| i.pointer.primary_down());
         for ev in &events {
             match ev {
+                Event::PointerButton { pos, button: eframe::egui::PointerButton::Primary, pressed: true, modifiers, .. } if !modifiers.shift && !crate::ordui::grabs(*pos) => {
+                    if let Some((n, r)) = cell_at(*pos) {
+                        let ok = st.geo.get(&n).is_some_and(|(g, _, _)| { let (x, y) = ((pos.x - r.left()) as f64, (pos.y - r.top()) as f64); x >= g.l && x <= g.l + g.plot_w && y >= g.top && y <= g.vol_y + g.vol_h });
+                        if ok { st.press_cell(n, pos.x as f64, pos.y as f64); }
+                    } else if in_bp(*pos) { st.press_band(pos.x as f64, bp.map_or(1.0, |b| b[2] - b[0]), meta); }
+                }
+                Event::PointerMoved(pos) if st.drag.is_some() => { if down { st.drag_to(pos.x as f64, pos.y as f64, meta); } else { st.drag = None; } }
                 Event::PointerButton { pos, button: eframe::egui::PointerButton::Primary, pressed: false, .. } => {
+                    if st.drag.take().is_some_and(|d| d.moved) { continue; } // 끌고 놓은 자리가 칸 제목이어도 주문 칸을 안 바꾼다
                     if let Some((n, _)) = cs.iter().find(|(_, c)| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0) as f32), vec2(c[2] as f32, TITLE_H as f32)).contains(*pos)) { st.pick(*n); }
                 }
                 Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.ctrl && delta.y.abs() >= delta.x.abs() => {
                     let Some(q) = hover else { continue };
                     let dy = -delta.y as f64 * match unit { eframe::egui::MouseWheelUnit::Line => 40.0, eframe::egui::MouseWheelUnit::Page => 800.0, _ => 1.0 };
-                    if let Some((n, r)) = cell_at(q) { st.wheel_cell(n, dy, panel_geo(r.width() as f64, r.height() as f64).plot_w); } else if on_band(q) { st.wheel_band(dy); }
+                    if let Some((n, r)) = cell_at(q) {
+                        let g = panel_geo(r.width() as f64, r.height() as f64);
+                        st.wheel_cell(n, dy, g.plot_w, (((q.x - r.left()) as f64 - g.l) / g.plot_w).clamp(0.0, 1.0));
+                    } else if on_band(q) { st.wheel_band(dy, bp.map_or(1.0, |b| (((q.x - o.x) as f64 - b[0]) / (b[2] - b[0])).clamp(0.0, 1.0)), meta); }
                 }
                 _ => {}
             }
         }
-        if let Some(q) = hover.filter(|_| dbl) { if let Some((n, _)) = cell_at(q) { st.zoom.remove(&n); } else if on_band(q) { st.band = None; } }
+        if let Some(q) = hover.filter(|_| dbl) { if let Some((n, _)) = cell_at(q) { st.home_cell(n); } else if on_band(q) { (st.band, st.band_end) = (None, None); } }
         let mut geo = HashMap::new();
         for (n, c) in &cs {
             let r = canvas(c);
@@ -453,8 +541,9 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
             p.text(pos2(x + 8.0, ty + 0.5), Align2::LEFT_CENTER, &head, crate::draw::fid(11.0, 500), crate::draw::rgba(crate::fp::Col::Muted, 1.0));
             if let Some((g, v)) = g { geo.insert(*n, (g, v, [r.left() as f64, r.top() as f64])); }
         }
-        if let Some(b) = band { book_band(ui, o, b, geo.get(&st.ord), price, dp, hover, ch.cfg.tz_off_min, &ch.cfg.unit, st.band_cols()); }
+        if let Some(b) = band { book_band(ui, o, b, geo.get(&st.ord), price, dp, hover, ch.cfg.tz_off_min, &ch.cfg.unit, (st.band_cols(), st.band_skip(meta))); }
         st.geo = geo;
+        if st.drag.as_ref().is_some_and(|d| d.moved) { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grabbing); }
         if !stat.is_empty() { p.text(o + vec2(0.0, (h - 9.0) as f32), Align2::LEFT_CENTER, &stat, crate::draw::fid(12.0, 400), crate::draw::rgba(crate::fp::Col::Muted, 1.0)); }
         if let Some(q) = hover { if cs.iter().any(|(_, c)| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0) as f32), vec2(c[2] as f32, TITLE_H as f32)).contains(q)) { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand); } }
     });
@@ -471,6 +560,8 @@ fn band_span(mid: Option<(f64, f64, f64)>, price: f64, fallback: (f64, f64)) -> 
 }
 /// 시각 눈금 간격(초): 창 길이에 8개 안쪽으로 들어가는 첫 값 -- 15시간 = 2시간 · 1.5시간 = 15분 · 10분(휠 확대 끝) = 2분
 fn tick_step(total_s: f64) -> f64 { [60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0].into_iter().find(|s| total_s / s <= 8.0).unwrap_or(43200.0) }
+/// 띠 플롯 [x0, 위, x1, 바닥](상자 b 안 · 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 가격 눈금 84 앞)
+fn band_plot(b: [f64; 4]) -> [f64; 4] { [b[0] + 6.0, b[1] + 5.0 + TITLE_H + 6.0, b[0] + b[2] - 84.0, b[1] + b[3] - 16.0] }
 /// 띠 머리 창 길이: 90분 이상 = 시간(소수 한 자리) · 아래 = 분 -- 기본 7200초 = «2시간»
 fn span_txt(s: f64) -> String { if s >= 5400.0 { format!("{}시간", (s / 360.0).round() / 10.0) } else { format!("{}분", (s / 60.0).round()) } }
 /// 1px 당 초: 1 이상 = 정수(기본 그대로) · 아래 = 소수 한 자리
@@ -479,24 +570,23 @@ fn px_secs(v: f64) -> String { if v >= 1.0 { format!("{}", v.round()) } else { t
 ///   카드 전폭 · cols 900 × agg 8초(2시간) 래스터로. 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 오른쪽 가격 눈금 84 앞(위 칸 가격 축과 줄 맞춤) ·
 ///   세로 = 보이는 창 중간가 범위(band_span) · cols = 보이는 열(휠 확대 · 오른쪽 끝 = 지금) · 오른쪽 눈금 = 위·아래 끝 + 지금가 알약 · 바닥 = 시각 눈금(tick_step).
 #[allow(clippy::too_many_arguments)]
-fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str, cols: usize) {
+fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str, (cols, skip): (usize, usize)) {
     use crate::fp::{Anchor, Clip, Col, Prim};
     use eframe::egui::{pos2, vec2, Align2};
     let p = ui.painter();
-    let (x0, x1) = (b[0] + 6.0, b[0] + b[2] - 84.0);
-    let (mt, pb) = (b[1] + 5.0 + TITLE_H + 6.0, b[1] + b[3] - 16.0);
-    let (lo, hi) = band_span(crate::book::long_range(cols), price, ord.map_or((price - 1.0, price + 1.0), |(_, v, _)| (v.lo, v.hi)));
+    let [x0, mt, x1, pb] = band_plot(b);
+    let (lo, hi) = band_span(crate::book::long_range(cols, skip), price, ord.map_or((price - 1.0, price + 1.0), |(_, v, _)| (v.lo, v.hi)));
     let (ch, span) = (pb - mt, hi - lo);
     // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
     let ty = o.y + (b[1] + 5.0 + TITLE_H / 2.0) as f32;
     let secs = AGG as f64 * cols as f64; // 보이는 창(휠 확대 · 기본 = 900열 = 2시간)
     p.line_segment([o + vec2(b[0] as f32, b[1] as f32 + 0.5), o + vec2((b[0] + b[2]) as f32, b[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
     p.text(pos2(o.x + b[0] as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
-    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("지난 {} · 1px ≈ {}초 · 기울기", span_txt(secs), px_secs(secs / (x1 - x0))), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
+    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("{} · 1px ≈ {}초 · 기울기", if skip == 0 { format!("지난 {}", span_txt(secs)) } else { format!("{} 창 · {} 전까지", span_txt(secs), span_txt(skip as f64 * AGG as f64)) }, px_secs(secs / (x1 - x0))), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
     if !(span > 0.0) || !(ch > 20.0) { return; }
     let g = crate::fp::Geo { w: b[2], h: pb, ml: x0, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: lo, y_max: hi, y_span: span,
         slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: x1 };
-    let (mut pr, i) = crate::book::draw_long_in(&g, (x0, x1), cols);
+    let (mut pr, i) = crate::book::draw_long_in(&g, (x0, x1), cols, skip);
     let Some(i) = i else {
         p.text(pos2(o.x + ((x0 + x1) / 2.0) as f32, o.y + ((mt + pb) / 2.0) as f32), Align2::CENTER_CENTER, "호가 띠를 불러오는 중", crate::draw::fid(12.0, 400), crate::draw::rgba(Col::Muted, 1.0));
         return;
@@ -523,7 +613,8 @@ fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Opt
         pr.push(Prim::Mono { x: xt(t), y: pb + 13.0, s: format!("{:02}:{:02}", s / 3600, s / 60 % 60), size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
         t += st;
     }
-    pr.push(Prim::Mono { x: x1, y: pb + 13.0, s: "지금".into(), size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
+    let end = ((t0 + tot) as i64 - tz * 60).rem_euclid(86_400); // 끌어 옮긴 창 = 오른쪽 끝 시각
+    pr.push(Prim::Mono { x: x1, y: pb + 13.0, s: if skip == 0 { "지금".into() } else { format!("{:02}:{:02}", end / 3600, end / 60 % 60) }, size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
     crate::draw::paint(p, &pr, o, [b[0], b[1], b[2], b[3]], [x0, mt, x1 - x0, ch], 1.0);
     // 툴팁(풋프린트 띠와 같은 book::tip) -- 주문 층 단추 위면 없음
     let Some(q) = hover.filter(|q| !crate::ordui::grabs(*q)) else { return };
@@ -614,28 +705,85 @@ mod t {
         let g = panel_geo(585.0, 290.0); // 1920 위 줄 칸
         let auto = auto_cnt(g.plot_w);
         assert_eq!((auto, st.view(100, &g).cnt), (70.0, 70.0), "휠 전 = 기본");
-        st.wheel_cell(100, -100.0, g.plot_w); // 한 번 위로(픽셀 100) = × e^-0.25
+        st.wheel_cell(100, -100.0, g.plot_w, 0.5); // 한 번 위로(픽셀 100) = × e^-0.25
         let v = st.view(100, &g);
         assert_eq!((v.cnt, v.rows.len(), v.rows.last().unwrap().v[0]), (55.0, 55, 99.0), "확대 · 오른쪽 끝 = 최신 봉");
         assert!((v.slot - g.plot_w / 55.0).abs() < 1e-9 && (v.hi - (101.0 + 0.14 * 100.5)).abs() < 1e-9, "세로 = 보이는 봉(45~99 고가)");
-        for _ in 0..30 { st.wheel_cell(100, -400.0, g.plot_w); }
+        for _ in 0..30 { st.wheel_cell(100, -400.0, g.plot_w, 0.5); }
         assert_eq!(st.view(100, &g).cnt, 12.0, "최소 12");
-        for _ in 0..30 { st.wheel_cell(100, 400.0, g.plot_w); }
+        for _ in 0..30 { st.wheel_cell(100, 400.0, g.plot_w, 0.5); }
         assert_eq!(st.view(100, &g).cnt, 100.0, "받은 봉까지만");
-        st.wheel_cell(500, 400.0, g.plot_w);
+        st.wheel_cell(500, 400.0, g.plot_w, 0.5);
         assert_eq!((st.view(500, &g).cnt, st.view(100, &g).cnt), (70.0, 100.0), "봉 없는 칸 = 기본까지 · 칸마다 따로");
         st.zoom.remove(&100);
         assert_eq!(st.view(100, &g).cnt, 70.0, "더블클릭 = 기본");
         assert_eq!(st.band_cols(), 900);
-        st.wheel_band(-100.0);
+        st.wheel_band(-100.0, 0.5, None);
         assert_eq!(st.band_cols(), 701);
-        for _ in 0..30 { st.wheel_band(-400.0); }
+        for _ in 0..30 { st.wheel_band(-400.0, 0.5, None); }
         assert_eq!(st.band_cols(), 75, "띠 최소 10분");
-        for _ in 0..30 { st.wheel_band(400.0); }
+        for _ in 0..30 { st.wheel_band(400.0, 0.5, None); }
         assert_eq!(st.band_cols(), 900, "띠 최대 = 받은 2시간");
         assert_eq!((span_txt(7200.0), span_txt(600.0), span_txt(5600.0)), ("2시간".into(), "10분".into(), "1.6시간".into()));
         assert_eq!((px_secs(7200.0 / 1690.0), px_secs(600.0 / 1690.0)), ("4".into(), "0.4".into()));
         assert_eq!((tick_step(600.0), tick_step(7200.0)), (120.0, 900.0));
+    }
+    /// 끌기 이동(12-01): 5px 문턱 · 오른쪽으로 끌면 과거(봉 폭 단위) · 왼쪽 한계(첫 봉) · 끝까지 끌면 실시간 · 새 봉이 와도 옮긴 창 그대로 · 세로 끌기 = 가격 밀기 ·
+    ///   옮긴 창 휠 = 커서 밑 봉 고정 · 더블클릭 = 처음 · 띠: 시각으로 붙듦(새 열이 와도) · 한계 · 지금으로 돌아감
+    #[test]
+    fn drag_pan() {
+        let mk = |i: usize| Row { v: [i as f64, i as f64 * 10.0, i as f64 * 10.0 + 5.0, 1.0, 2.0 + i as f64, 0.5 + i as f64, 1.5, 3.0, 1.0, 100.0], lv: vec![] };
+        let mut st = St { on: true, ord: 2000, ..Default::default() };
+        st.d.insert(100, D { rows: (0..100).map(mk).collect(), cur: None });
+        let g = panel_geo(585.0, 290.0);
+        let geo = |st: &mut St| { let v = st.view(100, &g); st.geo.insert(100, (g.clone(), v, [0.0, 0.0])); };
+        geo(&mut st);
+        let v0 = st.view(100, &g);
+        let (slot, ypp) = (v0.slot, (v0.hi - v0.lo) / g.price_h);
+        st.press_cell(100, 300.0, 100.0);
+        assert!(!st.drag_to(303.0, 102.0, None) && st.pan.is_empty(), "5px 안 = 안 옮김");
+        assert!(st.drag_to(300.0 + 10.0 * slot, 100.0, None));
+        let v = st.view(100, &g);
+        assert_eq!((v.rows[0].v[0], v.rows.last().unwrap().v[0], st.pan[&100].end), (20.0, 89.0, Some(89.0)), "오른쪽 10봉 = 과거로 10봉");
+        st.d.get_mut(&100).unwrap().rows.extend((100..110).map(mk));
+        assert_eq!(st.view(100, &g).rows.last().unwrap().v[0], 89.0, "새 봉이 와도 옮긴 창 그대로");
+        st.drag_to(300.0 + 500.0 * slot, 100.0, None);
+        assert_eq!(st.view(100, &g).rows[0].v[0], 0.0, "왼쪽 끝 = 첫 봉");
+        st.drag_to(300.0 - 500.0 * slot, 100.0, None);
+        assert_eq!((st.pan[&100].end, st.view(100, &g).rows.last().unwrap().v[0]), (None, 109.0), "끝까지 끌면 실시간");
+        st.drag_to(300.0, 120.0, None);
+        assert!((st.pan[&100].y - 20.0 * ypp).abs() < 1e-9, "아래로 20px = 가격 20px 만큼 위 범위");
+        let v = st.view(100, &g);
+        st.pan.get_mut(&100).unwrap().y = 0.0;
+        let w = st.view(100, &g);
+        assert!((v.lo - w.lo - 20.0 * ypp).abs() < 1e-9 && (v.hi - w.hi - 20.0 * ypp).abs() < 1e-9, "세로 = lo·hi 같이 밀기");
+        st.drag = None;
+        // 옮긴 창 휠: 커서(at 0.5) 밑 봉 고정
+        st.pan.insert(100, Pan { end: Some(79.0), y: 0.0 });
+        geo(&mut st);
+        let mid = |st: &St| { let v = st.view(100, &g); v.rows[v.rows.len() / 2].v[0] };
+        let m0 = mid(&st);
+        st.wheel_cell(100, -100.0, g.plot_w, 0.5);
+        assert!((mid(&st) - m0).abs() <= 1.0, "커서 밑 봉 {m0} → {}", mid(&st));
+        assert!(st.pan[&100].end.is_some(), "옮긴 창은 확대해도 옮긴 채");
+        st.home_cell(100);
+        let v = st.view(100, &g);
+        assert_eq!((v.cnt, v.rows.last().unwrap().v[0], st.pan.get(&100)), (70.0, 109.0, None), "더블클릭 = 처음");
+        // 띠: 받은 2시간(0초부터 900열 × 8초) · 75열(10분) 창
+        let meta = Some((0.0, 8.0, 900));
+        st.band = Some(75.0);
+        st.press_band(1000.0, 1660.0, meta);
+        st.drag_to(1000.0 + 166.0, 0.0, meta); // 띠 폭 10% = 7.5열 = 60초 과거
+        assert_eq!((st.band_end, st.band_skip(meta)), (Some(7140.0), 7), "60초 과거 · 7.5열(끝 열 892.5 → 893)");
+        assert_eq!(st.band_skip(Some((80.0, 8.0, 900))), 17, "새 열 10개 = 같은 시각이 10열 더 왼쪽");
+        st.drag_to(1000.0 + 1e6, 0.0, meta);
+        assert_eq!((st.band_end, st.band_skip(meta)), (Some(600.0), 825), "왼쪽 끝 = 받은 첫 열 + 창");
+        st.drag_to(1000.0 - 1e6, 0.0, meta);
+        assert_eq!(st.band_end, None, "끝까지 끌면 지금");
+        st.band = None;
+        st.press_band(1000.0, 1660.0, meta);
+        st.drag_to(1300.0, 0.0, meta);
+        assert_eq!((st.band_end, st.band_skip(meta)), (None, 0), "2시간 전부 보일 땐 이동 없음");
     }
     #[test]
     fn fetch_flow() {
