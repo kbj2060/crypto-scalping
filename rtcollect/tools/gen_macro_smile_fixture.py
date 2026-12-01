@@ -218,7 +218,8 @@ def main() -> None:
         shutil.rmtree(live)
     inp["bodies"] = used
     (FIX / "macro_smile_input.json").write_text(json.dumps(inp, ensure_ascii=False), encoding="utf-8")
-    (FIX / "macro_smile_golden.json").write_text(json.dumps(gold, ensure_ascii=False, indent=1), encoding="utf-8")
+    # 절대 경로는 자리표시로(워크트리마다 다르다 -- 시험이 제 fixtures 경로로 되돌린다)
+    (FIX / "macro_smile_golden.json").write_text(json.dumps(gold, ensure_ascii=False, indent=1).replace(str(FIX), "{FIX}"), encoding="utf-8")
     print("저장", FIX / "macro_smile_input.json", FIX / "macro_smile_golden.json")
 
 

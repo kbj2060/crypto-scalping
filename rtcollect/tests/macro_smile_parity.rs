@@ -55,7 +55,7 @@ fn same_dir(tag: &str, dir: &Path, want: &Value) {
     let want = want.as_object().unwrap();
     assert_eq!(names, want.keys().cloned().collect::<Vec<_>>(), "{tag}: 쓴 파일 목록");
     for (n, w) in want {
-        same_file(&format!("{tag}/{n}"), &std::fs::read_to_string(dir.join(n)).unwrap(), w.as_str().unwrap());
+        same_file(&format!("{tag}/{n}"), &std::fs::read_to_string(dir.join(n)).unwrap(), &w.as_str().unwrap().replace("{FIX}", fixtures().to_str().unwrap())); // 정답지의 절대 경로 = 자리표시(워크트리마다 다르다)
     }
 }
 

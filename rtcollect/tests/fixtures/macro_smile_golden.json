@@ -94,7 +94,7 @@
  },
  "verdict_missing": {
   "files": {
-   "macro_trend.json": "{\"ok\": false, \"error\": \"FileNotFoundError: [Errno 2] No such file or directory: '/home/kbj20/crypto-scalping/.claude/worktrees/agent-abda2184aa3d3cb19/rtcollect/tests/fixtures/no_such_verdict.csv'\", \"rows\": [], \"summary\": {}, \"errors\": {}}"
+   "macro_trend.json": "{\"ok\": false, \"error\": \"FileNotFoundError: [Errno 2] No such file or directory: '{FIX}/no_such_verdict.csv'\", \"rows\": [], \"summary\": {}, \"errors\": {}}"
   },
   "requests": []
  }
