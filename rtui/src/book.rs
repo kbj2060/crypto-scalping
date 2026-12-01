@@ -184,7 +184,10 @@ fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64), stretch: bool) ->
             let a = SHADES[(((s / n).abs() / 127.0 * 4.0).floor() as usize).min(3)];
             let (y_t, y_b) = (top.max(g.y_at(p + bs / 2.0)), bot.min(g.y_at(p - bs / 2.0)));
             if y_b - y_t < 0.5 { continue; }
-            v.push(Prim::Rect { x: x0 + px as f64 * sx, y: y_t, w: sx, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
+            // 긴 띠: 칸 끝을 화면 px 에 붙인다(분수 끝끼리 겹친 반투명 테가 3px 마다 가는 줄무늬로 보였다 -- 12-01 시안 캡처)
+            let (xa, xb, y_t, y_b) = if stretch { ((x0 + px as f64 * sx).round(), (x0 + (px + 1) as f64 * sx).round(), y_t.round(), y_b.round()) } else { (x0 + px as f64, x0 + px as f64 + 1.0, y_t, y_b) };
+            if y_b <= y_t { continue; }
+            v.push(Prim::Rect { x: xa, y: y_t, w: xb - xa, h: y_b - y_t, c: if s > 0.0 { Col::Good } else { Col::Bad }, a, rx: 0.0, clip: Clip::No });
         }
     }
     // 중간가 = 그 1px 열에 든 초들의 평균(1초 값 그대로면 열마다 튀어 띠를 가린다)
