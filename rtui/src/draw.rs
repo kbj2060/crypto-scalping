@@ -99,6 +99,8 @@ pub fn measure(p: &Painter, s: &str, size: f64, wt: u16) -> f64 {
 /// 캔버스 roundRect(반지름 = min(rx, 폭/2, 높이/2)) -- egui 모서리 반지름은 정수(u8)라 1.5 같은 값은 볼록 다각형으로 직접(모서리당 6조각)
 fn round_rect(p: &Painter, r: Rect, rx: f32, c: Color32) {
     let rx = rx.min(r.width() / 2.0).min(r.height() / 2.0);
+    // 화면 px 에 딱 맞는 각진 칸 = 깃털(가장자리 부드럽게) 없이 메시로 -- 맞닿은 반투명 칸들이 깃털끼리 겹쳐 가는 줄무늬가 났다(12-01 틱 바닥 호가 띠) · 캔버스 fillRect 와 같은 결과
+    if rx == 0.0 && [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|v| v.fract() == 0.0) { let mut m = egui::Mesh::default(); m.add_colored_rect(r, c); p.add(Shape::mesh(m)); return; }
     if rx.fract() == 0.0 { p.rect_filled(r, rx, c); return; }
     let mut v = Vec::with_capacity(28);
     for (cx, cy, a0) in [(r.max.x - rx, r.min.y + rx, -90f32), (r.max.x - rx, r.max.y - rx, 0.0), (r.min.x + rx, r.max.y - rx, 90.0), (r.min.x + rx, r.min.y + rx, 180.0)] {

@@ -322,18 +322,26 @@ pub fn price_lines(acct: &Value, asset: &str, price: f64) -> Vec<Pl> {
 // ── 자리(styles.css .tkc: 위 44 · 6열 2줄 · 칸 사이 12·10 · 칸 = 위 테 1 + 4 + 제목 줄 · 나머지 캔버스) ──
 const PAD_TOP: f64 = 44.0;
 const TITLE_H: f64 = 17.0;
-/// 호가 기둥 폭(5분 300열 → 180px = 1.7초/px · 풋프린트 띠 ~260 보다 좁게) · 칸과 사이 12 -- 상자 폭이 1000 미만이면 없음
-const COL_W: f64 = 180.0;
+/// 바닥 호가 띠(12-01 사용자 «바닥에 최대 너비» · 길이 2시간): 높이 = 격자 높이의 28%(150~260) -- 1920×1080 에서 ~245 → 띠 행 3px 이 ~70줄 ·
+///   다섯 칸 캔버스는 ~400 → ~290(캔들 가격 영역 ~230 · 지금 칸 높이의 72%) · 칸 사이 10 -- 상자 폭이 1000 미만이면 없음
+fn band_h(gh: f64) -> f64 { (gh * 0.28).clamp(150.0, 260.0) }
 fn col_on(w: f64) -> bool { w >= 1000.0 }
-/// 칸 n 의 (칸 왼쪽 위, 칸 폭, 칸 높이) -- 상자 = 차트 svg 상자 w×h(상태 글이 있으면 그 줄 + 8 만큼 짧게 · 호가 기둥 몫 빼고)
-pub fn cells(w0: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
-    let w = if col_on(w0) { w0 - COL_W - 12.0 } else { w0 };
+/// 띠 길이 = cols 900 × AGG 초 = 2시간(12-01 사용자 «2시간으로» · 서버 최대 = 900 × 60 = 15시간) · 묻기도 AGG 초마다(열 하나가 새로 차는 주기)
+const AGG: u32 = 8;
+/// 격자 높이(상태 글이 있으면 그 줄 + 8 만큼 짧게) · 바닥 띠 [x, y, w, h](없으면 None)
+fn band_rect(w0: f64, h: f64, status: bool) -> (f64, Option<[f64; 4]>) {
     let gh = h - PAD_TOP - if status { 26.0 } else { 0.0 };
-    let x0 = if col_on(w0) { COL_W + 12.0 } else { 0.0 }; // 호가 기둥 = 카드 왼쪽(12-01 사용자 «왼쪽으로»)
+    if !col_on(w0) { return (gh, None); }
+    let bh = band_h(gh);
+    (gh - bh - 10.0, Some([0.0, PAD_TOP + gh - bh, w0, bh]))
+}
+/// 칸 n 의 (칸 왼쪽 위, 칸 폭, 칸 높이) -- 상자 = 차트 svg 상자 w×h(바닥 호가 띠 몫 빼고)
+pub fn cells(w: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
+    let gh = band_rect(w, h, status).0;
     let (cw6, rh) = ((w - 5.0 * 12.0) / 6.0, (gh - 10.0) / 2.0);
     SIZES.iter().enumerate().map(|(i, n)| {
         let (col, span, rr) = if i < 3 { (2 * i, 2, 0) } else { (3 * (i - 3), 3, 1) };
-        (*n, [x0 + col as f64 * (cw6 + 12.0), PAD_TOP + rr as f64 * (rh + 10.0), span as f64 * cw6 + (span - 1) as f64 * 12.0, rh])
+        (*n, [col as f64 * (cw6 + 12.0), PAD_TOP + rr as f64 * (rh + 10.0), span as f64 * cw6 + (span - 1) as f64 * 12.0, rh])
     }).collect()
 }
 
@@ -376,6 +384,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     ST.with(|s| {
         let mut st = s.borrow_mut();
         st.poll(now, false, &asset, &ch.feed.urls.api, &mut ch.feed.out);
+        crate::book::tick_long(now, &asset, &ch.feed.urls.api, AGG, &mut ch.feed.out);
         st.price = price;
         let ind = IND.iter().map(|x| x.0).chain(["bb"]).filter(|k| crate::inp::line_on(k)).collect();
         let inp = In { now: price, lines: price_lines(&st.acct, &asset, price), dens, dp, tz: ch.cfg.tz_off_min, ord_layer: crate::ord::on(), ind, sr };
@@ -408,7 +417,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
             p.text(pos2(x + 8.0, ty + 0.5), Align2::LEFT_CENTER, &head, crate::draw::fid(11.0, 500), crate::draw::rgba(crate::fp::Col::Muted, 1.0));
             if let Some((g, v)) = g { geo.insert(*n, (g, v, [r.left() as f64, r.top() as f64])); }
         }
-        if col_on(w) { book_col(ui, o, &cs, geo.get(&st.ord), price, dp, hover, ch.cfg.tz_off_min, &ch.cfg.unit); }
+        if let Some(b) = band_rect(w, h, !stat.is_empty()).1 { book_band(ui, o, b, geo.get(&st.ord), price, dp, hover, ch.cfg.tz_off_min, &ch.cfg.unit); }
         st.geo = geo;
         if !stat.is_empty() { p.text(o + vec2(0.0, (h - 9.0) as f32), Align2::LEFT_CENTER, &stat, crate::draw::fid(12.0, 400), crate::draw::rgba(crate::fp::Col::Muted, 1.0)); }
         if let Some(q) = hover { if cs.iter().any(|(_, c)| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0) as f32), vec2(c[2] as f32, TITLE_H as f32)).contains(q)) { ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand); } }
@@ -416,47 +425,71 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000)); // setInterval(poll, 1000)
 }
 
-/// 호가 기둥(새 기능 · 12-01 사용자 «풋프린트에 있는 시안으로»): 풋프린트 오른쪽 «지난 5분 호가 띠»(book.rs -- 가로 = 5분 전 → 지금 · 1초 호가 농도 4단 ·
-///   중간가 선 = OBI-25 기울기 방향색 · 머리 오른쪽 = 지금 기울기 · 바닥 «5분 전 … 지금»)를 같은 자료·같은 그림으로. 세로 = 띠 자신의 지난 5분 중간가 범위(band_span · 12-01 실화면에서 주문 칸 범위는 너무 좁았다) ·
-///   위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 행 = 3px 안팎(호가 빈보다 작으면 빈).
-///   마우스 = 풋프린트 띠와 같은 툴팁(book::tip -- 그 1px 열 × 행의 시각·가격·잔량 · 빈 칸이면 없음).
-#[allow(clippy::too_many_arguments)]
 /// 호가 기둥 세로 범위(12-01 실화면: 주문 칸(100틱 등) 범위면 2~3달러라 행이 몇 덩어리뿐이고 지난 5분 중간가가 범위 밖 → 띠 자신의 범위로):
-///   지난 5분 중간가 최저~최고 ∪ 지금가 · 위아래 여유 = max(폭 15%, 호가 칸 3개) · 띠가 아직 없으면 주문 칸 범위
+///   띠 창 중간가 최저~최고 ∪ 지금가 · 위아래 여유 = max(폭 15%, 호가 칸 3개) · 띠가 아직 없으면 주문 칸 범위
 fn band_span(mid: Option<(f64, f64, f64)>, price: f64, fallback: (f64, f64)) -> (f64, f64) {
     let Some((mlo, mhi, bs)) = mid else { return fallback };
     let (lo, hi) = if price > 0.0 { (mlo.min(price), mhi.max(price)) } else { (mlo, mhi) };
     let pad = ((hi - lo) * 0.15).max(bs * 3.0);
     (lo - pad, hi + pad)
 }
-fn book_col(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, cs: &[(usize, [f64; 4])], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str) {
+/// 시각 눈금 간격(초): 창 길이에 8개 안쪽으로 들어가는 첫 값 -- 15시간 = 2시간 · 1.5시간 = 15분
+fn tick_step(total_s: f64) -> f64 { [300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0].into_iter().find(|s| total_s / s <= 8.0).unwrap_or(43200.0) }
+/// 바닥 호가 띠(12-01 사용자 «호가 5분 프로파일을 바닥에 최대 너비» · 시안 15시간 → «2시간으로»): 풋프린트 «지난 5분 호가 띠»(book.rs 농도 4단 · 기울기 색 중간가 선 · 툴팁)를
+///   카드 전폭 · cols 900 × agg 8초(2시간) 래스터로. 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 오른쪽 가격 눈금 84 앞(위 칸 가격 축과 줄 맞춤) ·
+///   세로 = 2시간 중간가 범위(band_span) · 오른쪽 눈금 = 위·아래 끝 + 지금가 알약 · 바닥 = 시각 눈금(tick_step).
+#[allow(clippy::too_many_arguments)]
+fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Option<&(Pg, Vw, [f64; 2])>, price: f64, dp: usize, hover: Option<eframe::egui::Pos2>, tz: i64, unit: &str) {
     use crate::fp::{Anchor, Clip, Col, Prim};
-    let p = ui.painter();
-    let (Some((_, v, _)), Some(c0), Some(c1)) = (ord, cs.first(), cs.last()) else { return };
-    let (lo, hi) = band_span(crate::book::mid_range(), price, (v.lo, v.hi));
-    let x = 0.0;
-    let (g0, g1) = (panel_geo(c0.1[2], c0.1[3] - 5.0 - TITLE_H), panel_geo(c1.1[2], c1.1[3] - 5.0 - TITLE_H));
-    let (mt, pb) = (c0.1[1] + 5.0 + TITLE_H + g0.top, c1.1[1] + 5.0 + TITLE_H + g1.top + g1.price_h);
-    let (ch, span) = (pb - mt, hi - lo);
-    let g = crate::fp::Geo { w: COL_W, h: pb, ml: x, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: lo, y_max: hi, y_span: span,
-        slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: COL_W };
-    let (mut pr, i) = crate::book::draw_now_in(&g, (x, COL_W - 1.0));
-    let Some(i) = i else { return };
-    let text = |y: f64, s: String| Prim::Text { x: x + 2.0, y, s, size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }; // 왼쪽(오른쪽 위 = 지금 기울기 값)
-    pr.push(text(mt + 10.0, to_fixed(hi, dp)));
-    pr.push(text(pb - 18.0, to_fixed(lo, dp))); // 바닥 «지금» 글 위
-    crate::draw::paint(p, &pr, o, [x, mt, COL_W, ch], [x, mt, COL_W, ch], 1.0);
-    // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
     use eframe::egui::{pos2, vec2, Align2};
-    let ty = o.y + (c0.1[1] + 5.0 + TITLE_H / 2.0) as f32;
-    p.line_segment([o + vec2(x as f32, c0.1[1] as f32 + 0.5), o + vec2(COL_W as f32, c0.1[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
-    p.text(pos2(o.x + x as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
-    p.text(pos2(o.x + x as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, "지난 5분 · 기울기", crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
-    // 툴팁(hover.rs 띠 갈래와 같은 조건: 띠 가로 안 · 가격 영역 안) -- 주문 층 단추 위면 없음
+    let p = ui.painter();
+    let (x0, x1) = (b[0] + 6.0, b[0] + b[2] - 84.0);
+    let (mt, pb) = (b[1] + 5.0 + TITLE_H + 6.0, b[1] + b[3] - 16.0);
+    let (lo, hi) = band_span(crate::book::long_range(), price, ord.map_or((price - 1.0, price + 1.0), |(_, v, _)| (v.lo, v.hi)));
+    let (ch, span) = (pb - mt, hi - lo);
+    // 머리: 칸 제목과 같은 줄·글꼴(«호가» 12 · 700 + 덧말 11 · 500 흐림)
+    let ty = o.y + (b[1] + 5.0 + TITLE_H / 2.0) as f32;
+    let hrs = AGG as f64 * 900.0 / 3600.0;
+    p.line_segment([o + vec2(b[0] as f32, b[1] as f32 + 0.5), o + vec2((b[0] + b[2]) as f32, b[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
+    p.text(pos2(o.x + b[0] as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
+    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("지난 {hrs}시간 · 1px ≈ {}초 · 기울기", (hrs * 3600.0 / (x1 - x0)).round()), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
+    if !(span > 0.0) || !(ch > 20.0) { return; }
+    let g = crate::fp::Geo { w: b[2], h: pb, ml: x0, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: lo, y_max: hi, y_span: span,
+        slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: x1 };
+    let (mut pr, i) = crate::book::draw_long_in(&g, (x0, x1));
+    let Some(i) = i else {
+        p.text(pos2(o.x + ((x0 + x1) / 2.0) as f32, o.y + ((mt + pb) / 2.0) as f32), Align2::CENTER_CENTER, "호가 띠를 불러오는 중", crate::draw::fid(12.0, 400), crate::draw::rgba(Col::Muted, 1.0));
+        return;
+    };
+    pr.retain(|q| !matches!(q, Prim::Mono { y, .. } if (*y - (pb - 5.0)).abs() < 1e-9)); // «N시간 전 … 지금» 대신 아래 시각 눈금
+    // 오른쪽 가격 눈금(위 칸들과 같은 자리 = 플롯 오른쪽 + 6): 위·아래 끝 + 지금가 알약(점선 = 칸 지금가 선과 같은 꼴)
+    let lab = |y: f64, s: String, c: Col| Prim::Text { x: x1 + 6.0, y, s, size: 11.0, wt: 400, c, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No };
+    pr.push(lab(mt + 4.0, to_fixed(hi, dp), Col::Muted));
+    pr.push(lab(pb, to_fixed(lo, dp), Col::Muted));
+    if price > lo && price < hi {
+        let y = round(g.y_at(price)) + 0.5;
+        pr.push(Prim::Line { pts: vec![[x0, y], [x1, y]], c: Col::Text, a: 0.55, lw: 1.0, dash: Some(3.0), clip: Clip::No });
+        pr.push(Prim::Rect { x: x1 + 2.0, y: y - 8.0, w: 78.0, h: 16.0, c: Col::Text, a: 1.0, rx: 0.0, clip: Clip::No });
+        pr.push(Prim::Text { x: x1 + 5.0, y: y + 4.0, s: to_fixed(price, dp), size: 11.0, wt: 400, c: Col::OnFill, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
+    }
+    // 바닥 시각 눈금(쪽 시계 · tick_step 의 배수 시각) + 오른쪽 끝 «지금»
+    let (t0, tot) = (i.t0, i.cols as f64 * i.dt);
+    let st = tick_step(tot);
+    let xt = |t: f64| x0 + (t - t0) / tot * (x1 - x0);
+    let mut t = ((t0 - tz as f64 * 60.0) / st).ceil() * st + tz as f64 * 60.0;
+    while t < t0 + tot - st * 0.4 {
+        let s = ((t as i64) - tz * 60).rem_euclid(86_400);
+        pr.push(Prim::Line { pts: vec![[xt(t), pb], [xt(t), pb + 4.0]], c: Col::Muted, a: 0.7, lw: 1.0, dash: None, clip: Clip::No });
+        pr.push(Prim::Mono { x: xt(t), y: pb + 13.0, s: format!("{:02}:{:02}", s / 3600, s / 60 % 60), size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
+        t += st;
+    }
+    pr.push(Prim::Mono { x: x1, y: pb + 13.0, s: "지금".into(), size: 9.0, wt: 500, c: Col::Muted, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No });
+    crate::draw::paint(p, &pr, o, [b[0], b[1], b[2], b[3]], [x0, mt, x1 - x0, ch], 1.0);
+    // 툴팁(풋프린트 띠와 같은 book::tip) -- 주문 층 단추 위면 없음
     let Some(q) = hover.filter(|q| !crate::ordui::grabs(*q)) else { return };
     let (mx, my) = ((q.x - o.x) as f64, (q.y - o.y) as f64);
     if !(mx >= i.x0 && mx < i.x1 && my >= mt && my <= pb) { return; }
-    if let Some(mut t) = crate::hover::tip_rows(crate::book::tip(&i, mx, v.hi - (my - mt) * span / ch, tz, dp, unit), [q.x as f64, q.y as f64]) {
+    if let Some(mut t) = crate::hover::tip_rows(crate::book::tip(&i, mx, hi - (my - mt) * span / ch, tz, dp, unit), [q.x as f64, q.y as f64]) {
         let sr = ui.ctx().content_rect(); crate::draw::tip(p, &mut t, sr.width(), sr.height());
     }
 }
@@ -518,6 +551,18 @@ mod t {
         assert!((lo - 1687.75).abs() < 1e-9 && (hi - 1707.25).abs() < 1e-9, "{lo} {hi}"); // 1690~1705 · 여유 2.25
         let (lo, hi) = band_span(Some((1700.0, 1700.2, 0.5)), 1700.1, (0.0, 0.0));
         assert!((lo - 1698.5).abs() < 1e-9 && (hi - 1701.7).abs() < 1e-9, "좁으면 칸 3개 여유 {lo} {hi}");
+    }
+    /// 바닥 띠 자리: 다섯 칸 아래 · 칸과 띠가 안 겹치고 상자 바닥까지 · 좁으면 없음 · 시각 눈금 간격
+    #[test]
+    fn band_layout() {
+        let (w, h) = (1780.0, 915.0);
+        let b = band_rect(w, h, false).1.unwrap();
+        let cs = cells(w, h, false);
+        let bot = cs.iter().map(|(_, c)| c[1] + c[3]).fold(0.0, f64::max);
+        assert!((b[1] - bot - 10.0).abs() < 1e-9 && (b[1] + b[3] - h).abs() < 1e-9 && b[2] == w, "{b:?} {bot}");
+        assert!((150.0..=260.0).contains(&b[3]));
+        assert!(band_rect(900.0, h, false).1.is_none() && (cells(900.0, h, false)[3].1[1] + cells(900.0, h, false)[3].1[3] - h).abs() < 1e-9, "좁으면 띠 없이 칸이 바닥까지");
+        assert_eq!((tick_step(54_000.0), tick_step(5_400.0)), (7200.0, 900.0));
     }
     #[test]
     fn fetch_flow() {
