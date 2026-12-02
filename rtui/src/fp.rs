@@ -96,6 +96,8 @@ pub struct Geo {
 impl Geo {
     /// FP_LIN(8739 · 넓은 2단): 레인이 플롯 안 바닥 -- 1단은 레인이 플롯 아래(quad_y = 플롯 바닥 + 6)
     pub fn lin(&self) -> bool { self.quad_y < self.plot_bottom }
+    /// 12-03 시안 B: 체결·델타·청산 기둥이 플롯 왼쪽(반전 블록) -- (블록 왼쪽, 오른쪽)
+    pub fn cols_left(&self) -> Option<(f64, f64)> { let x0 = self.t_anc - self.trade_w; (x0 < self.ml).then_some((x0, self.c_tpo + self.dt_w + 6.0)) } // + 6 = 청산 막대·곡선 바닥선(colX0 + colW 너머 ~5px)
     /// 12-03 펜 메모 «레인 바탕이 투명해 뒤 차트가 비친다»: 가격 그림(자르기 Plot·겹침 선·칩)의 바닥 = 레인 바탕 윗변(LANE_IN) · 아니면 플롯 바닥
     pub fn pb_price(&self) -> f64 { if self.lin() { self.quad_y - 8.5 } else { self.plot_bottom } }
 }
@@ -153,6 +155,28 @@ impl Scene {
                     _ => continue,
                 };
                 if *clip == Clip::No && top >= pb { *clip = Clip::Plot; }
+            }
+        }
+    }
+    /// 12-03 펜 메모(시안 B «기둥 왼쪽 · 좌우 반전 · 맨 왼쪽 = 청산»): 이 묶음들 중 블록 [x0, x1] 안 요소를 블록 가운데로 좌우 반전한다.
+    /// 글자는 거꾸로 쓰지 않는다 -- 차지하던 자리만 반전(시작 정렬 글은 measure 폭으로 새 시작점). 블록 밖 요소(호가 머리 글 등)는 그대로.
+    pub fn mirror(&mut self, names: &[&str], x0: f64, x1: f64, measure: &dyn Fn(&str, f64, u16) -> f64) {
+        let r = |x: f64| x0 + x1 - x;
+        let inside = |x: f64| x >= x0 - 0.5 && x <= x1 + 0.5;
+        for &(n, s, e) in &self.groups {
+            if !names.contains(&n) { continue; }
+            for p in &mut self.prims[s..e] {
+                match p {
+                    Prim::Rect { x, w, .. } | Prim::StrokeRect { x, w, .. } => if inside(*x) && inside(*x + *w) { *x = r(*x + *w); },
+                    Prim::Line { pts, .. } | Prim::Dashed { pts, .. } | Prim::Fill { pts, .. } | Prim::Area { pts, .. } =>
+                        if pts.iter().all(|q| inside(q[0])) { for q in pts.iter_mut() { q[0] = r(q[0]); } if matches!(p, Prim::Area { .. }) { if let Prim::Area { pts, .. } = p { pts.reverse(); } } },
+                    Prim::Circle { x, .. } | Prim::Ring { x, .. } | Prim::Diamond { x, .. } => if inside(*x) { *x = r(*x); },
+                    Prim::Text { x, s, size, wt, anchor, .. } | Prim::Mono { x, s, size, wt, anchor, .. } => if inside(*x) {
+                        let tw = measure(s, *size, *wt);
+                        *x = match anchor { Anchor::Start => (r(*x) - tw).max(x0), Anchor::End => r(*x), Anchor::Middle => r(*x) };
+                        *anchor = if *anchor == Anchor::Middle { Anchor::Middle } else { Anchor::Start };
+                    },
+                }
             }
         }
     }
@@ -271,6 +295,10 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let book2 = liq_c + trade_w + 2.0 * dt_g - 2.0;
     let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2; // 8826 + 호가 띠 2배
     let cw = w - ml - mr - reg_w; // 8586
+    // 12-03 펜 메모(시안 B): 2단 = 체결·델타 + 청산 기둥(블록 lb)을 차트 왼쪽으로 -- 플롯이 lb + 8 만큼 오른쪽으로 가고 오른쪽엔 호가 띠만 남는다(플롯 폭 그대로).
+    //   기둥 그리기 코드는 그대로 블록 [ml, ml + lb] 안에 그리고, 좌우 반전은 lib.rs(Scene::mirror)가 한다(맨 왼쪽 = 청산). 1단은 원래 배치.
+    let lb = trade_w + 2.0 * dt_w + 2.0 * dt_g;
+    let (ml, e_col) = if one { (ml, w - mr - book_w + 6.0) } else { (ml + lb + 8.0, ml + lb + dt_g) }; // e_col = 원본 cBook(기둥 오른쪽 끝 기준)
     let quad_h = if one { 108.0 } else { 172.0 }; // 8791 FP_LIN 이면 172(11-23 108 → 172 -- 리본 22 + CVD 캔들 판)
     let lane_in = if one { 0.0 } else { quad_h + 24.0 }; // 8841
     let ch = if one { h - mt - mb - quad_h - 6.0 } else { h - mt - mb }; // 8842 (LANE_IN 이면 레인은 플롯 안 · 아니면 플롯 아래 LANE_GAP 6)
@@ -303,8 +331,8 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let off = q / 2.0; // 9056 행 경계 = 버킷 가장자리
     let draw_cells = bw >= 14.0 && !fp_thin(bw, slot, cfg.window); // 9424 (mob = fpThin · 데스크톱)
     Geo { w, h, ml, mr, mt, mb, cw, ch, plot_bottom, quad_y, lane_top, y_min, y_max, y_span, slot, x0b, bw, row_size, off, row_px, current, draw_cells,
-          trade_x0: ml + cw, trade_w, dt_w, c_tpo: w - mr - book_w + 6.0 - dt_g - dt_w, c_del: w - mr - book_w + 6.0 - 2.0 * (dt_g + dt_w),
-          t_anc: w - mr - book_w + 6.0 - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 } // 8829 cBook = w − mr − BOOK_W + 6 · 10601
+          trade_x0: ml + cw, trade_w, dt_w, c_tpo: e_col - dt_g - dt_w, c_del: e_col - 2.0 * (dt_g + dt_w),
+          t_anc: e_col - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 } // 8829 cBook = w − mr − BOOK_W + 6 · 10601
 }
 
 /// 9403-9405 fpThin: 창이 12봉 넘고 칸 반쪽이 5px 밑
@@ -316,7 +344,7 @@ fn fp_thin(bw: f64, slot: f64, window: f64) -> bool {
 /// 격자: 8983-8984 (가격 눈금 글자는 2026-09-09 에 없앴다 -- 선만)
 fn grid(g: &Geo) -> Vec<Prim> {
     axis_ticks(g.y_min, g.y_max, 6.0).into_iter().map(|v| g.y_at(v)).filter(|&y| y >= g.mt && y <= g.plot_bottom)
-        .map(|y| Prim::Rect { x: g.ml, y: y - 0.5, w: g.w - g.mr - g.ml, h: 1.0, c: Col::Line, a: 0.82, rx: 0.0, clip: Clip::No }).collect() // cvHLine 8191
+        .map(|y| { let x0 = g.cols_left().map_or(g.ml, |b| b.0); Prim::Rect { x: x0, y: y - 0.5, w: g.w - g.mr - x0, h: 1.0, c: Col::Line, a: 0.82, rx: 0.0, clip: Clip::No } }).collect() // cvHLine 8191 · 12-03 왼쪽 기둥 밑까지
 }
 
 /// 시간축: 8993-9034 (svg 층)

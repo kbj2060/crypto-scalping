@@ -44,7 +44,7 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
     let price_at = g.y_max - (my - g.mt) * g.y_span / g.ch; // 10758 · 10782
     // 10755-10770 가로 십자선 + 커서 가격 배지(현재가 알약과 같은 오른쪽 끝 · 폭 = 글자 + 18 · 고정폭 숫자)
     if my >= g.mt && my <= g.plot_bottom {
-        prims.push(dash(vec![[g.ml, my], [g.w - g.mr, my]]));
+        prims.push(dash(vec![[g.cols_left().map_or(g.ml, |b| b.0), my], [g.w - g.mr, my]])); // 12-03 왼쪽 기둥까지
         let by = g.mt.max((g.plot_bottom - 18.0).min(my - 9.0));
         let s = tnum(&to_fixed(price_at, sc.dp));
         let bw = measure(&s, 12.0, 700) + 18.0;
@@ -52,6 +52,10 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
         prims.push(Prim::Text { x: g.x_rr - 9.0, y: by + 13.0, s, size: 12.0, wt: 700, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: n });
     }
     let (d_x0, _, t_x0) = profile::cols(g);
+    // 12-03 시안 B: 왼쪽 기둥 블록은 그림이 좌우 반전 -- 칸 찾기는 반전 전 자리(liqcol·profile 정보가 그 좌표)로
+    let flip = g.cols_left();
+    let mx = match flip { Some((a, b)) if mx >= a && mx <= b => a + b - mx, _ => mx };
+    let (bar_d, bar_t) = if flip.is_some() { ("왼쪽", "오른쪽") } else { ("오른쪽", "왼쪽") };
     let tip_of = |rows| tip_rows(rows, at);
     let wrap_tip = |rows: Vec<crate::bookcol::Line>, wd: f32| Some(Tip { lines: rows.into_iter().map(line).collect(), wrap: Some(wd), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
     if let Some((bi, sm, asset)) = &sc.bcol { // 1단(bookcol.rs): 11021 막대 계기 넷 위 = 그 설명 · 11109 호가 기둥 위 = 커서 가격 칸(없으면 가장 가까운 칸) 풀이
@@ -87,9 +91,9 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
             tip = Some(vec![
                 line(vec![w(format!("{}–{}", to_fixed(k as f64 * g.row_size - g.off, dp), to_fixed((k + 1) as f64 * g.row_size - g.off, dp)))]),
                 line(vec![(format!("델타 {}{} {}", if up { "+" } else { "−" }, fq(a[0].abs()), sc.unit), Tc::C(if up { Col::Good } else { Col::Bad }, 1.0), 700),
-                          w(format!(" (오른쪽 막대 · {} 우위 · 테이커 기준)", if up { "매수" } else { "매도" }))]),
+                          w(format!(" ({bar_d} 막대 · {} 우위 · 테이커 기준)", if up { "매수" } else { "매도" }))]),
                 line(vec![(format!("체결 {} {}", fq(a[2]), sc.unit), Tc::C(Col::Amber, 1.0), 700),
-                          w(format!(" (왼쪽 막대) · 고래 {} · 리테일 {}{}", pct(a[3]), pct(a[4]), if Some(k) == dt.tot_k { " · 최다 체결" } else { "" }))]),
+                          w(format!(" ({bar_t} 막대) · 고래 {} · 리테일 {}{}", pct(a[3]), pct(a[4]), if Some(k) == dt.tot_k { " · 최다 체결" } else { "" }))]),
                 line(l4),
                 line(vec![(format!("보이는 봉 {}개 합 · 30분 문자표 TPO 가 아니라 5분봉 수 · 참고, 신호 아님", dt.n_bars), Tc::C(Col::Muted, 0.7), 400)]),
             ]).map(|lines| Tip { lines, wrap: Some(360.0), at, x: 0.0, y: 0.0, w: 0.0, h: 0.0 });

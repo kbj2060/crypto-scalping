@@ -418,6 +418,7 @@ impl Chart {
             sc.insert_before("svg", "ob5m", v);
         }
         self.add_side_columns(&mut sc, k);
+        if let Some((x0, x1)) = sc.g.cols_left() { sc.mirror(&["profile", "liqcol"], x0, x1, &measure); } // 12-03 시안 B: 왼쪽 기둥 좌우 반전(맨 왼쪽 = 청산)
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
