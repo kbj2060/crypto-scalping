@@ -163,7 +163,7 @@ pub fn tip(p: &Painter, t: &mut crate::hover::Tip, vw: f32, vh: f32) {
 /// origin = svg 상자 왼쪽 위(화면 px) · 층 순서대로 나눠 부른다(lib.rs Chart::ui -- 호버 층이 가운데 끼인다)
 pub fn paint_prims(p: &Painter, prims: &[Prim], sc: &Scene, origin: Pos2) {
     let g = &sc.g;
-    paint(p, prims, origin, [g.ml, g.mt, g.cw, g.ch], [g.ml, g.lane_top, g.cw, g.h - g.lane_top], 1.0);
+    paint(p, prims, origin, [g.ml, g.mt, g.cw, g.pb_price() - g.mt], [g.ml, g.lane_top, g.cw, g.h - g.lane_top], 1.0);
 }
 
 /// plot·lane = 자르기 상자 [x, y, 폭, 높이] · dim = 불투명 곱(1초 수급: 새 봉 첫 초에 지난 그림을 .35 로)

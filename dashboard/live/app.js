@@ -2731,6 +2731,13 @@ function renderSnapshotAccount() {
   }
   renderSnapshotAccountCore();
 }
+// 2026-12-03 펜 메모 «코인 갯수가 아니라 진입 비율로»: 진입 = 최대 명목 ÷ 레버리지 ÷ 그때 자산(peak_x ÷ 레버리지 = 진입 칸의 «증거금 %») ·
+//   레버리지 = 지금 계좌의 종목별 설정(leverage_by_symbol) -- 그 뒤 바꿨으면 어긋난다. 모르면 «—». rtui acc.rs day_box 와 같은 식.
+function acctEntryPct(t) {
+  const lev = Number(((latestBinanceAccount || {}).leverage_by_symbol || {})[t.symbol]), px = Number(t.peak_x);
+  return lev > 0 && px > 0 ? `${Math.round(px / lev * 100)}%` : "—";
+}
+
 function renderSnapshotAccountCore() {
   syncOrderCoinGate();
   const summary = el("snapAcctSummary");
@@ -2795,7 +2802,7 @@ function renderSnapshotAccountCore() {
   const vWins = vT.filter((t) => t.net_pnl > 0).length;
   const wBase = walletAt(s0, s0 + ACCT_DAY);
   const hm2 = (t) => `${acctKey(t.entry_time) === acctKey(t.exit_time) ? "" : `${acctMd(t.entry_time)} `}${acctHm(t.entry_time)}→${acctHm(t.exit_time)}`;
-  const dayRows = vT.length ? vT.map((t) => `<li title="${escapeHtml(acctTripTip(t))}"><time>${hm2(t)}</time><span>${acctCoin(t.symbol)} ${t.side === "LONG" ? "롱" : "숏"} <b>${+Number(t.max_qty).toFixed(4)}</b></span><span class="px">${acctPx(t.entry_price)} → ${acctPx(t.exit_price)}</span><span class="hold muted">${acctDur(t.exit_time - t.entry_time)}${t.adds ? ` · 추가 ${t.adds}회` : ""}${t.peak_x > 6 ? ` · <em class="warn">${t.peak_x}배</em>` : ""}</span><b class="${acctTone(t.net_pnl)}">${acctSu(Number(t.net_pnl) || 0)}</b></li>`).join("")
+  const dayRows = vT.length ? vT.map((t) => `<li title="${escapeHtml(acctTripTip(t))}"><time>${hm2(t)}</time><span>${acctCoin(t.symbol)} ${t.side === "LONG" ? "롱" : "숏"} 진입 <b>${acctEntryPct(t)}</b></span><span class="px">${acctPx(t.entry_price)} → ${acctPx(t.exit_price)}</span><span class="hold muted">${acctDur(t.exit_time - t.entry_time)}${t.adds ? ` · 추가 ${t.adds}회` : ""}${t.peak_x > 6 ? ` · <em class="warn">${t.peak_x}배</em>` : ""}</span><b class="${acctTone(t.net_pnl)}">${acctSu(Number(t.net_pnl) || 0)}</b></li>`).join("")
     : `<li class="muted">닫힌 거래 없음</li>`;
   const dayHtml = `<div class="acct-day-sum"><b class="${acctTone(vFig)}"${incV ? ` title="${escapeHtml(acctIncTip(incV))}"` : ""}>${acctSu(vFig)}</b>`
     + `<span class="acct-figpct ${acctTone(vFig)}" title="그날 시작 지갑(${incV ? "" : "추정 "}${fmtUsd(wBase)}) 대비">${acctPct(wBase > 0 ? vFig / wBase : null)}</span>`
@@ -9004,11 +9011,12 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
     cr.setAttribute("x", ml); cr.setAttribute("y", y); cr.setAttribute("width", cw); cr.setAttribute("height", ht);   // 창·폭이 바뀌면 따라간다
     return `url(#${clipId})`;
   };
-  const plotClip = isSnapshotChart ? mkClip("-mcclip", mt, ch) : null;
-  // 2026-10-20 끌기 연속: 양 끝에 반쯤 걸친 봉이 레인(사분면·막대)에서 왼쪽 여백·오른쪽 값 칸으로 삐져나오지 않게 가로만 자른다
   const laneTop = LANE_IN ? quadY - 8 : plotBottom;   // 11-10(2) 레인이 플롯 안이면 자르기도 거기서부터(-8 = 받침 경계선)
+  // 2026-12-03 펜 메모 «레인(CVD 판) 바탕이 투명해 뒤 풋프린트 차트가 비친다»: 가격 자르기 바닥 = 레인 받침 경계선(rtui fp.rs Geo::pb_price 와 같다)
+  const plotClip = isSnapshotChart ? mkClip("-mcclip", mt, (LANE_IN ? quadY - 8.5 : plotBottom) - mt) : null;
+  // 2026-10-20 끌기 연속: 양 끝에 반쯤 걸친 봉이 레인(사분면·막대)에서 왼쪽 여백·오른쪽 값 칸으로 삐져나오지 않게 가로만 자른다
   const laneClip = isSnapshotChart ? mkClip("-laneclip", laneTop, hAll - laneTop) : null;
-  const plotC = plotClip && [ml, mt, cw, ch], laneC = laneClip && [ml, laneTop, cw, hAll - laneTop];   // 같은 자르기의 캔버스판
+  const plotC = plotClip && [ml, mt, cw, (LANE_IN ? quadY - 8.5 : plotBottom) - mt], laneC = laneClip && [ml, laneTop, cw, hAll - laneTop];   // 같은 자르기의 캔버스판
 
   // Liquidation-map density heatmap -- drawn first so candles/grid/lines sit on top of it (paint
   // order unchanged). 2026-08-25: replaced the old right-anchored, length-encoded "volume profile"

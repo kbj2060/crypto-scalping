@@ -421,6 +421,7 @@ impl Chart {
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
+        sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes", "srlean"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
         { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
             let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
             let o = self.origin;

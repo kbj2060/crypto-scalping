@@ -26,7 +26,7 @@ def span(a, b):
 BODY = "\n".join([line("const setH = "), fn("escapeHtml"), fn("fmtUsd"), fn("acctPools"), fn("acctWealthHtml"),
     span("\nconst ACCT_SPANS", "\nfunction acctTripTip("), fn("acctTripTip"), line("let acctTab = "), fn("acctTabApply"), fn("acctTodaySvg"),
     span("\nconst acctIncTip", "\nfunction acctCalendar("), fn("acctCalendar"), fn("acctCurveSvg"), fn("acctStatGroups"), fn("acctStatsHtml"),
-    fn("renderSnapshotAccount"), fn("renderSnapshotAccountCore"), span("\nconst cyclePaths = {}", "\ndocument.addEventListener("), line("let cyRest = "), fn("renderCycleCard")])
+    fn("renderSnapshotAccount"), fn("acctEntryPct"), fn("renderSnapshotAccountCore"), span("\nconst cyclePaths = {}", "\ndocument.addEventListener("), line("let cyRest = "), fn("renderCycleCard")])
 html = pathlib.Path(WT / "dashboard/live/index.html").read_text()
 i = html.index('<section id="acctCard"')
 CARD = html[i:html.index("</section>", i) + 10].replace('class="panel ops-health-panel acct-panel"', 'class="panel ops-health-panel acct-panel" style="width:1872px"')

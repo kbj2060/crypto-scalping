@@ -316,7 +316,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
             let cols = tracks(bx, bw, &[1.0, 1.0], 20.0);
             let sel = i.sel.filter(|k| *k < today.as_str());
             calendar(&mut cx, &mut out, i, a, &tr, &today, sel, &wallet_at, inc, &inc_from, inc_cut, cols[0].0, body_y, cols[0].1, body_h);
-            day_box(&mut cx, &tr, &tt, &today, sel, inc, &inc_on, &wallet_at, cols[1].0, body_y, cols[1].1, body_h);
+            day_box(&mut cx, &tr, &tt, &today, sel, inc, &inc_on, &wallet_at, &a["leverage_by_symbol"], cols[1].0, body_y, cols[1].1, body_h);
             out.note = Some(([cols[1].0, body_y + body_h - 106.0, cols[1].1, 106.0], sel.unwrap_or(&today).to_string())); // 메모 칸(NOTE_H)
         }
     }
@@ -731,7 +731,7 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
 /// 고른 날 상세(#snapAcctDay: 합 줄 + 거래 목록) -- 아래 메모 칸(⛔ 입력)은 자리만 비운다
 #[allow(clippy::too_many_arguments)]
 fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str>, inc: Option<&serde_json::Map<String, Value>>, inc_on: &dyn Fn(&str) -> bool,
-           wallet_at: &dyn Fn(f64, Option<f64>) -> f64, x0: f64, y0: f64, w: f64, h: f64) {
+           wallet_at: &dyn Fn(f64, Option<f64>) -> f64, lev: &Value, x0: f64, y0: f64, w: f64, h: f64) {
     const NOTE_H: f64 = 106.0;
     let bh = h - NOTE_H - 8.0;
     let kc = cx.k;
@@ -775,8 +775,10 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
         if j % 2 == 0 { cx.b(x0, ry, w, lh, Col::Ink, 0.03, 6.0); }
         let top = ry + 4.0;
         match tm.split_once(' ').filter(|_| two) { Some((l1, l2)) => { cx.t(xs[0], top, l1, mono); cx.t(xs[0], top + fl(13.8), l2, mono); } None => { cx.t(xs[0], top, tm, mono); } }
-        let xx = xs[1] + cx.t(xs[1], top, format!("{} {} ", coin(&t.sym), if v["side"] == "LONG" { "롱" } else { "숏" }), sans);
-        cx.t(xx, top, jn(fx(n0(&v["max_qty"]), 4)), sans.w(700));
+        let xr = xs[1] + cx.t(xs[1], top, format!("{} {} 진입 ", coin(&t.sym), if v["side"] == "LONG" { "롱" } else { "숏" }), sans);
+        // 12-03 펜 메모 «코인 갯수가 아니라 진입 비율로»: 진입 = 최대 명목 ÷ 레버리지 ÷ 그때 자산(= 진입 칸의 «증거금 %») · 레버리지는 지금 계좌 설정(종목별)
+        let ratio = lev[&t.sym].as_f64().filter(|l| *l > 0.0).zip(Some(f(&v["peak_x"])).filter(|p| p.is_finite() && *p > 0.0)).map(|(l, p)| p / l * 100.0);
+        cx.t(xr, top, ratio.map_or("—".into(), |r| format!("{}%", jn(r.round()))), sans.w(700));
         cx.t(xs[2], top, format!("{} → {}", px(f(&v["entry_price"])), px(f(&v["exit_price"]))), mono.c(Col::Text));
         let adds = n0(&v["adds"]);
         let pk = f(&v["peak_x"]);

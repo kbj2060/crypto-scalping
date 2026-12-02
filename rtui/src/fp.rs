@@ -96,6 +96,8 @@ pub struct Geo {
 impl Geo {
     /// FP_LIN(8739 · 넓은 2단): 레인이 플롯 안 바닥 -- 1단은 레인이 플롯 아래(quad_y = 플롯 바닥 + 6)
     pub fn lin(&self) -> bool { self.quad_y < self.plot_bottom }
+    /// 12-03 펜 메모 «레인 바탕이 투명해 뒤 차트가 비친다»: 가격 그림(자르기 Plot·겹침 선·칩)의 바닥 = 레인 바탕 윗변(LANE_IN) · 아니면 플롯 바닥
+    pub fn pb_price(&self) -> f64 { if self.lin() { self.quad_y - 8.5 } else { self.plot_bottom } }
 }
 
 impl Geo {
@@ -134,6 +136,25 @@ impl Scene {
         let s = self.prims.len();
         self.prims.append(&mut v);
         self.groups.push((name, s, self.prims.len()));
+    }
+    /// 12-03 펜 메모 «레인 바탕이 투명해 뒤 차트가 비친다»: 이 묶음들의 안 자르는(Clip::No) 표식 중 윗변이 가격 그림 바닥(Geo::pb_price) 아래 = 레인 안인 것은
+    /// Plot 으로 자른다(= 안 보임 · 자르기 상자는 draw.rs 가 pb_price 에서 끊는다). 레인 밖·가격 칸 안 표식은 그대로.
+    pub fn hide_in_lane(&mut self, names: &[&str]) {
+        let pb = self.g.pb_price();
+        if !self.g.lin() { return; }
+        for &(n, s, e) in &self.groups {
+            if !names.contains(&n) { continue; }
+            for p in &mut self.prims[s..e] {
+                let (top, clip) = match p {
+                    Prim::Rect { y, clip, .. } | Prim::StrokeRect { y, clip, .. } => (*y, clip),
+                    Prim::Text { y, size, clip, .. } | Prim::Mono { y, size, clip, .. } => (*y - *size, clip),
+                    Prim::Circle { y, r, clip, .. } | Prim::Ring { y, r, clip, .. } => (*y - *r, clip),
+                    Prim::Line { pts, clip, .. } | Prim::Dashed { pts, clip, .. } | Prim::Fill { pts, clip, .. } => (pts.iter().map(|q| q[1]).fold(f64::INFINITY, f64::min), clip),
+                    _ => continue,
+                };
+                if *clip == Clip::No && top >= pb { *clip = Clip::Plot; }
+            }
+        }
     }
     /// before 묶음 바로 앞에 끼운다(뒤 묶음 자리는 그만큼 민다) -- 없으면 끝에
     pub fn insert_before(&mut self, before: &str, name: &'static str, v: Vec<Prim>) {
