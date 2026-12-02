@@ -63,15 +63,17 @@ pub(crate) fn rdp(x: f64, dp: usize) -> f64 {
 
 /// (심볼, 칸 폭, 응답 가격 소수 자리) -- coin_flow.py FLOW_SPECS 사본. 표에 없는 종목은 파이썬에 흐름 엔진이 없다 → 풋프린트 없음.
 // ponytail: 파이썬 표 사본 -- 칸 폭을 바꾸면 tools/gen_footprint_fixture.py 를 다시 돌려 정답지 specs 대조가 잡는다.
+// 12-03 사용자 «칸 커버리지가 너무 커 스캘핑에 비효율» → 칸 폭을 1/5 쪽으로(테이프 칸의 배수만 되므로 SOL·SOXL 1/2 · XRP 1/3 · SNDK·MU 1/4 · SKHYNIX 1/2).
+//   ETH $0.5(3bp) → $0.1(0.6bp) = 테이프 칸. 화면이 11px 규칙으로 행을 다시 묶으므로 그리는 양은 안 는다 · 스냅숏만 ~4배(5분봉 3.8KB → ~15KB gz).
 const SPECS: &[(&str, f64, usize)] = &[
-    ("ethusdt", 0.5, 2),
-    ("solusdt", 0.02, 2),
-    ("xrpusdt", 0.0003, 4),
-    ("btcusdt", 15.0, 0),
-    ("sndkusdt", 0.2, 2),
-    ("soxlusdt", 0.02, 2),
-    ("skhynixusdt", 0.2, 2),
-    ("muusdt", 0.2, 2),
+    ("ethusdt", 0.1, 2),
+    ("solusdt", 0.01, 2),
+    ("xrpusdt", 0.0001, 4),
+    ("btcusdt", 3.0, 0),
+    ("sndkusdt", 0.05, 2),
+    ("soxlusdt", 0.01, 2),
+    ("skhynixusdt", 0.1, 2),
+    ("muusdt", 0.05, 2),
 ];
 
 pub fn spec(symbol: &str) -> Option<(f64, usize)> {

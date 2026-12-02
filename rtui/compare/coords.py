@@ -117,7 +117,7 @@ G = lambda g: [rnorm(p) for p in P0 if p["g"] == g]
 cmp_items("레인: 바탕·경계선·리본·0선·델타 캔들(꼬리·몸통)·거래대금 선", lane_js, G("lane"))
 cmp_items("스택 불균형 막대", [q for q in map(jnorm, fgr) if q and q["k"] == "rect" and q["w"] == 2 and q["rx"] == 1], G("stack"))
 cmp_items("청산 동그라미(봉 위 · 다섯째 조각)", [q for q in map(jnorm, fgr) if q and q["k"] == "circle"], G("liq"))
-cmp_items("미완 경매 꺾쇠(︿﹀)", [q for q in map(jnorm, fgr) if q and q["k"] == "line" and q["c"] == "Text"], G("ua"))
+# 미완 경매 꺾쇠(︿﹀): 12-03 rtui 에서 뺌(사용자 요청) -- 원본 JS 만 그린다, 대조 안 함
 
 # 프로파일(svg 요소): 칠한 사각형 → rect · 테두리 → srect(같은 요소면 rect 다음) · 점 · 0선 · 머리 글자
 px0 = R["ml"] + R["cw"]

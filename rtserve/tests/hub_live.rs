@@ -393,7 +393,7 @@ fn tick_bars_and_footprint_1m_from_hub() {
     // 정수 칸은 정수로
     let b0 = &got["ticks"]["100"]["bars"][0];
     assert!(b0[0].is_i64() && b0[1].is_i64() && b0[2].is_i64() && b0[9].is_i64() && b0[9] == 100, "{b0}");
-    // 11번째 칸(2026-11-25): [[가격, 수량], ..] · 가격 = ETH 칸 폭 0.5 격자 · 오름차순 · 고저 안 · 수량 3자리 · 칸 합 ≈ 봉 수량
+    // 11번째 칸(2026-11-25): [[가격, 수량], ..] · 가격 = ETH 칸 폭 0.1 격자(12-03 · 전엔 0.5) · 오름차순 · 고저 안 · 수량 3자리 · 칸 합 ≈ 봉 수량
     for n in ["100", "500", "1000", "2000", "5000"] {
         for b in got["ticks"][n]["bars"].as_array().unwrap().iter().chain(got["ticks"][n]["cur"].as_array().map(|_| &got["ticks"][n]["cur"])) {
             let b = b.as_array().unwrap();
@@ -405,7 +405,7 @@ fn tick_bars_and_footprint_1m_from_hub() {
             let mut sum = 0.0;
             for c in cells {
                 let (px, qty) = (c[0].as_f64().unwrap(), c[1].as_f64().unwrap());
-                assert!(c.as_array().unwrap().len() == 2 && px > prev && (px * 2.0).fract() == 0.0 && px >= lo - 0.25 && px <= hi + 0.25, "{c}");
+                assert!(c.as_array().unwrap().len() == 2 && px > prev && ((px * 10.0).round() - px * 10.0).abs() < 1e-6 && px >= lo - 0.05 && px <= hi + 0.05, "{c}");
                 assert_eq!(qty, format!("{qty:.3}").parse::<f64>().unwrap());
                 (prev, sum) = (px, sum + qty);
             }

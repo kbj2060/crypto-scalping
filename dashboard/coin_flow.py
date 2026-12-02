@@ -52,7 +52,7 @@ FOOTPRINT_BARS = 12              # 1시간
 # 2026-11-23 사용자 «풋프린트에 1m 도» -- 같은 체결로 1분봉 칸·OHLC 를 따로 쌓는다(가벼운 1m: 최근 2시간 · 5분 전용 레인은 화면이 끈다).
 FOOTPRINT_1M_SECONDS = 60
 FOOTPRINT_1M_KEEP = 120          # 2시간
-FOOTPRINT_BUCKET = 0.5           # 가격 버킷(달러). 화면 행 크기는 이것의 배수로 클라가 묶는다
+FOOTPRINT_BUCKET = 0.1           # 12-03 0.5 → 0.1(테이프 칸 · rtcore footprint.rs SPECS 와 같게).  가격 버킷(달러). 화면 행 크기는 이것의 배수로 클라가 묶는다
 # 백필 페이스. 요청당 가중치 20 이므로 2.5초 = ~480/분. 한도는 IP 당 2400/분인데 그 IP 를
 # **트레이딩 봇과 대시보드의 다른 폴링이 같이 쓴다** -- 1.2초(~1000/분)로 돌렸더니 2026-09-15
 # 실제로 429 가 났다. 차트 하나 빨리 채우자고 주문 경로를 위협할 이유가 없다(백필은 최신 봉부터
@@ -270,16 +270,17 @@ def _flow_spec(asset: str, bucket: float, price_dp: int, spot: bool = True) -> F
 
 
 FLOW_SPECS = {"eth": _flow_spec("eth", FOOTPRINT_BUCKET, 2),
-              "sol": _flow_spec("sol", 0.02, 2),
-              "xrp": _flow_spec("xrp", 0.0003, 4),
+              "sol": _flow_spec("sol", 0.01, 2),
+              "xrp": _flow_spec("xrp", 0.0001, 4),
               # 2026-10-31 BTC: $15 = ETH 0.5 칸과 같은 상대 폭(10-31 BTC $77.5k ≈ 1.9bp vs ETH $2,244 ≈ 2.2bp) · 테이프 칸 1.0(바이낸스·OKX·Bybit)의 15배
-              "btc": _flow_spec("btc", 15.0, 0),
+              "btc": _flow_spec("btc", 3.0, 0),
               # 2026-11-01 SNDK(TradFi 주식 선물): 칸 $0.2 = ETH 와 같은 상대 폭(~1.7bp, 11-01 $1,152) · 테이프 칸 0.05(바이낸스·OKX)의 4배 · 현물 없음
-              "sndk": _flow_spec("sndk", 0.2, 2, spot=False),
+              "sndk": _flow_spec("sndk", 0.05, 2, spot=False),
               # 2026-11-02 SOXL(TradFi ETF 선물): 칸 $0.02 = ETH 와 같은 상대 폭(~2.5bp, $80.8) · 테이프 칸 0.01(바이낸스·OKX)의 2배 · 현물 없음
-              "soxl": _flow_spec("soxl", 0.02, 2, spot=False),
+              "soxl": _flow_spec("soxl", 0.01, 2, spot=False),
               # 2026-11-13 SKHYNIX($938)·MU($796): 칸 $0.2 ≈ 2.1~2.5bp(ETH 와 같은 상대 폭) · 테이프 칸(SKHYNIX 0.1 · MU 0.05, 바이낸스·OKX)의 정수배 · 현물 없음
-              "skhynix": _flow_spec("skhynix", 0.2, 2, spot=False), "mu": _flow_spec("mu", 0.2, 2, spot=False)}
+              "skhynix": _flow_spec("skhynix", 0.1, 2, spot=False), "mu": _flow_spec("mu", 0.05, 2, spot=False)}
+# 12-03 칸 폭 1/5 쪽(테이프 칸 배수) -- 사용자 «칸 커버리지가 너무 커 스캘핑에 비효율» · 위 주석의 칸 폭 숫자는 옛 값(상대 폭 근거)
 assert FLOW_SPECS["eth"].snapshot_path == FOOTPRINT_SNAPSHOT_PATH and FLOW_SPECS["eth"].spot_url == SPOT_WS_URL
 
 

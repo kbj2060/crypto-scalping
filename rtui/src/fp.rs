@@ -17,7 +17,7 @@ pub struct Input<'a> {
     pub lane: HashMap<i64, (&'a Vec<Vec<f64>>, Option<[f64; 3]>)>,
     /// 신규계약 Δ(oiBars = tfOi(weekJoin("oi", latestOi5m.bars)) · 8758) 시각 → ΔOI -- 없으면 리본 = OI 모름
     pub oi: HashMap<i64, [f64; 2]>, // [ΔOI, OI 수준(NaN = 모름)]
-    /// 축·미완 경매가 쓰는 현재가(latestLivePriceByAsset || 마지막 종가) · 선·알약이 그리는 값(80ms 규칙 -- feed::Feed::shown)
+    /// 축이 쓰는 현재가(latestLivePriceByAsset || 마지막 종가) · 선·알약이 그리는 값(80ms 규칙 -- feed::Feed::shown)
     pub current: f64,
     pub shown: f64,
     /// 청산 5분봉 byTs(11248 -- tfLiq(weekJoin("liq", latestLiquidation5mHist)) 를 초 → 봉 · 같은 초면 뒤 것 · lib.rs liq_by) · 빈 것 = 청산 동그라미 없음
@@ -208,7 +208,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let (fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense);
     let pill = pill(&g, inp.shown, real_y, cfg.dp, inp.pill_w, measure);
 
-    // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 → 미완 경매 11332) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
+    // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 · 12-03 미완 경매 꺾쇠 11332 는 사용자 요청으로 뺌) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
     let candles = candles.to_vec();
     let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
     let dt = crate::profile::build(&g, &candles, by_time);
@@ -220,7 +220,6 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });
     sc.add("lane", lane_fg);
     sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
-    sc.add("ua", if dense { vec![] } else { crate::marks::unfinished(&sc.g, &candles, by_time, inp.bucket) });
     sc.add("svg", svg);
     sc.add("profile", dt.as_ref().map_or(vec![], |d| crate::profile::draw(&sc.g, d)));
     sc.add("lane_text", lane_svg);
@@ -277,13 +276,8 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let bw = slot * 0.86; // 8704
 
     // ── 행 크기: 9040-9056 ──
-    let atr = {
-        let trs: Vec<f64> = candles.iter().enumerate().map(|(i, c)| if i == 0 { c.high - c.low } else {
-            (c.high - c.low).max((c.high - candles[i - 1].close).abs()).max((c.low - candles[i - 1].close).abs()) }).collect();
-        trs.iter().sum::<f64>() / (trs.len().max(1) as f64)
-    };
     let min_row = ((y_span * 11.0 / ch) / q).ceil() * q; // 9048 FOOTPRINT_MIN_ROW_PX 11 (149)
-    let row_size = q.max(min_row).max((0.2 * atr / q).round() * q); // 9049
+    let row_size = q.max(min_row); // 9049 -- 12-03 원본의 0.2×ATR 바닥은 뺐다(사용자 «칸 커버리지가 너무 커 스캘핑에 비효율»: 5분봉 행이 $1~2로 묶였다)
     let row_px = row_size * ch / y_span;
     let off = q / 2.0; // 9056 행 경계 = 버킷 가장자리
     let draw_cells = bw >= 14.0 && !fp_thin(bw, slot, cfg.window); // 9424 (mob = fpThin · 데스크톱)
