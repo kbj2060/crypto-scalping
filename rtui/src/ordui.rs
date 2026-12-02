@@ -173,8 +173,15 @@ fn click(s: &mut St, a: A, now: f64) {
 }
 
 // ── 그리기 ──
-struct Pen<'a> { p: &'a Painter, hits: Vec<(Rect, A)> }
-impl Pen<'_> {
+/// top = 팝업 층(12-03 사용자 «팝업·드롭다운이 SLTP 선 뒤로 가린다»: MANAGE 막대·손절 확인·선 주문 상자는 선·꼬리표 위 Foreground 층 · 누르기도 먼저) · top_hits = 그 층 누르기 자리
+struct Pen<'a> { p: &'a Painter, hits: Vec<(Rect, A)>, top: Option<&'a Painter>, top_hits: Vec<(Rect, A)> }
+impl<'a> Pen<'a> {
+    /// 팝업 하나를 위 층에 그린다(누르기 자리도 위 층 몫으로)
+    fn over(&mut self, f: impl FnOnce(&mut Pen<'a>)) {
+        let mut q = Pen { p: self.top.unwrap_or(self.p), hits: std::mem::take(&mut self.top_hits), top: None, top_hits: vec![] };
+        f(&mut q);
+        self.top_hits = q.hits;
+    }
     fn w(&self, s: &str, f: &FontId) -> f32 { self.p.layout_no_wrap(s.to_owned(), f.clone(), Color32::WHITE).size().x }
     fn t(&self, at: Pos2, al: Align2, s: &str, f: FontId, c: Color32) { self.p.text(at, al, s, f, c); }
     fn hit(&mut self, r: Rect, a: A) { self.hits.push((r, a)); }
@@ -262,7 +269,8 @@ fn hline(p: &Painter, x0: f32, x1: f32, y: f32, w: f32, c: Color32, dash: bool) 
 pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip: Rect, now: f64) {
     if !ord::on() { return; }
     let p = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_ord"))).with_clip_rect(clip);
-    let mut pen = Pen { p: &p, hits: vec![] };
+    let tp = ui.ctx().layer_painter(LayerId::new(Order::Foreground, Id::unique("rtui_ord_top"))).with_clip_rect(clip);
+    let mut pen = Pen { p: &p, hits: vec![], top: Some(&tp), top_hits: vec![] };
     let (tf, alt) = (crate::tick::frame(), crate::tabs::alt()); // 틱 보기 = 주문 칸 자리(ordFrame) · 체결 버블·청산·일봉 = 층 숨김(ordAltOn)
     ord::with(|s| {
         (s.alt, s.tick) = (alt > 0, tf.is_some());
@@ -270,14 +278,16 @@ pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip
         else if let Some(g) = g { s.geo = Some(ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 }); if g.cur > 0.0 { s.price = g.cur; } }
         s.tick(now);
         if let Some(g) = g.filter(|_| alt < 2) { draw(&mut pen, s, g, o, svg_w, now); } // 청산 보기 = 차트 상자째 숨김(#fpCard.lq-on)
-        if let Some(r) = U.with(|u| u.borrow().focus.as_ref().map(fkey)).and_then(|f| pen.hits.iter().find(|h| fkey(&h.1) == f).map(|h| h.0)) { // :focus-visible(2px 강조색 · 2px 밖)
-            p.rect_stroke(r.expand(2.0), 6.0, Stroke::new(2.0, rgba(Col::Accent, 1.0)), StrokeKind::Outside);
+        if let Some(r) = U.with(|u| u.borrow().focus.as_ref().map(fkey)).and_then(|f| pen.hits.iter().chain(&pen.top_hits).find(|h| fkey(&h.1) == f).map(|h| h.0)) { // :focus-visible(2px 강조색 · 2px 밖)
+            tp.rect_stroke(r.expand(2.0), 6.0, Stroke::new(2.0, rgba(Col::Accent, 1.0)), StrokeKind::Outside);
         }
         if let Some(d) = s.next_due() { ui.ctx().request_repaint_after(std::time::Duration::from_millis((d - now).clamp(16.0, 60000.0) as u64)); }
         if s.taker_armed(now) || s.edit.as_ref().is_some_and(|e| e.ok_at != 0.0) { ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); }
     });
-    let mut hits = pen.hits;
+    let (mut hits, mut top) = (pen.hits, pen.top_hits);
     hits.sort_by_key(|h| !matches!(h.1, A::Box)); // 상자 바탕(누르기만 막음)은 맨 아래 -- 찾기는 뒤에서부터
+    top.sort_by_key(|h| !matches!(h.1, A::Box));
+    hits.extend(top); // 12-03 팝업 층 누르기가 선·꼬리표보다 먼저(위에 보이는 것을 누른다)
     U.with(|u| u.borrow_mut().hits = hits);
 }
 
@@ -345,7 +355,7 @@ fn line_row(pen: &mut Pen, s: &St, g: crate::LastGeo, fr: &Fr) {
     if nosl { pen.t(pos2(rr.left() + 12.0 + pen.w(&pm_s, &f12) + 8.0, ry), Align2::LEFT_CENTER, "손절 없음", fid(11.0, 700), bad); }
     pen.t(pos2(rr.right() - 14.0, ry), Align2::CENTER_CENTER, "▾", fid(11.0, 700), mu);
     pen.hit(rr, A::Pm);
-    if s.pop.is_some() { pop(pen, s, rr, price); }
+    if s.pop.is_some() { pen.over(|q| pop(q, s, rr, price)); }
 }
 
 /// 세워 둔 추가 진입 대기
@@ -404,7 +414,7 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
         if acts_on { tag_acts(pen, s, fr, &key, &b, &tags); }
         if let Some(ce) = ed.filter(|q| q.cfm) {
             let i = ce.sli;
-            if let Some((rr, ..)) = tags.iter().find(|t| t.1 == "sl" && t.2 == i) { cfm(pen, &side, ce.sl, *rr, fr.top, fr.bot, fr.e0 + fr.svg_w); }
+            if let Some((rr, ..)) = tags.iter().find(|t| t.1 == "sl" && t.2 == i) { pen.over(|q| cfm(q, &side, ce.sl, *rr, fr.top, fr.bot, fr.e0 + fr.svg_w)); }
         }
     }
     let (nt, nb) = s.anote.clone();
@@ -472,7 +482,7 @@ fn draft(pen: &mut Pen, s: &St, fr: &Fr, d: &ord::Draft) {
     pen.hit(xr, A::DraftX);
     let nt = s.draft_note();
     if !nt.is_empty() { pen.t(pos2(rr.left(), if y + 26.0 <= fr.bot { y + 18.0 } else { y - 18.0 }), Align2::LEFT_CENTER, &nt, fid(11.0, 600), if d.err.is_empty() { mu } else { fr.bad }); }
-    if d.cfm { cfm(pen, &d.side, d.level, rr, fr.top, fr.bot, fr.e0 + fr.svg_w); }
+    if d.cfm { pen.over(|q| cfm(q, &d.side, d.level, rr, fr.top, fr.bot, fr.e0 + fr.svg_w)); }
 }
 
 /// 선 주문 도구(익절·손절 선 · 진입 꼬리표 · 상자)
@@ -513,7 +523,7 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     for (b, a) in xs.into_iter().zip(acts) { pen.hit(b, a); }
     if s.drag.as_ref().is_some_and(|d| d.k == "en") && lim { pen.pill(pos2(r + 8.0 + 40.0, yp), &line_fmt(rf), acc, false, false); }
     // 상자(.lt-tk · 플롯 왼쪽 · 두 꼬리표 띠를 피한 빈 칸)
-    if !(t.placed && s.fold) { tool_box(pen, s, t, l, fr.top, fr.bot, yt, ys, now); }
+    if !(t.placed && s.fold) { pen.over(|q| tool_box(q, s, t, l, fr.top, fr.bot, yt, ys, now)); }
 }
 
 /// 넘어간 손절 확인 상자(.lt-cfm 236 · 꼬리표 오른쪽 · 안 들어가면 왼쪽)
@@ -740,7 +750,7 @@ mod t {
         let ctx = crate::new_ctx();
         let mut got = vec![];
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let pen = Pen { p: ui.painter(), hits: vec![] };
+            let pen = Pen { p: ui.painter(), hits: vec![], top: None, top_hits: vec![] };
             let c = Color32::WHITE;
             for (pk, tk) in [(0, 0), (0, 3), (3, 0)] {
                 let ex = [("PEG".to_string(), pk, c, false), ("TAKER".to_string(), tk, c, false), ("✕".to_string(), 2, c, false)];

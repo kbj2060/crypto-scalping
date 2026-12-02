@@ -660,7 +660,7 @@ fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Opt
     let (mx, my) = ((q.x - o.x) as f64, (q.y - o.y) as f64);
     if !(mx >= i.x0 && mx < i.x1 && my >= mt && my <= pb) { return; }
     if let Some(mut t) = crate::hover::tip_rows(crate::book::tip(&i, mx, hi - (my - mt) * span / ch, tz, dp, unit), [q.x as f64, q.y as f64]) {
-        let sr = ui.ctx().content_rect(); crate::draw::tip(p, &mut t, sr.width(), sr.height());
+        let sr = ui.ctx().content_rect(); crate::draw::tip(&crate::draw::tip_painter(ui.ctx()), &mut t, sr.width(), sr.height()); // 12-03 툴팁 = 맨 위 층
     }
 }
 

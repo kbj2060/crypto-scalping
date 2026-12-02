@@ -220,7 +220,7 @@ fn y_max(l: &L, opt_h: f64, view_h: f64) -> f64 { (tops(l, opt_h)[4] + l.hs[4] +
 /// 카드 제목 뒤 글 왼쪽(.opt-card-head gap 12 · 제목 자간 −.005em(17px = −0.085/글자))
 fn sub_x(p: &Painter, l: &L, s: &str) -> f64 { l.x + TITLE_X - X + crate::draw::measure(p, s, 17.0, crate::draw::DISPLAY) - 0.085 * s.chars().count() as f64 + 12.0 }
 /// 한 장 흐름 값(배치 · 카드 위 · 흐름 · 창 · 갈래) -- 카드 그리기가 같이 쓴다
-struct Fx { l: L, t: [f64; 5], y: f64, sr: Rect, wide: bool, narrow: bool, tick: bool, remeasure: bool, bar_dy: f32, now: f64 }
+struct Fx { l: L, t: [f64; 5], y: f64, sr: Rect, wide: bool, narrow: bool, tick: bool, remeasure: bool, bar_dy: f32, now: f64, /** 주문 선 오른쪽 끝(열린 서랍 왼쪽 -- 12-03 선이 서랍 위로 안 올라오게) */ cut: f32 }
 impl Fx {
     /// 페이지 px → 화면
     fn off(&self, x: f64, yy: f64) -> Pos2 { pos2(x as f32, (yy - self.y) as f32) }
@@ -366,7 +366,8 @@ impl Page {
         let pkey = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new();
             for v in [y, sr.width() as f64, sr.height() as f64, self.opt_h] { v.to_bits().hash(&mut h); }
             (lt, wide, side, tick, narrow, &self.asset).hash(&mut h); h.finish() };
-        let fx = Fx { l, t, y, sr, wide, narrow, tick, remeasure, bar_dy, now };
+        let cut = if wide && side { dl as f32 } else { drawer.and_then(|d| d.1).map_or(sr.max.x, |r| r.min.x) };
+        let fx = Fx { l, t, y, sr, wide, narrow, tick, remeasure, bar_dy, now, cut };
         let mut drawn: Vec<(&'static str, [f64; 4])> = vec![];
         let (sc, want, pt) = self.cards(ui, &fx, &p, &top, pkey, pt, &mut drawn);
         if wide { self.side_ui(ui, now, &l, tab_r, side, dl, lt); }
@@ -505,7 +506,7 @@ impl Page {
                         }
                         crate::dirb::fold_clear();
                         sc = ch.ui(ui, now);
-                        crate::ordui::paint(ui, ch.origin, ch.geo, l.fpw.map_or(l.chart[2], |f| f[0]) as f32, Rect::from_min_max(pos2(0.0, if narrow || wide { 0.0 } else { APP_H as f32 }), sr.max), now);
+                        crate::ordui::paint(ui, ch.origin, ch.geo, l.fpw.map_or(l.chart[2], |f| f[0]) as f32, Rect::from_min_max(pos2(0.0, if narrow || wide { 0.0 } else { APP_H as f32 }), pos2(fx.cut, sr.max.y)), now);
                     }
                     let cb = l.fpw.map_or(l.chart, |f| [8.0, y, f[0], f[1]]); // 전체화면 = 화면 8,0(페이지 px = 흐름 더함)
                     drawn.push(("chart", cb));
