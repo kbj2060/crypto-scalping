@@ -9013,10 +9013,11 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
   };
   const laneTop = LANE_IN ? quadY - 8 : plotBottom;   // 11-10(2) 레인이 플롯 안이면 자르기도 거기서부터(-8 = 받침 경계선)
   // 2026-12-03 펜 메모 «레인(CVD 판) 바탕이 투명해 뒤 풋프린트 차트가 비친다»: 가격 자르기 바닥 = 레인 받침 경계선(rtui fp.rs Geo::pb_price 와 같다)
-  const plotClip = isSnapshotChart ? mkClip("-mcclip", mt, (LANE_IN ? quadY - 8.5 : plotBottom) - mt) : null;
+  const priceBottom = LANE_IN ? quadY - 8.5 : plotBottom;   // 가격 그림(겹침 선·꼬리표)의 바닥 -- 레인 안으로 안 내려간다
+  const plotClip = isSnapshotChart ? mkClip("-mcclip", mt, priceBottom - mt) : null;
   // 2026-10-20 끌기 연속: 양 끝에 반쯤 걸친 봉이 레인(사분면·막대)에서 왼쪽 여백·오른쪽 값 칸으로 삐져나오지 않게 가로만 자른다
   const laneClip = isSnapshotChart ? mkClip("-laneclip", laneTop, hAll - laneTop) : null;
-  const plotC = plotClip && [ml, mt, cw, (LANE_IN ? quadY - 8.5 : plotBottom) - mt], laneC = laneClip && [ml, laneTop, cw, hAll - laneTop];   // 같은 자르기의 캔버스판
+  const plotC = plotClip && [ml, mt, cw, priceBottom - mt], laneC = laneClip && [ml, laneTop, cw, hAll - laneTop];   // 같은 자르기의 캔버스판
 
   // Liquidation-map density heatmap -- drawn first so candles/grid/lines sit on top of it (paint
   // order unchanged). 2026-08-25: replaced the old right-anchored, length-encoded "volume profile"
@@ -9195,8 +9196,8 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
   (riskLevels || []).forEach((level) => {
     if (Number(level.val) > 0) priceLabels.push(level);
     if (level.band) {   // 2026-11-11 최대 고통 ±0.5% 구간 = 옅은 띠(화면 안일 때만 · 격자 바로 위 층)
-      const ya = Math.max(mt, yAt(level.band[1])), yb = Math.min(plotBottom, yAt(level.band[0]));
-      if (yb - ya > 0.5 && yb - ya < (plotBottom - mt) * 0.35) bgI.push({ ...CV_ALL, p: (ctx) => cvRect(ctx, ml, ya, cw, yb - ya, level.color, 0.13) });   // 5분 창은 세로 범위가 ±0.5% 남짓 -- 띠가 화면을 덮으면 점선만
+      const ya = Math.max(mt, yAt(level.band[1])), yb = Math.min(priceBottom, yAt(level.band[0]));
+      if (yb - ya > 0.5 && yb - ya < (priceBottom - mt) * 0.35) bgI.push({ ...CV_ALL, p: (ctx) => cvRect(ctx, ml, ya, cw, yb - ya, level.color, 0.13) });   // 5분 창은 세로 범위가 ±0.5% 남짓 -- 띠가 화면을 덮으면 점선만
     }
   });
 
@@ -9209,9 +9210,9 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
     const rawY = yAt(p.val);
     p.rawY = rawY;
     p.offTop = rawY < mt;
-    p.offBottom = rawY > plotBottom;
+    p.offBottom = rawY > priceBottom;   // 2026-12-03 펜 메모: 레인 안 = 화면 밖(레인 바탕 위에 칩을 안 단다)
     p.outOfView = p.offTop || p.offBottom;
-    p.realY = p.outOfView ? (p.offTop ? mt + 2 : plotBottom - 2) : rawY;
+    p.realY = p.outOfView ? (p.offTop ? mt + 2 : priceBottom - 2) : rawY;
   });
   // 2026-11-12 사용자 «오른쪽 고통·지지·저항 칩이 너무 많다 -- 눈에 보이는 것만»: 데스크톱 풋프린트는 화면 밖 지지·저항·최대 고통 칩을 안 단다(휴대폰 아래 줄은 그대로)
   if (footprint && !mobileChart) for (let i = priceLabels.length - 1; i >= 0; i--) {
@@ -9226,7 +9227,7 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
   //   고침: 실제 가격 순(rawY)으로 정렬하고, 위→아래 한 번(최소 간격 밀기)·아래→위 한 번(바닥 안으로
   //   되밀기) 훑는다. 순서는 항상 가격 순이고, 자리가 모자라지 않는 한 겹치지 않는다.
   //   minGap 은 꼬리표 상자 높이(18px)보다 커야 틈이 보인다. 범위는 그리는 쪽의 clamp(mt+9 ~ plotBottom-9)와 같다.
-  declutterTagY(priceLabels, mt + 9, plotBottom - 9, 22);
+  declutterTagY(priceLabels, mt + 9, priceBottom - 9, 22);
 
   // Grid & Y-Axis Ticks -- 2026-10-20 가로 격자선은 bg 캔버스(밀도 위 · 칸 뒤 선 아래 = 옛 순서). .chart-grid = stroke var(--line) · 1 · opacity .82
   const gridYs = axisTicks(yMin, yMax, 6).map(yAt).filter((y) => y >= mt && y <= plotBottom);   // 2026-10-06 눈금이 범위 밖으로 나오면 레인·모의 판 칸을 가로지르는 선이 됐다(사용자 신고)
