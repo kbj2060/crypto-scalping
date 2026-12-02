@@ -195,7 +195,7 @@ fn card(k: K, asset: &str, u: &feed::Urls, tz: i64, l: &L) -> Option<Chart> {
 fn size(k: K, ch: &mut Chart, l: &L) {
     let c = &mut ch.cfg;
     match k {
-        K::Main => { (c.w_all, c.h_all, c.split, c.wide) = (l.chart[2], l.chart[3], if l.mode == Mode::Narrow { 0.0 } else { 0.25 }, false); // 1단 = --fp-split 없음(fp.rs 1단 갈래)
+        K::Main => { (c.w_all, c.h_all, c.split, c.wide) = (l.chart[2], l.chart[3], if l.mode == Mode::Narrow { 0.0 } else { 0.25 }, l.mode != Mode::Narrow); // 1단 = --fp-split 없음(fp.rs 1단 갈래) · 12-03 시안 B: 2단 = 오른쪽 칸 0(정보판은 서랍)
             if let Some([w, h]) = l.fpw { (c.w_all, c.h_all, c.wide) = (w, h, true); } } // 전체화면 = 오른쪽 칸 0(fp.rs FPW)
         K::Mth => c.w_all = l.mth[0],
         K::S1 => (c.w_all, c.h_all) = (l.s1[2], l.s1[3]),
@@ -226,6 +226,8 @@ impl Fx {
     fn off(&self, x: f64, yy: f64) -> Pos2 { pos2(x as f32, (yy - self.y) as f32) }
     fn vis(&self, top: f64, h: f64) -> bool { top + h > self.y && top < self.y + self.sr.height() as f64 }
 }
+/// 12-03 시안 B: 2단 평소 서랍 열림(전체화면 서랍과 같은 기억 fpSide)
+fn side_normal(p: &Page) -> bool { p.side.unwrap_or_else(|| crate::inp::with(|s| s.fp_side)) }
 /// 카드 면·레일·잠금 단추 상자(page_boxes -- 페이지 px)
 #[allow(clippy::too_many_arguments)]
 fn page_boxes(drawn: &mut Vec<(&'static str, [f64; 4])>, l: &L, t: &[f64; 5], y: f64, sr: Rect, wide: bool, narrow: bool, lock_x: f64) {
@@ -353,6 +355,13 @@ impl Page {
             let hov = ui.input(|i| i.pointer.hover_pos());
             ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !on_side(*pos), Event::MouseWheel { .. } => !hov.is_some_and(on_side), _ => true }));
         }
+        // 12-03 시안 B(펜 메모 «차트 정중앙»): 2단 평소에도 오른쪽 칸 = 카드 오른쪽 끝 손잡이로 여는 서랍(전체화면 서랍과 같은 꼴 · 열림 기억 fpSide 공유)
+        let drawer = (!wide && !narrow).then(|| self.drawer_rects(&l, y, side_normal(self)));
+        if let Some((tab, panel)) = drawer {
+            let on = |q: Pos2| tab.contains(q) || panel.is_some_and(|r| r.contains(q));
+            let hov = ui.input(|i| i.pointer.hover_pos());
+            ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !on(*pos), Event::MouseWheel { .. } => !hov.is_some_and(on), _ => true }));
+        }
         let pt = crate::clock(); crate::prof_add(11, pt - p0);
         let pkey = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new();
             for v in [y, sr.width() as f64, sr.height() as f64, self.opt_h] { v.to_bits().hash(&mut h); }
@@ -361,6 +370,7 @@ impl Page {
         let mut drawn: Vec<(&'static str, [f64; 4])> = vec![];
         let (sc, want, pt) = self.cards(ui, &fx, &p, &top, pkey, pt, &mut drawn);
         if wide { self.side_ui(ui, now, &l, tab_r, side, dl, lt); }
+        if let Some((tab, panel)) = drawer { self.drawer_ui(ui, now, &l, y, tab, panel, lt, &mut drawn); }
         crate::set_cur(slot::ALL);
         page_boxes(&mut drawn, &l, &t, y, sr, wide, narrow, lock_x);
         self.drawn = drawn;
@@ -469,6 +479,7 @@ impl Page {
             let t1 = crate::clock(); crate::prof_add(if i == 0 { 11 } else { i - 1 }, t1 - pt); pt = t1; // 앞 카드 몫(첫 바퀴 = 앞)
             let k = self.cards[i].k;
             if wide && k != K::Main { continue; } // 전체화면 = 풋프린트 카드만(1초 수급·시장 맥락 = FPW 가 안 그림 · #mcBody 숨김)
+            if !narrow && matches!(k, K::S1 | K::Mc | K::Fc) { continue; } // 12-03 시안 B: 2단 평소 = 서랍(drawer_ui)이 그린다
             let per = shot_ms(k);
             let ver = (k == K::Mt).then(|| self.cards[i].ch.feed.mt.as_ref().map_or(0, |m| m.ver));
             if per > 0.0 {
@@ -709,6 +720,50 @@ impl Page {
         }
         if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         if hov && ui.input(|i| i.pointer.primary_clicked()) { self.set_side(!side); ui.ctx().request_repaint(); }
+    }
+    /// 12-03 시안 B 서랍 자리(화면 px): (손잡이, 열렸으면 판). 판 = 평소 오른쪽 칸 자리(1초 수급 왼쪽 − 14 ~ 카드 오른쪽 끝) × 차트 상자 높이 · 손잡이 = 닫힘: 카드 오른쪽 안 · 열림: 판 왼쪽 밖
+    fn drawer_rects(&self, l: &L, y: f64, open: bool) -> (Rect, Option<Rect>) {
+        let (top, h) = ((l.chart[1] - y) as f32, l.chart[3] as f32);
+        let (x0, x1) = ((l.s1[0] - 14.0) as f32, (l.x + l.w - 1.0) as f32);
+        let ty = top + (h / 2.0 - 56.4).round();
+        let tab = Rect::from_min_size(pos2(if open { x0 - 29.0 } else { x1 - 29.0 }, ty), vec2(29.0, 112.8));
+        (tab, open.then(|| Rect::from_min_max(pos2(x0, top), pos2(x1, top + h))))
+    }
+    /// 12-03 시안 B 서랍 그리기: 판(차트 바탕 · 왼쪽 선 · 그림자) 위에 1초 수급 · 시장 맥락 · ⑤ 를 평소 자리 그대로 + 손잡이(«정보판» 세로 글)
+    #[allow(clippy::too_many_arguments)]
+    fn drawer_ui(&mut self, ui: &mut egui::Ui, now: f64, l: &L, y: f64, tab: Rect, panel: Option<Rect>, lt: bool, drawn: &mut Vec<(&'static str, [f64; 4])>) {
+        let lay = LayerId::new(Order::Middle, Id::unique("rtui_drawer"));
+        let sp = ui.ctx().layer_painter(lay);
+        let line = crate::draw::rgba(crate::fp::Col::Line, 1.0);
+        if let Some(r) = panel {
+            for k in 1..=10 { let a = (0.42 * (1.0 - k as f32 / 11.0) * 0.18 * 255.0) as u8; sp.rect_filled(Rect::from_min_max(pos2(r.min.x - k as f32 * 3.0, r.min.y), pos2(r.min.x, r.max.y)), 0.0, Color32::from_black_alpha(a)); }
+            sp.rect_filled(r, 0.0, crate::draw::rgba(crate::fp::Col::ChartBg, 1.0));
+            sp.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, line));
+            let tick = crate::tick::on();
+            for i in 0..self.cards.len() {
+                let k = self.cards[i].k;
+                if !matches!(k, K::S1 | K::Mc | K::Fc) || tick { continue; }
+                crate::set_cur(k.slot());
+                let ch = &mut self.cards[i].ch;
+                ui.scope_builder(UiBuilder::new().layer_id(lay), |ui| match k {
+                    K::S1 => { ch.origin = pos2(l.s1[0] as f32, (l.s1[1] - y) as f32); ch.ui_s1(ui); drawn.push(("s1", l.s1)); }
+                    K::Mc => { ch.origin = pos2(l.mc[0] as f32, (l.mc[1] - y) as f32); ch.ui_mc(ui); drawn.push(("mc", [l.mc[0], l.mc[1], l.mc[2], crate::mc::H])); }
+                    _ => { ch.origin = pos2(l.fc[0] as f32, (l.fc[1] - y) as f32); crate::help::origin(ch.origin); let h = ch.ui_dirs(ui, now); drawn.push(("fc", [l.fc[0], l.fc[1], l.fc[2], h])); }
+                });
+            }
+        }
+        let open = panel.is_some();
+        let hov = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| tab.contains(q));
+        let bg = if open { Color32::from_rgb(46, 52, 62) } else if lt { Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(22, 26, 34) };
+        sp.rect(tab, egui::CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 }, bg, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        let ic = crate::draw::rgba(if open || hov { crate::fp::Col::Text } else { crate::fp::Col::Muted }, 1.0);
+        let (cx, mut ty) = (tab.center().x, tab.min.y + 12.0);
+        sp.text(pos2(cx, ty), egui::Align2::CENTER_TOP, if open { "›" } else { "‹" }, crate::draw::fid(14.0, 800), ic);
+        ty += 22.0;
+        for c in "정보판".chars() { sp.text(pos2(cx, ty), egui::Align2::CENTER_TOP, c, crate::draw::fid(12.0, 800), crate::draw::rgba(crate::fp::Col::Text, 1.0)); ty += 14.5; }
+        drawn.push(("drawerTab", [tab.min.x as f64, tab.min.y as f64 + y, 29.0, 112.8]));
+        if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if hov && ui.input(|i| i.pointer.primary_clicked()) { self.set_side(!open); ui.ctx().request_repaint(); }
     }
     fn set_wide(&mut self, on: bool) {
         self.wide = Some(on);

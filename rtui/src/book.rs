@@ -179,7 +179,7 @@ pub fn tint(g: &Geo, i: &Info, pts: &[[f64; 2]], t: &Tilt) -> Vec<Prim> {
 }
 
 /// 칸 자리: 왼쪽 끝 · 오른쪽 끝(체결·델타 칸 6px 앞 = 옛 청산 기둥 바닥선 anchor)
-pub fn span(g: &Geo) -> (f64, f64) { (g.trade_x0 + 4.0, crate::profile::cols(g).0 - 6.0) }
+pub fn span(g: &Geo) -> (f64, f64) { (g.trade_x0 + 4.0, if g.cols_left().is_some() { g.w - g.mr - 4.0 } else { crate::profile::cols(g).0 - 6.0 }) } // 12-03 시안 B: 기둥이 왼쪽이면 호가 띠 = 오른쪽 끝까지
 
 /// 호버가 읽는 칸 격자
 /// sx = 칸 하나의 화면 폭(띠 폭이 열 수보다 넓으면 열 하나 = 칸 하나를 늘린다 · 아니면 1)
