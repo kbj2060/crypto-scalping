@@ -163,7 +163,7 @@ pub struct Candle {
     pub high: f64,
     pub low: f64,
     pub close: f64,
-    /// 형성 중 봉(미완 경매가 건너뛴다). None = 키 없음(app.js Object.assign 이 덮지 않는다 -- view::tf_candles)
+    /// 형성 중 봉. None = 키 없음(app.js Object.assign 이 덮지 않는다 -- view::tf_candles)
     #[serde(default)]
     pub partial: Option<bool>,
     #[serde(default)]

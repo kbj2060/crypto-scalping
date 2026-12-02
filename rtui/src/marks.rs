@@ -1,5 +1,5 @@
-//! 차트 안 표식(fg 캔버스 · 가격 플롯 자르기): 스택 불균형 막대 · 미완 경매 꺾쇠(풋프린트 자료만) · 청산 동그라미(청산 5분봉 응답).
-use crate::data::{Candle, lv};
+//! 차트 안 표식(fg 캔버스 · 가격 플롯 자르기): 스택 불균형 막대 · 청산 동그라미(청산 5분봉 응답).
+use crate::data::Candle;
 use crate::fp::{Clip, Col, Geo, Prim};
 use std::collections::BTreeMap;
 
@@ -27,34 +27,6 @@ pub fn stack(g: &Geo, bar_rows: &[BTreeMap<i64, [f64; 2]>]) -> Vec<Prim> {
         }
     }
     v
-}
-
-/// 11332-11350 미완 경매: 닫힌 봉 고가·저가 칸에 매수·매도가 둘 다 체결됐는데 뒤 봉이 아직 안 간 가격 -- 고 = 봉 위 ︿ · 저 = 봉 아래 ﹀.
-/// 지금가 0.1% 안쪽은 생략 · 같은 가격은 먼저 생긴 것 하나만. ponytail: DENSE(1주일 창)에선 끈다(JS 도 끈다 -- 여기선 창이 145봉 밑이라 늘 켜짐).
-pub fn unfinished(g: &Geo, candles: &[Candle], by_time: &BTreeMap<i64, &Vec<Vec<f64>>>, bucket: f64) -> Vec<Prim> {
-    let mut lines: Vec<(f64, f64, bool)> = vec![]; // x0, 가격, 고?
-    if candles.len() < 2 { return vec![]; }
-    let cp = if g.current != 0.0 && !g.current.is_nan() { g.current } else { candles[candles.len() - 1].close };
-    let hq = bucket / 2.0;
-    for (i, c) in candles.iter().enumerate() {
-        if c.partial() || i == candles.len() - 1 { continue; }
-        let r: Vec<&Vec<f64>> = by_time.get(&c.time).map_or(vec![], |lv_| lv_.iter().filter(|l| lv(l, 1) + lv(l, 2) > 0.0).collect());
-        if r.is_empty() { continue; }
-        let later = &candles[i + 1..];
-        let open = |p: f64| !later.iter().any(|x| x.low <= p + hq && p - hq <= x.high) && (p / cp - 1.0).abs() >= 0.001;
-        let top = r.iter().copied().reduce(|a, l| if l[0] > a[0] { l } else { a }).unwrap();
-        let bot = r.iter().copied().reduce(|a, l| if l[0] < a[0] { l } else { a }).unwrap();
-        for (l, hi) in [(top, true), (bot, false)] {
-            let p = l[0];
-            if lv(l, 1) > 0.0 && lv(l, 2) > 0.0 && open(p) && !lines.iter().any(|q| q.1 == p) { lines.push((g.x_at(i) + g.bw / 2.0, p, hi)); }
-        }
-    }
-    lines.into_iter().map(|(x0, p, hi)| {
-        let y = (g.y_at(p) + 0.5).floor() + 0.5; // Math.round(yAt(p)) + 0.5 (JS round = 반은 위로)
-        let s = (g.bw * 0.35).min(5.0).max(3.5);
-        let (yc, d) = if hi { (y - 7.0, 1.0) } else { (y + 7.0, -1.0) };
-        Prim::Line { pts: vec![[x0 - s, yc + d * s * 0.6], [x0, yc - d * s * 0.6], [x0 + s, yc + d * s * 0.6]], c: Col::Text, a: 0.85, lw: 1.6, dash: None, clip: Clip::Plot }
-    }).collect()
 }
 
 /// 11226-11289 청산 동그라미: 봉이 그린 가장 높은 가격(고가 · 서버 봉 칸 맨 위 가격) 위 14px · 반지름 √(금액/창 안 최대) · 숏 청산이 같거나 크면 초록 · 불투명 0.9

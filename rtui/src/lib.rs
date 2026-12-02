@@ -1,6 +1,6 @@
 //! rtui -- 웹 대시보드 화면을 egui(네이티브 + 웹어셈블리)로. 첫 카드: 데스크톱 1920 풋프린트 카드(지금 화면 그대로 옮김).
 //! data = 응답 모양 · feed = 자료가 들어오는 자리(묻기/밀기 · @trade 형성 봉 · 현재가) · view = 창 상태·마우스 조작·30m/1h 묶기
-//! · fp = 차트 가공(기하·칸·캔들·델타·POC·축·알약) · lane = 아래 레인 · profile = 체결·델타·TPO 기둥 · marks = 스택·미완 경매
+//! · fp = 차트 가공(기하·칸·캔들·델타·POC·축·알약) · lane = 아래 레인 · profile = 체결·델타·TPO 기둥 · marks = 스택·청산 동그라미
 //! · hover = 십자선·가격 배지·툴팁 · draw = egui 그리기.
 pub mod acct;
 pub mod bbm;
@@ -409,13 +409,13 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
         let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
-        if m1.is_none() { // 5분 호가 요약(호가벽 점선 · ▲▼◆ -- 청산 원 뒤 · 미완 경매 앞 · 1m 봉엔 안 얹는다) -- ob5m.rs
+        if m1.is_none() { // 5분 호가 요약(호가벽 점선 · ▲▼◆ -- 청산 원 뒤 · 시간축 앞 · 1m 봉엔 안 얹는다) -- ob5m.rs
             let liq_top: HashMap<u64, f64> = sc.groups.iter().find(|q| q.0 == "liq").map_or(HashMap::new(), |q| sc.prims[q.1..q.2].iter().filter_map(|p| if let fp::Prim::Circle { x, y, r, .. } = p { Some((x.to_bits(), y - r)) } else { None }).collect());
             let (g, cs) = (&sc.g, &sc.candles);
             let boxes = g.draw_cells && !inp.lane.is_empty();
             let ext = |t: i64| inp.lane.get(&t).map_or((f64::NEG_INFINITY, f64::INFINITY), |(lv, _)| ob5m::ext_of(lv));
             let v = ob5m::with(&self.feed.asset, |ob| ob5m::draw(g, cs, k, ob, &ext, &|i| liq_top.get(&(g.x_at(i) + g.bw / 2.0).to_bits()).copied(), boxes)).unwrap_or_default();
-            sc.insert_before("ua", "ob5m", v);
+            sc.insert_before("svg", "ob5m", v);
         }
         self.add_side_columns(&mut sc, k);
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)

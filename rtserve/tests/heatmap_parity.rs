@@ -161,3 +161,29 @@ fn broken_raster_does_not_abort() {
     assert!(rtserve::raster_read::try_read_window(&dir, "ethusdt", to, 900, 60).unwrap_err().starts_with("MemoryError"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 12-03 칸 폭 전환(0.5×240 → 0.25×480): 창이 옛 배치 파일과 새 배치 파일에 걸치면 **새 배치**로 읽고 옛 파일 행만 빈다(실시간이 비지 않는다)
+#[test]
+fn mixed_layout_window_uses_newest_file() {
+    let dir = std::env::temp_dir().join(format!("rtserve_mixraster_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("ETHUSDT")).unwrap();
+    let h1: i64 = 1_795_000_000_000 / 3_600_000 * 3_600_000;
+    let file = |hour: i64, nb: u16, bs: f32, lo: i32| {
+        let mut f = [&b"FLWR"[..], &1u16.to_le_bytes(), &nb.to_le_bytes(), &bs.to_le_bytes(), &0u32.to_le_bytes(), &hour.to_le_bytes(), &1000u32.to_le_bytes(), &0u32.to_le_bytes()].concat();
+        for k in 0..3600i64 {
+            f.extend_from_slice(&(hour + k * 1000).to_le_bytes());
+            f.extend_from_slice(&lo.to_le_bytes());
+            f.extend_from_slice(&3000f32.to_le_bytes());
+            f.extend(std::iter::repeat_n(1f32.to_le_bytes(), nb as usize).flatten());
+        }
+        std::fs::write(rtserve::raster_read::hour_path(&dir, "ethusdt", hour), f).unwrap();
+    };
+    file(h1 - 3_600_000, 240, 0.5, 5940);
+    file(h1, 480, 0.25, 11880);
+    let w = rtserve::raster_read::try_read_window(&dir, "ethusdt", h1 + 59_000, 120, 1).unwrap();
+    assert_eq!((w.n_bins, w.bin_size, w.bin_lo), (480, 0.25, 11880), "새 배치");
+    assert!(w.mid[..60].iter().all(|m| m.is_nan()) && w.mid[60..].iter().all(|m| *m == 3000.0), "옛 파일 60행만 빈다");
+    assert!((w.valid_ratio - 0.5).abs() < 1e-12);
+    let _ = std::fs::remove_dir_all(dir);
+}

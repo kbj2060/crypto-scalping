@@ -76,41 +76,41 @@ pub fn try_read_window(root: &Path, symbol: &str, to_ms: i64, cols: usize, agg: 
     let mut ts = vec![0i64; total];
     let mut lo = vec![0i64; total];
     let mut mid = vec![f32::NAN; total];
-    let (mut n_bins, mut bin_size) = (N_BINS, BIN_SIZE);
-    let mut raw: Option<Vec<f32>> = None;
-    let mut hour = t0 - t0.rem_euclid(3_600_000);
+    // 12-03: 칸 배치(n_bins·bin_size) = 창 안 **가장 새** 파일 머리(원본 = 가장 오래된 것). 칸 폭을 바꾼 직후 옛 배치 파일이 창 앞을 차지하면
+    // 원본 규칙으론 새 파일(지금)이 통째로 빠져 실시간이 비었다 -- 이제는 배치가 다른 옛 파일만 빈다(래스터 칸 0.5 → 0.25 전환).
+    let first_hour = t0 - t0.rem_euclid(3_600_000);
+    let head_of = |hour: i64| -> Option<(std::fs::File, usize, f32)> {
+        let mut fh = std::fs::File::open(hour_path(root, symbol, hour)).ok()?;
+        let mut head = [0u8; HEADER];
+        (fh.read_exact(&mut head).is_ok() && &head[..4] == b"FLWR" && u16::from_le_bytes([head[4], head[5]]) == 1)
+            .then(|| (fh, u16::from_le_bytes([head[6], head[7]]) as usize, le_f32(&head[8..])))
+    };
+    let layout = (0..=(t_end - first_hour) / 3_600_000).rev().find_map(|k| head_of(first_hour + k * 3_600_000).map(|h| (h.1, h.2)));
+    let (n_bins, bin_size) = layout.map_or((N_BINS, BIN_SIZE), |(b, s)| (b, s as f64));
+    if layout.is_some() && too_big(total, n_bins) {
+        return Err(format!("MemoryError: Unable to allocate ({total}, {n_bins}) float32"));
+    }
+    let mut raw: Option<Vec<f32>> = layout.map(|_| vec![0f32; total * n_bins]);
+    let mut hour = first_hour;
     while hour <= t_end {
-        if let Ok(mut fh) = std::fs::File::open(hour_path(root, symbol, hour)) {
-            let mut head = [0u8; HEADER];
-            if fh.read_exact(&mut head).is_ok() && &head[..4] == b"FLWR" && u16::from_le_bytes([head[4], head[5]]) == 1 {
-                let hb = u16::from_le_bytes([head[6], head[7]]) as usize;
-                if raw.is_none() {
-                    if too_big(total, hb) {
-                        return Err(format!("MemoryError: Unable to allocate ({total}, {hb}) float32"));
-                    }
-                    (n_bins, bin_size) = (hb, le_f32(&head[8..]) as f64);
-                    raw = Some(vec![0f32; total * n_bins]);
+        if let Some((mut fh, _, _)) = head_of(hour).filter(|h| Some((h.1, h.2)) == layout) {
+            let rb = ROW_HEAD + 4 * n_bins;
+            let i0 = ((hour - t0).div_euclid(1000)).max(0) as usize;
+            let j0 = ((t0 - hour).div_euclid(1000)).max(0);
+            let j1 = 3600.min((t_end - hour).div_euclid(1000) + 1);
+            if j1 > j0 {
+                let mut buf = Vec::new();
+                if fh.seek(SeekFrom::Start((HEADER as i64 + j0 * rb as i64) as u64)).is_ok() {
+                    let _ = (&mut fh).take(((j1 - j0) as usize * rb) as u64).read_to_end(&mut buf);
                 }
-                if hb == n_bins {
-                    let rb = ROW_HEAD + 4 * n_bins;
-                    let i0 = ((hour - t0).div_euclid(1000)).max(0) as usize;
-                    let j0 = ((t0 - hour).div_euclid(1000)).max(0);
-                    let j1 = 3600.min((t_end - hour).div_euclid(1000) + 1);
-                    if j1 > j0 {
-                        let mut buf = Vec::new();
-                        if fh.seek(SeekFrom::Start((HEADER as i64 + j0 * rb as i64) as u64)).is_ok() {
-                            let _ = (&mut fh).take(((j1 - j0) as usize * rb) as u64).read_to_end(&mut buf);
-                        }
-                        let r = raw.as_mut().unwrap();
-                        for (k, row) in buf.chunks_exact(rb).enumerate() {
-                            let i = i0 + k;
-                            ts[i] = le_i64(row);
-                            lo[i] = i32::from_le_bytes(row[8..12].try_into().unwrap()) as i64;
-                            mid[i] = le_f32(&row[12..]);
-                            for (b, c) in r[i * n_bins..(i + 1) * n_bins].iter_mut().zip(row[ROW_HEAD..].chunks_exact(4)) {
-                                *b = le_f32(c);
-                            }
-                        }
+                let r = raw.as_mut().unwrap();
+                for (k, row) in buf.chunks_exact(rb).enumerate() {
+                    let i = i0 + k;
+                    ts[i] = le_i64(row);
+                    lo[i] = i32::from_le_bytes(row[8..12].try_into().unwrap()) as i64;
+                    mid[i] = le_f32(&row[12..]);
+                    for (b, c) in r[i * n_bins..(i + 1) * n_bins].iter_mut().zip(row[ROW_HEAD..].chunks_exact(4)) {
+                        *b = le_f32(c);
                     }
                 }
             }
