@@ -192,6 +192,21 @@ fn self_check_rec_rule() {
     let lg = with(json!({"tp_legs": [{"level": 2550.0, "resting": true}, {"level": 2600.0, "resting": false}]}));
     assert!(line_hit("LONG", &lg, Some((2481.0, 2560.0))).is_none() && line_hit("LONG", &lg, Some((2481.0, 2600.0))) == Some(LineHit::Tp));
     assert!(line_hit("LONG", &with(json!({"tp_legs": [{"level": 2550.0, "resting": true}, {"level": 2600.0, "resting": false, "merged": true}]})), Some((2481.0, 2650.0))).is_none());
+    // 12-03 사고 재현(06:06 ETHUSDC 숏): 손절 해제 · 조각 0 = 1659.61 걸림 · 조각 1 = 1666.64 못 걸림(지금가 너머로 옮겨 거절) → 1666.49 닿음 = 그 조각 몫만(전엔 전량 Fire)
+    let sp = vec![Position { symbol: "ETHUSDC".into(), side: "SHORT".into(), qty: Some(-4.947) }];
+    let inc = arm(json!({"symbol": "ETHUSDC", "armed_at": 0.0, "lines": true, "sl_level": 1678.35, "tp_level": 1666.64, "tp_resting": false, "sl_off": {"at": 1.0},
+        "tp_legs": [{"level": 1659.61, "resting": true}, {"level": 1666.64, "resting": false}]}));
+    assert_eq!(bracket_action(&inc, "SHORT", &sp, true, 100.0, Some((100.0, 1669.27)), Some((1666.49, 1666.49))), TickAction::TpLeg);
+    assert_eq!(tp_legs_hit("SHORT", &inc, Some((1666.49, 1666.49))), vec![1]);
+    assert_eq!(bracket_action(&inc, "SHORT", &sp, true, 100.0, None, Some((1667.0, 1668.0))), TickAction::Hold, "안 닿음");
+    let inc_on = Armed { sl_off: false, ..inc.clone() };
+    assert_eq!(bracket_action(&inc_on, "SHORT", &sp, true, 100.0, None, Some((1666.49, 1666.49))), TickAction::TpLeg, "손절 켜짐도 같다");
+    assert_eq!(bracket_action(&inc_on, "SHORT", &sp, true, 100.0, None, Some((1666.49, 1679.0))), TickAction::Fire, "손절이 같이 닿으면 손절(전량)");
+    let mut fired = inc.clone(); fired.tp_legs[1].fired = true;
+    assert_eq!(bracket_action(&fired, "SHORT", &sp, true, 100.0, None, None), TickAction::TpLeg, "쏜 조각은 닫힐 때까지 다시");
+    let mut both = inc.clone(); both.tp_legs[0].resting = false;
+    assert_eq!(bracket_action(&both, "SHORT", &sp, true, 100.0, None, Some((1659.0, 1667.0))), TickAction::Fire, "남은 조각이 다 닿으면 전량");
+    assert_eq!(bracket_action(&both, "SHORT", &sp, true, 100.0, None, Some((1666.0, 1667.0))), TickAction::TpLeg);
     // 2026-11-11 익절선 지움(tp_off)
     let to = with(json!({"tp_off": {"at": 1.0}, "tp_resting": false}));
     assert!(line_hit("LONG", &to, Some((2481.0, 2600.0))).is_none() && line_hit("LONG", &to, Some((2479.0, 2600.0))) == Some(LineHit::Sl));
