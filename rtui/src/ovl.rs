@@ -648,9 +648,11 @@ pub fn tags(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, lv: &[Lv], boa
         match p.2 {
             K::Cur(c) => { // 알약은 fp.rs 가 그린다 -- 밀렸으면 프로파일 오른쪽 끝에서 세로 지시선 · 숫자 상자(data-live label · with-price num)
                 t.cur_y = Some(label_y);
-                if (label_y - p.1).abs() > 2.0 { v.push(E::Poly { pts: vec![[g.x_rr + 1.0, f1(p.1)], [g.x_rr + 1.0, f1(label_y)]], c: Col::Accent, a: 0.6, w: 1.0, dash: None }); }
+                // 12-03 시안 B: 알약이 왼쪽 기둥 위(fp.rs pill) -- 지시선도 왼쪽 끝 · 오른쪽 꼬리표 자리는 안 잡는다
+                let lx = g.cols_left().map_or(g.x_rr + 1.0, |b| b.0 - 1.0);
+                if (label_y - p.1).abs() > 2.0 { v.push(E::Poly { pts: vec![[lx, f1(p.1)], [lx, f1(label_y)]], c: Col::Accent, a: 0.6, w: 1.0, dash: None }); }
                 let w = m(&to_fixed(c, dp), 14.0, 800) + 4.0;
-                t.edge.push([g.x_rr - 9.0 - w, label_y + 4.5 - 15.0, w, 14.0]);
+                if g.cols_left().is_none() { t.edge.push([g.x_rr - 9.0 - w, label_y + 4.5 - 15.0, w, 14.0]); }
             }
             K::Note(j) => {
                 let (y, c) = (f1(p.1), ns[j].2);
@@ -1084,7 +1086,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
 pub fn add_notes(mut sc: crate::fp::Scene) -> crate::fp::Scene {
     let t = ST.with(|s| std::mem::take(&mut s.borrow_mut().tags));
     let pill = sc.groups.iter().find(|q| q.0 == "pill").map(|q| (q.1, q.2)).filter(|q| q.1 > q.0);
-    if let (Some((a, b)), Some(cy)) = (pill, t.cur_y) {
+    if let (Some((a, b)), Some(cy), None) = (pill, t.cur_y, sc.g.cols_left()) { // 12-03 알약이 왼쪽 기둥 위면 오른쪽 꼬리표와 안 겹친다 -- 제자리(현재가 y)
         let Some(ty) = sc.prims[a..b].iter().find_map(|p| if let Prim::Text { y, .. } = p { Some(*y) } else { None }) else { return sc };
         let dy = cy - (ty - 4.5); // 알약 글 y = labelY + 4.5(앞에 QI 테 rect 가 끼어도)
         for p in &mut sc.prims[a..b] { if let Prim::Rect { y, .. } | Prim::Text { y, .. } = p { *y += dy; } }

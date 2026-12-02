@@ -445,7 +445,7 @@ impl Chart {
         draw::paint_prims(p, &sc.prims[..k], &sc, self.origin);
         if let Some(h) = &hv { draw::paint_prims(p, &h.prims, &sc, self.origin); }
         draw::paint_prims(p, &sc.prims[k..], &sc, self.origin);
-        if let Some(t) = hv.as_mut().and_then(|h| h.tip.as_mut()) { let sr = ui.ctx().content_rect(); draw::tip(p, t, sr.width(), sr.height()); }
+        if let Some(t) = hv.as_mut().and_then(|h| h.tip.as_mut()) { let sr = ui.ctx().content_rect(); draw::tip(&draw::tip_painter(ui.ctx()), t, sr.width(), sr.height()); } // 12-03 툴팁 = 맨 위 층(주문 선·꼬리표·팝업 위)
         Some((sc, hv))
     }
     /// 오른쪽 기둥: 맨 왼쪽 = 지난 5분 호가 띠(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞

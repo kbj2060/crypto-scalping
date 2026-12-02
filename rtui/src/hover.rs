@@ -48,8 +48,9 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
         let by = g.mt.max((g.plot_bottom - 18.0).min(my - 9.0));
         let s = tnum(&to_fixed(price_at, sc.dp));
         let bw = measure(&s, 12.0, 700) + 18.0;
-        prims.push(Prim::Rect { x: g.x_rr - bw, y: by, w: bw, h: 18.0, c: Col::Accent, a: 1.0, rx: 9.0, clip: n });
-        prims.push(Prim::Text { x: g.x_rr - 9.0, y: by + 13.0, s, size: 12.0, wt: 700, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: n });
+        let bx = g.cols_left().map_or(g.x_rr - bw, |b| b.0); // 12-03 현재가 알약과 같은 자리(기둥이 왼쪽이면 왼쪽 끝)
+        prims.push(Prim::Rect { x: bx, y: by, w: bw, h: 18.0, c: Col::Accent, a: 1.0, rx: 9.0, clip: n });
+        prims.push(Prim::Text { x: bx + bw - 9.0, y: by + 13.0, s, size: 12.0, wt: 700, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: n });
     }
     let (d_x0, _, t_x0) = profile::cols(g);
     // 12-03 시안 B: 왼쪽 기둥 블록은 그림이 좌우 반전 -- 칸 찾기는 반전 전 자리(liqcol·profile 정보가 그 좌표)로
