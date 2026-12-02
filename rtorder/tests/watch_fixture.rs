@@ -31,7 +31,17 @@ fn watch_matches_python_tick_by_tick() {
         let (mut w, mut io) = setup(s, eth);
         for (i, (tk, want)) in s["ticks"].as_array().unwrap().iter().zip(sc["ticks"].as_array().unwrap()).enumerate() {
             let got = run_op(&mut w, &mut io, tk);
-            for k in ["calls", "file", "limits", "slots", "exiting", "logs", "raised", "ret", "state", "t_end"] {
+            if name == "tp_leg_not_resting_touched_fires_full" {
+                // 12-03 일부러 원본과 다름(12-03 06:06 사고 «익절 50% 체결 뒤 전량 익절»): 못 건 익절 조각이 닿으면 그 조각 몫(50%)만 닫고 남은 조각은 둔다
+                let calls = serde_json::to_string(&got["calls"]).unwrap();
+                assert!(calls.contains(r#""exit_plan","LONG",0.5"#) && !calls.contains(r#""clear_bracket""#), "{calls}");
+                assert_eq!(got["logs"], serde_json::json!(["bracket LONG: 익절 조각 [1] 닿음 -> 50% 청산 filled_maker"]));
+                let b = &got["file"]["ETHUSDC:LONG"];
+                assert!(b["tp_legs"].is_null() && b["tp_level"] == 2550.0 && b["tp_resting"] == true, "남은 조각 = 거래소에 걸린 2550 하나: {b}");
+                n_ticks += 1;
+                continue;
+            }
+            for k in["calls", "file", "limits", "slots", "exiting", "logs", "raised", "ret", "state", "t_end"] {
                 diff(name, i, k, &want[k], &got[k], &mut bad);
             }
             n_ticks += 1;

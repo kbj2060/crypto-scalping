@@ -9,7 +9,7 @@
 //! D7·D8·D9(규칙 문서 «어긋나 보이는 곳»)는 파이썬 동작 그대로 -- 시험(tests/watch_fixture.rs)이 그 동작을 고정한다.
 
 use crate::exec::{self, Exchange, ExecPlan, ExecState, Phase, Shared};
-use crate::plan::{bracket_action, bracket_key, bracket_merge, bracket_rekey, sl_legs_hit, Armed, Position, TickAction};
+use crate::plan::{bracket_action, bracket_key, bracket_merge, bracket_rekey, sl_legs_hit, tp_legs_hit, Armed, Position, TickAction};
 use crate::pyfmt;
 use crate::sign::{py_repr, py_str, truthy};
 use serde_json::{json, Map, Value};
@@ -588,8 +588,8 @@ impl Watcher {
         if act == TickAction::Clear {
             return self.clear_closed(io, b, &pside, &symbol).await;
         }
-        if act == TickAction::SlLeg {
-            return self.fire_leg(io, key, b, &pside, &symbol, b_asset, &armed, touch, last_bar).await;
+        if matches!(act, TickAction::SlLeg | TickAction::TpLeg) {
+            return self.fire_leg(io, key, b, &pside, &symbol, b_asset, &armed, touch, last_bar, act == TickAction::TpLeg).await;
         }
         if act != TickAction::Fire || self.exit_slot(b_asset).is_none() || io.now() < float_or0(b, "retry_after") {
             return Ok((true, false));
@@ -783,17 +783,19 @@ impl Watcher {
     }
 
     /// 2026-11-11 분할 손절: 닿은 조각 몫만 peg 청산 -- 익절 지정가는 남기고, 끝나면 그 조각을 빼고 남은 수량으로 익절 조각을 다시 건다(B20).
+    /// 12-03 `tp` = 분할 익절의 못 건 조각이 닿음 -- 같은 길로 그 조각 몫만(전엔 전량을 닫았다 · plan::tp_legs_hit).
     #[allow(clippy::too_many_arguments)]
     async fn fire_leg<I: WatchIo>(&mut self, io: &mut I, key: &str, b: &mut Obj, pside: &str, symbol: &str, b_asset: &'static str, armed: &Armed,
-                                  touch: Option<(f64, f64)>, last_bar: Option<(f64, f64)>) -> Result<(bool, bool), String> {
+                                  touch: Option<(f64, f64)>, last_bar: Option<(f64, f64)>, tp: bool) -> Result<(bool, bool), String> {
+        let (lk, off) = if tp { ("tp_legs", "tp_off") } else { ("sl_legs", "sl_off") };
         if self.exit_slot(b_asset).is_none() || io.order_locked() || io.now() < float_or0(b, "retry_after") {
             return Ok((true, false)); // D9
         }
         if !self.exit_retry_clear(io, b, pside, b_asset, symbol).await? {
             return Ok((true, true));
         }
-        let legs: Vec<Value> = b.get("sl_legs").and_then(Value::as_array).cloned().unwrap_or_default();
-        let mut hit = sl_legs_hit(pside, armed, touch, last_bar);
+        let legs: Vec<Value> = b.get(lk).and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut hit = if tp { tp_legs_hit(pside, armed, touch) } else { sl_legs_hit(pside, armed, touch, last_bar) };
         hit.sort();
         hit.dedup();
         let w = |x: &Value| if truthy(x.get("w")) { py_float(&x["w"]).unwrap_or(1.0) } else { 1.0 };
@@ -802,22 +804,22 @@ impl Watcher {
         let frac = num / if den != 0.0 { den } else { 1.0 };
         let mut st2 = self.load(); // 쏜 조각을 곧바로 파일에 -- 청산(최대 2분) 동안 수정·다음 틱이 «안 쏜 조각»으로 보지 않게
         let ok = match st2.get(key).and_then(Value::as_object) {
-            Some(c) => py_eq(c.get("armed_at"), b.get("armed_at")) && !t(c, "sl_off")
-                && c.get("sl_legs").and_then(Value::as_array).map_or(0, Vec::len) == legs.len(),
+            Some(c) => py_eq(c.get("armed_at"), b.get("armed_at")) && !t(c, off)
+                && c.get(lk).and_then(Value::as_array).map_or(0, Vec::len) == legs.len(),
             None => false,
         };
         if !ok {
             return Ok((true, false));
         }
         let c = st2.get_mut(key).and_then(Value::as_object_mut).unwrap();
-        let fired: Vec<Value> = c["sl_legs"].as_array().unwrap().iter().enumerate()
+        let fired: Vec<Value> = c[lk].as_array().unwrap().iter().enumerate()
             .map(|(i, x)| if hit.contains(&i) { let mut m = x.as_object().cloned().unwrap_or_default(); m.insert("fired".into(), json!(true)); Value::Object(m) } else { x.clone() })
             .collect();
-        c.insert("sl_legs".into(), Value::Array(fired));
+        c.insert(lk.into(), Value::Array(fired));
         self.save(&st2)?;
         let pl = io.exit_plan(pside, pyfmt::min(1.0, frac), b_asset, symbol).await;
         let slot = self.exit_slot(b_asset);
-        if t(&obj_or_empty(self.load().get(key)), "sl_off") || io.order_locked() || slot.is_none() {
+        if t(&obj_or_empty(self.load().get(key)), off) || io.order_locked() || slot.is_none() {
             return Ok((true, false));
         }
         let slot = slot.unwrap();
@@ -838,7 +840,7 @@ impl Watcher {
         {
             let s = self.slot_mut(&slot);
             s.clear();
-            for (k, v) in [("phase", json!("submitting")), ("kind", json!("exit")), ("trigger", json!("bracket_sl_leg")), ("side", json!(pside)),
+            for (k, v) in [("phase", json!("submitting")), ("kind", json!("exit")), ("trigger", json!(if tp { "bracket_tp_leg" } else { "bracket_sl_leg" })), ("side", json!(pside)),
                            ("plan", plan_v.clone()), ("asset", json!(b_asset)), ("started_at", json!(iso_utc(now)))] {
                 s.insert(k.into(), v);
             }
@@ -851,8 +853,8 @@ impl Watcher {
             let mut st3 = self.load();
             if let Some(Value::Object(c)) = st3.get_mut(key) {
                 if py_eq(c.get("armed_at"), b.get("armed_at")) {
-                    let live: Vec<Value> = c.get("sl_legs").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().filter(|x| !truthy(x.get("fired"))).collect();
-                    set_sl_legs(c, &live);
+                    let live: Vec<Value> = c.get(lk).and_then(Value::as_array).cloned().unwrap_or_default().into_iter().filter(|x| !truthy(x.get("fired"))).collect();
+                    if tp { set_tp_legs(c, &live).inspect_err(|_| *self.slot_mut(&slot) = s.clone())?; } else { set_sl_legs(c, &live); }
                     self.save(&st3).inspect_err(|_| *self.slot_mut(&slot) = s.clone())?;
                 }
             }
@@ -862,7 +864,7 @@ impl Watcher {
             b.insert("last_error".into(), val(&s, "error"));
         }
         let hs: Vec<String> = hit.iter().map(|i| i.to_string()).collect();
-        let msg = format!("bracket {pside}: 손절 조각 [{}] 닿음 -> {}% 청산 {}", hs.join(", "), (100.0 * frac).round_ties_even() as i64, py_str(&val(&s, "phase")));
+        let msg = format!("bracket {pside}: {} 조각 [{}] 닿음 -> {}% 청산 {}", if tp { "익절" } else { "손절" }, hs.join(", "), (100.0 * frac).round_ties_even() as i64, py_str(&val(&s, "phase")));
         *self.slot_mut(&slot) = s;
         self.log(msg);
         Ok((true, true))
@@ -1204,7 +1206,11 @@ fn touch_repr(t: Option<(f64, f64)>) -> String {
 /// 체결된 조각은 버리고, 살아 있는 조각이 하나면 tp_legs 를 지워 옛 단일 경로로 돌아간다(B29).
 pub fn set_tp_legs(cur: &mut Obj, legs: &[Value]) -> Result<(), String> {
     let live: Vec<Obj> = legs.iter().filter(|x| !truthy(x.get("filled")))
-        .map(|x| ["level", "price", "w", "resting", "merged", "cid", "order_id", "qty"].iter().map(|k| (k.to_string(), x.get(*k).cloned().unwrap_or(Value::Null))).collect())
+        .map(|x| {
+            let mut m: Obj = ["level", "price", "w", "resting", "merged", "cid", "order_id", "qty"].iter().map(|k| (k.to_string(), x.get(*k).cloned().unwrap_or(Value::Null))).collect();
+            if truthy(x.get("fired")) { m.insert("fired".into(), json!(true)); } // 12-03 서버가 청산 중인 조각(fire_leg tp) -- 없으면 키도 없다(응답 글자 그대로)
+            m
+        })
         .collect();
     if live.is_empty() {
         // 2026-11-12 검토: 조각이 다 빠졌는데 tp_resting 이 True 로 남아 익절 주문도 서버 감시도 없었다 -- 포지션이 남았으면 마지막 익절선을 서버가 감시

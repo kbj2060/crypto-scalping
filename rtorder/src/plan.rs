@@ -447,6 +447,8 @@ pub struct TpLeg {
     pub level: f64,
     pub resting: bool,
     pub merged: bool,
+    /// 12-03 서버가 이 조각 몫을 청산 중(닫힐 때까지 계속 «닿음» -- 실패면 다시 쏜다)
+    pub fired: bool,
 }
 
 /// 무장 상태 한 칸(`manual_bracket_state.json` 의 값)에서 판정이 읽는 칸. 파이썬 truthiness 로 읽는다(`from_value`).
@@ -501,6 +503,7 @@ impl Armed {
             }).collect(),
             tp_legs: arr("tp_legs").iter().map(|l| TpLeg {
                 level: l.get("level").and_then(Value::as_f64).unwrap_or(0.0), resting: py_truthy(l.get("resting")), merged: py_truthy(l.get("merged")),
+                fired: py_truthy(l.get("fired")),
             }).collect(),
         }
     }
@@ -522,6 +525,15 @@ pub fn sl_legs_hit(position_side: &str, armed: &Armed, touch: Option<(f64, f64)>
         }
     }
     out
+}
+
+/// 12-03 분할 익절: 거래소에 못 건 조각(resting·merged 아님) 중 1초 체결가가 닿은 것 + 이미 쏜 것.
+/// 사고(12-03 06:06): 숏 익절 조각을 지금가 너머로 옮겨 지정가가 거절(못 건 조각)된 채 닿자 «전량»을 닫았다 -- 원본은 «드문 대비책»이라 전량이었다.
+pub fn tp_legs_hit(position_side: &str, armed: &Armed, touch: Option<(f64, f64)>) -> Vec<usize> {
+    let long = position_side == "LONG";
+    armed.tp_legs.iter().enumerate()
+        .filter(|(_, l)| !l.resting && !l.merged && (l.fired || touch.is_some_and(|(lo, hi)| if long { hi >= l.level } else { lo <= l.level })))
+        .map(|(i, _)| i).collect()
 }
 
 /// 손절이 «올라 닿으면» 쏘나. 숏 기본 · 롱 손절을 지금가 위에 옮긴 무장(sl_up True).
@@ -589,6 +601,8 @@ pub enum TickAction {
     Clear,
     Fire,
     SlLeg,
+    /// 12-03 분할 익절: 못 건 조각이 닿음 -- 그 조각 몫만 청산(나머지 조각은 거래소 지정가 그대로)
+    TpLeg,
     Hold,
 }
 
@@ -601,6 +615,15 @@ pub fn bracket_action(armed: &Armed, position_side: &str, positions: &[Position]
         return TickAction::Clear;
     }
     let no_sl = Armed { sl_level: None, ..armed.clone() };
+    if armed.lines && armed.fired == Fired::No && !armed.tp_off && !armed.tp_legs.is_empty() {
+        // 12-03 분할 익절 조각 닿음 = 그 조각 몫만(TpLeg). 남은 조각이 전부 닿았을 때만 전량(Fire). 손절이 같이 닿았으면 아래 손절 판정에 맡긴다.
+        let hit = tp_legs_hit(position_side, armed, touch);
+        let sl_hit = !armed.sl_off && (line_hit(position_side, armed, touch) == Some(LineHit::Sl) || bracket_sl_hit(position_side, last_bar, armed)
+            || !sl_legs_hit(position_side, armed, touch, last_bar).is_empty());
+        if !hit.is_empty() && !sl_hit {
+            return if hit.len() < armed.tp_legs.len() { TickAction::TpLeg } else { TickAction::Fire };
+        }
+    }
     if armed.lines {
         // 2026-10-28 선: 1초 체결가 닿음 · 체결 흐름이 끊겨도 5분봉 종가 이탈이면 닫는다 · 한 번 쏘면(fired) 닫힐 때까지
         if armed.sl_off {
