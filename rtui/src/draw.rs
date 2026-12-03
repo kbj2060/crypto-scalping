@@ -37,6 +37,9 @@ pub fn rgba(c: Col, a: f64) -> Color32 {
 static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_light(on: bool) { LIGHT.store(on, std::sync::atomic::Ordering::Relaxed); }
 pub fn light() -> bool { LIGHT.load(std::sync::atomic::Ordering::Relaxed) }
+/// 12-03 펜 메모 «글래스에서 정보판 서랍·손잡이가 투명해 안 보인다»: 뒤를 «덮어야» 하는 바탕(서랍·주문 꼬리표·팝업) = 차트 칸 색 불투명
+///   (글래스 차트 칸 = 페이지 #dfe4ee 위 흰 42% 두 번 = #f4f6f9 · 다크 = --chart-bg 그대로). Col::ChartBg 는 글래스에서 반투명이라 그대로 두면 비친다.
+pub fn cover(a: f64) -> Color32 { if light() { Color32::from_rgba_unmultiplied(0xf4, 0xf6, 0xf9, (a.clamp(0.0, 1.0) * 255.0).round() as u8) } else { rgba(Col::ChartBg, a) } }
 /// styles.css 104-150 [data-theme="light"] 토큰(--lift 20 26 40 · --lev25·50 = 2590) -- ponytail: 이름 없는 색(Col::Rgb)·유리 흐림·그림자는 다크 그대로
 fn light_rgba(c: Col) -> Option<(u8, u8, u8, f64)> {
     Some(match c {

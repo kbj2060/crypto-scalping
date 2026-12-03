@@ -198,8 +198,8 @@ impl<'a> Pen<'a> {
         w += 7.0 + 1.0;
         let r = Rect::from_center_size(c, vec2(w, 19.8));
         let cr = if acts { egui::CornerRadius { nw: 10, sw: 10, ne: 0, se: 0 } } else { egui::CornerRadius::same(10) };
-        if dashed { self.p.rect_filled(r, cr, rgba(Col::ChartBg, 0.9)); dash_rrect(self.p, r, 10.0, col, 3.0, 3.0); }
-        else { self.p.rect(r, cr, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside); }
+        if dashed { self.p.rect_filled(r, cr, crate::draw::cover(0.9)); dash_rrect(self.p, r, 10.0, col, 3.0, 3.0); }
+        else { self.p.rect(r, cr, crate::draw::cover(0.9), Stroke::new(1.0, col), StrokeKind::Inside); }
         let gx = r.left() + 6.0 + 1.5;
         for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, r.center().y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); }
         let mut x = r.left() + 13.0;
@@ -220,7 +220,7 @@ impl<'a> Pen<'a> {
         let ew = |q: &str, k: u8| 3.0 + match k { 0 | 3 => 6.0 + 8.0 + self.w(q, &fk) + 0.8 * q.chars().count() as f32 + 8.0, 1 => 6.0 + 8.0 + self.w(q, &fid(10.0, 700)) + 8.0, _ => 4.0 + 4.0 + self.w(q, &mono(11.5, 800)) + 4.0 }; // 3 = .lt-mini flex gap(3216 -- 11-30 빠져 있어 덧칸마다 3px 좁았다)
         let w = 1.0 + 5.0 + 4.0 + 3.0 + self.w(text, &f) + ex.iter().map(|e| ew(&e.0, e.1)).sum::<f32>() + 7.0 + 1.0;
         let r = Rect::from_min_size(pos2(if center { x - w / 2.0 } else { x }, y - 9.9), vec2(w, 19.8));
-        if solid { self.p.rect(r, 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, col), StrokeKind::Inside); } else { self.p.rect_filled(r, 10.0, rgba(Col::ChartBg, 0.9)); dash_rrect(self.p, r, 10.0, col, 1.0, 1.5); }
+        if solid { self.p.rect(r, 10.0, crate::draw::cover(0.9), Stroke::new(1.0, col), StrokeKind::Inside); } else { self.p.rect_filled(r, 10.0, crate::draw::cover(0.9)); dash_rrect(self.p, r, 10.0, col, 1.0, 1.5); }
         let gx = r.left() + 6.0 + 1.5;
         for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); }
         let mut cx = r.left() + 13.0;
@@ -244,7 +244,7 @@ impl<'a> Pen<'a> {
     fn pill(&self, c: Pos2, s: &str, col: Color32, dashed: bool, armed: bool) -> Rect {
         let f = mono(11.5, 600);
         let r = Rect::from_center_size(c, vec2(self.w(s, &f) + 18.0, 23.0));
-        self.p.rect(r, 11.5, if armed { col.gamma_multiply(0.25) } else { rgba(Col::ChartBg, 0.9) }, Stroke::new(1.0, col.gamma_multiply(if dashed { 0.6 } else { 1.0 })), StrokeKind::Inside);
+        self.p.rect(r, 11.5, if armed { col.gamma_multiply(0.25) } else { crate::draw::cover(0.9) }, Stroke::new(1.0, col.gamma_multiply(if dashed { 0.6 } else { 1.0 })), StrokeKind::Inside);
         self.t(r.center(), Align2::CENTER_CENTER, s, f, col);
         r
     }
@@ -377,7 +377,7 @@ fn peg_tag(pen: &mut Pen, s: &St, fr: &Fr, o: &ord::Peg) {
     let lbl = format!("peg {} {}/{} {} · {}  {}", if o.side == "LONG" { "롱" } else { "숏" }, ord::num_str(o.filled), ord::num_str(o.qty), s.unit(), if o.price > 0.0 { format!("USDC {}", line_fmt(o.price)) } else { "걸리는 중".into() }, if o.action.is_empty() { "✕" } else { "…" });
     let w = pen.w(&lbl, &fid(12.0, 600)) + 18.0;
     let rr = Rect::from_min_size(pos2(fr.r - 10.0 - w, fr.cy(s.price) - 12.0), vec2(w, 24.0));
-    pen.p.rect(rr, 7.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, acc), StrokeKind::Inside);
+    pen.p.rect(rr, 7.0, crate::draw::cover(0.9), Stroke::new(1.0, acc), StrokeKind::Inside);
     pen.t(rr.center(), Align2::CENTER_CENTER, &lbl, fid(12.0, 600), acc);
     pen.hit(rr, A::PegX);
 }
@@ -437,7 +437,7 @@ fn tag_acts(pen: &mut Pen, s: &St, fr: &Fr, key: &str, b: &serde_json::Value, ta
         let cap = Rect::from_min_size(pos2(rr.right() - 1.0, top), vec2(aw + xw + 1.0, h));
         let rad = (h / 2.0).round() as u8;
         let cr = egui::CornerRadius { nw: 0, sw: 0, ne: rad, se: rad };
-        p.rect(cap, cr, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, *col), StrokeKind::Inside);
+        p.rect(cap, cr, crate::draw::cover(0.9), Stroke::new(1.0, *col), StrokeKind::Inside);
         let ic = |p: &Painter, ctr: Pos2, plus: bool, c: Color32| {
             let (k, st) = (9.0 / 24.0, Stroke::new(2.8 * 9.0 / 24.0, c));
             let q = |x: f32, y: f32| pos2(ctr.x + (x - 12.0) * k, ctr.y + (y - 12.0) * k);
@@ -477,7 +477,7 @@ fn draft(pen: &mut Pen, s: &St, fr: &Fr, d: &ord::Draft) {
     let rr = pen.atag_d(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(dp.abs(), 2)), &ms, col, false, true); // 1074 .lt-draft .lt-tag.lt-mini(점선 테)
     if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
     let xr = Rect::from_min_size(pos2(rr.right() + 4.0, y - 11.0), vec2(22.0, 22.0));
-    p.circle(xr.center(), 10.0, rgba(Col::ChartBg, 0.9), Stroke::new(1.0, mu));
+    p.circle(xr.center(), 10.0, crate::draw::cover(0.9), Stroke::new(1.0, mu));
     pen.t(xr.center(), Align2::CENTER_CENTER, "✕", fid(10.0, 700), mu);
     pen.hit(xr, A::DraftX);
     let nt = s.draft_note();
@@ -534,7 +534,7 @@ fn cfm(pen: &mut Pen, side: &str, level: f64, tag: Rect, top: f32, bot: f32, rig
     let x = if tag.right() + 12.0 + 248.0 <= right { tag.right() + 12.0 } else { (tag.left() - 12.0 - w).max(8.0) };
     let y = (tag.center().y - 20.0).max(top).min(bot - h);
     let rr = Rect::from_min_size(pos2(x, y), vec2(w, h));
-    p.rect(rr, 10.0, rgba(Col::ChartBg, 0.98), Stroke::new(1.0, rgba(Col::Amber, 0.6)), StrokeKind::Inside);
+    p.rect(rr, 10.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Amber, 0.6)), StrokeKind::Inside);
     pen.t(pos2(x + 11.0, y + 16.0), Align2::LEFT_CENTER, &format!("손절이 현재가 {}입니다", if lg { "아래" } else { "위" }), fid(12.5, 800), rgba(Col::Amber, 1.0));
     let body = format!("이대로 걸면 {}까지 {} 청산하는 감시 손절이 됩니다. {} 때는 이 선이 지켜 주지 않습니다.", line_fmt(level), if lg { "내려와야" } else { "올라와야" }, if lg { "위로 오를" } else { "아래로 빠질" });
     let g = p.layout(body, fid(11.5, 500), rgba(Col::Text, 1.0), w - 22.0);
@@ -561,7 +561,7 @@ fn tool_box(pen: &mut Pen, s: &St, t: &ord::Lt, l: f32, top: f32, bot: f32, yt: 
     let y0 = (gp.0.min(bot - th)).max(top + 8.0);
     let x0 = l + 8.0;
     let bx = Rect::from_min_size(pos2(x0, y0), vec2(w, h));
-    p.rect(bx, 12.0, rgba(Col::ChartBg, 0.97), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    p.rect(bx, 12.0, crate::draw::cover(0.97), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
     pen.hit(bx, A::Box);
     let (good, bad, mu, tx) = (rgba(Col::Good, 1.0), rgba(Col::Bad, 1.0), rgba(Col::Muted, 1.0), rgba(Col::Text, 1.0));
     let (ix, iw) = (x0 + 11.0, w - 22.0);
@@ -682,7 +682,7 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
     let w = ws.iter().sum::<f32>() + 6.0 * items.len() as f32 + 18.0;
     let x0 = (tab.center().x - w / 2.0).max(8.0);
     let rr = Rect::from_min_size(pos2(x0, tab.bottom() + 8.0), vec2(w, 40.0));
-    p.rect(rr, 10.0, rgba(Col::ChartBg, 0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    p.rect(rr, 10.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
     pen.hit(rr, A::Box);
     let mut x = x0 + 9.0;
     for (it, wd) in items.iter().zip(&ws) {
@@ -710,7 +710,7 @@ fn status(pen: &mut Pen, s: &St, cx: f32, top: f32, _now: f64) {
     let h: f32 = blocks.iter().map(|b| b.0.size().y + 16.0 + if b.2.is_some() { 34.0 } else { 0.0 } + 6.0).sum::<f32>() - 6.0 + 16.0;
     let w = iw + 44.0;
     let bx = Rect::from_min_size(pos2(cx - w / 2.0, top), vec2(w, h));
-    p.rect(bx, 10.0, rgba(Col::ChartBg, 0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    p.rect(bx, 10.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
     pen.hit(bx, A::Box);
     let mut y = top + 8.0;
     for (g, c, btn) in blocks {
