@@ -600,13 +600,14 @@ fn cal_days<'a>(tr: &[Trip], inc: Option<&'a serde_json::Map<String, Value>>, in
     days
 }
 /// 기본 단추(‹ › -- 바탕 #efefef · 2px 돋움 테 · 13.33px · 막힘 = 흐림) → 폭
+/// 12-03 펜 메모 «달력 월 바꾸는 단추가 너무 투박»: 브라우저 기본 단추(회색 바탕·검정 테) → 칩 꼴(styles.css .acct-cal-head .chip -- 유리 바탕 · 선 테 1 · 둥근 7 · 14px 700 흐린 글 · 높이 21 · 안쪽 7)
 fn cal_btn(cx: &mut Cx, x: f64, y0: f64, s0: &str, dis: bool) -> f64 {
-    let t = st(13.3333, 400, false, false, Col::Rgb(0, 0, 0));
+    let t = st(14.0, 700, false, false, Col::Muted);
     let bw = cx.w(s0, t) + 16.0;
-    let al = if dis { 0.3 * 0.35 } else { 1.0 };
-    cx.b(x, y0, bw, 21.0, Col::Rgb(239, 239, 239), al, 0.0);
-    cx.o(x, y0, bw, 21.0, 2.0, if dis { Col::Rgb(118, 118, 118) } else { Col::Rgb(0, 0, 0) }, if dis { 0.3 * 0.35 } else { 1.0 }, 0.0);
-    cx.t(x + 8.0, y0 + 3.0, s0, t.c(if dis { Col::Rgb(16, 16, 16) } else { Col::Rgb(0, 0, 0) }).a(if dis { 0.3 * 0.35 } else { 1.0 }));
+    let al = if dis { 0.35 } else { 1.0 };
+    cx.b(x, y0, bw, 21.0, Col::White, 0.05 * al, 7.0);
+    cx.o(x, y0, bw, 21.0, 1.0, Col::Line, al, 7.0);
+    cx.t(x + 8.0, y0 + 2.5, s0, t.a(al));
     bw
 }
 /// 아래 알림 줄(.acct-foot: 안쪽 0 20 16 · 11px · 경고 = 위 6 · 11.5px 줄 1.5 · 주황) → 높이 -- 바닥에 붙인다 · inc_from = 지갑 기록이 있으면 그 시작 날
