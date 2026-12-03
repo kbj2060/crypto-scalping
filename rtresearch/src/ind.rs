@@ -12,7 +12,9 @@ fn diff(a: &[(usize, f64)], b: &[(usize, f64)]) -> (f64, f64, usize, usize) {
     let mut agg: HashMap<usize, [f64; 4]> = HashMap::new();
     for &(d, x) in a { let e = agg.entry(d).or_default(); e[0] += x; e[1] += 1.0 }
     for &(d, x) in b { let e = agg.entry(d).or_default(); e[2] += x; e[3] += 1.0 }
-    let v: Vec<[f64; 4]> = agg.into_values().filter(|e| e[1] > 0.0 || e[3] > 0.0).collect();
+    let mut kv: Vec<(usize, [f64; 4])> = agg.into_iter().collect();
+    kv.sort_by_key(|x| x.0); // 날짜 순서 고정 → 부트스트랩 결정적
+    let v: Vec<[f64; 4]> = kv.into_iter().map(|x| x.1).collect();
     let (est, lo, _, _) = boot(&v);
     (est, lo, a.len(), b.len())
 }
@@ -22,7 +24,9 @@ fn pval(a: &[(usize, f64)], b: &[(usize, f64)]) -> f64 {
     let mut agg: HashMap<usize, [f64; 4]> = HashMap::new();
     for &(d, x) in a { let e = agg.entry(d).or_default(); e[0] += x; e[1] += 1.0 }
     for &(d, x) in b { let e = agg.entry(d).or_default(); e[2] += x; e[3] += 1.0 }
-    let v: Vec<[f64; 4]> = agg.into_values().collect();
+    let mut kv: Vec<(usize, [f64; 4])> = agg.into_iter().collect();
+    kv.sort_by_key(|x| x.0);
+    let v: Vec<[f64; 4]> = kv.into_iter().map(|x| x.1).collect();
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     let mut le = 0;
     for _ in 0..2000 {
@@ -98,6 +102,77 @@ fn asym(p: &[f64], q: &[f64], e: usize) -> f64 {
     if lb.abs() + ls.abs() == 0.0 { 0.0 } else { (lb - ls) / (lb.abs() + ls.abs()) }
 }
 
+
+/// T1: 5분봉 칸 → None(범위 < $1) | Some((갇힘?, 쪽)) — 아래 절반 마감 = 갇힌 매수 후보(−1), 위 절반 = 갇힌 매도 후보(+1)
+fn trapped(v: &[(i64, f64, f64)], close_bin: f64) -> Option<(bool, f64)> {
+    let hi = v.iter().map(|x| x.0).max()? as f64;
+    let lo = v.iter().map(|x| x.0).min()? as f64;
+    let r = hi - lo;
+    if r < 10.0 { return None }
+    let tb: f64 = v.iter().map(|x| x.1).sum();
+    let ts: f64 = v.iter().map(|x| x.2).sum();
+    let (mut bz, mut sz, mut bz2, mut sz2) = (0.0, 0.0, 0.0, 0.0);
+    for &(k, b, s) in v {
+        if k as f64 >= hi - 0.25 * r { bz += b; sz += s }
+        if k as f64 <= lo + 0.25 * r { bz2 += b; sz2 += s }
+    }
+    Some(if close_bin <= lo + 0.5 * r { (bz - sz > 0.0 && bz >= 0.35 * tb, -1.0) } else { (sz2 - bz2 > 0.0 && sz2 >= 0.35 * ts, 1.0) })
+}
+
+/// T2: 끝 칸 거래량 → Some(true) 소진(≤ 칸당 평균 10%) | Some(false) 미완(≥ 평균) | None 사이
+fn exhaustion(v: &[(i64, f64, f64)], ext: i64) -> Option<bool> {
+    let mean_bin = v.iter().map(|x| x.1 + x.2).sum::<f64>() / v.len() as f64;
+    let vt: f64 = v.iter().filter(|x| x.0 == ext).map(|x| x.1 + x.2).sum();
+    if vt <= 0.1 * mean_bin { Some(true) } else if vt >= mean_bin { Some(false) } else { None }
+}
+
+/// T4: 거래량 프로파일 → (VAL 칸, VAH 칸) 70%
+fn value_area(prof: &HashMap<i64, f64>) -> Option<(i64, i64)> {
+    let tot: f64 = prof.values().sum();
+    if tot <= 0.0 { return None }
+    let (&poc, _) = prof.iter().max_by(|a, b| a.1.partial_cmp(b.1).unwrap().then(b.0.cmp(a.0)))?;
+    let (mut lo, mut hi, mut acc) = (poc, poc, prof[&poc]);
+    while acc < 0.7 * tot - 1e-12 {
+        let up = prof.get(&(hi + 1)).copied().unwrap_or(0.0);
+        let dn = prof.get(&(lo - 1)).copied().unwrap_or(0.0);
+        if up == 0.0 && dn == 0.0 {
+            let (nu, nd) = (prof.keys().filter(|&&b| b > hi).min().copied(), prof.keys().filter(|&&b| b < lo).max().copied());
+            match (nu, nd) { (Some(u), _) if nd.is_none() || prof[&u] >= prof[&nd.unwrap()] => { hi = u; acc += prof[&u] } (_, Some(d)) => { lo = d; acc += prof[&d] } _ => break }
+        } else if up >= dn { hi += 1; acc += up } else { lo -= 1; acc += dn }
+    }
+    Some((lo, hi))
+}
+
+/// T4: [a, e) 안 첫 이탈 뒤 첫 재진입 → Some((재진입 분, 깊이)) · side +1 = VAH 위 이탈
+fn va_event(c: &[f64], h: &[f64], l: &[f64], a: usize, e: usize, vah: f64, val: f64, side: f64) -> Option<(usize, f64)> {
+    let wid = vah - val;
+    let mut out = false;
+    let mut ext = 0.0;
+    for i in a..e {
+        if !out {
+            if (side > 0.0 && c[i] > vah) || (side < 0.0 && c[i] < val) { out = true; ext = if side > 0.0 { l[i] } else { h[i] } }
+            continue;
+        }
+        ext = if side > 0.0 { ext.min(l[i]) } else { ext.max(h[i]) };
+        if (side > 0.0 && c[i] < vah) || (side < 0.0 && c[i] > val) {
+            return Some((i, if side > 0.0 { (vah - ext) / wid } else { (ext - val) / wid }));
+        }
+    }
+    None
+}
+
+/// T6: 분 고·저 경로에서 d 쪽 x 먼저 = 1 · 반대 x 먼저 = 0 · 같은 분 둘 다/없음 = None
+fn first_touch(c0: f64, hi: &[f64], lo: &[f64], d: f64, x: f64) -> Option<f64> {
+    for i in 0..hi.len() {
+        let (up, dn) = (hi[i] / c0 - 1.0, lo[i] / c0 - 1.0);
+        let (go, back) = if d > 0.0 { (up >= x, dn <= -x) } else { (dn <= -x, up >= x) };
+        if go && back { return None }
+        if go { return Some(1.0) }
+        if back { return Some(0.0) }
+    }
+    None
+}
+
 struct K { c: Vec<f64>, h: Vec<f64>, l: Vec<f64>, v: Vec<f64>, t: Vec<i64> }
 fn load1m(dir: &str) -> K {
     let c = duckdb::Connection::open_in_memory().unwrap();
@@ -110,12 +185,14 @@ fn load1m(dir: &str) -> K {
 
 pub fn run(a: &[String]) {
     std::fs::create_dir_all(OUT).unwrap();
+    // 양성 대조: IND_PLANT=bp 면 각 T 의 «신호» 쪽 라벨에 그만큼 심는다(T3 = asym 1 당 bp · T6 = 델타5 자리에 라벨+잡음)
+    let plant: f64 = std::env::var("IND_PLANT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let bars: Bars = ledger::load(&a[0]);
     let fp = load5(&a[0]);
     let (sp, sq) = load1s(&a[0]);
     let mut o = String::new();
     let mut ps: Vec<(&str, f64)> = Vec::new();
-    writeln!(o, "# 결과 원표 — 안 해 본 지표 6종 (rtresearch ind)\n").unwrap();
+    writeln!(o, "# 결과 원표 — 안 해 본 지표 6종 (rtresearch ind){}\n", if plant != 0.0 { format!(" · 🧪양성 대조: 심은 효과 {plant}bp") } else { String::new() }).unwrap();
     let half = (SPLIT - D0) as usize; // 앞/뒤 반 경계(분)
 
     // ── T1·T2 (5분봉) ──
@@ -136,33 +213,23 @@ pub fn run(a: &[String]) {
         hist.push(hh); lhist.push(ll);
         if !bars.ok(m, 60) { continue }
         let close = bars.c[m] / 0.1;
-        let r = (hi - lo) as f64;
         let lab = |s: f64| [bars.lab(m, 15, s), bars.lab(m, 60, s)];
         let dd = day(m);
-        if r >= 10.0 {
-            let tb: f64 = v.iter().map(|x| x.1).sum();
-            let ts: f64 = v.iter().map(|x| x.2).sum();
-            let (mut bz, mut sz, mut bz2, mut sz2) = (0.0, 0.0, 0.0, 0.0);
-            for &(k, b, s) in v {
-                if k as f64 >= hh - 0.25 * r { bz += b; sz += s }
-                if k as f64 <= ll + 0.25 * r { bz2 += b; sz2 += s }
-            }
-            let low_half = close <= ll + 0.5 * r;
-            // 갇힌 매수(아래 절반 마감) → −1 · 갇힌 매도(위 절반 마감) → +1
-            let (sig, s) = if low_half { (bz - sz > 0.0 && bz >= 0.35 * tb, -1.0) } else { (sz2 - bz2 > 0.0 && sz2 >= 0.35 * ts, 1.0) };
+        if let Some((sig, s)) = trapped(v, close) {
             let l = lab(s);
+            let l = [l[0] + if sig { plant } else { 0.0 }, l[1] + if sig { plant } else { 0.0 }];
             for h in 0..2 { if sig { t1s[h].push((dd, l[h])) } else { t1n[h].push((dd, l[h])) } }
             t1h.push((m, l[1], sig));
         }
         // 소진 프린트: 새 60분 고점/저점
-        let nbins = v.len() as f64;
-        let mean_bin = v.iter().map(|x| x.1 + x.2).sum::<f64>() / nbins;
         for (newx, ext, s) in [(hh > prev_hi && prev_hi > f64::MIN, hi, -1.0), (ll < prev_lo && prev_lo < f64::MAX, lo, 1.0)] {
             if !newx { continue }
-            let vt: f64 = v.iter().filter(|x| x.0 == ext).map(|x| x.1 + x.2).sum();
             let l = lab(s);
-            if vt <= 0.1 * mean_bin { for h in 0..2 { t2s[h].push((dd, l[h])) } t2h.push((m, l[1], true)) }
-            else if vt >= mean_bin { for h in 0..2 { t2n[h].push((dd, l[h])) } t2h.push((m, l[1], false)) }
+            match exhaustion(v, ext) {
+                Some(true) => { for h in 0..2 { t2s[h].push((dd, l[h] + plant)) } t2h.push((m, l[1] + plant, true)) }
+                Some(false) => { for h in 0..2 { t2n[h].push((dd, l[h])) } t2h.push((m, l[1], false)) }
+                None => {}
+            }
         }
     }
     let halves = |v: &[(usize, f64, bool)]| -> String {
@@ -188,11 +255,12 @@ pub fn run(a: &[String]) {
         let m = j * 5 + 4;
         if !bars.ok(m, 60) { continue }
         let e = (m + 1) * 60;
-        xs.push(asym(&sp, &sq, e)); ys.push(bars.lab(m, 60, 1.0)); y15.push(bars.lab(m, 15, 1.0)); zs.push(-bars.lab(m - 15, 15, 1.0)); ds.push(day(m));
+        let x0 = asym(&sp, &sq, e);
+        xs.push(x0); ys.push(bars.lab(m, 60, 1.0) + plant * x0); y15.push(bars.lab(m, 15, 1.0)); zs.push(-bars.lab(m - 15, 15, 1.0)); ds.push(day(m));
     }
     let est = pcorr(&xs, &ys, &zs);
     let est15 = pcorr(&xs, &y15, &zs);
-    let days: Vec<usize> = { let mut d = ds.clone(); d.dedup(); d };
+    let days: Vec<usize> = { let mut d = ds.clone(); d.sort(); d.dedup(); d };
     let byd: HashMap<usize, Vec<usize>> = { let mut m: HashMap<usize, Vec<usize>> = HashMap::new(); for (i, &d) in ds.iter().enumerate() { m.entry(d).or_default().push(i) } m };
     let mut r = Rng(0x7A3);
     let mut bs: Vec<f64> = (0..1000).map(|_| {
@@ -227,37 +295,15 @@ pub fn run(a: &[String]) {
         let (p0, p1, e) = (starts[w - 1], starts[w], starts[w + 1]);
         let mut prof: HashMap<i64, f64> = HashMap::new();
         for i in p0..p1 { *prof.entry(lbin(k.c[i])).or_default() += k.v[i] }
-        let tot: f64 = prof.values().sum();
-        if tot <= 0.0 { continue }
-        let (&poc, _) = prof.iter().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap();
-        let (mut lo, mut hi, mut acc) = (poc, poc, prof[&poc]);
-        while acc < 0.7 * tot {
-            let up = prof.get(&(hi + 1)).copied().unwrap_or(0.0);
-            let dn = prof.get(&(lo - 1)).copied().unwrap_or(0.0);
-            if up == 0.0 && dn == 0.0 { // 빈 칸 건너뛰기
-                let (nu, nd) = (prof.keys().filter(|&&b| b > hi).min().copied(), prof.keys().filter(|&&b| b < lo).max().copied());
-                match (nu, nd) { (Some(u), _) if nd.is_none() || prof[&u] >= prof[&nd.unwrap()] => { hi = u; acc += prof[&u] } (_, Some(d)) => { lo = d; acc += prof[&d] } _ => break }
-            } else if up >= dn { hi += 1; acc += up } else { lo -= 1; acc += dn }
-        }
+        let Some((lo, hi)) = value_area(&prof) else { continue };
         let vah = 1.001f64.powi(hi as i32 + 1);
         let val = 1.001f64.powi(lo as i32);
-        let wid = vah - val;
         for side in [1.0f64, -1.0] {
-            let mut out = false;
-            let mut ext = if side > 0.0 { f64::MAX } else { f64::MIN };
-            for i in (p1 + 30)..e {
-                let c = k.c[i];
-                if !out { if (side > 0.0 && c > vah) || (side < 0.0 && c < val) { out = true; ext = if side > 0.0 { k.l[i] } else { k.h[i] } } continue }
-                ext = if side > 0.0 { ext.min(k.l[i]) } else { ext.max(k.h[i]) };
-                if (side > 0.0 && c < vah) || (side < 0.0 && c > val) {
-                    if i + 240 >= n { break }
-                    let depth = if side > 0.0 { (vah - ext) / wid } else { (ext - val) / wid };
-                    let ret = (k.c[i + 240] / c - 1.0) * side * 1e4;
-                    let yr = 1970 + (k.t[i] / 31_556_952_000) as usize;
-                    if depth <= 0.25 { sh.push((dk(i), ret)); sh_h.push((yr, ret)) } else { dp.push((dk(i), ret)); dp_h.push((yr, ret)) }
-                    break;
-                }
-            }
+            let Some((i, depth)) = va_event(&k.c, &k.h, &k.l, p1 + 30, e, vah, val, side) else { continue };
+            if i + 240 >= n { continue }
+            let ret = (k.c[i + 240] / k.c[i] - 1.0) * side * 1e4;
+            let yr = 1970 + (k.t[i] / 31_556_952_000) as usize;
+            if depth <= 0.25 { sh.push((dk(i), ret + plant)); sh_h.push((yr, ret + plant)) } else { dp.push((dk(i), ret)); dp_h.push((yr, ret)) }
         }
     }
     let (d4, lo4, a4, b4) = diff(&sh, &dp);
@@ -289,6 +335,7 @@ pub fn run(a: &[String]) {
         let s = r4.signum();
         let ret = (k.c[i + 240] / k.c[i] - 1.0) * s * 1e4;
         let low = rv[i] < 0.8 * w[360];
+        let ret = ret + if low { plant } else { 0.0 };
         if low { lowv.push((dk(i), ret)) } else { oth.push((dk(i), ret)) }
         lowy.push((1970 + (k.t[i] / 31_556_952_000) as usize, ret, low));
     }
@@ -299,6 +346,7 @@ pub fn run(a: &[String]) {
     ps.push(("T5 추세×낮은 변동성", pval(&lowv, &oth)));
 
     // ── T6 역행 지속 «물타기 신호등» ──
+    let mut pr = Rng(0x91A7);
     let mut ev: Vec<(usize, [f64; NF], f64)> = Vec::new(); // (분, 피쳐, 라벨)
     let mut last = [-100_000i64; 2];
     for m in 1440..bars.n() - 121 {
@@ -310,15 +358,7 @@ pub fn run(a: &[String]) {
         if (m as i64) - last[ki] < 60 { continue }
         last[ki] = m as i64;
         let c0 = bars.c[m];
-        let mut y = f64::NAN;
-        for i in m + 1..=m + 120 {
-            let (up, dn) = (bars.hi[i] / c0 - 1.0, bars.lo[i] / c0 - 1.0);
-            let (go, back) = if d > 0.0 { (up >= 0.004, dn <= -0.004) } else { (dn <= -0.004, up >= 0.004) };
-            if go && back { break }
-            if go { y = 1.0; break }
-            if back { y = 0.0; break }
-        }
-        if y.is_nan() { continue }
+        let Some(y) = first_touch(c0, &bars.hi[m + 1..=m + 120], &bars.lo[m + 1..=m + 120], d, 0.004) else { continue };
         let (wb, ws): (f64, f64) = (bars.wb[m - 14..=m].iter().sum(), bars.ws[m - 14..=m].iter().sum());
         let n5: f64 = bars.n[m - 4..=m].iter().sum::<f64>() / 5.0;
         let n25: f64 = bars.n[m - 29..=m - 5].iter().sum::<f64>() / 25.0;
@@ -331,6 +371,7 @@ pub fn run(a: &[String]) {
         x[3] = ((n5 + 1.0) / (n25 + 1.0)).ln(); x[4] = ff[10];
         x[5] = if r5 <= 0.0 { d15 } else { 0.0 };
         x[6] = asym(&sp, &sq, (m + 1) * 60) * d;
+        if plant != 0.0 { let (u1, u2) = ((pr.next(1_000_000) as f64 + 0.5) / 1e6, (pr.next(1_000_000) as f64 + 0.5) / 1e6); x[0] = 0.36 * y + (-2.0 * u1.ln()).sqrt() * (6.283_185_307 * u2).cos() }
         ev.push((m, x, y));
     }
     let split = (SPLIT - D0) as usize;
@@ -383,7 +424,7 @@ pub fn run(a: &[String]) {
         if !pass { stop = true }
         writeln!(o, "| {} | {nm} | {p:.4} | {th:.4} | {} |", i + 1, if pass { "통과" } else { "—" }).unwrap();
     }
-    std::fs::write(format!("{OUT}/results.md"), &o).unwrap();
+    std::fs::write(if plant != 0.0 { format!("{OUT}/results_plant{plant}.md") } else { format!("{OUT}/results.md") }, &o).unwrap();
     print!("{o}");
 }
 
@@ -402,5 +443,38 @@ pub fn selftest() {
     assert!((auc(&[2.0, 3.0], &[1.0, 2.0]) - 0.875).abs() < 1e-12);
     let x = [1.0, 2.0, 3.0, 4.0, 5.0];
     assert!((pcorr(&x, &x, &[5.0, 3.0, 1.0, 2.0, 4.0]) - 1.0).abs() < 1e-9);
+    // T1 갇힌 트레이더: 범위 100~120 칸, 위 1/4(≥115)에 매수 몰림 + 아래 절반 마감 → (갇힘, −1)
+    let v = vec![(100, 2.0, 3.0), (104, 3.0, 2.0), (118, 10.0, 1.0), (120, 0.0, 1.0)];
+    assert_eq!(trapped(&v, 104.0), Some((true, -1.0)));
+    let v2 = vec![(100, 2.0, 3.0), (104, 13.0, 2.0), (118, 1.0, 5.0), (120, 0.0, 1.0)]; // 위 구간 순매도 → 갇힘 아님
+    assert_eq!(trapped(&v2, 104.0), Some((false, -1.0)));
+    let v3 = vec![(100, 1.0, 10.0), (102, 1.0, 0.5), (116, 2.0, 2.0), (120, 3.0, 1.0)]; // 아래 1/4 매도 몰림 + 위 절반 마감 → (갇힘, +1)
+    assert_eq!(trapped(&v3, 116.0), Some((true, 1.0)));
+    assert_eq!(trapped(&[(100, 1.0, 1.0), (105, 1.0, 1.0)], 101.0), None); // 범위 < $1
+    // T2 소진 프린트
+    let v = vec![(100, 5.0, 5.0), (101, 5.0, 5.0), (102, 0.1, 0.2)];
+    assert_eq!(exhaustion(&v, 102), Some(true));
+    assert_eq!(exhaustion(&v, 100), Some(false));
+    // T4 가치영역
+    let pf: HashMap<i64, f64> = [(0, 10.0), (1, 50.0), (2, 30.0), (3, 10.0)].into_iter().collect();
+    assert_eq!(value_area(&pf), Some((1, 2)));
+    let pf: HashMap<i64, f64> = [(0, 40.0), (5, 60.0)].into_iter().collect();
+    assert_eq!(value_area(&pf), Some((0, 5)));
+    let c = [100.0, 102.0, 101.5, 99.0, 99.0];
+    let l: Vec<f64> = c.iter().map(|x| x - 0.5).collect();
+    let h: Vec<f64> = c.iter().map(|x| x + 0.5).collect();
+    let (i, dpt) = va_event(&c, &h, &l, 0, 5, 101.0, 95.0, 1.0).unwrap();
+    assert_eq!(i, 3);
+    assert!((dpt - 2.5 / 6.0).abs() < 1e-12);
+    let cm: Vec<f64> = c.iter().map(|x| 200.0 - x).collect(); // 거울: VAL 아래 이탈
+    let (lm, hm): (Vec<f64>, Vec<f64>) = (cm.iter().map(|x| x - 0.5).collect(), cm.iter().map(|x| x + 0.5).collect());
+    let (i, dpt) = va_event(&cm, &hm, &lm, 0, 5, 105.0, 99.0, -1.0).unwrap();
+    assert_eq!(i, 3);
+    assert!((dpt - 2.5 / 6.0).abs() < 1e-12);
+    // T6 첫 닿음
+    assert_eq!(first_touch(100.0, &[100.1, 100.5], &[99.9, 99.9], 1.0, 0.004), Some(1.0));
+    assert_eq!(first_touch(100.0, &[100.1, 100.5], &[99.9, 99.9], -1.0, 0.004), Some(0.0));
+    assert_eq!(first_touch(100.0, &[100.5], &[99.5], 1.0, 0.004), None);
+    assert_eq!(first_touch(100.0, &[100.1], &[99.9], 1.0, 0.004), None);
     println!("ind selftest ok");
 }
