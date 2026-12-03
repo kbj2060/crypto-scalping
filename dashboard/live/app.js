@@ -1587,6 +1587,10 @@ const API_TREND_URL = "/api/trend";
 const TREND_POLL_MS = 60000;
 let latestTrend = null;
 let trendLastFetchAt = 0;
+// 2026-12-03 «하락의 결»(사용자 시안 B): 하락 추세(4h·24h 둘 다 −)에서 지난 24h 변동성 / 직전 720 정시 중앙 -- > 1.25 요란(4~12h 되돌림 쪽) · < 0.8 조용(이어짐 쪽).
+//   서버 /api/trend-tex(rtserve · 5분봉 31일 · 10분 캐시) · 검정한 4코인만 · 근거 docs/experiments/trend_lowvol_deep_20261203.md · volatile_downtrend_bounce_20261203.md
+const API_TREND_TEX_URL = "/api/trend-tex", TEX_ASSETS = new Set(["eth", "btc", "sol", "xrp"]);
+let latestTrendTex = null, trendTexLastFetchAt = 0;
 // 2026-11-15 사용자 «5분 차트에서도 1시간과 30분 큰 스윙 선을 지표로 겹쳐» -- /api/swing-lines(dashboard/swing_lines.py · 서버 120초 캐시) · 켰을 때만 60초마다
 const API_SWING_URL = "/api/swing-lines";
 let latestSwing = null, swingLastFetchAt = 0;
@@ -1893,7 +1897,7 @@ async function setActiveSnapshotAsset(asset) {
   latestChartMarkers = null; chartMarkersLastFetchAt = 0;
   latestPositionProfile = null; posProfileFetchAt = 0;   // 2026-10-20 포지션 보기도 코인별
   // 2026-10-04 시장 맥락·추세 칩도 코인별(서버 ?asset=) -- 옛 코인 값을 새 코인 이름 아래 두지 않는다.
-  latestMarketCtx = null; marketCtxLastFetchAt = 0; latestTrend = null; trendLastFetchAt = 0; latestSwing = null; swingLastFetchAt = 0;
+  latestMarketCtx = null; marketCtxLastFetchAt = 0; latestTrend = null; trendLastFetchAt = 0; latestTrendTex = null; trendTexLastFetchAt = 0; latestSwing = null; swingLastFetchAt = 0;
   renderMarketCtx();   // 옛 코인 카드를 다음 폴링(최대 1초)까지 두지 않는다
   renderPaper();
 
@@ -5598,6 +5602,24 @@ async function refreshTrend() {
   if (asset !== activeSnapshotAsset) return;   // 그 사이 코인이 바뀌었다
   latestTrend = got;
 }
+async function refreshTrendTex() {   // 하락의 결(60초 · 검정한 4코인만)
+  if (activePageTab !== "snapshot" || document.hidden || !TEX_ASSETS.has(activeSnapshotAsset)) return;
+  const now = Date.now();
+  if (now - trendTexLastFetchAt < TREND_POLL_MS) return;
+  trendTexLastFetchAt = now;
+  const asset = activeSnapshotAsset;
+  let got = null;
+  try { const res = await fetch(`${API_TREND_TEX_URL}?asset=${asset}`, { cache: "no-cache" }); got = res.ok ? await res.json() : null; } catch (error) { got = null; }
+  if (asset !== activeSnapshotAsset) return;
+  latestTrendTex = got;
+}
+// 정시 상태가 2시간 넘게 묵었거나 보통·추세 아님이면 없음 -- rtui dirb::tex_of 와 같은 규칙
+function texNow() {
+  const v = latestTrendTex;
+  if (!v || v.ok !== true || !TEX_ASSETS.has(activeSnapshotAsset) || Date.now() - Number(v.asof) > 2 * 3600e3) return null;
+  if (v.state !== "loud" && v.state !== "quiet") return null;
+  return { loud: v.state === "loud", ratio: Number(v.ratio), r4: Number(v.r4_bp), r24: Number(v.r24_bp) };
+}
 async function refreshSwing() {   // 2026-11-15 «1h·30m 스윙» · 12-01 순수 계산 지표라 모든 코인·주식(ETH 와 같은 구성 -- 서버가 아는 자산이면 다 낸다)
   if (activePageTab !== "snapshot" || document.hidden || !(mcLine.sw1h || mcLine.sw30m)) return;
   const now = Date.now();
@@ -7702,7 +7724,7 @@ function renderDirReadMob(R) {
   if (box.hidden) box.hidden = false;
 }
 const dirReadH = (R) => (R ? 30 + R.hot.length * 23 + (R.desc.length ? 22 : 0) + 4 : 0);
-const fpBoardBox = (G) => (fpBoard ? [G.ml + 6, G.mt + fpBoard.top, FPB_W, dirFold ? 48 : 210 + dirReadH(dirReadNow())] : null);   // 판 자리 예약(줄 수를 아직 몰라 넉넉히) -- 꼬리표가 비킨다
+const fpBoardBox = (G) => (fpBoard ? [G.ml + 6, G.mt + fpBoard.top, FPB_W, dirFold ? 48 : 210 + dirReadH(dirReadNow()) + (texNow() ? 24 : 0)] : null);   // 판 자리 예약(줄 수를 아직 몰라 넉넉히) -- 꼬리표가 비킨다
 function dirTri(g, cx, cy, d, c, r = 5) {   // 위 ▲ / 아래 ▼ 삼각형(그린 아이콘 -- 글자 화살표 대신)
   const e = document.createElementNS("http://www.w3.org/2000/svg", "path");
   e.setAttribute("d", d > 0 ? `M${cx - r} ${cy + r * 0.8}L${cx + r} ${cy + r * 0.8}L${cx} ${cy - r * 0.8}Z` : `M${cx - r} ${cy - r * 0.8}L${cx + r} ${cy - r * 0.8}L${cx} ${cy + r * 0.8}Z`);
@@ -7734,12 +7756,12 @@ function dirPill({ g, G, placed, x, y, d, name, sub = "", anchor = "start", tip,
 function renderDirBoard() {   // 왼쪽 위 «지표 방향» 판 -- 줄 = 지금 보이는 표식마다 하나(방향·이름·언제) · 바닥 = 큰 스윙 «넘으면 ▲ / 깨면 ▼» 가격
   const svg = el("candleSvgSnapshot"), G = chartGeo, B = fpBoard;
   svg?.querySelector("#dirBoard")?.remove();
-  const R = dirReadNow();
+  const R = dirReadNow(), X = texNow();
   renderDirReadMob(R);
-  if (!svg || !B || fpAltOn() || !G || !(B.rows.length || B.cond.length || R)) return;
+  if (!svg || !B || fpAltOn() || !G || !(B.rows.length || B.cond.length || R || X)) return;
   const NSV = "http://www.w3.org/2000/svg", F = "var(--font-sans)", mk = (p, tag, a, txt) => { const e = document.createElementNS(NSV, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; p.appendChild(e); return e; };
   const rows = B.rows, up = rows.filter((r) => r.d > 0).length, dn = rows.filter((r) => r.d < 0).length, ups = B.cond.filter((c) => c.d > 0), dns = B.cond.filter((c) => c.d < 0);
-  const fold = dirFold, L = G.ml + 6, T = G.mt + B.top, w = FPB_W, rh = 23, head = rows.length ? 44 : 30, foot = fold ? 0 : (ups.length ? 20 : 0) + (dns.length ? 20 : 0), hb = head + rows.length * rh + (foot ? foot + 10 : 4), h = fold ? head : hb + dirReadH(R);
+  const fold = dirFold, L = G.ml + 6, T = G.mt + B.top, w = FPB_W, rh = 23, head = rows.length ? 44 : 30, foot = fold ? 0 : (ups.length ? 20 : 0) + (dns.length ? 20 : 0), hb = head + rows.length * rh + (foot ? foot + 10 : 4) + (X ? 24 : 0), h = fold ? head : hb + dirReadH(R);
   const g = mk(svg, "g", { id: "dirBoard" });
   const bg = mk(g, "rect", { x: L, y: T, width: w, height: h, rx: 10, fill: "var(--panel-strong)", "fill-opacity": 0.95, stroke: "var(--line)" });
   bg.addEventListener("mousemove", (e) => { e.stopPropagation(); hideTooltip(); });   // 판 위에선 봉 툴팁 안 띄움
@@ -7790,6 +7812,19 @@ function renderDirBoard() {   // 왼쪽 위 «지표 방향» 판 -- 줄 = 지�
        arr.map((q) => `${q.tf} ${q.v}${q.wait ? " 마감 대기" : ""}`).join(" · "));
     fpTipOn(rg, `<b>큰 스윙 ${d > 0 ? "고점" : "저점"}(앞뒤 50봉 · 아직 안 깨짐)</b><br>그 봉(${arr.map((q) => q.tf).join("·")}) 종가로 ${word} 구조 돌파<br>돌파 뒤 깬 쪽 2 ATR 먼저 약 53% · 무작위 49%<br>추세 전환 신호 아님 · 참고`);
     yc += 20;
+  }
+  if (X) {   // ── 하락의 결(한 줄) -- 방향 개수엔 안 센다 · 아이콘 = 시안 svg 와 같은 꺾은선 ──
+    const yt = T + head + rows.length * rh + (foot ? foot + 10 : 4), c = X.loud ? "var(--warn)" : "var(--bad)", xg = mk(g, "g", {});
+    if (rows.length || foot) mk(g, "line", { x1: L + 10, x2: L + w - 10, y1: yt, y2: yt, stroke: "var(--line)" });
+    mk(xg, "rect", { x: L + 6, y: yt + 2, width: w - 12, height: 20, fill: "transparent" });
+    const ox = L + 13, oy = yt + 5, P = (q) => q.map(([a, b], i) => `${i ? "L" : "M"}${ox + a} ${oy + b}`).join("");
+    for (const q of X.loud ? [[[2, 3.2], [5.2, 7.6], [7.2, 5.4], [10.4, 1.8]], [[8.2, 1.6], [10.6, 1.5], [10.6, 3.9]]] : [[[1.6, 2.4], [5, 5.6], [6.8, 4.4], [10.4, 9.4]], [[10.6, 6.8], [10.6, 9.6], [7.8, 9.6]]])
+      mk(xg, "path", { d: P(q), fill: "none", stroke: c, "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    mk(xg, "text", { x: L + 32, y: yt + 16, fill: c, "font-size": 12, "font-weight": 700, "font-family": F }, X.loud ? "요란한 하락 · 숏 추격 조심" : "조용한 하락 · 롱 물타기 조심");
+    mk(xg, "text", { x: L + w - 12, y: yt + 16, fill: "var(--muted)", "font-size": 11, "font-weight": 550, "font-family": F, "text-anchor": "end" }, `${X.ratio.toFixed(2)}배`);
+    fpTipOn(xg, X.loud
+      ? `<b>요란한 하락</b> · 4h ${X.r4.toFixed(0)}bp · 24h ${X.r24.toFixed(0)}bp · 지난 24h 변동성 평소의 ${X.ratio.toFixed(2)}배<br>이런 하락 뒤 4h 평균 +9~21bp 되오름(새 표본 9/9 코인) · 되오를 확률은 55% 대 보통 53%<br>신호가 아니라 숏 추격 경고 · 단독 매매는 수수료 뒤 0`
+      : `<b>조용한 하락</b> · 4h ${X.r4.toFixed(0)}bp · 24h ${X.r24.toFixed(0)}bp · 지난 24h 변동성 평소의 ${X.ratio.toFixed(2)}배<br>하락 추세에서 조용할 때가 보통보다 4h 평균 +4.8bp 더 이어짐(4코인 2022~26) · 확률 차는 거의 없음<br>신호가 아니라 롱 물타기 경고`);
   }
   if (!R) return;
   // ── 지금 읽기 ──
@@ -11847,6 +11882,7 @@ async function tick() {
       refreshSituation();            // 2026-09-21 상황 읽기 · 30분 (5초, ETH 만)
       refreshTrend();                // 2026-09-28 30분 카드 추세 칸 (60초, 일봉)
       refreshSwing();                // 2026-11-15 «1h·30m 스윙» 지표(켰을 때만 60초)
+      refreshTrendTex();             // 2026-12-03 «하락의 결» 지표 방향 판 한 줄(60초 · 4코인)
       refreshIceberg();              // 2026-10-16 풋프린트 칸별 아이스버그 (30초, ETH · 검증 중 · 신호 아님)
       refreshDirSig();               // 2026-10-15 지평 사다리 7일·4~13주 (10분, 서버 1시간 캐시)
       refreshPredRecord();           // 2026-11-03 ⑤ 예측 줄 아래 적중 기록·4h 상대 강도 (1분, 서버가 쌓은 기록)

@@ -250,11 +250,23 @@ pub fn now(a: &[String]) {
     let mut k = K { t: vec![], c: vec![] };
     while let Some(r) = rows.next().unwrap() { let t: i64 = r.get(0).unwrap(); if k.t.last() != Some(&t) { k.t.push(t); k.c.push(r.get(1).unwrap()) } }
     let ev = events(&k);
-    println!("ts_utc,price_idx,ratio,r4,r24,state");
+    // 5분 판(서버 /api/trend-tex 와 같은 정의): 5분 종가만 뽑아 RV(288) · 직전 720 정시 중앙
+    let five: Vec<usize> = (0..k.t.len()).filter(|&i| (k.t[i] + 60_000) % 300_000 == 0).collect();
+    let c5: Vec<f64> = five.iter().map(|&i| k.c[i]).collect();
+    let t5: Vec<i64> = five.iter().map(|&i| k.t[i] + 60_000).collect(); // 5분봉 닫힌 시각
+    let rv5 = |j: usize| (j - 287..=j).map(|q| (c5[q] / c5[q - 1]).ln().powi(2)).sum::<f64>().sqrt();
+    let ratio5 = |tclose: i64| -> f64 {
+        let Ok(j) = t5.binary_search(&tclose) else { return f64::NAN };
+        if j < 12 * 720 + 289 { return f64::NAN }
+        let mut w: Vec<f64> = (1..=720).map(|q| rv5(j - 12 * q)).collect();
+        w.sort_by(f64::total_cmp);
+        rv5(j) / w[360]
+    };
+    println!("ts_utc,price_idx,ratio,r4,r24,state,ratio5");
     for e in ev.iter().filter(|e| e.t >= 1_790_812_800_000) {
         let i = k.t.binary_search(&e.t).unwrap();
         let (r4, r24) = ((k.c[i] / k.c[i - 240] - 1.0) * 1e4, (k.c[i] / k.c[i - 1440] - 1.0) * 1e4);
         let st = if r4 < 0.0 && r24 < 0.0 { if e.ratio > 1.25 { "요란한하락" } else if e.ratio < 0.8 { "조용한하락" } else { "보통하락" } } else if r4 > 0.0 && r24 > 0.0 { "상승" } else { "-" };
-        println!("{},{:.2},{:.2},{:.0},{:.0},{}", e.t + 60_000, k.c[i], e.ratio, r4, r24, st);
+        println!("{},{:.2},{:.2},{:.0},{:.0},{},{:.2}", e.t + 60_000, k.c[i], e.ratio, r4, r24, st, ratio5(e.t + 60_000));
     }
 }

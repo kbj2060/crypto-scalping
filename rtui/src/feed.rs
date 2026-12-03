@@ -31,7 +31,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi
     /** 호가 띠 «지금» 저울(book.rs · 2026-11-29): /api/tilt */ Tilt,
     /** 1분봉 풋프린트(fp1m.rs): /api/footprint?tf=1m */ Fp1m,
     /** 5분 호가 요약 덧그림(ob5m.rs): /api/ob5m */ Ob5m,
-    /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation */ OvlTrend, OvlSwing, OvlSit,
+    /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation · /api/trend-tex(하락의 결) */ OvlTrend, OvlSwing, OvlSit, OvlTex,
     /** 체결 버블(bbm.rs): /api/bubble-tape · /api/flow/heatmap 1초판·2초판 */ BbmTape, BbmHeatF, BbmHeatC,
     /** 틱 보기(tick.rs): /api/tick-bars */ TickBars,
     /** 알림 센터 아이스버그 칩(ice.rs): /api/iceberg */ Ice,
