@@ -141,7 +141,7 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;
         let i = fc::In { asset: &f.asset, now, now_s: f.srl_now(now), price: f.prices.get(&f.asset).copied(), trend: f.fc[0].as_ref(), dir4h: f.fc[1].as_ref(), open_rev: f.fc[2].as_ref(),
-                         dirs: f.dirs.as_ref(), pred: f.pred.as_ref(), rb: f.fc[3].as_ref(), rr: f.fc[4].as_ref(), srl: f.srl.as_ref() };
+                         dirs: f.dirs.as_ref(), pred: f.pred.as_ref(), rb: f.fc[3].as_ref(), rr: f.fc[4].as_ref(), srl: f.srl.as_ref(), tex: f.fc[5].as_ref() };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;
         let (groups, h) = fc::section(&i, w, &measure);

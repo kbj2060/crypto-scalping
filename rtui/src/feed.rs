@@ -21,7 +21,7 @@ impl Default for Urls {
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub enum Req { Get { kind: Kind, url: String }, WsOpen(String), WsClose, /** 열린(또는 열리는 중인) 소켓에 보낼 글 -- 허브 구독 */ WsSend(String) }
 #[derive(Debug, PartialEq, Clone, Copy, serde::Serialize)]
-pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, Srl, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, OpenRev, Band, Radar, LiqAll, LiqBars,
+pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, Srl, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, OpenRev, Band, Radar, /** /api/trend-tex(하락의 결 행 · 12-03) */ Tex, LiqAll, LiqBars,
     /** News 카드 + ⑤ 다음 24시간(news.rs): /api/news · market-context · gex · macro-calendar */ News, NewsMc, NewsGex, NewsCal,
     /** 왼쪽 위 «지표 방향» 판(dirb.rs): /api/situation */ Situation,
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
@@ -128,9 +128,9 @@ pub struct Feed {
     dirs_at: f64,
     pred_at: f64,
     pub dirs_only: bool,
-    /// ⑤ 나머지 칸(fc.rs): [/api/trend · /api/dir4h · /api/open-rev · /api/regime-band · /api/risk-radar] 응답 · 마지막으로 물은 시각
-    pub fc: [Option<serde_json::Value>; 5],
-    fc_at: [f64; 5],
+    /// ⑤ 나머지 칸(fc.rs): [/api/trend · /api/dir4h · /api/open-rev · /api/regime-band · /api/risk-radar · /api/trend-tex] 응답 · 마지막으로 물은 시각
+    pub fc: [Option<serde_json::Value>; 6],
+    fc_at: [f64; 6],
     /// «청산» 탭 청산맵(liq.rs): 지도 기간(1·7·30·60·90·180·365) · /api/liq-tab(ok 만) · 지도 응답 · 이 지도에서 가격이 지나간 [저, 고] · 이 카드만
     pub liq_days: u32,
     pub liq_tab: Option<serde_json::Value>,
@@ -186,7 +186,7 @@ impl Feed {
     pub fn new(asset: &str, symbol: &str, source: Source, urls: Urls, week_always: bool) -> Self {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
-               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 5],
+               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, srl: None, srl_at: 0.0, srl_skew: 0.0, srl_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 6],
                liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
                fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
@@ -214,7 +214,8 @@ impl Feed {
             if hidden { return; }
             let (a, eth) = (self.asset.clone(), self.asset == "eth");
             for (k, (kind, gap, on, path)) in [(Kind::Trend, 60e3, true, format!("/api/trend?asset={a}")), (Kind::Dir4h, 120e3, crate::fc::DIR4H.contains(&a.as_str()), format!("/api/dir4h?asset={a}")),
-                    (Kind::OpenRev, 120e3, eth, "/api/open-rev".into()), (Kind::Band, 300e3, true, "/api/regime-band".into()), (Kind::Radar, 30e3, true, "/api/risk-radar".into())].into_iter().enumerate() {
+                    (Kind::OpenRev, 120e3, eth, "/api/open-rev".into()), (Kind::Band, 300e3, true, "/api/regime-band".into()), (Kind::Radar, 30e3, true, "/api/risk-radar".into()),
+                    (Kind::Tex, 60e3, crate::dirb::TEX_ASSETS.contains(&a.as_str()), format!("/api/trend-tex?asset={a}"))].into_iter().enumerate() {
                 if on && now - self.fc_at[k] >= gap { self.fc_at[k] = now; self.get(kind, path); }
             }
             if eth && now - self.srl_at >= SR_LEAN_POLL_MS { self.srl_at = now; self.get(Kind::Srl, "/api/sr-lean".into()); }
@@ -336,7 +337,7 @@ impl Feed {
     pub fn on_pred(&mut self, body: Option<&str>) { if let Some(v) = body.and_then(|b| serde_json::from_str(b).ok()) { self.pred = Some(v); self.dirty = true; } }
     /// ⑤ 나머지 칸 응답: res.ok 면 받은 것 · 실패·못 읽음 = 받아 둔 값 그대로 -- 지금 추세만 실패도 ok 아님으로 덮는다(5586)
     pub fn on_fc(&mut self, kind: Kind, body: Option<&str>) {
-        let k = [Kind::Trend, Kind::Dir4h, Kind::OpenRev, Kind::Band, Kind::Radar].iter().position(|q| *q == kind).unwrap();
+        let k = [Kind::Trend, Kind::Dir4h, Kind::OpenRev, Kind::Band, Kind::Radar, Kind::Tex].iter().position(|q| *q == kind).unwrap();
         match body.and_then(|b| serde_json::from_str(b).ok()) {
             Some(v) => self.fc[k] = Some(v),
             None if kind == Kind::Trend => self.fc[k] = Some(serde_json::json!({ "ok": false })),
