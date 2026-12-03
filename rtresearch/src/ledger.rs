@@ -388,3 +388,66 @@ pub fn selftest() {
     assert!((b.lab(2000, 60, -1.0) + (b.c[2060] / b.c[2000] - 1.0) * 1e4).abs() < 1e-9);
     println!("ledger selftest ok");
 }
+
+/// 사전등록 avgdown_final_stop_shape_20261203 (나): 실원장 다리 그대로 재생하며 손절이 실제 청산 전에 닿으면 그때 정리.
+pub fn stops(a: &[String]) {
+    let bars = load(&a[1]);
+    let txt = std::fs::read_to_string(&a[0]).unwrap();
+    struct T { s: f64, eq0: f64, net: f64, legs: Vec<(usize, f64, f64, bool)>, day: String }
+    let mut ts = Vec::new();
+    for line in txt.lines().filter(|l| !l.trim().is_empty()) {
+        let j: Value = serde_json::from_str(line).unwrap();
+        if !j["symbol"].as_str().unwrap_or("").starts_with("ETH") || j["legs"].as_array().map_or(true, |v| v.is_empty()) { continue }
+        let (Some(eqr), Some(net)) = (j["equity_at_record"].as_f64(), j["net_pnl"].as_f64()) else { continue };
+        let s = if j["side"] == "LONG" { 1.0 } else { -1.0 };
+        let mut legs = Vec::new();
+        let mut ok = true;
+        for l in j["legs"].as_array().unwrap() {
+            let m = l[0].as_i64().unwrap().div_euclid(60_000) - D0;
+            if m < 1 || m >= bars.n() as i64 { ok = false; break }
+            legs.push((m as usize, l[1].as_f64().unwrap(), l[2].as_f64().unwrap(), l[3].as_i64() == Some(1)));
+        }
+        let eq0 = eqr - net;
+        if ok && eq0 > 100.0 { ts.push(T { s, eq0, net, legs, day: j["entry_at"].as_str().unwrap_or("")[..10].to_string() }) }
+    }
+    let mut o = String::new();
+    let tot: f64 = ts.iter().map(|t| t.net).sum();
+    writeln!(o, "# 결과 원표 (나) — 실원장 다리 재생(테이프 안 {}왕복, 실제 합 ${tot:+.0})\n\n| 팔 | 발동 | 그중 실제 이익 왕복 | $ 변화 | 새 합 | 새 최악(자본 %) | 실제 최악(자본 %) |\n|---|---|---|---|---|---|---|", ts.len()).unwrap();
+    let worst_real = ts.iter().map(|t| t.net / t.eq0).fold(f64::MAX, f64::min);
+    let mut detail = String::new();
+    for (an, eq, fp) in [("E3 계좌 −3%", 0.03, 0.0), ("E5 계좌 −5%", 0.05, 0.0), ("E10 계좌 −10%", 0.10, 0.0), ("P2 첫 진입가 −2%", 0.0, 0.02), ("P3 첫 진입가 −3%", 0.0, 0.03), ("P5 첫 진입가 −5%", 0.0, 0.05)] {
+        let (mut hit, mut hit_win, mut dsum, mut worst) = (0, 0, 0.0, f64::MAX);
+        for t in &ts {
+            let p1 = t.legs[0].1;
+            let (m0, m1) = (t.legs[0].0, t.legs.last().unwrap().0);
+            let (mut u, mut cb, mut real) = (0.0f64, 0.0f64, 0.0f64);
+            let mut li = 0;
+            let mut out = t.net;
+            for m in m0..m1 {
+                while li < t.legs.len() && t.legs[li].0 <= m - (m > m0) as usize { // 이 분 전까지(첫 분은 그 분 다리 포함) 반영
+                    let (_, px, q, open) = t.legs[li];
+                    if open { u += q; cb += q * px } else if u > 0.0 { let avg = cb / u; real += t.s * q * (px - avg); cb -= q * avg; u -= q }
+                    li += 1;
+                }
+                if m == m0 || u <= 1e-12 { continue }
+                let adv = if t.s > 0.0 { bars.lo[m] } else { bars.hi[m] };
+                let lv = if eq > 0.0 { (cb - t.s * (eq * t.eq0 + real)) / u } else { p1 * (1.0 - t.s * fp) };
+                if t.s * (adv - lv) <= 0.0 {
+                    let px = if t.s > 0.0 { lv.min(bars.c[m - 1]) } else { lv.max(bars.c[m - 1]) };
+                    out = real + t.s * (u * px - cb) - u * px * 5e-4;
+                    break;
+                }
+            }
+            if out != t.net {
+                hit += 1; dsum += out - t.net;
+                if t.net > 0.0 { hit_win += 1 }
+                writeln!(detail, "| {an} | {} | {} | ${:+.0} → ${:+.0} |", t.day, if t.s > 0.0 { "롱" } else { "숏" }, t.net, out).unwrap();
+            }
+            worst = worst.min(out / t.eq0);
+        }
+        writeln!(o, "| {an} | {hit} | {hit_win} | ${dsum:+.0} | ${:+.0} | {:+.1}% | {:+.1}% |", tot + dsum, 100.0 * worst, 100.0 * worst_real).unwrap();
+    }
+    writeln!(o, "\n## 발동 왕복 목록\n\n| 팔 | 진입일 | 쪽 | 실제 → 손절 |\n|---|---|---|---|\n{detail}").unwrap();
+    std::fs::write(format!("{OUT}/stops_ledger.md"), &o).unwrap();
+    print!("{o}");
+}

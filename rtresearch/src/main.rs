@@ -1215,7 +1215,9 @@ fn main() {
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
         Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
         Some("selftest") => { ledger::selftest(); avgdown::selftest(); selftest() }
+        Some("ledger") if a.get(2).map(String::as_str) == Some("stops") => ledger::stops(&a[3..]),
         Some("ledger") => ledger::run(&a[2..]),
+        Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),
     }
