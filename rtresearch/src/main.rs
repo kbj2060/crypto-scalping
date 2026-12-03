@@ -3,6 +3,7 @@
 //!   ana                             : tmp/ofv 를 읽어 H1~H6 → tmp/ofv/results.md
 //!   cap <초>                        : RPI 확인 — /market aggTrade(q·nq) 와 /ws @trade(X) 를 같은 시간 받아 총량 대조
 //!   selftest                        : 취소/보충 분해 · 북 동기화 · OLS 자체점검
+mod avgdown;
 mod ledger;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -1213,8 +1214,9 @@ fn main() {
         Some("tiltic") => tiltic(&a[2..]),
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
         Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
-        Some("selftest") => { ledger::selftest(); selftest() }
+        Some("selftest") => { ledger::selftest(); avgdown::selftest(); selftest() }
         Some("ledger") => ledger::run(&a[2..]),
+        Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),
     }
 }
