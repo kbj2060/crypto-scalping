@@ -193,13 +193,16 @@ pub struct In<'a> {
     pub span: usize, pub back: i64, pub sel: Option<&'a str>, pub tab: &'a str, pub cytab: &'a str,
     /// /api/cycle-path rows («심볼|쪽|첫 체결ms» → [[ms, 종가]..])
     pub paths: &'a [(String, Value)],
+    /// 고른 날 거래 목록 스크롤(px · 12-03 펜 메모 «거래가 많아 칸이 넘치면 아래가 안 보인다»)
+    pub day_scroll: f64,
 }
 /// 누르기 자리
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit { Span(usize), Month(i64), Day(String), Tab(&'static str), Cy(String) }
 #[derive(Default)]
 pub struct Out { pub items: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, /** 받아야 할 순환 가격선(키 · 심볼 · 시작ms) */ pub want: Vec<(String, String, f64)>,
-                 /** 메모 칸 자리 · 날(inp.rs 가 그 위에 입력) · 오답노트 탭 본문 자리 */ pub note: Option<([f64; 4], String)>, pub wr: Option<[f64; 4]> }
+                 /** 메모 칸 자리 · 날(inp.rs 가 그 위에 입력) · 오답노트 탭 본문 자리 */ pub note: Option<([f64; 4], String)>, pub wr: Option<[f64; 4]>,
+                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)> }
 
 const SPANS: [(&str, f64); 4] = [("오늘", 0.0), ("1주", 7.0), ("1개월", 30.0), ("전체", -1.0)];
 const CHIP: St = st(11.5, 700, true, false, Col::Muted);
@@ -316,7 +319,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
             let cols = tracks(bx, bw, &[1.0, 1.0], 20.0);
             let sel = i.sel.filter(|k| *k < today.as_str());
             calendar(&mut cx, &mut out, i, a, &tr, &today, sel, &wallet_at, inc, &inc_from, inc_cut, cols[0].0, body_y, cols[0].1, body_h);
-            day_box(&mut cx, &tr, &tt, &today, sel, inc, &inc_on, &wallet_at, &a["leverage_by_symbol"], cols[1].0, body_y, cols[1].1, body_h);
+            out.day = Some(day_box(&mut cx, &tr, &tt, &today, sel, inc, &inc_on, &wallet_at, &a["leverage_by_symbol"], i.day_scroll, cols[1].0, body_y, cols[1].1, body_h));
             out.note = Some(([cols[1].0, body_y + body_h - 106.0, cols[1].1, 106.0], sel.unwrap_or(&today).to_string())); // 메모 칸(NOTE_H)
         }
     }
@@ -732,7 +735,7 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
 /// 고른 날 상세(#snapAcctDay: 합 줄 + 거래 목록) -- 아래 메모 칸(⛔ 입력)은 자리만 비운다
 #[allow(clippy::too_many_arguments)]
 fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str>, inc: Option<&serde_json::Map<String, Value>>, inc_on: &dyn Fn(&str) -> bool,
-           wallet_at: &dyn Fn(f64, Option<f64>) -> f64, lev: &Value, x0: f64, y0: f64, w: f64, h: f64) {
+           wallet_at: &dyn Fn(f64, Option<f64>) -> f64, lev: &Value, scroll: f64, x0: f64, y0: f64, w: f64, h: f64) -> ([f64; 4], f64) {
     const NOTE_H: f64 = 106.0;
     let bh = h - NOTE_H - 8.0;
     let kc = cx.k;
@@ -754,7 +757,15 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
         if vt.is_empty() { String::new() } else { format!(" (승 {} 패 {})", wins, vt.len() - wins) }, if inc_v.is_some() { " · 펀딩·수수료 포함" } else { "" }), st(12.5, 400, false, false, Col::Muted));
     // 목록(.acct-day-ol: 줄 23 · 사이 2 · 104 | .8fr | 1.2fr | 1fr | auto · 안쪽 4 6)
     let ly = y0 + 18.0 + 8.0;
-    cx.k = and(kc, [x0, ly, w, bh - 26.0]);
+    let vh = bh - 26.0;
+    cx.k = and(kc, [x0, ly, w, vh]);
+    // 넘치면 오른쪽에 얇은 스크롤 막대(칩과 같은 둥근 알약 · 손잡이 = muted) -- 줄은 그만큼(12) 좁힌다
+    let row_h = |t: &Trip| { let tm = format!("{}{}→{}", if key(t.entry) == key(t.exit) { String::new() } else { format!("{} ", md(t.entry)) }, hm(t.entry), hm(t.exit));
+        if cx.w(&tm, st(11.5, 400, true, false, Col::Muted)) > 104.0 && tm.contains(' ') { 8.0 + 1.0 + fl(13.8) * 2.0 } else { 23.0 } };
+    let full: f64 = vt.iter().map(|t| row_h(t) + 2.0).sum::<f64>() - if vt.is_empty() { 0.0 } else { 2.0 };
+    let over = full > vh + 0.5;
+    let scroll = if over { scroll.clamp(0.0, full - vh) } else { 0.0 };
+    let w = if over { w - 12.0 } else { w };
     if vt.is_empty() {
         cx.b(x0, ly, w, 23.0, Col::Ink, 0.03, 6.0);
         cx.t(x0 + 6.0, ly + 4.0, "닫힌 거래 없음", st(12.5, 400, false, false, Col::Muted));
@@ -762,7 +773,7 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
     let bs = |c: Col| st(12.5, 700, true, false, c);
     let mono = st(11.5, 400, true, false, Col::Muted);
     let sans = st(12.5, 400, false, false, Col::Text);
-    let mut ry = ly;
+    let mut ry = ly - scroll;
     for (j, t) in vt.iter().enumerate() {
         // 줄마다 제 격자(104 | .8fr | 1.2fr | 1fr | auto = 이 줄 손익 폭) · 바닥선 맞춤(위 안쪽 4 + 12) · 시각이 104 를 넘으면 빈칸에서 두 줄(줄 13.8)
         let v = t.v;
@@ -789,7 +800,13 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
         cx.t(x0 + w - 6.0 - bw, top - 1.0, s1, bs(tc(tone(t.pnl), Col::Text)));
         ry += lh + 2.0;
     }
+    if over {
+        let (tx, th) = (x0 + w + 8.0, (vh * vh / full).max(28.0));
+        cx.b(tx, ly, 4.0, vh, Col::Ink, 0.05, 999.0);
+        cx.b(tx, ly + (vh - th) * scroll / (full - vh), 4.0, th, Col::Muted, 0.6, 999.0);
+    }
     cx.k = kc;
+    ([x0, ly, w + if over { 12.0 } else { 0.0 }, vh], full)
 }
 
 /// 2903 renderCycleCard(한 번에 하나 · 열린 순환이 둘 이상이면 탭) + 2855 cycleSvg
@@ -1043,10 +1060,13 @@ pub struct Store {
     acct_at: f64,
     /** 낡은 값의 시각(staleAccount.at) · 강제 조회 묻는 중 · 단추 다시 켜는 시각(응답 + 3초) */ stale_at: f64, ref_busy: bool, ref_until: f64,
     pub hits: Vec<([f64; 4], Hit)>,
+    /** 고른 날 거래 목록 스크롤 · 지난 그림의 목록 상자·내용 높이 */ pub day_scroll: f64, day: Option<([f64; 4], f64)>,
 }
 impl Default for Store {
-    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![] } }
+    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], day_scroll: 0.0, day: None } }
 }
+/// 한 화면(page.rs): 고른 날 거래 목록 상자(카드 몸 기준) -- 넘칠 때만(그 위 휠 = 목록 · 아니면 페이지)
+pub fn list_rect() -> Option<[f64; 4]> { ST.with(|s| s.borrow().as_ref().and_then(|st| st.day).filter(|d| d.1 > d.0[3]).map(|d| d.0)) }
 /// 1649 BINANCE_ACCOUNT_POLL_MS
 const ACCT_POLL_MS: f64 = 10_000.0;
 impl Store {
@@ -1087,7 +1107,7 @@ impl Store {
         match self.paths.iter_mut().find(|q| q.0 == k) { Some(q) => q.1 = v["rows"].clone(), None => self.paths.push((k, v["rows"].clone())) }
     }
     pub fn input(&self, now: f64) -> In<'_> {
-        In { now, acct: self.acct.as_ref().or(self.stale.as_ref()), err: &self.err, span: self.span, back: self.back, sel: self.sel.as_deref(), tab: &self.tab, cytab: &self.cytab, paths: &self.paths }
+        In { now, acct: self.acct.as_ref().or(self.stale.as_ref()), err: &self.err, span: self.span, back: self.back, sel: self.sel.as_deref(), tab: &self.tab, cytab: &self.cytab, paths: &self.paths, day_scroll: self.day_scroll }
     }
     /// 누르기(2486 · 2591 · 2899) → 보기가 바뀌었나
     pub fn click(&mut self, x: f64, y: f64, now: f64) -> bool {
@@ -1095,7 +1115,7 @@ impl Store {
         match h {
             Hit::Span(k) => self.span = k,
             Hit::Month(d) => self.back = (self.back + d).max(0),
-            Hit::Day(k) => self.sel = if self.sel.as_deref() == Some(k.as_str()) || k == key(now) { None } else { Some(k) },
+            Hit::Day(k) => { self.day_scroll = 0.0; self.sel = if self.sel.as_deref() == Some(k.as_str()) || k == key(now) { None } else { Some(k) }; }
             Hit::Tab(k) => self.tab = k.into(),
             Hit::Cy(k) => self.cytab = k,
         }
@@ -1211,13 +1231,19 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let p = ui.painter();
     if ch.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, ch.bg); }
     let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
-    let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
+    let (click, hover, dy) = ui.input(|i| (if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }, i.pointer.hover_pos(), i.smooth_scroll_delta.y as f64));
     let api = ch.feed.urls.api.clone();
     let inp = ST.with(|s| {
         let mut b = s.borrow_mut();
         let Some(st) = b.as_mut() else { return None };
         if let Some(c) = click { st.click((c.x - o.x) as f64, (c.y - o.y) as f64, now); }
+        if let (Some(q), Some((r, full))) = (hover, st.day) { // 고른 날 목록 위 휠 = 목록 스크롤(넘칠 때만)
+            let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64);
+            if dy != 0.0 && full > r[3] && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3] { st.day_scroll = (st.day_scroll - dy).clamp(0.0, full - r[3]); }
+        }
         let out = body(&st.input(now), w, h, &measure);
+        st.day = out.day;
+        if let Some((r, full)) = out.day { st.day_scroll = st.day_scroll.clamp(0.0, (full - r[3]).max(0.0)); }
         st.hits = out.hits;
         st.want(&out.want, now, &api, &mut ch.feed.out);
         let paint = |run: &[Prim], k: K| { let r = k.unwrap_or([0.0, 0.0, w, h]); crate::draw::paint(p, run, o, r, r, 1.0); };
@@ -1336,7 +1362,7 @@ mod t {
     fn show(v: &[Q]) -> String { v.iter().map(|q| format!("{} {:?} {:?} {:?} z{} w{}{} lw{} rad{} k{:?}", q.k, q.s.chars().take(60).collect::<String>(), q.r.map(|x| (x * 1000.0).round() / 1000.0), q.c, q.z, q.wt, if q.mono { " M" } else { "" }, q.lw, q.rad, q.kk)).collect::<Vec<_>>().join("\n") }
     fn input<'a>(s0: &'a Value, paths: &'a [(String, Value)]) -> In<'a> {
         In { now: f(&s0["now"]), acct: Some(&s0["acct"]).filter(|v| !v.is_null()), err: s0["err"].as_str().unwrap_or(""), span: s0["span"].as_u64().unwrap() as usize, back: s0["back"].as_i64().unwrap(),
-             sel: s0["sel"].as_str(), tab: s0["tab"].as_str().unwrap(), cytab: s0["cytab"].as_str().unwrap(), paths }
+             sel: s0["sel"].as_str(), tab: s0["tab"].as_str().unwrap(), cytab: s0["cytab"].as_str().unwrap(), paths, day_scroll: 0.0 }
     }
     fn untnum(s0: &str) -> String { s0.chars().map(|c| match c as u32 { u @ 0xE071..=0xE07A => char::from_digit(u - 0xE071, 10).unwrap(), _ => c }).collect() }
 

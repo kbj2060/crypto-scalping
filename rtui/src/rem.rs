@@ -1,7 +1,7 @@
 //! «청산» 탭 윗줄 왼쪽 «남은 매물 일봉별»(dashboard/live/liq_tab.js CH.remain 152~190 · heatUrl 128~144 · remView 147~151 · remainKpi 448~454 · 범례 lqRemLeg 481 ·
 //!   끌기·휠·두 번 클릭 init 555~603 · 십자 가격선 el._xh 175~181 · 히트맵 색 = app.js densityColor(다크 칸 색 DENSITY_STOPS_DARK)).
 //! 자료 = 같은 출처 /api/liq-tab(10분 · remain[기간]·days·price) + 허브 «모든 종목» 가격(liq.rs price 와 같은 대체).
-//! 안 옮긴 것: 머리(제목 «남은 매물 일봉별» · «파생·서술» 꼬리표 · 기간 단추 7…1년 -- 기간은 ?win= 로 고정) · 호버 툴팁(el._hit) · 두 손가락 확대(터치 핀치) ·
+//! 안 옮긴 것: 머리(제목 «남은 매물 일봉별» · «파생·서술» 꼬리표 · 기간 단추 7…1년 -- 기간은 ?win= 로 고정) · 두 손가락 확대(터치 핀치) ·
 //!   좁은 화면(1100px 이하) 지표 2열 · 시장 맥락 mid 가격 대체 · 라이트 테마 칸 색.
 //! ponytail: 히트맵 = 칸마다 사각형(원본은 캔버스 그림 한 장을 2배 해상도로 굽고 끄는 동안 1배) -- 칸이 수만 개면 텍스처 한 장으로 굽는다.
 use crate::fp::{Anchor, Clip, Col, Prim};
@@ -180,6 +180,32 @@ pub fn scene(tab: Option<&Value>, win: u32, p: f64, w: f64, h: f64, rv: &mut Opt
 
 /// 자르기 상자: (히트맵 = 그림 칸 · 묶음 = svg clipPath lqRemClip -- 아래 띠까지)
 pub fn clips(g: &Geo) -> ([f64; 4], [f64; 4]) { ([g.l, g.tp, g.xr - g.l, g.ch], [g.l, g.tp, g.xr - g.l, g.h - 15.0 - g.tp]) }
+
+/// 툴팁 줄(hover::tip_rows 입력) -- 글 · 색(없으면 흰) · 굵기
+pub type Rows = Vec<Vec<(String, Option<(Col, f64)>, u16)>>;
+pub fn plain(s: String) -> Vec<(String, Option<(Col, f64)>, u16)> { vec![(s, None, 400)] }
+pub fn dim(s: &str) -> Vec<(String, Option<(Col, f64)>, u16)> { vec![(s.into(), Some((Col::Muted, 1.0)), 400)] }
+
+/// el._hit 182~188: 그날 고·저·종 + 마우스 가격 부근 진하기 · 아래 띠면 그날 만든 양 중 남음(12-03 펜 메모 «마우스 오버하면 뜨던 게 안 뜬다»)
+pub fn tip(tab: Option<&Value>, win: u32, g: &Geo, x: f64, y: f64) -> Rows {
+    let Some(d) = tab else { return vec![] };
+    let rm = &d["remain"][win.to_string()];
+    let all = d["days"].as_array().map_or(&[][..], |v| &v[..]);
+    let view = rm["view"].as_u64().unwrap_or(0) as usize;
+    let days = &all[if view == 0 { 0 } else { all.len().saturating_sub(view) }..];
+    let i = ((x - g.l) / g.cw + g.i0).floor();
+    if x < g.l || x > g.xr || y < 0.0 || y > g.h || i < 0.0 || i as usize >= days.len() { return vec![]; }
+    let (i, f) = (i as usize, |v: &Value| v.as_f64().unwrap_or(0.0));
+    let dd = &days[i];
+    let head = plain(format!("{} · 고 {} · 저 {} · 종 {}", dd[0].as_str().unwrap_or(""), px(f(&dd[2])), px(f(&dd[3])), px(f(&dd[4]))));
+    if y > g.tp + g.ch { return vec![head, plain(format!("그날 만든 양 중 지금까지 남음: 위 {} · 아래 {}", pct(f(&dd[6])), pct(f(&dd[5]))))]; }
+    let pp = g.lo + (g.hi - g.lo) * (1.0 - (y - g.tp) / g.ch);
+    let cols = rm["cols"].as_array().map_or(&[][..], |v| &v[..]);
+    let c = (cols.len() + i).checked_sub(days.len()).and_then(|k| cols.get(k)).and_then(|c| c.as_array()).filter(|c| !c.is_empty());
+    let cell = ((pp - f(&rm["lo"])) / f(&rm["row"])).floor();
+    let vv = c.filter(|c| cell >= f(&c[0])).and_then(|c| c.get((cell - f(&c[0])) as usize + 1)).map_or(0.0, f);
+    vec![head, plain(format!("{} 부근 진하기 {}%(이 탭 안 상대값)", px(pp), crate::data::to_fixed(vv / 10.0, 0))), dim("끌기 = 이동 · 휠 = 확대 · 두 번 클릭 = 처음 보기")]
+}
 
 /// el._xh: 마우스가 그림 칸 안이면 가로 가격선 + 그 날 세로선 + 왼쪽 가격 알약
 pub fn xh(g: &Geo, x: f64, y: f64) -> Vec<Prim> {

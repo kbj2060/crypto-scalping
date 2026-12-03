@@ -577,8 +577,9 @@ impl Page {
         let at = |q: Pos2, r: [f64; 4]| { let (x, yy) = (q.x as f64, q.y as f64 + y); x >= r[0] && x < r[0] + r[2] && yy >= r[1] && yy < r[1] + r[3] };
         let side = if crate::tick::on() { self.l.chart[2] } else { self.cards[0].ch.geo.map_or(self.l.chart[2], |g| g.side_x) }; // 틱 보기 = 상자 전체(칸·바닥 띠 휠 확대 -- tick.rs)
         let news = crate::news::list_rect().map(|r| [self.l.chart[0] + r[0], tops(&self.l, self.opt_h)[2] + self.l.bdy + r[1], r[2], r[3]]);
+        let acc = crate::acc::list_rect().map(|r| [self.l.x + r[0], tops(&self.l, self.opt_h)[4] + self.l.bdy + r[1], r[2], r[3]]); // 12-03 고른 날 거래 목록(acc.rs)
         let Some(q) = ui.input(|i| i.pointer.hover_pos()) else { return };
-        if at(q, [self.l.chart[0], self.l.chart[1], side, self.l.chart[3]]) || news.is_some_and(|r| at(q, r)) || self.lock { return; } // 카드 고정 = 페이지 휠 막음(html.fp-lock overflow hidden)
+        if at(q, [self.l.chart[0], self.l.chart[1], side, self.l.chart[3]]) || news.is_some_and(|r| at(q, r)) || acc.is_some_and(|r| at(q, r)) || self.lock { return; } // 카드 고정 = 페이지 휠 막음(html.fp-lock overflow hidden)
         let d: f64 = ui.input(|i| i.events.iter().filter_map(|e| match e {
             Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.ctrl => Some(-delta.y as f64 * match unit { MouseWheelUnit::Line => 40.0, MouseWheelUnit::Page => view_h, _ => 1.0 }),
             _ => None }).sum());
