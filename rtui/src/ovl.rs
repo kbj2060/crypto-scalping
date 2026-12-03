@@ -664,13 +664,15 @@ pub fn tags(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, lv: &[Lv], boa
                 let (q, real_y) = (&lv[j], p.1);
                 let (off_top, off_bot) = (p.0 < mt, p.0 > pb);
                 let op = if off_top || off_bot { 0.72 } else { 1.0 };
-                if !q.marker {
-                    let x_l = if real_y > g.quad_y - 8.0 { g.trade_x0 } else { g.ml }; // 레인 높이 = 프로파일 기둥 쪽만(TRADE_L 0)
+                let x_l = if real_y > g.quad_y - 8.0 { g.trade_x0 } else { g.ml }; // 레인 높이 = 프로파일 기둥 쪽만(TRADE_L 0)
+                // 12-03 펜 메모 «지지/저항 라인이 호가 프로파일과 같은 띠라 호가가 안 보인다 → 차트 안에서만»: 기둥이 왼쪽(시안 B)이면 오른쪽 끝 = 플롯 끝(호가 띠 위로 안 감)
+                let x_r = if g.cols_left().is_some() { g.ml + g.cw } else { g.x_rr + 2.0 };
+                if !q.marker && x_r > x_l {
                     if q.label.starts_with("지지") || q.label.starts_with("저항") { // 반투명 띠(세기 = 두께)
                         let hh = 3.0 + 2.0 * q.width;
-                        v.push(E::Tag { x: x_l, y: real_y - hh / 2.0, w: g.x_rr + 2.0 - x_l, h: hh, rx: 0.0, fill: q.c, fa: 0.22 * op, stroke: q.c, sa: 0.55 * op, sw: 0.8 });
+                        v.push(E::Tag { x: x_l, y: real_y - hh / 2.0, w: x_r - x_l, h: hh, rx: 0.0, fill: q.c, fa: 0.22 * op, stroke: q.c, sa: 0.55 * op, sw: 0.8 });
                     } else {
-                        v.push(E::Poly { pts: vec![[x_l, real_y], [g.x_rr + 2.0, real_y]], c: q.c, a: op, w: q.width, dash: Some([4.0, 4.0]) });
+                        v.push(E::Poly { pts: vec![[x_l, real_y], [x_r, real_y]], c: q.c, a: op, w: q.width, dash: Some([4.0, 4.0]) });
                     }
                 }
                 let tl = tag_l(label_y);

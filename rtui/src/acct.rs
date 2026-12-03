@@ -86,14 +86,13 @@ pub fn paint(p: &eframe::egui::Painter, cs: &[Chip], x0: f32, y0: f32, w: f64, t
         let x = sx + i as f64 * CW;
         if i > 0 { pb.line_segment([pos2(x as f32 + 0.5, y0), pos2(x as f32 + 0.5, y0 + H as f32)], Stroke::new(1.0, rgba(Col::Line, 1.0))); }
         pb.text(pos2((x + PAD) as f32, ly as f32), Align2::LEFT_CENTER, &c.label, fid(11.0, 600), rgba(Col::Muted, 1.0));
-        // .mq(칸 안쪽 100) 안에서 [값 + 32] 두 벌이 6초에 한 벌 폭만큼 왼쪽으로
+        // 12-03 펜 메모 «움직이지 말고 고정»: 손익 숫자 한 벌을 칸 왼쪽에 고정(원본은 6초에 한 벌씩 흐름) · 칸(100)보다 길면 끝을 자른다
         let g = p.layout_no_wrap(c.val.clone(), mono(18.0, 700), rgba(c.c, 1.0));
-        let run = g.size().x as f64 + 32.0;
-        let off = -(t.rem_euclid(6000.0) / 6000.0) * run;
         let pm = pb.with_clip_rect(Rect::from_min_size(pos2((x + PAD) as f32, y0), vec2((CW - 2.0 * PAD) as f32, H as f32)).intersect(pb.clip_rect()));
-        for k in 0..2 { pm.galley(pos2((x + PAD + off + k as f64 * run) as f32, (vy - g.size().y as f64 / 2.0) as f32), g.clone(), rgba(c.c, 1.0)); }
+        pm.galley(pos2((x + PAD) as f32, (vy - g.size().y as f64 / 2.0) as f32), g, rgba(c.c, 1.0));
     }
-    true
+    let _ = t;
+    false
 }
 
 #[cfg(test)]
