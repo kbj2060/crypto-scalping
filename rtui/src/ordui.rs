@@ -632,12 +632,12 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
     let b = s.acct["bracket_armed"][&key].clone();
     let short = key.ends_with("SHORT");
     let en = s.entry_usdt(&pos, price); let kb = if en > 0.0 { nz(&pos["entry_price"]) / en } else { 1.0 };
-    let qty = nz(&pos["qty"]).abs(); let up = if price > 0.0 && en > 0.0 { (price - en) * qty * if short { -1.0 } else { 1.0 } } else { 0.0 };
+    let qty = nz(&pos["qty"]).abs();
     let liq = if nz(&pos["liquidation_price"]) > 0.0 { nz(&pos["liquidation_price"]) / kb } else { 0.0 };
-    // 칸: [방향 수량 손익 · 평단 · 청산가] [청산 25 50 100] [선 칩 …]
+    // 칸: [방향 수량 · 평단 · 청산가] [청산 25 50 100] [선 칩 …]
     let mut items: Vec<(String, Color32, Option<A>, bool)> = vec![
         (if short { "SHORT".into() } else { "LONG".into() }, if short { bad } else { good }, None, false), (format!("{} {}", ord::num_str(qty), s.unit()), tx, None, false),
-        (format!("{}${}", if up >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(up.abs(), 2)), if up >= 0.0 { good } else { bad }, None, false),
+        // 12-03 펜 메모 «박스 친 글 제거»: 손익(+$0.80)은 바로 위 MANAGE 단추에 같은 값이 있어 뺐다
         (format!("평단 {} · 청산가 {}", line_fmt(en), if liq > 0.0 { line_fmt(liq) } else { "없음".into() }), mu, None, false), ("│ 청산".into(), mu, None, false)];
     for v in [25.0, 50.0, 100.0] { items.push((format!("{}%", ord::num_str(v)), bad, Some(A::Close(v)), false)); }
     if !(truthy(&b) && !truthy(&b["lines"])) {

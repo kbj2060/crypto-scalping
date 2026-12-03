@@ -22,9 +22,16 @@ pub fn win_btns(g: &Geo, measure: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Prim>,
     let cur = win();
     let lab = |d: u32| format!("{d}d");
     let ws: Vec<f64> = DAYS.iter().map(|&d| measure(&lab(d), 10.0, if d == cur { 800 } else { 600 }) + 14.0).collect();
-    // 12-03 펜 메모 «청산 데이터 구분 단추 자리가 안 맞다 → 청산 프로파일 쪽으로»: 기둥이 왼쪽(시안 B)이면 왼쪽 블록 위 줄(기둥 머리 글 위)
-    let (y, mut x) = match g.cols_left() { Some((x0, _)) => (g.mt - 32.0, x0), None => (g.mt - 16.0, g.trade_x0 + 4.0 - 2.0 - 6.0 - ws.iter().sum::<f64>() - 4.0) };
+    // 12-03 펜 메모 «청산 데이터 구분 단추 자리가 안 맞다 → 청산 프로파일 쪽으로»: 기둥이 왼쪽(시안 B)이면 기둥 머리 줄에 «청산 [1d][7d][30d]»
+    //   (처음엔 머리 위 줄(mt − 32)에 뒀다가 전체화면 왼쪽 위 떠 있는 도구 줄(ETH ▾)과 겹쳤다 -- 12-03 저녁 펜 메모) · «청산» 머리 글은 profile.rs 대신 여기서
     let (mut v, mut hits) = (vec![], vec![]);
+    let (y, mut x) = match g.cols_left() {
+        Some((x0, _)) => {
+            v.push(Prim::Text { x: x0, y: g.mt - 4.0, s: "청산".into(), size: 9.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No });
+            (g.mt - 16.0, x0 + measure("청산", 9.0, 700) + 5.0)
+        }
+        None => (g.mt - 16.0, g.trade_x0 + 4.0 - 2.0 - 6.0 - ws.iter().sum::<f64>() - 4.0),
+    };
     for (k, &d) in DAYS.iter().enumerate() {
         let (w, on) = (ws[k], d == cur);
         v.push(Prim::Rect { x, y, w, h: 15.0, c: if on { Col::Muted } else { Col::ChartBg }, a: 1.0, rx: 4.0, clip: Clip::No });

@@ -52,7 +52,7 @@ fn with_page<R>(f: impl FnOnce(&mut crate::page::Page) -> R) -> Option<R> {
 }
 /// 쌓인 할 일을 접착에 넘기고, 그릴 것이 바뀌었으면 다시 그리기를 부른다(바뀐 게 없으면 egui 는 프레임을 안 돈다)
 fn flush(ch: &mut Chart, at: u32) {
-    crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale)
+    crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, url } => Some(format!("{at}|{kind:?}|{url}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale · 요청마다 그때 코인 세대)
     let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 지표·코인·알림·메모 할 일(inp.rs)
     let io = crate::ord::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 주문 층 요청(ord.rs · ?orders=1 일 때만 생긴다)
     let io = crate::tick::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 틱 보기 기억(tickOrd5k)
@@ -83,8 +83,8 @@ pub fn tick(hidden: bool) {
 /// kind = "Footprint" | "History" | "Week" | "LiqSig" | "Liq" | "LiqTail" · body = 응답 글자(실패면 null)
 /// at = 물은 카드 차례(한 화면 · 없으면 0)
 #[wasm_bindgen]
-pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
-    if crate::inp::with(|s| s.stale(kind)) { return; } // 코인을 바꾸기 전에 나간 응답(inp.rs)
+pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>, url: Option<String>) {
+    if let Some(u) = url.as_deref() { if crate::inp::with(|s| s.stale(&format!("{}|{kind}|{u}", at.unwrap_or(0)))) { return; } } // 코인을 바꾸기 전에 나간 응답(inp.rs · 12-03 요청마다 세대)
     with_at(at.unwrap_or(0) as usize, |c| match kind {
         k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
         "OrdAll" => crate::ord::with(|s| s.on_all(body.as_deref())).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
