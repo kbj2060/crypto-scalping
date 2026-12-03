@@ -1024,11 +1024,11 @@ fn band(u0: [f64; 2], u1: [f64; 2], l0: [f64; 2], l1: [f64; 2], y0: f64, y1: f64
 // ── 받기(트렌드 60초 · 스윙 60초 · 상황 1초) ──
 // ponytail: 상태를 스레드 지역에 둔다(dirb.rs 와 같은 까닭 -- 공용 Feed 줄을 안 고치려고) · 코인은 페이지마다 하나라 코인 확인을 안 한다
 #[derive(Default)]
-struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, at: [f64; 5], /** 레벨 5분 꼬리표가 피할 .edge-l·현재가 숫자 + #obfvg·#dirmk rect[rx] */ boxes: Vec<[f64; 4]>,
+struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, /** /api/trend-tex(하락의 결 · 12-03) */ tex: Option<Value>, at: [f64; 6], /** 레벨 5분 꼬리표가 피할 .edge-l·현재가 숫자 + #obfvg·#dirmk rect[rx] */ boxes: Vec<[f64; 4]>,
                /** 이번 장 가격 꼬리표(add → add_notes) */ tags: Tags, /** /api/liq-tab?asset=all(S.all -- 24시간 닿을 확률 · 최대 고통 · 코인을 바꿔도 둔다) */ all: Option<Value> }
-thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 5], ..Default::default() }); }
+thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 6], ..Default::default() }); }
 /// 코인을 바꾸면(inp.rs switch) 받은 것·묻기 시각을 비운다(S.all 은 둔다 -- 원본 fetchAll 도 안 지운다)
-pub fn reset() { ST.with(|s| { let mut s = s.borrow_mut(); let (all, at) = (s.all.take(), s.at[4]); *s = Store { all, ..Default::default() }; s.at = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, at]; }); }
+pub fn reset() { ST.with(|s| { let mut s = s.borrow_mut(); let (all, at) = (s.all.take(), s.at[4]); *s = Store { all, ..Default::default() }; s.at = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, at, f64::NEG_INFINITY]; }); }
 /// refreshTrend · refreshSwing(모든 자산 -- 12-01 순수 계산 지표) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) · refreshSrLean(2초 · ETH 만 · 응답 = Kind::Srl → Feed::on_srl) ·
 ///   liq_tab.js fetchAll(10분 · 탭이 꺼져도 -- 풋프린트 «지지1 58%»·최대 고통) -- 숨으면 안 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
@@ -1037,7 +1037,8 @@ pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) 
         let mut s = s.borrow_mut();
         for (k, (kind, gap, on, path)) in [(Kind::OvlTrend, 60e3, true, format!("/api/trend?asset={asset}")), (Kind::OvlSwing, 60e3, true, format!("/api/swing-lines?asset={asset}")),
                                           (Kind::OvlSit, 1e3, asset == "eth", "/api/situation".into()), (Kind::Srl, 2e3, asset == "eth", "/api/sr-lean".into()),
-                                          (Kind::LiqAll, 600e3, true, "/api/liq-tab?asset=all".into())].into_iter().enumerate() {
+                                          (Kind::LiqAll, 600e3, true, "/api/liq-tab?asset=all".into()),
+                                          (Kind::OvlTex, 60e3, crate::dirb::TEX_ASSETS.contains(&asset), format!("/api/trend-tex?asset={asset}"))].into_iter().enumerate() {
             if on && now - s.at[k] >= gap { s.at[k] = now; out.push(Req::Get { kind, url: format!("{api}{path}") }); }
         }
     });
@@ -1051,6 +1052,7 @@ pub fn on_get(kind: &str, body: Option<&str>) {
             "OvlTrend" => s.trend = Some(v.unwrap_or_else(|| serde_json::json!({"ok": false}))),
             "OvlSwing" => if v.as_ref().is_some_and(|v| v["ok"] == true) || !s.swing.as_ref().is_some_and(|w| w["ok"] == true) { s.swing = v; },
             "LiqAll" => if v.as_ref().is_some_and(|v| v["ok"] == true) { s.all = v; },
+            "OvlTex" => s.tex = v,
             _ => s.sit = v,
         }
     });
@@ -1060,15 +1062,16 @@ pub fn on_get(kind: &str, body: Option<&str>) {
 ///   price = latestLivePriceByAsset · shown = 현재가 알약 값 · map = 1일 지도(latestLiquidationMap) · cs = candleHistoryByAsset(5분봉)
 #[allow(clippy::too_many_arguments)]
 pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, price: f64, shown: f64, asset: &str, map: Option<&Value>, cs: &[Candle], pre: &[[f64; 3]], now: f64, m: Measure) -> crate::fp::Scene {
-    let (o, read) = ST.with(|s| {
+    let (o, read, tex) = ST.with(|s| {
         let s = s.borrow();
         let read = crate::dirb::read_now(s.sit.as_ref(), asset, now);
+        let tex = crate::dirb::tex_of(s.tex.as_ref(), asset, now);
         let g = &sc.g;
-        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) }]; // fpBoardBox(접힘 = 48)
+        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) + crate::dirb::tex_h(tex.as_ref()) }]; // fpBoardBox(접힘 = 48)
         let bars = live_bars(c5, &sc.candles, tf_k);
         let lv = levels(map, s.all.as_ref(), s.trend.as_ref(), price, cs, tf_k, asset, &sc.candles);
         let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv, pre };
-        (build(&i, m), read)
+        (build(&i, m), read, tex)
     });
     ST.with(|s| { let mut s = s.borrow_mut();
         s.boxes = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], e[3] + 4.0]).chain([rx_boxes(&o.ob_marks), rx_boxes(&o.body), rx_boxes(&o.marks)].concat()).collect();
@@ -1080,7 +1083,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("ovl_veto", vt);
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
-    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
+    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
     sc.add("board", b);
     sc
 }
@@ -1296,7 +1299,7 @@ mod t {
         assert_eq!(vwma(&vwma_rows(&c5, &pre[..29], 1), 100)[0].0, t0 + 99.0 * 300.0);
     }
 
-    /// 묻기: 트렌드·스윙 60초 · 상황 1초 · 스윙은 모든 자산(주식도) · 상황은 ETH 만 · 스윙 실패 = 마지막 정상값
+    /// 묻기: 트렌드·스윙 60초 · 상황 1초 · 스윙은 모든 자산(주식도) · 상황은 ETH 만 · 하락의 결은 검정한 4코인만(주식 안 물음) · 스윙 실패 = 마지막 정상값
     #[test]
     fn poll() {
         let mut out = vec![];
@@ -1307,7 +1310,7 @@ mod t {
         tick(1e6 + 60e3, true, "eth", "", &mut out);
         tick(1e6 + 60e3, false, "eth", "", &mut out);
         tick(1e6 + 60.5e3, false, "eth", "", &mut out);
-        assert_eq!(out.iter().map(|r| match r { Req::Get { url, .. } => url.as_str(), _ => "" }).collect::<Vec<_>>(), vec!["/api/trend?asset=eth", "/api/swing-lines?asset=eth", "/api/situation", "/api/sr-lean"]);
+        assert_eq!(out.iter().map(|r| match r { Req::Get { url, .. } => url.as_str(), _ => "" }).collect::<Vec<_>>(), vec!["/api/trend?asset=eth", "/api/swing-lines?asset=eth", "/api/situation", "/api/sr-lean", "/api/trend-tex?asset=eth"]);
         on_get("OvlSwing", Some(r#"{"ok":true,"1h":{}}"#));
         on_get("OvlSwing", None);
         on_get("OvlSwing", Some(r#"{"ok":false}"#));

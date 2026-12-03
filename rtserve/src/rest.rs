@@ -16,6 +16,7 @@ pub fn routes(p: &str) -> Vec<(&'static str, Handler)> {
         "/api/trend" => api_trend,
         "/api/cycle-path" => api_cycle_path,
         "/api/swing-lines" => api_swing_lines,
+        "/api/trend-tex" => api_trend_tex,
         _ => return Vec::new(),
     };
     vec![("GET", h)]
@@ -84,6 +85,55 @@ fn api_trend(cfg: &Config, req: &Req) -> Resp {
         Ok(trend_payload(&done.iter().map(|r| f64_of(&r[4])).collect::<Vec<_>>(), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>()))
     }));
     // 원본 except Exception → {"ok": False, "reason": f"{type}: {exc}"}
+    Resp::json(&r.unwrap_or_else(|PyErr(m)| json!({"ok": false, "reason": m})))
+}
+
+// ───────────────────────── /api/trend-tex ─────────────────────────
+// 2026-12-03 «하락의 결»(사용자 시안 B): 하락 추세(4h·24h 둘 다 −)에서 지난 24h 변동성 / 직전 720 정시의 중앙값.
+//   > 1.25 = 요란한 하락(4~12h 되돌림 쪽) · < 0.8 = 조용한 하락(이어짐 쪽). 근거 docs/experiments/trend_lowvol_deep_20261203.md · volatile_downtrend_bounce_20261203.md
+//   (연구는 1분봉 · 여기는 5분봉 31일 -- 다른 코인 5분 표본 B 에서 같은 결과). 검정한 4코인만.
+
+const TEX_ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
+const B5: i64 = 300_000;
+
+/// 5분봉(열린 시각 t·종가 c, 오름차순) → 마지막 «다 닫힌 정시» 상태. now_ms 이후에 닫히는 봉은 안 쓴다.
+pub fn tex_payload(t: &[i64], c: &[f64], now_ms: f64) -> V {
+    let n = t.len();
+    let Some(i) = (0..n).rev().find(|&i| ((t[i] + B5) as f64) <= now_ms && (t[i] + B5) % 3_600_000 == 0) else { return json!({"ok": false, "reason": "정시 봉 없음"}) };
+    let need = 12 * 720 + 288 + 1;
+    if i < need || (t[i] - t[i - need]) != need as i64 * B5 || c[i - need..=i].iter().any(|x| !(*x > 0.0)) {
+        return json!({"ok": false, "reason": format!("5분봉이 모자라거나 끊김 ({i}/{need})")});
+    }
+    let rv = |j: usize| (j - 287..=j).map(|k| (c[k] / c[k - 1]).ln().powi(2)).sum::<f64>().sqrt();
+    let mut w: Vec<f64> = (1..=720).map(|k| rv(i - 12 * k)).collect();
+    w.sort_by(f64::total_cmp);
+    let ratio = rv(i) / w[360];
+    let (r4, r24) = (c[i] / c[i - 48] - 1.0, c[i] / c[i - 288] - 1.0);
+    let state = if !(r4 < 0.0 && r24 < 0.0) { "none" } else if ratio > 1.25 { "loud" } else if ratio < 0.8 { "quiet" } else { "mid" };
+    json!({"ok": true, "state": state, "ratio": round_nd(ratio, 3), "r4_bp": round_nd(r4 * 1e4, 1), "r24_bp": round_nd(r24 * 1e4, 1), "asof": t[i] + B5})
+}
+
+fn api_trend_tex(cfg: &Config, req: &Req) -> Resp {
+    let asset = req.q("asset").filter(|a| !a.is_empty()).unwrap_or("eth").to_lowercase();
+    if !TEX_ASSETS.contains(&asset.as_str()) { return Resp::json(&json!({"ok": false, "reason": "검정한 코인 아님"})); }
+    let Some(sym) = market_symbol(&asset) else { return http_exc(400, Some("unsupported_asset"), &[]) };
+    let c = cfg.clone();
+    // ponytail: 5분봉 1500 × 7번(31일+) 을 10분마다 -- 가중치 70/10분. 상태는 정시에만 바뀌니 더 아끼려면 정시 경계에 맞춰 캐시
+    let r = cfg.swr.get(&format!("trendtex_{asset}"), 600.0, 1200.0, Arc::new(move || {
+        let mut rows: Vec<(i64, f64)> = Vec::new();
+        let mut end: Option<i64> = None;
+        for _ in 0..7 {
+            let q = format!("symbol={sym}&interval=5m&limit=1500{}", end.map_or(String::new(), |e| format!("&endTime={e}")));
+            let raw = klines(&c, &q, "trend_tex_upstream_error")?;
+            let Some(first) = raw.first().and_then(|r| r[0].as_i64()) else { break };
+            rows.extend(raw.iter().filter_map(|r| Some((r[0].as_i64()?, f64_of(&r[4])))));
+            end = Some(first - 1);
+        }
+        rows.sort_by_key(|r| r.0);
+        rows.dedup_by_key(|r| r.0);
+        let (t, cl): (Vec<i64>, Vec<f64>) = rows.into_iter().unzip();
+        Ok(tex_payload(&t, &cl, (c.now)() * 1000.0))
+    }));
     Resp::json(&r.unwrap_or_else(|PyErr(m)| json!({"ok": false, "reason": m})))
 }
 
@@ -220,11 +270,49 @@ fn api_swing_lines(cfg: &Config, req: &Req) -> Resp {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[test]
     fn py_int_like_python() {
         use super::py_int;
         for (s, w) in [("12", Some(12)), (" 12 ", Some(12)), ("+5", Some(5)), ("-5", Some(-5)), ("1_000", Some(1000)), ("1__0", None), ("_1", None), ("1_", None), ("", None), ("1.0", None), ("abc", None), ("99999999999999999999", None)] {
             assert_eq!(py_int(s), w, "{s:?}");
+        }
+    }
+
+    /// 하락의 결: 합성 5분봉 -- 평소 변동 σ, 마지막 24h 만 k배 · 마지막 24h 내림 → 상태 · 덜 닫힌 정시는 안 씀 · 모자라면 ok false
+    #[test]
+    fn trend_tex() {
+        let mk = |k_last: f64, drift: f64| {
+            let n = 12 * 720 + 288 + 400;
+            let t: Vec<i64> = (0..n as i64).map(|i| 1_790_812_800_000 + i * B5).collect();
+            let mut c = vec![2000.0f64];
+            for i in 1..n { let s = if i >= n - 288 - 40 { k_last } else { 1.0 }; let z = if i % 2 == 0 { 1.0 } else { -1.0 }; c.push(c[i - 1] * (z * 2e-3 * s + drift).exp()); }
+            (t, c)
+        };
+        let now = |t: &[i64]| (*t.last().unwrap() + B5) as f64;
+        let (t, c) = mk(1.6, -2e-4);
+        let v = tex_payload(&t, &c, now(&t));
+        assert_eq!(v["state"], "loud", "{v}");
+        assert!((v["ratio"].as_f64().unwrap() - 1.6).abs() < 0.05, "{v}");
+        let (t, c) = mk(0.5, -2e-4);
+        assert_eq!(tex_payload(&t, &c, now(&t))["state"], "quiet");
+        let (t, c) = mk(1.0, -2e-4);
+        assert_eq!(tex_payload(&t, &c, now(&t))["state"], "mid");
+        let (t, c) = mk(1.6, 2e-4);
+        assert_eq!(tex_payload(&t, &c, now(&t))["state"], "none"); // 상승 추세
+        // asof = 마지막 다 닫힌 정시(지금 시각 안 넘음)
+        let v = tex_payload(&t, &c, now(&t) - 1.0);
+        assert!(v["asof"].as_i64().unwrap() as f64 <= now(&t) - 1.0 && v["asof"].as_i64().unwrap() % 3_600_000 == 0);
+        assert_eq!(tex_payload(&t[..500], &c[..500], now(&t))["ok"], false);
+        // 실자료 대조(있을 때만): TEX_5M_JSON = [[열린 시각, 종가], ...] -- 연구 rtresearch trendvol now 의 5분 판과 같은 값이어야
+        if let Ok(p) = std::env::var("TEX_5M_JSON") {
+            let v: Vec<(i64, f64)> = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+            let (t, c): (Vec<i64>, Vec<f64>) = v.into_iter().unzip();
+            for (asof, want) in [(1_795_518_000_000i64, "loud"), (1_795_950_000_000, "quiet")] {
+                let r = tex_payload(&t, &c, asof as f64);
+                eprintln!("asof {asof} → {r}");
+                assert_eq!((r["asof"].as_i64().unwrap(), r["state"].as_str().unwrap()), (asof, want));
+            }
         }
     }
 }

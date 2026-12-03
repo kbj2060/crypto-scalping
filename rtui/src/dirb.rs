@@ -20,6 +20,25 @@ pub struct Cond { pub d: i8, pub tf: String, pub v: String, #[serde(default)] pu
 pub struct Line { pub topic: String, pub grade: String, pub dir: f64, pub text: String, pub gv: Option<f64>, pub gon: bool }
 pub struct Read { pub hot: Vec<Line>, pub desc: Vec<Line> }
 
+/// 하락의 결(12-03 사용자 시안 B · /api/trend-tex) -- 검정한 4코인만 · 요란(loud) = 4~12h 되돌림 쪽 · 조용(quiet) = 이어짐 쪽 · 보통·추세 아님 = 없음
+pub const TEX_ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
+pub struct Tex { pub loud: bool, pub ratio: f64 }
+const TEX_H: f64 = 24.0;
+/// 정시 상태가 2시간 넘게 묵었으면 안 보인다(서버 캐시 10분 + 정시 한 칸 여유)
+pub fn tex_of(v: Option<&Value>, asset: &str, now_ms: f64) -> Option<Tex> {
+    let v = v.filter(|v| v["ok"] == true && TEX_ASSETS.contains(&asset))?;
+    if now_ms - v["asof"].as_f64()? > 2.0 * 3_600_000.0 { return None; }
+    let loud = match v["state"].as_str()? { "loud" => true, "quiet" => false, _ => return None };
+    Some(Tex { loud, ratio: v["ratio"].as_f64()? })
+}
+pub fn tex_h(x: Option<&Tex>) -> f64 { if x.is_some() { TEX_H } else { 0.0 } }
+/// 아이콘(12×12 칸 · 시안 svg 와 같은 점) -- 요란 = 내렸다 되오르는 꺾은선 + 오른쪽 위 화살촉 · 조용 = 계단으로 내려가는 선 + 오른쪽 아래 화살촉
+fn tex_icon(loud: bool, x: f64, y: f64) -> [Vec<[f64; 2]>; 2] {
+    let p = |q: &[[f64; 2]]| q.iter().map(|[a, b]| [x + a, y + b]).collect::<Vec<_>>();
+    if loud { [p(&[[2.0, 3.2], [5.2, 7.6], [7.2, 5.4], [10.4, 1.8]]), p(&[[8.2, 1.6], [10.6, 1.5], [10.6, 3.9]])] }
+    else { [p(&[[1.6, 2.4], [5.0, 5.6], [6.8, 4.4], [10.4, 9.4]]), p(&[[10.6, 6.8], [10.6, 9.6], [7.8, 9.6]])] }
+}
+
 /// dirReadNow -- ETH 만 · 줄 없음·3분(180초) 넘게 안 갱신 = 없음 · 근거·약함 = 줄 · 나머지 = «설명»
 pub fn read_now(s: Option<&Value>, asset: &str, now_ms: f64) -> Option<Read> {
     let s = s.filter(|_| asset == "eth")?;
@@ -54,20 +73,21 @@ pub enum E {
     Chev([[f64; 2]; 3]),
     Ln { x1: f64, x2: f64, y: f64 },
     T { x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, end: bool },
+    /** 하락의 결 아이콘 꺾은선(굵기 1.6) */ Pl { pts: Vec<[f64; 2]>, c: Col },
 }
 fn t(v: &mut Vec<E>, x: f64, y: f64, s: impl Into<String>, size: f64, wt: u16, c: Col, end: bool) { let s = s.into(); if !s.is_empty() { v.push(E::T { x, y, s, size, wt, c, end }); } }
 fn stripe(v: &mut Vec<E>, l: f64, y: f64, i: usize) { if i % 2 == 0 { v.push(E::R { x: l + 6.0, y, w: W - 12.0, h: RH - 2.0, rx: 5.0, c: Col::Text, a: 0.035, stroke: false }); } }
 
 /// renderDirBoard -- (l, t0) = 판 왼쪽 위(원본 G.ml + 6 · G.mt + B.top) · 반환 = (요소, 높이) · 그릴 것이 없으면 None
-pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, fold: bool, l: f64, t0: f64, m: Measure) -> Option<(Vec<E>, f64)> {
-    if rows.is_empty() && cond.is_empty() && r.is_none() { return None; }
+pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, tex: Option<&Tex>, fold: bool, l: f64, t0: f64, m: Measure) -> Option<(Vec<E>, f64)> {
+    if rows.is_empty() && cond.is_empty() && r.is_none() && tex.is_none() { return None; }
     let up = rows.iter().filter(|q| q.d > 0).count();
     let dn = rows.iter().filter(|q| q.d < 0).count();
     let ups: Vec<&Cond> = cond.iter().filter(|c| c.d > 0).collect();
     let dns: Vec<&Cond> = cond.iter().filter(|c| c.d < 0).collect();
     let head = if rows.is_empty() { 30.0 } else { 44.0 };
     let foot = if fold { 0.0 } else { (if ups.is_empty() { 0.0 } else { 20.0 }) + if dns.is_empty() { 0.0 } else { 20.0 } };
-    let hb = head + rows.len() as f64 * RH + if foot > 0.0 { foot + 10.0 } else { 4.0 };
+    let hb = head + rows.len() as f64 * RH + if foot > 0.0 { foot + 10.0 } else { 4.0 } + tex_h(tex);
     let h = if fold { head } else { hb + read_h(r) };
     let mut v = vec![E::R { x: l, y: t0, w: W, h, rx: 10.0, c: PANEL, a: 0.92 * 0.95, stroke: true }];
     t(&mut v, l + 12.0, t0 + 19.0, "지표 방향", 11.0, 700, Col::Muted, false);
@@ -106,6 +126,14 @@ pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, fold: bool, l: f64, 
         let s = arr.iter().map(|q| format!("{} {}{}", q.tf, q.v, if q.wait { " 마감 대기" } else { "" })).collect::<Vec<_>>().join(" · ");
         t(&mut v, l + 12.0 + m(word, 11.0, 650) + 18.0, yc + 15.0, s, 11.0, 650, Col::Text, false);
         yc += 20.0;
+    }
+    if let Some(x) = tex { // ── 하락의 결(한 줄) -- 지표 방향 줄·스윙 바닥 아래 · 방향 개수엔 안 센다 ──
+        let yt = t0 + head + rows.len() as f64 * RH + if foot > 0.0 { foot + 10.0 } else { 4.0 };
+        if !rows.is_empty() || foot > 0.0 { v.push(E::Ln { x1: l + 10.0, x2: l + W - 10.0, y: yt }); }
+        let c = if x.loud { Col::Amber } else { Col::Bad };
+        for pts in tex_icon(x.loud, l + 13.0, yt + 5.0) { v.push(E::Pl { pts, c }); }
+        t(&mut v, l + 32.0, yt + 16.0, if x.loud { "요란한 하락 · 숏 추격 조심" } else { "조용한 하락 · 롱 물타기 조심" }, 12.0, 700, c, false);
+        t(&mut v, l + W - 12.0, yt + 16.0, format!("{:.2}배", x.ratio), 11.0, 550, Col::Muted, true);
     }
     let Some(r) = r else { return Some((v, h)) };
     // ── 지금 읽기 ──
@@ -158,6 +186,7 @@ pub fn prims(v: &[E]) -> Vec<Prim> {
             E::Chev(p) => out.push(Prim::Line { pts: p.to_vec(), c: Col::Muted, a: 1.0, lw: 1.8, dash: None, clip: Clip::No }),
             &E::Ln { x1, x2, y } => out.push(Prim::Line { pts: vec![[x1, y], [x2, y]], c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No }),
             E::T { x, y, s, size, wt, c, end } => out.push(Prim::Text { x: *x, y: *y, s: s.clone(), size: *size, wt: *wt, c: *c, a: 1.0, anchor: if *end { Anchor::End } else { Anchor::Start }, halo: false, clip: Clip::No }),
+            E::Pl { pts, c } => out.push(Prim::Line { pts: pts.clone(), c: *c, a: 1.0, lw: 1.6, dash: None, clip: Clip::No }),
         }
     }
     out
@@ -194,7 +223,7 @@ impl crate::Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| crate::draw::measure(p, s, z, wt);
         let r = ST.with(|s| s.borrow().as_ref().and_then(|s| read_now(s.sit.as_ref(), &self.feed.asset, now)));
-        if let Some((v, h)) = board(&[], &[], r.as_ref(), false, 0.0, 0.0, &measure) { crate::draw::paint(p, &prims(&v), self.origin, [0.0, 0.0, W, h], [0.0, 0.0, W, h], 1.0); }
+        if let Some((v, h)) = board(&[], &[], r.as_ref(), None, false, 0.0, 0.0, &measure) { crate::draw::paint(p, &prims(&v), self.origin, [0.0, 0.0, W, h], [0.0, 0.0, W, h], 1.0); }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
 }
@@ -242,6 +271,7 @@ mod t {
             E::Chev(p) => k("chev", p.concat().into_iter().chain([1.8]).collect(), "", col(Col::Muted, 1.0)),
             &E::Ln { x1, x2, y } => k("ln", vec![x1, x2, y], "", col(Col::Line, 1.0)),
             E::T { x, y, s, size, wt, c, end } => k("text", vec![*x, *y, *size, *wt as f64, if *end { 1.0 } else { 0.0 }], s, col(*c, 1.0)),
+            E::Pl { pts, c } => k("pl", pts.concat(), "", col(*c, 1.0)),
         }
     }
     /// 정답지 = 지금 화면의 실제 renderDirBoard 를 원본 styles.css 위 헤드리스 크로미움에서 돌린 svg 요소 전부(compare/dirb_js.mjs → dirb_layout.py) --
@@ -263,7 +293,7 @@ mod t {
             let cond: Vec<Cond> = serde_json::from_value(s["cond"].clone()).unwrap();
             let r = read_now(Some(&s["S"]).filter(|v| !v.is_null()), s["asset"].as_str().unwrap(), s["now"].as_f64().unwrap() * 1000.0);
             let (l, t0) = (s["G"]["ml"].as_f64().unwrap() + 6.0, s["G"]["mt"].as_f64().unwrap() + s["top"].as_f64().unwrap());
-            let out = board(&rows, &cond, r.as_ref(), s["fold"].as_bool().unwrap(), l, t0, &m);
+            let out = board(&rows, &cond, r.as_ref(), None, s["fold"].as_bool().unwrap(), l, t0, &m);
             let e: Vec<K> = d["els"].as_array().unwrap().iter().filter_map(exp).collect();
             let a: Vec<K> = out.as_ref().map_or(vec![], |o| o.0.iter().map(act).collect());
             assert_eq!(a.len(), e.len(), "입력 {k} 요소 수\nrtui {a:#?}\n원본 {e:#?}");
@@ -277,6 +307,30 @@ mod t {
             if let Some((v, _)) = &out { assert!(prims(v).len() > v.len()); }
         }
         assert!(total > 150, "{total}");
+    }
+
+    /// 하락의 결: 4코인·loud/quiet·2시간 안만 · 판 높이 +24 · 줄 = 구분선 + 아이콘 둘 + 글 둘 · 방향 개수엔 안 셈 · 접으면 안 그림
+    #[test]
+    fn tex_row() {
+        let v: Value = serde_json::from_str(r#"{"ok":true,"state":"loud","ratio":1.49,"asof":1000000}"#).unwrap();
+        assert!(tex_of(Some(&v), "eth", 1_000_000.0 + 3_600_000.0).is_some_and(|x| x.loud && x.ratio == 1.49));
+        assert!(tex_of(Some(&v), "soxl", 1_000_000.0).is_none());
+        assert!(tex_of(Some(&v), "eth", 1_000_000.0 + 2.1 * 3_600_000.0).is_none());
+        for st in ["mid", "none"] { let w: Value = serde_json::from_str(&format!(r#"{{"ok":true,"state":"{st}","ratio":1.0,"asof":1}}"#)).unwrap(); assert!(tex_of(Some(&w), "eth", 1.0).is_none()); }
+        let m = |s: &str, z: f64, _: u16| s.chars().count() as f64 * z * 0.6;
+        let rows = vec![Row { d: 1, name: "1h 스윙".into(), sub: "".into() }];
+        let x = Tex { loud: false, ratio: 0.71 };
+        let (a, ha) = board(&rows, &[], None, None, false, 0.0, 0.0, &m).unwrap();
+        let (b, hb) = board(&rows, &[], None, Some(&x), false, 0.0, 0.0, &m).unwrap();
+        assert_eq!(hb - ha, 24.0);
+        assert_eq!(b.len() - a.len(), 5);
+        assert!(b.iter().any(|e| matches!(e, E::T { s, c: Col::Bad, .. } if s.starts_with("조용한 하락"))));
+        assert!(b.iter().any(|e| matches!(e, E::T { s, .. } if s == "0.71배")));
+        assert!(b.iter().any(|e| matches!(e, E::T { s, .. } if s == "위 1"))); // 개수는 rows 만
+        let (_, hf) = board(&rows, &[], None, Some(&x), true, 0.0, 0.0, &m).unwrap();
+        assert_eq!(hf, 44.0);
+        assert!(board(&[], &[], None, Some(&Tex { loud: true, ratio: 2.0 }), false, 0.0, 0.0, &m).is_some()); // 줄이 없어도 결만으로 판
+        assert!(prims(&b).iter().any(|p| matches!(p, Prim::Line { lw, .. } if *lw == 1.6)));
     }
 
     /// 1초 · 숨으면·ETH 아니면 안 묻는다 · 실패 = 없음
