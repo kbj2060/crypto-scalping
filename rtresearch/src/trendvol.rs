@@ -239,3 +239,22 @@ pub fn selftest() {
     assert!((delta(&dn, &|_| true, &both, 0.8, 1, 0.0).0 .0 - 20.0).abs() < 1e-9);
     println!("trendvol selftest ok");
 }
+
+/// 시안용: ETH 최근 정시 상태(하락 추세·변동성 비) 출력 — trendvol now <klines1m parquet> <CSV 폴더>
+pub fn now(a: &[String]) {
+    let c = duckdb::Connection::open_in_memory().unwrap();
+    let q = format!("select t, c from (select t, c from read_parquet('{}/ETHUSDT-1m-2026-0[89].parquet') \
+        union all select column00::BIGINT as t, column04::DOUBLE as c from read_csv('{}/ETHUSDT-1m-2026-1*.csv', header=false, skip=1)) order by t", a[0], a[1]);
+    let mut st = c.prepare(&q).unwrap();
+    let mut rows = st.query([]).unwrap();
+    let mut k = K { t: vec![], c: vec![] };
+    while let Some(r) = rows.next().unwrap() { let t: i64 = r.get(0).unwrap(); if k.t.last() != Some(&t) { k.t.push(t); k.c.push(r.get(1).unwrap()) } }
+    let ev = events(&k);
+    println!("ts_utc,price_idx,ratio,r4,r24,state");
+    for e in ev.iter().filter(|e| e.t >= 1_790_812_800_000) {
+        let i = k.t.binary_search(&e.t).unwrap();
+        let (r4, r24) = ((k.c[i] / k.c[i - 240] - 1.0) * 1e4, (k.c[i] / k.c[i - 1440] - 1.0) * 1e4);
+        let st = if r4 < 0.0 && r24 < 0.0 { if e.ratio > 1.25 { "요란한하락" } else if e.ratio < 0.8 { "조용한하락" } else { "보통하락" } } else if r4 > 0.0 && r24 > 0.0 { "상승" } else { "-" };
+        println!("{},{:.2},{:.2},{:.0},{:.0},{}", e.t + 60_000, k.c[i], e.ratio, r4, r24, st);
+    }
+}

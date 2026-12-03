@@ -1221,6 +1221,7 @@ fn main() {
         Some("ledger") if a.get(2).map(String::as_str) == Some("stops") => ledger::stops(&a[3..]),
         Some("ledger") => ledger::run(&a[2..]),
         Some("ind") => ind::run(&a[2..]),
+        Some("trendvol") if a.get(2).map(String::as_str) == Some("now") => trendvol::now(&a[3..]),
         Some("trendvol") => trendvol::run(&a[2..]),
         Some("bounce") => bounce::run(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
