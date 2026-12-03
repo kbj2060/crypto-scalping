@@ -22,7 +22,8 @@ pub fn win_btns(g: &Geo, measure: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Prim>,
     let cur = win();
     let lab = |d: u32| format!("{d}d");
     let ws: Vec<f64> = DAYS.iter().map(|&d| measure(&lab(d), 10.0, if d == cur { 800 } else { 600 }) + 14.0).collect();
-    let (y, mut x) = (g.mt - 16.0, g.trade_x0 + 4.0 - 2.0 - 6.0 - ws.iter().sum::<f64>() - 4.0);
+    // 12-03 펜 메모 «청산 데이터 구분 단추 자리가 안 맞다 → 청산 프로파일 쪽으로»: 기둥이 왼쪽(시안 B)이면 왼쪽 블록 위 줄(기둥 머리 글 위)
+    let (y, mut x) = match g.cols_left() { Some((x0, _)) => (g.mt - 32.0, x0), None => (g.mt - 16.0, g.trade_x0 + 4.0 - 2.0 - 6.0 - ws.iter().sum::<f64>() - 4.0) };
     let (mut v, mut hits) = (vec![], vec![]);
     for (k, &d) in DAYS.iter().enumerate() {
         let (w, on) = (ws[k], d == cur);

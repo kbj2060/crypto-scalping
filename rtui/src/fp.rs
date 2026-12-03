@@ -97,7 +97,7 @@ impl Geo {
     /// FP_LIN(8739 · 넓은 2단): 레인이 플롯 안 바닥 -- 1단은 레인이 플롯 아래(quad_y = 플롯 바닥 + 6)
     pub fn lin(&self) -> bool { self.quad_y < self.plot_bottom }
     /// 12-03 시안 B: 체결·델타·청산 기둥이 플롯 왼쪽(반전 블록) -- (블록 왼쪽, 오른쪽)
-    pub fn cols_left(&self) -> Option<(f64, f64)> { let x0 = self.t_anc - self.trade_w; (x0 < self.ml).then_some((x0, self.c_tpo + self.dt_w + 6.0)) } // + 6 = 청산 막대·곡선 바닥선(colX0 + colW 너머 ~5px)
+    pub fn cols_left(&self) -> Option<(f64, f64)> { let x0 = self.t_anc - self.trade_w; (self.trade_w > 0.0 && self.dt_w > 0.0 && x0 < self.ml).then_some((x0, self.c_tpo + self.dt_w + 6.0)) } // + 6 = 청산 막대·곡선 바닥선(colX0 + colW 너머 ~5px)
     /// 12-03 펜 메모 «레인 바탕이 투명해 뒤 차트가 비친다»: 가격 그림(자르기 Plot·겹침 선·칩)의 바닥 = 레인 바탕 윗변(LANE_IN) · 아니면 플롯 바닥
     pub fn pb_price(&self) -> f64 { if self.lin() { self.quad_y - 8.5 } else { self.plot_bottom } }
 }
@@ -529,13 +529,15 @@ fn pill(g: &Geo, shown: f64, real_y: f64, dp: usize, pill_w: &dyn Fn(f64, usize)
     let s = tnum(&s0);
     let tw = measure(&s, 14.0, 800);
     let bw0 = pill_w(tw, s0.len()); // pillW 4418
+    // 12-03 사용자 «현재가 라벨이 호가 프로파일을 가린다 → 왼쪽 청산 프로파일로»: 기둥이 왼쪽(시안 B)이면 알약 = 왼쪽 블록 왼쪽 끝(청산 기둥 위)
+    let x0 = g.cols_left().map_or(g.x_rr - bw0, |b| b.0);
     let mut pill = vec![
-        Prim::Rect { x: g.x_rr - bw0, y: label_y - 9.0, w: bw0, h: 18.0, c: Col::Ink, a: 1.0, rx: 9.0, clip: Clip::No },
-        Prim::Text { x: g.x_rr - 9.0, y: label_y + 4.5, s, size: 14.0, wt: 800, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No },
+        Prim::Rect { x: x0, y: label_y - 9.0, w: bw0, h: 18.0, c: Col::Ink, a: 1.0, rx: 9.0, clip: Clip::No },
+        Prim::Text { x: x0 + bw0 - 9.0, y: label_y + 4.5, s, size: 14.0, wt: 800, c: Col::OnFill, a: 1.0, anchor: Anchor::End, halo: false, clip: Clip::No },
     ];
     // 2026-11-29 마이크로 = 알약 테두리색(사용자 시안 B · book.rs qi_now · bookTicker |QI| ≥ 문턱 · 1~15초 앞 방향): 초록 = 매수 호가가 두껍다 · 진하기 = 세기
     if let Some(qi) = crate::book::qi_now() {
-        pill.insert(0, Prim::Rect { x: g.x_rr - bw0 - 2.5, y: label_y - 11.5, w: bw0 + 5.0, h: 23.0, c: if qi > 0.0 { Col::Good } else { Col::Bad }, a: 0.4 + 0.6 * qi.abs().min(1.0), rx: 11.5, clip: Clip::No });
+        pill.insert(0, Prim::Rect { x: x0 - 2.5, y: label_y - 11.5, w: bw0 + 5.0, h: 23.0, c: if qi > 0.0 { Col::Good } else { Col::Bad }, a: 0.4 + 0.6 * qi.abs().min(1.0), rx: 11.5, clip: Clip::No });
     }
     pill
 }

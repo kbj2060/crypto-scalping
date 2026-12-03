@@ -220,7 +220,7 @@ fn y_max(l: &L, opt_h: f64, view_h: f64) -> f64 { (tops(l, opt_h)[4] + l.hs[4] +
 /// 카드 제목 뒤 글 왼쪽(.opt-card-head gap 12 · 제목 자간 −.005em(17px = −0.085/글자))
 fn sub_x(p: &Painter, l: &L, s: &str) -> f64 { l.x + TITLE_X - X + crate::draw::measure(p, s, 17.0, crate::draw::DISPLAY) - 0.085 * s.chars().count() as f64 + 12.0 }
 /// 한 장 흐름 값(배치 · 카드 위 · 흐름 · 창 · 갈래) -- 카드 그리기가 같이 쓴다
-struct Fx { l: L, t: [f64; 5], y: f64, sr: Rect, wide: bool, narrow: bool, tick: bool, remeasure: bool, bar_dy: f32, now: f64 }
+struct Fx { l: L, t: [f64; 5], y: f64, sr: Rect, wide: bool, narrow: bool, tick: bool, remeasure: bool, bar_dy: f32, now: f64, /** 주문 선 오른쪽 끝(열린 서랍 왼쪽 -- 12-03 선이 서랍 위로 안 올라오게) */ cut: f32 }
 impl Fx {
     /// 페이지 px → 화면
     fn off(&self, x: f64, yy: f64) -> Pos2 { pos2(x as f32, (yy - self.y) as f32) }
@@ -366,7 +366,8 @@ impl Page {
         let pkey = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new();
             for v in [y, sr.width() as f64, sr.height() as f64, self.opt_h] { v.to_bits().hash(&mut h); }
             (lt, wide, side, tick, narrow, &self.asset).hash(&mut h); h.finish() };
-        let fx = Fx { l, t, y, sr, wide, narrow, tick, remeasure, bar_dy, now };
+        let cut = if wide && side { dl as f32 } else { drawer.and_then(|d| d.1).map_or(sr.max.x, |r| r.min.x) };
+        let fx = Fx { l, t, y, sr, wide, narrow, tick, remeasure, bar_dy, now, cut };
         let mut drawn: Vec<(&'static str, [f64; 4])> = vec![];
         let (sc, want, pt) = self.cards(ui, &fx, &p, &top, pkey, pt, &mut drawn);
         if wide { self.side_ui(ui, now, &l, tab_r, side, dl, lt); }
@@ -505,7 +506,7 @@ impl Page {
                         }
                         crate::dirb::fold_clear();
                         sc = ch.ui(ui, now);
-                        crate::ordui::paint(ui, ch.origin, ch.geo, l.fpw.map_or(l.chart[2], |f| f[0]) as f32, Rect::from_min_max(pos2(0.0, if narrow || wide { 0.0 } else { APP_H as f32 }), sr.max), now);
+                        crate::ordui::paint(ui, ch.origin, ch.geo, l.fpw.map_or(l.chart[2], |f| f[0]) as f32, Rect::from_min_max(pos2(0.0, if narrow || wide { 0.0 } else { APP_H as f32 }), pos2(fx.cut, sr.max.y)), now);
                     }
                     let cb = l.fpw.map_or(l.chart, |f| [8.0, y, f[0], f[1]]); // 전체화면 = 화면 8,0(페이지 px = 흐름 더함)
                     drawn.push(("chart", cb));
@@ -687,7 +688,7 @@ impl Page {
         if side {
             let r = Rect::from_min_max(pos2(dl as f32, 0.0), sr.max);
             for k in 1..=10 { let a = (0.42 * (1.0 - k as f32 / 11.0) * 0.18 * 255.0) as u8; sp.rect_filled(Rect::from_min_max(pos2(r.min.x - k as f32 * 3.0, 0.0), pos2(r.min.x, sr.max.y)), 0.0, Color32::from_black_alpha(a)); } // 그림자(−14 0 36 · 엷게)
-            sp.rect_filled(r, 0.0, crate::draw::rgba(crate::fp::Col::ChartBg, 1.0));
+            sp.rect_filled(r, 0.0, crate::draw::cover(1.0)); // 12-03 글래스에서도 불투명
             sp.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, line));
             sp.line_segment([pos2(dl as f32 + 14.0, 46.5), pos2(sr.max.x - 12.0, 46.5)], Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::SoftLine, 1.0)));
             for i in 0..self.cards.len() {
@@ -704,7 +705,7 @@ impl Page {
             }
         }
         let hov = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| tr.contains(q));
-        let bg = if side { Color32::from_rgb(46, 52, 62) } else if lt { Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(22, 26, 34) };
+        let bg = if side && lt { Color32::from_rgb(0xfa, 0xfb, 0xfd) } else if side { Color32::from_rgb(46, 52, 62) } else if lt { Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(22, 26, 34) };
         let cr = egui::CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 };
         sp.rect(tr, cr, bg, Stroke::new(1.0, line), egui::StrokeKind::Inside);
         let ic = crate::draw::rgba(if side || hov { crate::fp::Col::Text } else { crate::fp::Col::Muted }, 1.0);
@@ -737,7 +738,7 @@ impl Page {
         let line = crate::draw::rgba(crate::fp::Col::Line, 1.0);
         if let Some(r) = panel {
             for k in 1..=10 { let a = (0.42 * (1.0 - k as f32 / 11.0) * 0.18 * 255.0) as u8; sp.rect_filled(Rect::from_min_max(pos2(r.min.x - k as f32 * 3.0, r.min.y), pos2(r.min.x, r.max.y)), 0.0, Color32::from_black_alpha(a)); }
-            sp.rect_filled(r, 0.0, crate::draw::rgba(crate::fp::Col::ChartBg, 1.0));
+            sp.rect_filled(r, 0.0, crate::draw::cover(1.0)); // 12-03 글래스에서도 불투명
             sp.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, line));
             let tick = crate::tick::on();
             for i in 0..self.cards.len() {
@@ -754,7 +755,8 @@ impl Page {
         }
         let open = panel.is_some();
         let hov = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| tab.contains(q));
-        let bg = if open { Color32::from_rgb(46, 52, 62) } else if lt { Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(22, 26, 34) };
+        let bg = if open && lt { Color32::from_rgb(0xfa, 0xfb, 0xfd) } else if open { Color32::from_rgb(46, 52, 62) } else if lt { // 12-03 글래스: 열린 손잡이도 밝게(어두운 바탕에 어두운 글이었다)
+            Color32::from_rgb(0xdf, 0xe4, 0xee) } else { Color32::from_rgb(22, 26, 34) };
         sp.rect(tab, egui::CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 }, bg, Stroke::new(1.0, line), egui::StrokeKind::Inside);
         let ic = crate::draw::rgba(if open || hov { crate::fp::Col::Text } else { crate::fp::Col::Muted }, 1.0);
         let (cx, mut ty) = (tab.center().x, tab.min.y + 12.0);
