@@ -5,24 +5,24 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-const D0: i64 = 1_789_430_400 / 60; // 2026-09-15 00:00 UTC (분)
-const SPLIT: i64 = 1_794_355_200 / 60; // 2026-11-11 — 설계 | 시험
-const D1: i64 = 1_796_169_600 / 60; // 2026-12-02 — 테이프 끝
-const NF: usize = 11;
+pub(crate) const D0: i64 = 1_789_430_400 / 60; // 2026-09-15 00:00 UTC (분)
+pub(crate) const SPLIT: i64 = 1_794_355_200 / 60; // 2026-11-11 — 설계 | 시험
+pub(crate) const D1: i64 = 1_796_169_600 / 60; // 2026-12-02 — 테이프 끝
+pub(crate) const NF: usize = 11;
 const FN: [&str; NF] = ["d1", "d5", "d15", "r15", "r60", "r240", "pos4h", "poc4h", "absorb", "whale15", "vol5"];
 const OUT: &str = "tmp/ledger_fp_20261203";
 
-struct Bars { c: Vec<f64>, hi: Vec<f64>, lo: Vec<f64>, b: Vec<f64>, s: Vec<f64>, wb: Vec<f64>, ws: Vec<f64>, bad: Vec<bool>, poc: Vec<f64>, sig: Vec<f64> }
+pub(crate) struct Bars { pub c: Vec<f64>, pub hi: Vec<f64>, pub lo: Vec<f64>, pub b: Vec<f64>, pub s: Vec<f64>, pub wb: Vec<f64>, pub ws: Vec<f64>, pub bad: Vec<bool>, pub poc: Vec<f64>, pub sig: Vec<f64>, pub n: Vec<f64> }
 
-fn load(lake: &str) -> Bars {
+pub(crate) fn load(lake: &str) -> Bars {
     let n = (D1 - D0) as usize;
     let c = duckdb::Connection::open_in_memory().unwrap();
     let src = format!("read_parquet('{lake}/date=*/*.parquet')");
     let (mut cl, mut hi, mut lo) = (vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n]);
-    let (mut b, mut s, mut wb, mut ws) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    let (mut b, mut s, mut wb, mut ws, mut nn) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]);
     let mut st = c.prepare(&format!(
         "select ts_sec, sum(price_bin*(buy_qty+sell_qty))/sum(buy_qty+sell_qty)*0.1, min(price_bin)*0.1, max(price_bin)*0.1, \
-         sum(buy_qty), sum(sell_qty), sum(coalesce(whale_buy_qty,0)), sum(coalesce(whale_sell_qty,0)) \
+         sum(buy_qty), sum(sell_qty), sum(coalesce(whale_buy_qty,0)), sum(coalesce(whale_sell_qty,0)), sum(coalesce(buy_n,0)+coalesce(sell_n,0))::DOUBLE \
          from {src} where buy_qty+sell_qty>0 group by 1 order by 1")).unwrap();
     let mut rows = st.query([]).unwrap();
     while let Some(r) = rows.next().unwrap() {
@@ -34,7 +34,7 @@ fn load(lake: &str) -> Bars {
         cl[m] = g(1); // 초 순서라 마지막 초가 남는다
         hi[m] = if hi[m].is_nan() { g(3) } else { hi[m].max(g(3)) };
         lo[m] = if lo[m].is_nan() { g(2) } else { lo[m].min(g(2)) };
-        b[m] += g(4); s[m] += g(5); wb[m] += g(6); ws[m] += g(7);
+        b[m] += g(4); s[m] += g(5); wb[m] += g(6); ws[m] += g(7); nn[m] += g(8);
     }
     // 빈 분: 직전 종가 이어 쓰기 · 연속 5분 이상 빈 분 = 구멍
     let mut bad = vec![false; n];
@@ -77,21 +77,21 @@ fn load(lake: &str) -> Bars {
             sig[m] = ((s2 - s1 * s1 / 1440.0) / 1439.0).max(1e-12).sqrt();
         }
     }
-    Bars { c: cl, hi, lo, b, s, wb, ws, bad, poc, sig }
+    Bars { c: cl, hi, lo, b, s, wb, ws, bad, poc, sig, n: nn }
 }
 
 impl Bars {
-    fn n(&self) -> usize { self.c.len() }
+    pub(crate) fn n(&self) -> usize { self.c.len() }
     /// 피쳐 창(τ−1439..τ — σ·vol5 가 24h 를 봄) 과 라벨 창(τ+1..τ+h) 모두 구멍 없음
-    fn ok(&self, t: usize, h: usize) -> bool {
+    pub(crate) fn ok(&self, t: usize, h: usize) -> bool {
         t >= 1440 && t + h < self.n() && !self.bad[t - 239..=t + h].iter().any(|&x| x) && self.c[t].is_finite() && self.sig[t].is_finite() && self.poc[t].is_finite()
     }
-    fn lab(&self, t: usize, h: usize, s: f64) -> f64 { (self.c[t + h] / self.c[t] - 1.0) * s * 1e4 }
-    fn dlt(&self, t: usize, k: usize) -> f64 {
+    pub(crate) fn lab(&self, t: usize, h: usize, s: f64) -> f64 { (self.c[t + h] / self.c[t] - 1.0) * s * 1e4 }
+    pub(crate) fn dlt(&self, t: usize, k: usize) -> f64 {
         let (b, s): (f64, f64) = (self.b[t + 1 - k..=t].iter().sum(), self.s[t + 1 - k..=t].iter().sum());
         if b + s > 0.0 { (b - s) / (b + s) } else { 0.0 }
     }
-    fn feat(&self, t: usize, s: f64) -> [f64; NF] {
+    pub(crate) fn feat(&self, t: usize, s: f64) -> [f64; NF] {
         let p = self.c[t];
         let r = |k: usize| (p / self.c[t - k] - 1.0) * s / (self.sig[t] * (k as f64).sqrt());
         let (mut hi, mut lo) = (f64::MIN, f64::MAX);
@@ -130,8 +130,8 @@ fn entries(path: &str, bars: &Bars) -> Vec<Entry> {
     v
 }
 
-fn day(t: usize) -> usize { t / 1440 }
-fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len() as f64 }
+pub(crate) fn day(t: usize) -> usize { t / 1440 }
+pub(crate) fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len() as f64 }
 
 /// 일 블록 붓스트랩: 값 (분, 값) → (평균, 단측90 하한, 95% 하한, 95% 상한)
 fn dboot(v: &[(usize, f64)]) -> (f64, f64, f64, f64) {
@@ -143,7 +143,7 @@ fn dboot(v: &[(usize, f64)]) -> (f64, f64, f64, f64) {
 }
 
 /// L2 로지스틱(절편 벌점 없음) 뉴턴법. x 는 표준화된 행, 반환 w[0]=절편.
-fn logit(x: &[[f64; NF]], y: &[f64], lam: f64) -> [f64; NF + 1] {
+pub(crate) fn logit(x: &[[f64; NF]], y: &[f64], lam: f64) -> [f64; NF + 1] {
     const K: usize = NF + 1;
     let mut w = [0.0; K];
     for _ in 0..30 {
@@ -379,7 +379,7 @@ pub fn selftest() {
     // 라벨·피쳐 경계: 피쳐는 τ 까지만 — τ+1 이후를 바꿔도 피쳐 불변
     let n = 3000;
     let mut b = Bars { c: (0..n).map(|i| 100.0 + (i as f64 * 0.1).sin()).collect(), hi: vec![0.0; n], lo: vec![0.0; n], b: vec![1.0; n], s: vec![1.0; n],
-        wb: vec![0.0; n], ws: vec![0.0; n], bad: vec![false; n], poc: vec![100.0; n], sig: vec![1e-3; n] };
+        wb: vec![0.0; n], ws: vec![0.0; n], bad: vec![false; n], poc: vec![100.0; n], sig: vec![1e-3; n], n: vec![0.0; n] };
     b.hi = b.c.iter().map(|c| c + 0.05).collect();
     b.lo = b.c.iter().map(|c| c - 0.05).collect();
     let f0 = b.feat(2000, 1.0);
