@@ -1118,6 +1118,9 @@ svg {
 .acct-cal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .acct-cal-head .muted { margin-left: auto; font-size: 12px; }
 .acct-cal-head .chip:disabled { opacity: .35; cursor: default; }
+/* 2026-12-03 펜 메모 «달력 월 바꾸는 단추가 너무 투박» -- .chip 규칙이 .chipset 안에만 있어 브라우저 기본 단추(회색 바탕·검정 테)로 그려졌다 → 칩 꼴(유리 바탕·선 테·둥근 7) */
+.acct-cal-head .chip { box-sizing: border-box; height: 21px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--glass); color: var(--muted); font: 700 14px/1 var(--font-sans, inherit); cursor: pointer; }
+.acct-cal-head .chip:hover:not(:disabled) { color: var(--text); border-color: var(--hover-line); }
 .acct-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.1fr); gap: 3px; }
 .acct-cal .dow { text-align: center; font-size: 10.5px; color: var(--muted); }
 .acct-cal .d { min-height: 46px; padding: 3px 5px; border-radius: 6px; display: grid; align-content: space-between; background: color-mix(in srgb, var(--ink) 3%, transparent); }
