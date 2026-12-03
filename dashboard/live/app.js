@@ -6020,6 +6020,21 @@ function rrCells(cell) {
     ratio ? `<span class="rr-r"><span class="rr-v">평소의 ${f2(ratio)}배</span><small class="rr-v2">1시간 σ ${f2(o.sigma60_pct)}%</small></span>` : "");
   return c15 + c60;
 }
+// 2026-12-03 «하락의 결» 행(사용자 시안 A · rtui fc::tex 와 같은 칸): 4코인·응답 ok·정시 2시간 안이면 행(상태가 보통·하락 아님이어도 남김 -- 높이가 안 들썩이게) · 아니면 행 없음.
+//   게이지 = 앞 1시간과 같은 0.4~2.5배 로그 · 띠 0.8(조용)·1.25(요란) · 오른쪽 = 경고 + «평소의 N배».
+function texCell(cell) {
+  const v = latestTrendTex;
+  if (!v || v.ok !== true || !TEX_ASSETS.has(activeSnapshotAsset) || Date.now() - Number(v.asof) > 2 * 3600e3 || !(Number(v.ratio) > 0)) return "";
+  const r = Number(v.ratio), st = v.state, f2 = (x) => x.toFixed(2);
+  const X = (x) => Math.max(0, Math.min(100, 50 + Math.log(x) / Math.log(2.5) * 50)).toFixed(1);
+  const [c, main, warn, col] = st === "loud" ? ["trd", "요란", "숏 추격 조심", "var(--warn)"] : st === "quiet" ? ["dn", "조용", "롱 물타기 조심", "var(--bad)"] : st === "mid" ? ["flat", "보통", "", ""] : ["flat", "하락 아님", "", ""];
+  const g = `<span class="d4g" aria-hidden="true"><i class="z rq" style="width:${X(0.8)}%"></i><i class="z rl" style="left:${X(1.25)}%"></i><u style="left:${X(r)}%"></u></span>`;
+  const tip = "하락의 결 — 하락 추세(4h·24h 둘 다 −)에서 지난 24h 변동성 ÷ 직전 30일 정시 중앙. 1.25배 넘음 = 요란(4~12h 되돌림 쪽) · 0.8배 미만 = 조용(이어짐 쪽).\n"
+    + "요란한 하락 뒤 4h 평균 +9~21bp 되오름(새 표본 9/9 코인) · 되오를 확률 55% 대 보통 53% · 조용할 땐 보통보다 4h 평균 4.8bp 더 이어짐 — 방향 신호가 아니라 경고 · 단독 매매는 수수료 뒤 0.\n"
+    + `지금: 4h ${Number(v.r4_bp).toFixed(0)}bp · 24h ${Number(v.r24_bp).toFixed(0)}bp · ${new Date(Number(v.asof) + 9 * 3600e3).toISOString().slice(11, 16)} KST 정시`;
+  const right = `<span class="rr-r">${warn ? `<span class="rr-v" style="color:${col}">${warn}</span><small class="rr-v2">평소의 ${f2(r)}배</small>` : `<span class="rr-v">평소의 ${f2(r)}배</span>`}</span>`;
+  return cell("하락의 결", c, main, `평소의 ${f2(r)}배`, tip, g, "", null, right);
+}
 // ⑤ 예측 줄(시장 맥락 판 아래, 사용자 시안 B): 지금 추세 → 15분·1시간 예측(10-28) → 4h 예측(+변동성) → 7일(4~13주는 10-28 Macro Trend 카드로). sec = renderMarketCtx 의 판 틀(? 설명).
 function fcRowHtml(sec) {
   const t = latestTrend && latestTrend.ok ? latestTrend : null, ds = latestDirSig && latestDirSig.ok ? latestDirSig : {};
@@ -6120,7 +6135,7 @@ function fcRowHtml(sec) {
   return `<div class="mc-sec mc-fc"><h4>${eth ? fcSum : ""}${mcTipBtn("q_fc", "⑤ 예측 · 지금에서 멀리")}</h4><div class="fc-row">`
     + (t ? fcTrendCell(t, cell)
          : cell("지금 추세", "flat now", "-", "불러오는 중", "지금 추세"))
-    + sCell("15m", "15분", 3, 1) + (eth ? srLeanCell(cell) : "") + sCell("1h", "1시간", 12, 2)
+    + texCell(cell) + sCell("15m", "15분", 3, 1) + (eth ? srLeanCell(cell) : "") + sCell("1h", "1시간", 12, 2)
     + cell("4h 예측", g4 && !old4 ? cls(g4.signal) : "flat", g4 ? word(g4.signal) : "-", d4Sub, d4Tip, d4Gauge, "", "4h")
     + rbCell + rrCells(cell)
     + `</div>${predXsecHtml()}</div>`;   // 2026-10-28 사용자 «4~13주 예측은 Macro Trend 카드로 대체» -- z91 칸 뺌(서버 계산·전진 판정 2027-06 은 그대로)

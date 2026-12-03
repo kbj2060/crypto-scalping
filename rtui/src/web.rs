@@ -106,6 +106,7 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>) {
         "DirShort" => c.feed.on_dirs(body.as_deref()),
         "PredRec" => c.feed.on_pred(body.as_deref()),
         "Trend" => c.feed.on_fc(feed::Kind::Trend, body.as_deref()),
+        "Tex" => c.feed.on_fc(feed::Kind::Tex, body.as_deref()),
         "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body.as_deref()),
         "OpenRev" => c.feed.on_fc(feed::Kind::OpenRev, body.as_deref()),
         "Band" => c.feed.on_fc(feed::Kind::Band, body.as_deref()),
