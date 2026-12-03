@@ -65,7 +65,7 @@ fn events(k: &K) -> Vec<Ev> {
 }
 
 /// 날짜 블록 부트스트랩: 날마다 합 벡터 → stat(합) · (추정, 단측90 하한, 95% 하한, 95% 상한)
-fn bootn(days: &BTreeMap<i64, Vec<f64>>, stat: &dyn Fn(&[f64]) -> f64) -> (f64, f64, f64, f64) {
+pub(crate) fn bootn(days: &BTreeMap<i64, Vec<f64>>, stat: &dyn Fn(&[f64]) -> f64) -> (f64, f64, f64, f64) {
     let v: Vec<&Vec<f64>> = days.values().collect();
     if v.is_empty() { return (f64::NAN, f64::NAN, f64::NAN, f64::NAN) }
     let m = v[0].len();
