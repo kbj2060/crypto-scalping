@@ -1443,8 +1443,11 @@ async function epLegPress(b) {   // 2026-11-11 분할 익절·손절 조각: −
   } else {
     const w = legs.map((g) => Math.max(1, Math.min(9, Math.round(Number(g.w) || 1))));
     const nw = Math.max(1, Math.min(9, w[i] + (act === "plus" ? 1 : -1)));
-    if (nw === w[i]) return;
-    w[i] = nw; q = `act=weights&w=${w.join(",")}`;
+    // 2026-12-03 펜 메모 «50%/50% 에서 + 는 되는데 − 가 안 된다»: 무게가 바닥 1 이면 − = 나머지 조각을 1씩(그 조각 몫이 준다 · 50/50 → 33/67)
+    if (nw === w[i] && act !== "plus" && w.some((x, j) => j !== i && x < 9)) w.forEach((x, j) => { if (j !== i) w[j] = Math.min(9, x + 1); });
+    else if (nw === w[i]) return;
+    else w[i] = nw;
+    q = `act=weights&w=${w.join(",")}`;
   }
   epLnBusy = true; redraw();
   const [symbol, side] = key.split(":");

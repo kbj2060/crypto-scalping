@@ -871,8 +871,10 @@ impl St {
         } else {
             let mut w: Vec<f64> = legs.iter().map(|g| { let x = nz(&g["w"]); (if x == 0.0 { 1.0 } else { x }).round().clamp(1.0, 9.0) }).collect();
             let nw = (w[i] + if act == "plus" { 1.0 } else { -1.0 }).clamp(1.0, 9.0);
-            if nw == w[i] { return; }
-            w[i] = nw; q = format!("act=weights&w={}", w.iter().map(|x| num_str(*x)).collect::<Vec<_>>().join(","));
+            // 12-03 펜 메모 «50%/50% 에서 + 는 되는데 − 가 안 된다»: 무게가 바닥 1 이면 − = 나머지 조각을 1씩(그 조각 몫이 준다 · 50/50 → 33/67) -- JS epLegPress 와 같은 식
+            if nw == w[i] && act != "plus" && w.iter().enumerate().any(|(j, x)| j != i && *x < 9.0) { for (j, x) in w.iter_mut().enumerate() { if j != i { *x = (*x + 1.0).min(9.0); } } }
+            else if nw == w[i] { return; } else { w[i] = nw; }
+            q = format!("act=weights&w={}", w.iter().map(|x| num_str(*x)).collect::<Vec<_>>().join(","));
         }
         self.ep_busy = true;
         let (symbol, side) = key.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();

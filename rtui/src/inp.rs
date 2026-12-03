@@ -72,7 +72,9 @@ pub struct St {
     pub ta: (String, bool, String), save_k: (String, String),
     pub wrong: Option<Vec<Value>>, wrong_at: f64, pub wbusy: bool, pub wst: String, pub win: String, pub wtag: String, wpost: Option<Value>,
     /// 끊긴 응답 버리기(코인 바꾼 뒤 옛 코인 응답) -- 종류별 나가 있는 수 · 버릴 수
-    inflight: HashMap<String, u32>, drop: HashMap<String, u32>,
+    /// 12-03 펜 메모 «코인을 바꿀 때마다 캔들이 잘 안 그려져 새로고침» -- 코인 세대(coin_gen · pick 마다 +1)와 나간 요청마다 그때 세대(«차례|종류|주소» → 세대).
+    ///   옛 방식(종류별 «나간 수만큼 다음 답을 버림»)은 새 코인 답이 옛 답보다 먼저 오면 새 답을 버리고 옛 코인 답을 받았다(5분 이력이면 5분 동안 옛 코인 캔들).
+    coin_gen: u32, sent_gen: HashMap<String, u32>,
     pub hits: Vec<([f64; 4], Hit)>,
     /** 시험(test_hits): 지난 장의 메모·오답노트 칸 자리(화면 px) */ pub rects: (Option<[f64; 4]>, Option<[f64; 4]>),
     /** 한 화면(page.rs): 차트 상자 왼쪽 위에서 [줄 오른쪽 끝 dx, 줄 위 dy, 지표 단추 오른쪽 끝 dx, 지표 단추 위 dy] -- 원본 1920 은 지표 단추가 차트 위(#fpLineSwitch) · 나머지는 맨 위 줄 */ pub at: Option<[f64; 4]>,
@@ -142,15 +144,15 @@ impl St {
         if !ASSETS.contains(&a) || a == self.active { return false; }
         self.active = a.into();
         self.store("snapAsset", a.into());
-        for (k, n) in &self.inflight { self.drop.insert(k.clone(), *n); }
+        self.coin_gen += 1;
         true
     }
     /// web.rs flush: 나가는 받기 종류 세기
-    pub fn sent(&mut self, kinds: impl Iterator<Item = String>) { for k in kinds { *self.inflight.entry(k).or_default() += 1; } }
+    pub fn sent(&mut self, reqs: impl Iterator<Item = String>) { for k in reqs { self.sent_gen.insert(k, self.coin_gen); } }
     /// web.rs on_get: 코인을 바꾸기 전에 나간 응답이면 참(버린다)
     pub fn stale(&mut self, kind: &str) -> bool {
-        if let Some(n) = self.inflight.get_mut(kind) { *n = n.saturating_sub(1); }
-        match self.drop.get_mut(kind) { Some(n) if *n > 0 => { *n -= 1; true } _ => false }
+        // kind = «차례|종류|주소»(web.rs on_get) · 모르는 요청(기록 전 · 같은 주소 두 번 기다림의 둘째)은 지금 것으로 본다
+        self.sent_gen.remove(kind).is_some_and(|g| g != self.coin_gen)
     }
 
     // ── 테마 ──
@@ -900,6 +902,19 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
 
 #[cfg(test)]
 mod t {
+    /// 12-03 코인을 바꾼 뒤 옛 코인 답만 버린다 -- 새 코인 답이 먼저 와도(옛 방식은 이때 새 답을 버리고 옛 답을 받았다)
+    #[test]
+    fn stale_by_generation() {
+        let mut s = St::new();
+        s.active = "eth".into();
+        s.sent(["0|History|/api/market-history?asset=eth".to_string()].into_iter());
+        assert!(s.pick("sol"));
+        s.sent(["0|History|/api/market-history?asset=sol".to_string()].into_iter());
+        assert!(!s.stale("0|History|/api/market-history?asset=sol"), "새 코인 답이 먼저 와도 받는다");
+        assert!(s.stale("0|History|/api/market-history?asset=eth"), "옛 코인 답은 버린다");
+        assert!(!s.stale("0|History|/api/unknown"), "모르는 요청은 받는다");
+    }
+
     use super::*;
     fn js() -> Value {
         let p = std::env::var("INP_JS").unwrap_or_else(|_| format!("{}/compare/fixture/inp_js.json", env!("CARGO_MANIFEST_DIR")));
