@@ -2,7 +2,7 @@
 //!   지나간 칸 지우기 = liq_profile.js sweep 27~40 · liveTp 41~53 · livePrice 54~58).
 //! 자료 = 같은 출처: 1일 /api/liquidation-map(30초 -- app.js LIQUIDATION_MAP_POLL_MS) · 7일 이상 /api/liquidation-map/tiers?days=(60초) · /api/liq-tab(10분 · 일봉 = 가로 범위 · 가격 대체값) ·
 //!   허브 «모든 종목» 가격(latestLivePriceByAsset) · 지나간 칸 = 지도 뒤 5분봉 고저(/api/market-history).
-//! 안 옮긴 것: 머리(제목 «청산맵» · «추정» 꼬리표 · 원천 버튼 1일…1년·실측 7일·HL 고래 -- 기간은 ?lad= 로 고정) · 실측 7일·HL 고래 원천 · 호버 툴팁(el._hit) ·
+//! 안 옮긴 것: 머리(제목 «청산맵» · «추정» 꼬리표 · 원천 버튼 1일…1년·실측 7일·HL 고래 -- 기간은 ?lad= 로 고정) · 실측 7일·HL 고래 원천 ·
 //!   «내 청산가» 선·범례(계좌 포지션) · 시장 맥락 mid 가격 대체(허브 가격 → liq-tab 가격만) · 좁은 화면 범례 줄바꿈.
 //! ponytail: 지나간 범위는 그릴 때마다 지금가를 한 표본으로 넣는다(원본 = 5초 tick·풋프린트 기둥이 부를 때) -- 더 자주 지운다. 같게 하려면 표본을 5초 tick 에만.
 use crate::data::{Candle, iso_ms, to_fixed};
@@ -110,29 +110,14 @@ pub fn scene(mp: Option<&Map>, tab: Option<&Value>, nd: usize, p: f64, w: f64, h
     if !(p > 0.0) { return None; }
     let narrow = w < 420.0;
     let (l, r, tp, bt) = (if narrow { 44.0 } else { 62.0 }, if narrow { 44.0 } else { 62.0 }, 26.0, 22.0);
-    let (ch, xr) = (h - tp - bt, w - r);
-    let days = tab.and_then(|t| t["days"].as_array()).map_or(&[][..], |v| &v[..]);
-    let (d_lo, d_hi) = lad_range(days, nd, p);
+    let ch = h - tp - bt;
+    let (xr, d_lo, d_hi, stp) = lad_x(tab, nd, p, w, l, r);
     let sp = d_hi - d_lo;
     let x = |d: f64| l + (xr - l) * (d - d_lo) / sp;
-    let stp = [0.25, 0.5, 1.0, 2.0].into_iter().find(|q| sp / q <= (xr - l) / 3.0).unwrap_or(2.0);
     let bw = ((xr - l) * stp / sp - 1.0).max(1.0);
-    let in_r = |d: f64| d >= d_lo && d <= d_hi;
-    let g_of = |d: f64| { let r = round(d / 0.25); if r != 0.0 { r.signum() * (r.abs() * 0.25 / stp - 1e-9).ceil() } else { 0.0 } };
-    let d_of = |g: f64| if g != 0.0 { g.signum() * ((g.abs() - 1.0) * stp + (stp + 0.25) / 2.0) } else { 0.0 };
     let mp = mp?;
     let fu = |v: f64| if mp.share { pc(v, if v >= 0.1 { 0 } else { 1 }) } else { usd(v) };
-    // 묶음 G(쪽마다 stp 폭) -- 키 차례도 JS 객체 그대로
-    let (mut bk, mut at): (Vec<(i64, (f64, [f64; 4], f64))>, HashMap<i64, usize>) = (vec![], HashMap::new());
-    for (g, parts) in &mp.rows {
-        let d = *g as f64 * 0.25;
-        if !in_r(d) { continue; }
-        let gg = g_of(d);
-        let i = *at.entry(gg as i64).or_insert_with(|| { bk.push((gg as i64, (d_of(gg), [0.0; 4], 0.0))); bk.len() - 1 });
-        let o = &mut bk[i].1;
-        for j in 0..4 { o.1[j] += parts[j]; o.2 += parts[j]; }
-    }
-    let bars: Vec<(f64, [f64; 4], f64)> = js_order(bk).into_iter().map(|q| q.1).collect();
+    let bars: Vec<(f64, [f64; 4], f64)> = lad_bins(mp, d_lo, d_hi, stp).into_iter().map(|q| q.1).collect();
     let mx = bars.iter().map(|b| b.2).fold(1e-12, f64::max) * 1.08;
     let y = |v: f64| tp + ch * (1.0 - v / mx);
     let line = |x1, x2, y1, y2, c, a, lw| Prim::Line { pts: vec![[x1, y1], [x2, y2]], c, a, lw, dash: None, clip: Clip::No };
@@ -182,6 +167,52 @@ pub fn scene(mp: Option<&Map>, tab: Option<&Value>, nd: usize, p: f64, w: f64, h
     s.push(Prim::Rect { x: x0 - 30.0, y: h - bt + 2.0, w: 60.0, h: 16.0, c: Col::Accent, a: 1.0, rx: 3.0, clip: Clip::No });
     s.push(Prim::Mono { x: x0, y: h - bt + 13.5, s: px(p), size: 10.5, wt: 700, c: Col::OnFill, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
     Some(s)
+}
+
+/// 가로 기하: (xr, 범위 아래 %, 위 %, 묶음 폭 %)
+fn lad_x(tab: Option<&Value>, nd: usize, p: f64, w: f64, l: f64, r: f64) -> (f64, f64, f64, f64) {
+    let xr = w - r;
+    let days = tab.and_then(|t| t["days"].as_array()).map_or(&[][..], |v| &v[..]);
+    let (d_lo, d_hi) = lad_range(days, nd, p);
+    let stp = [0.25, 0.5, 1.0, 2.0].into_iter().find(|q| (d_hi - d_lo) / q <= (xr - l) / 3.0).unwrap_or(2.0);
+    (xr, d_lo, d_hi, stp)
+}
+fn g_of(d: f64, stp: f64) -> f64 { let r = round(d / 0.25); if r != 0.0 { r.signum() * (r.abs() * 0.25 / stp - 1e-9).ceil() } else { 0.0 } }
+fn d_of(g: f64, stp: f64) -> f64 { if g != 0.0 { g.signum() * ((g.abs() - 1.0) * stp + (stp + 0.25) / 2.0) } else { 0.0 } }
+/// 묶음 G(쪽마다 stp 폭) -- 키 차례도 JS 객체 그대로 · (G, (가운데 %, 레버리지 넷, 합))
+fn lad_bins(mp: &Map, d_lo: f64, d_hi: f64, stp: f64) -> Vec<(i64, (f64, [f64; 4], f64))> {
+    let (mut bk, mut at): (Vec<(i64, (f64, [f64; 4], f64))>, HashMap<i64, usize>) = (vec![], HashMap::new());
+    for (g, parts) in &mp.rows {
+        let d = *g as f64 * 0.25;
+        if !(d >= d_lo && d <= d_hi) { continue; }
+        let gg = g_of(d, stp);
+        let i = *at.entry(gg as i64).or_insert_with(|| { bk.push((gg as i64, (d_of(gg, stp), [0.0; 4], 0.0))); bk.len() - 1 });
+        let o = &mut bk[i].1;
+        for j in 0..4 { o.1[j] += parts[j]; o.2 += parts[j]; }
+    }
+    js_order(bk)
+}
+/// el._hit 264~272(지도 원천): 마우스 가로 = 그 칸 가격·거리 · 칸 금액(레버리지별) · 지금가부터 누적
+pub fn tip(mp: Option<&Map>, tab: Option<&Value>, nd: usize, p: f64, w: f64, x: f64) -> crate::rem::Rows {
+    use crate::rem::{dim, plain};
+    let (Some(mp), true) = (mp, p > 0.0) else { return vec![] };
+    let l = if w < 420.0 { 44.0 } else { 62.0 };
+    let (xr, d_lo, d_hi, stp) = lad_x(tab, nd, p, w, l, l);
+    let dd = d_lo + (x - l) / (xr - l) * (d_hi - d_lo);
+    if !(dd >= d_lo && dd <= d_hi) { return vec![]; }
+    let g = g_of(dd, stp);
+    let fu = |v: f64| if mp.share { pc(v, if v >= 0.1 { 0 } else { 1 }) } else { usd(v) };
+    let bins = lad_bins(mp, d_lo, d_hi, stp);
+    let b = bins.iter().find(|q| q.0 == g as i64).map(|q| q.1);
+    if g == 0.0 && b.is_none() { return vec![]; }
+    let d = d_of(g, stp);
+    let mut v = vec![plain(format!("{} · {}{}%", px(p * (1.0 + d / 100.0)), if d >= 0.0 { "+" } else { "−" }, to_fixed(d.abs(), 2))),
+        plain(b.map_or("칸 0".into(), |b| format!("칸 {} (10배 {} · 20~25배 {} · 50배 {} · 75~100배 {})", fu(b.2), fu(b.1[0]), fu(b.1[1]), fu(b.1[2]), fu(b.1[3]))))];
+    if g != 0.0 {
+        v.push(plain(format!("지금가에서 여기까지 누적 {}{}", if g < 0.0 { "롱 " } else { "숏 " }, fu(cum_at(mp, g * stp)))));
+        v.push(dim(if mp.share { "지도 = 주기 합 대비 몫" } else { "지도 금액은 세 거래소 OI×2 눈금 · 절대액 아님" }));
+    }
+    v
 }
 
 /// 빈 상태(.lq-empty: 여백 14/2 · 12px --muted) · 범례(.lq-leg: svg 아래 5 · 10.5px --muted · 칸 사이 10 · 색 칸 9×9 둥근 2 + 4) -- y0 = svg 바닥
@@ -242,6 +273,25 @@ mod t {
         out
     }
 
+    /// 12-03 툴팁(el._hit): 지도가 있는 입력 -- 가로 가운데 근처 = 가격·거리 + 칸 금액 줄 · 막대 칸 밖(왼쪽 축) = 없음
+    #[test]
+    fn tip_lines() {
+        let inp = fx("liq_in.json");
+        let mut seen = 0;
+        for c in inp.as_array().unwrap() {
+            let (tab, cs, mut sw) = (Some(&c["tab"]).filter(|t| t["ok"] == true), candles(&c["candles"]), None);
+            let live = c["prices"].as_array().unwrap().last().unwrap().as_f64().unwrap();
+            let p = price(live, tab);
+            let Some(mp) = live_tp(&c["map"], &mut sw, live, &cs).and_then(|t| map_of(&t, p)) else { continue };
+            let (w, nd) = (c["w"].as_f64().unwrap(), c["days"].as_u64().unwrap() as usize);
+            let t = tip(Some(&mp), tab, nd, p, w, w * 0.3);
+            let s: Vec<String> = t.iter().map(|r| r[0].0.clone()).collect();
+            assert!(s.len() >= 2 && s[1].starts_with("칸"), "{s:?}");
+            assert!(tip(Some(&mp), tab, nd, p, w, 5.0).is_empty());
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
     /// 지금 화면의 실제 함수로 만든 정답지(compare/liq_js.mjs → fixture/liq_js.json · 같은 입력 liq_in.json)
     #[test]
     fn js_parity() {

@@ -29,6 +29,7 @@ pub mod marks;
 pub mod profile;
 pub mod rem;
 pub mod mc;
+pub mod meas;
 pub mod mt;
 pub mod opt;
 pub mod ord;
@@ -55,6 +56,10 @@ pub fn cur(s: u8) -> bool { CUR.with(|c| c.get() & s != 0) }
 pub fn set_cur(s: u8) { CUR.with(|c| c.set(s)); }
 
 /// 마지막 그림의 자리(app.js chartGeo -- 끌기·휠이 화면 px → 봉으로 바꾼다)
+/// 청산 탭 툴팁(원본 showTooltip · 맨 위 층) -- 빈 줄이면 안 띄운다
+pub(crate) fn show_tip(ui: &egui::Ui, rows: rem::Rows, q: Pos2) {
+    if let Some(mut t) = hover::tip_rows(rows, [q.x as f64, q.y as f64]) { let sr = ui.ctx().content_rect(); draw::tip(&draw::tip_painter(ui.ctx()), &mut t, sr.width(), sr.height()); }
+}
 #[derive(Clone, Copy, Default)]
 pub struct LastGeo { pub ml: f64, pub cw: f64, pub n: f64, pub mt: f64, pub pb: f64, pub side_x: f64, /** 가격축 · 지금가(주문 층 ordui.rs) */ pub ymin: f64, pub ymax: f64, pub cur: f64 }
 
@@ -77,11 +82,13 @@ pub struct Chart {
     pub rem: rem::Rem,
     /// 청산 원 입력 기억: (tf, 받은 feed.liq, feed.week_liq) → byTs(초 → tf 봉) -- 셋이 그대로면 매 장 2천 봉 iso 글 읽기·복사를 건너뛴다
     liq_by: LiqMemo,
+    /// Shift+끌기 측정 박스(meas.rs)
+    pub meas: meas::St,
 }
 
 impl Chart {
     pub fn new(feed: feed::Feed, cfg: fp::Cfg, origin: Pos2, bg: Color32) -> Self {
-        Self { feed, view: view::View::default(), cfg, origin, bg, fill: false, geo: None, pill_max: Default::default(), s1_last: None, rem: Default::default(), liq_by: None }
+        Self { feed, view: view::View::default(), cfg, origin, bg, fill: false, geo: None, pill_max: Default::default(), s1_last: None, rem: Default::default(), liq_by: None, meas: Default::default() }
     }
 
     /// 1초 수급 카드 한 장(feed.s1_only) -- 상자 = cfg.w_all×h_all(fill 이면 창)
@@ -157,10 +164,12 @@ impl Chart {
         if self.bg.a() > 0 { pa.rect_filled(pa.clip_rect(), 0.0, self.bg); }
         self.liq_at(ui, self.origin, self.cfg.w_all, self.cfg.h_all);
     }
+    /// 지금 코인 가격: 체결마다 오는 가격(latestLivePriceByAsset) → 허브 «모든 종목» -- 12-03 펜 메모 «청산 탭에 현재가가 바로바로 안 들어온다»(모든 종목 묶음만 봤다)
+    pub fn live_px(&self) -> f64 { let f = &self.feed; if f.price > 0.0 { f.price } else { f.prices.get(&f.asset).copied().unwrap_or(0.0) } }
     /// 청산맵 svg 상자(o · w×h) + 그 아래 범례(«청산» 보기 liqv.rs 도)
     pub fn liq_at(&mut self, ui: &egui::Ui, o: Pos2, w: f64, h: f64) {
+        let live = self.live_px();
         let f = &mut self.feed;
-        let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
         let p = liq::price(live, f.liq_tab.as_ref());
         let mp = f.liq_map.as_ref().and_then(|m| liq::live_tp(m, &mut f.liq_sw, live, &f.candles)).and_then(|t| liq::map_of(&t, p));
         let pa = ui.painter();
@@ -169,6 +178,9 @@ impl Chart {
         v.extend(liq::legend(h, &measure));
         let all = [0.0, 0.0, w, h + 20.0];
         draw::paint(pa, &v, o, all, all, 1.0);
+        if let Some(q) = ui.input(|i| i.pointer.hover_pos()).filter(|q| q.x >= o.x && q.y >= o.y && ((q.x - o.x) as f64) <= w && ((q.y - o.y) as f64) <= h) {
+            show_tip(ui, liq::tip(mp.as_ref(), f.liq_tab.as_ref(), f.liq_days as usize, p, w, (q.x - o.x) as f64), q);
+        }
     }
     /// «청산» 탭 «남은 매물 일봉별» 한 장(feed.rem_only) -- 위 = 지표 줄(.lq-rib) · 가운데 = svg 상자 cfg.w_all×h_all(fill 이면 창 − 지표 − 범례) · 아래 = 범례 · 간격 5(.lq-b gap)
     /// Macro Trend 카드(feed.mt) -- 본문 = cfg.w_all×h_all(fill 이면 창 · 1920 화면 #mtBody 1838×917) · 머리 요약(head) = 오른쪽 붙임 · 줄을 누르면 그 지표
@@ -238,7 +250,7 @@ impl Chart {
     pub fn rem_top_lh(&self, ui: &egui::Ui, now: f64, w: f64) -> (f64, f64) {
         let (f, pa) = (&self.feed, ui.painter());
         let tab = f.liq_tab.as_ref();
-        let k = rem::kpi(tab, self.rem.win, liq::price(f.prices.get(&f.asset).copied().unwrap_or(0.0), tab));
+        let k = rem::kpi(tab, self.rem.win, liq::price(self.live_px(), tab));
         let age = tab.and_then(|t| t["generated_ms"].as_f64()).map(|g| (now - g) / 3_600_000.0);
         (rem::kpi_h(&k) + 5.0, rem::legend(self.rem.win, age, w, 0.0, &|s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt)).1)
     }
@@ -246,7 +258,7 @@ impl Chart {
     pub fn rem_at(&mut self, ui: &egui::Ui, now: f64, o0: Pos2, w: f64, h: f64) {
         let f = &self.feed;
         let tab = f.liq_tab.as_ref();
-        let p = liq::price(f.prices.get(&f.asset).copied().unwrap_or(0.0), tab);
+        let p = liq::price(self.live_px(), tab);
         let pa = ui.painter();
         let measure = |s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt);
         let win = self.rem.win;
@@ -282,6 +294,7 @@ impl Chart {
                 if let Some(q) = hover { let (x, y) = sv(q); v.extend(rem::xh(&g, x, y)); }
                 let (plot, lane) = rem::clips(&g);
                 draw::paint(pa, &v, o, plot, lane, 1.0);
+                if let Some(q) = hover.filter(|q| inb(*q) && !self.rem.panning()) { let (x, y) = sv(q); show_tip(ui, rem::tip(tab, win, &g, x, y), q); }
             }
             None => draw::paint(pa, &liq::empty_msg("남은 매물 계산 전입니다"), o, all, all, 1.0),
         }
@@ -324,13 +337,20 @@ impl Chart {
                 }
                 Event::PointerButton { pos, button, pressed: true, modifiers, .. } => {
                     self.view.fling = None; // 7958 chartFlingStop(어느 단추든)
-                    if button == PointerButton::Primary && !modifiers.shift && plot(pos) { self.view.press(pos.x as f64, pos.y as f64, px); } // Shift = 측정 박스(안 옮김)
+                    if button != PointerButton::Primary { continue; }
+                    let (x, y) = sv(pos);
+                    if self.meas.press(x, y, modifiers.shift, plot(pos)) { continue; } // Shift = 측정 박스(안 옮김 · meas.rs) · × = 지우기
+                    if plot(pos) { self.view.press(pos.x as f64, pos.y as f64, px); }
                 }
-                Event::PointerMoved(pos) if self.view.drag.is_some() => {
+                Event::PointerMoved(pos) => {
+                    let (x, y) = sv(pos);
+                    if self.meas.moved(x, y, down, &self.feed.asset) { continue; }
+                    if self.view.drag.is_none() { continue; }
                     if !down { self.view.drag = None; continue; } // 7993 !(ev.buttons & 1)
                     self.view.drag_to(full, pos.x as f64, pos.y as f64, t, px);
                 }
-                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => self.view.release(full, t),
+                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => if !self.meas.release() { self.view.release(full, t) },
+                Event::Key { key: egui::Key::Escape, pressed: true, .. } => self.meas.clear(),
                 _ => {}
             }
         }
@@ -445,6 +465,13 @@ impl Chart {
         draw::paint_prims(p, &sc.prims[..k], &sc, self.origin);
         if let Some(h) = &hv { draw::paint_prims(p, &h.prims, &sc, self.origin); }
         draw::paint_prims(p, &sc.prims[k..], &sc, self.origin);
+        { // 측정 박스(meas.rs · 원본 .lt-meas = 선 층 · 툴팁·팝업 아래)
+            let pos = ord::with(|s| s.pos().map(|q| (data::js_number(&q["qty"]).abs(), if ord::js_str(&q["side"]).eq_ignore_ascii_case("SHORT") { -1.0 } else { 1.0 }))).flatten();
+            let mono = |s: &str| p.layout_no_wrap(s.to_owned(), draw::mono(11.5, 700), Color32::WHITE).size().x as f64;
+            let mv = self.meas.prims(&sc.g, sc.candles.iter().map(|c| c.time).collect(), &self.feed.asset, pos, &self.cfg.unit, &mono);
+            let all = [-1e5, -1e5, 2e5, 2e5];
+            if !mv.is_empty() { draw::paint(p, &mv, self.origin, all, all, 1.0); }
+        }
         if let Some(t) = hv.as_mut().and_then(|h| h.tip.as_mut()) { let sr = ui.ctx().content_rect(); draw::tip(&draw::tip_painter(ui.ctx()), t, sr.width(), sr.height()); } // 12-03 툴팁 = 맨 위 층(주문 선·꼬리표·팝업 위)
         Some((sc, hv))
     }

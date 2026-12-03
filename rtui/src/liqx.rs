@@ -185,19 +185,49 @@ pub fn today(bars: &[Bar], tab: Option<&Value>, now: f64, w: f64, h: f64) -> Opt
 }
 
 /// CH.pain -- None = 빈 상태(«최대 고통 계산 전입니다») · e = 지금 코인 묶음 · p = 지금가 · cs = 지금 코인 5분봉
-pub fn pain(e: Option<&Value>, pp: &str, p: f64, cs: &[Candle], w: f64, h: f64) -> Option<Vec<Prim>> {
+/// CH.pain 기하: (고통, 3일 1시간봉, 고른 주기, 기둥 폭, 봉 칸 오른쪽 끝, 봉 폭, 축 아래, 축 위) -- 그림·툴팁 같이
+#[allow(clippy::type_complexity)]
+fn pain_geo(e: Option<&Value>, pp: &str, p: f64, cs: &[Candle], w: f64) -> Option<(Pain, Vec<[f64; 5]>, Per, f64, f64, f64, f64, f64)> {
     let r = pain_of(e, p, cs)?;
     let k: Vec<[f64; 5]> = e?["k3"].as_array().filter(|k| k.len() >= 2)?.iter().map(|b| [f(&b[0]), f(&b[1]), f(&b[2]), f(&b[3]), f(&b[4])]).collect();
     let sel = r.per[pp_i(pp)]?;
-    let (nc, cwid, l, tp, bt) = (7.0, if w < 440.0 { 20.0 } else { 31.0 }, 46.0, 18.0, 15.0);
-    let xr = w - nc * cwid - 4.0;
+    let (cwid, l) = (if w < 440.0 { 20.0 } else { 31.0 }, 46.0);
+    let xr = w - 7.0 * cwid - 4.0;
     let cw = (xr - l) / k.len() as f64;
-    let lv: Vec<Lev> = r.per.iter().flatten().flat_map(|q| [q.dn, q.up]).flatten().collect();
     let mut axv: Vec<f64> = k.iter().map(|b| b[3]).chain(k.iter().map(|b| b[2])).chain([p]).collect();
     for z in [sel.dn, sel.up].into_iter().flatten() { axv.extend([z.px * (1.0 - BOX), z.px * (1.0 + BOX)]); }
-    let (mut lo, mut hi) = (axv.iter().copied().fold(f64::INFINITY, f64::min), axv.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+    let (lo, hi) = (axv.iter().copied().fold(f64::INFINITY, f64::min), axv.iter().copied().fold(f64::NEG_INFINITY, f64::max));
     let pad = (hi - lo) * 0.05;
-    (lo, hi) = (lo - pad, hi + pad);
+    Some((r, k, sel, cwid, xr, cw, lo - pad, hi + pad))
+}
+/// el._hit 352~356: 오른쪽 주기 기둥 = 그 주기 최대 고통 위·아래 · 왼쪽 = 그 1시간봉 고·저·종
+pub fn pain_tip(e: Option<&Value>, pp: &str, p: f64, cs: &[Candle], w: f64, x: f64) -> crate::rem::Rows {
+    use crate::rem::{dim, plain};
+    let Some((r, k, _, cwid, xr, cw, lo, hi)) = pain_geo(e, pp, p, cs, w) else { return vec![] };
+    let l = 46.0;
+    let share = e.is_some_and(|e| e["unit"] == "share");
+    if x > xr {
+        let j = (((x - xr - 4.0) / cwid).floor().max(0.0) as usize).min(6);
+        let Some(q) = r.per[j] else { return vec![] };
+        let side = |lab: &str, z: Option<Lev>| -> Vec<String> { match z {
+            Some(z) => { let mut v = vec![format!("{lab} {}(±0.5%) · {}% · {}σ · {} · 24시간 {}", px(z.px), sgn(z.d, 2), to_fixed(z.z, 1), amt(share, z.amt), pc(z.p, 0))];
+                if let Some(a) = z.alt { v.push(format!("　비슷한 2등 {} · {}% · {}", px(a[0]), sgn(a[2], 2), amt(share, a[1]))); } v }
+            None => vec![format!("{lab} 남은 봉우리 없음")] } };
+        let mut v = vec![plain(format!("{} 최대 고통", plab(PERS[j])))];
+        v.extend(side("위 숏", q.up).into_iter().chain(side("아래 롱", q.dn)).map(plain));
+        v.push(plain(format!("가까운 쪽 {} · 인력 {}{}", q.near.unwrap_or("—"), q.pull.map_or("—".into(), |u| format!("위 {} : 아래 {}", pc(u, 0), pc(1.0 - u, 0))), if q.pincer { " · 양방향 협공" } else { "" })));
+        if PERS[j] != pp && [q.dn, q.up].iter().flatten().any(|z| !(z.px >= lo && z.px <= hi)) { v.push(dim("흐린 점선 = 축 밖(끝에 붙임)")); }
+        return v;
+    }
+    let b = k[(((x - l) / cw).floor().max(0.0) as usize).min(k.len() - 1)];
+    let hm = (((b[0] as i64 + 32400) % 86400) + 86400) % 86400;
+    vec![plain(format!("{:02}:{:02} KST 1시간봉", hm / 3600, hm % 3600 / 60)), plain(format!("고 {} · 저 {} · 종 {}", px(b[2]), px(b[3]), px(b[4])))]
+}
+
+pub fn pain(e: Option<&Value>, pp: &str, p: f64, cs: &[Candle], w: f64, h: f64) -> Option<Vec<Prim>> {
+    let (r, k, sel, cwid, xr, cw, lo, hi) = pain_geo(e, pp, p, cs, w)?;
+    let (l, tp, bt) = (46.0, 18.0, 15.0);
+    let lv: Vec<Lev> = r.per.iter().flatten().flat_map(|q| [q.dn, q.up]).flatten().collect();
     let y = |q: f64| tp + (h - tp - bt) * (1.0 - (lo.max(hi.min(q)) - lo) / (hi - lo));
     let in_ax = |q: f64| q >= lo && q <= hi;
     let ma = lv.iter().map(|x| x.amt).fold(1e-12, f64::max);
@@ -341,9 +371,9 @@ impl crate::Chart {
         let measure = |s: &str, z: f64, wt: u16| draw::measure(pa, s, z, wt);
         let mmono = |s: &str, z: f64, wt: u16| pa.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64;
         let tab = f.liq_tab.as_ref();
-        let p = crate::liq::price(f.prices.get(&f.asset).copied().unwrap_or(0.0), tab);
+        let p = crate::liq::price(self.live_px(), tab);
         let e = x.coins.as_deref().and_then(|c| c.iter().find(|q| q.0 == f.asset)).map(|q| &q.1);
-        let live = |a: &str| f.prices.get(a).copied().unwrap_or(0.0);
+        let live = |a: &str| if a == f.asset { p } else { f.prices.get(a).copied().unwrap_or(0.0) };
         let rows = coin_rows(x.coins.as_deref(), &f.asset, x.pp, p, &live, &f.candles, now);
         let at = |dx: f64, dy: f64| o + vec2(dx as f32, dy as f32);
         let big = [0.0, 0.0, 1e5, 1e5];
@@ -391,6 +421,10 @@ impl crate::Chart {
         }
         let (pw, ph) = (b[2] - sw - 14.0, b[3]);
         match pain(e, x.pp, p, &f.candles, pw, ph) { Some(v) => put(&v, b[0] + sw + 14.0, b[1]), None => empty([b[0] + sw + 14.0, b[1], 0.0, 0.0], "최대 고통 계산 전입니다") }
+        let po = at(b[0] + sw + 14.0, b[1]);
+        if let Some(q) = ui.input(|i| i.pointer.hover_pos()).filter(|q| q.x >= po.x && q.y >= po.y && ((q.x - po.x) as f64) <= pw && ((q.y - po.y) as f64) <= ph) {
+            crate::show_tip(ui, pain_tip(e, x.pp, p, &f.candles, pw, (q.x - po.x) as f64), q);
+        }
         // 코인별: 사분면(남는 폭) + 12 + 표(글 폭)
         let b = boxes[2];
         let tr = table(&rows, &f.asset);
