@@ -16,6 +16,15 @@ ERR="$ROOT/data/live/dashboard_external.err"
 PID="$ROOT/data/live/dashboard_external.pid"
 SUPERVISOR="$ROOT/dashboard/scripts/supervise_server.sh"
 
+# 🔴2026-12-04: rtserve 전환 표식이 있으면 응답 서버는 rtserve(8790 · crontab @reboot 의 supervisor_rtserve_live.sh)다.
+#   여기서 파이썬 대시보드를 8787 에 띄우면 그 감독이 «8787 이 열려 있다»로 물러나고 Cloudflare 규칙은 8790 을 보므로
+#   thesan.xyz 가 502 가 된다(12-04 Windows 재부팅 실측 33분 -- start_public_dashboard.sh 가 부팅 때 이 스크립트를 부른다.
+#   deploy_watcher 는 표식을 알지만 8787 이 열려 있는 한 rtserve 를 못 살린다). 되돌릴 땐 표식을 지운다.
+if [[ -f "$ROOT/data/live/rtserve_live.on" ]]; then
+  echo "rtserve cutover mark present (data/live/rtserve_live.on) -- not starting the Python dashboard."
+  exit 0
+fi
+
 if [[ ! -x "$PY" ]]; then
   echo "Python not found: $PY" >&2
   echo "Set PYTHON_BIN to the quant_ai Python path." >&2
