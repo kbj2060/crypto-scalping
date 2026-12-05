@@ -364,6 +364,11 @@ fn line_row(pen: &mut Pen, s: &St, g: crate::LastGeo, fr: &Fr) {
     if s.pop.is_some() { pen.over(|q| pop(q, s, rr, price)); }
 }
 
+/// 진입 꼬리표용 풀어 쓴 덧말: «15분 37%» → «15 분 내 닿을 확률 37%»(24h 도 같은 꼴) -- 손절·익절 꼬리표는 짧은 글 그대로
+fn reach_long(rs: &str) -> String {
+    rs.replacen("15분 ", "15 분 내 닿을 확률 ", 1).replacen("24h ", "24 시간 내 닿을 확률 ", 1)
+}
+
 /// 세워 둔 추가 진입 대기
 fn parked(pen: &mut Pen, s: &St, fr: &Fr) {
     let (x0, r, acc) = (fr.x0, fr.r, fr.acc);
@@ -371,7 +376,7 @@ fn parked(pen: &mut Pen, s: &St, fr: &Fr) {
         let y = fr.cy(t.entry);
         hline(pen.p, x0, r, y, 1.0, acc.gamma_multiply(0.8), t.stop_p);
         let lbl = format!("{} 추가{} {}", if t.add_side == "SHORT" { "SHORT" } else { "LONG" }, if t.stop_p { " 감시" } else { "" }, line_fmt(t.entry));
-        let rs = s.reach_span(t.entry);
+        let rs = reach_long(&s.reach_span(t.entry));
         let ex: Vec<(String, u8, Color32, bool)> = (!rs.is_empty()).then(|| (rs, 4, acc, false)).into_iter().chain([("✕".into(), 2, acc, false)]).collect();
         let (rr, xs) = pen.etag(x0 + (r - x0) * 0.3, true, y, &lbl, &ex, acc, true); // 728 .lt-tag.en.lt-mini.lim.wait-c
         pen.hit(rr, A::Parked(t.wid1()));
@@ -515,10 +520,10 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     hline(p, x0, rp, yp, 1.0, acc.gamma_multiply(if stp { 1.0 } else { 0.8 }), stp);
     if lim { hline(p, x0, rp, ynow, 1.0, mu.gamma_multiply(0.7), true); }
     // 진입 꼬리표(대기면 가운데 · PEG·TAKER·상자·✕ 칸)
-    let base = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim && t.placed { format!(" {}", line_fmt(rf)) } else { String::new() });
+    let base = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim { format!(" {}", line_fmt(rf)) } else { String::new() }); // 12-06 지정가·감시면 걸기 전에도 가격
     let mut ex: Vec<(String, u8, Color32, bool)> = vec![];
     let mut acts: Vec<A> = vec![];
-    let rs = if lim && !t.trig { s.reach_span(rf) } else { String::new() };
+    let rs = if lim && !t.trig { reach_long(&s.reach_span(rf)) } else { String::new() };
     if !rs.is_empty() { ex.push((rs, 4, acc, false)); }
     if lim && t.placed && !t.trig {
         ex.push(("PEG".into(), if t.busy && t.tk_k == "peg" { 3 } else { 0 }, acc, false)); acts.push(A::Taker("peg"));
@@ -789,6 +794,7 @@ mod t {
         out.textures_delta.clear();
         let (a, b, w) = &got[0];
         assert_eq!((a.1.len(), b.1.len()), (1, 1));
+        assert_eq!((reach_long("15분 37%"), reach_long("24h <1%"), reach_long("")), ("15 분 내 닿을 확률 37%".to_string(), "24 시간 내 닿을 확률 <1%".to_string(), String::new()));
         assert!((b.0.width() - a.0.width() - w).abs() < 0.01 && (b.1[0].left() - a.1[0].left() - w).abs() < 0.01 && *w > 40.0, "{a:?} {b:?} {w}");
     }
 }
