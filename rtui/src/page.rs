@@ -446,7 +446,7 @@ impl Page {
             crate::ovl::set_wide(true);
             crate::tabs::place((dx - 8.0) as f32, 6.0); // 차트 상자 왼쪽 위 = (8, 0)
             let lx = dx + crate::tabs::row_w().max(0.0) + 16.0;
-            p.rect_filled(Rect::from_min_size(pos2(18.0, 40.0), vec2((lx + 44.0 + 36.0 + 22.0 - 18.0) as f32, 1.0)), 0.0, crate::draw::rgba(crate::fp::Col::Line, 1.0));
+            p.rect_filled(Rect::from_min_size(pos2(18.0, 40.0), vec2((lx + 88.0 + 36.0 + 22.0 - 18.0) as f32, 1.0)), 0.0, crate::draw::rgba(crate::fp::Col::Line, 1.0));
             self.lock_btns(ui, p, pos2(lx as f32, 6.0), Some(pos2(lx as f32 + 44.0, 6.0)), true);
             lx
         } else {
@@ -616,22 +616,26 @@ impl Page {
         use crate::fp::Col;
         let hp = ui.input(|i| i.pointer.hover_pos());
         let wide_on = self.wide == Some(true);
-        for (n, o) in [Some(lock), wide].into_iter().enumerate() {
+        let rng = wide.map(|w| w + vec2(if flat { 44.0 } else { 50.0 }, 0.0)); // 12-05 구간 분석 단추(rng.rs) = 전체화면 단추 오른쪽
+        for (n, o) in [Some(lock), wide, rng].into_iter().enumerate() {
             let Some(o) = o else { continue };
             let r = Rect::from_min_size(o, if flat { vec2(36.0, 34.0) } else { vec2(40.0, 40.0) });
-            let (on, hov) = (n == 0 && self.lock, hp.is_some_and(|q| r.contains(q)));
+            let (on, hov) = ((n == 0 && self.lock) || (n == 2 && crate::rng::on()), hp.is_some_and(|q| r.contains(q)));
             if flat {
                 if n == 0 { p.rect_filled(Rect::from_min_size(pos2(r.left() - 5.0, r.top() + 9.0), vec2(1.0, 16.0)), 0.0, crate::draw::rgba(Col::Line, 1.0)); }
             } else {
-                if on {
+                if on && n == 2 {
+                    p.circle_filled(r.center(), 20.0, crate::draw::rgba(Col::Amber, 0.18));
+                    p.circle_stroke(r.center(), 19.5, Stroke::new(1.0, crate::draw::rgba(Col::Amber, 0.8)));
+                } else if on {
                     p.add(egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: crate::draw::rgba(Col::Accent, 0.18) }.as_shape(r, 20.0));
                     p.circle_filled(r.center(), 20.0, crate::draw::rgba(Col::Accent, 0.215)); // 135° accent 30% → 13% 의 가운데 값
                 } else { p.circle_filled(r.center(), 20.0, crate::draw::rgba(Col::White, if hov { 0.07 } else { 0.035 })); }
                 p.circle_stroke(r.center(), 19.5, Stroke::new(1.0, crate::draw::rgba(Col::Neutral, 0.11)));
                 if on { p.line_segment([pos2(r.left() + 9.0, r.top() + 1.5), pos2(r.right() - 9.0, r.top() + 1.5)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14))); }
             }
-            let pressed = if n == 0 { self.lock } else { wide_on };
-            let c = crate::draw::rgba(if flat { if hov || pressed { Col::Text } else { Col::Muted } } else if on { Col::Ink } else if hov { Col::Text } else { Col::Muted }, 1.0);
+            let pressed = match n { 0 => self.lock, 1 => wide_on, _ => crate::rng::on() };
+            let c = crate::draw::rgba(if n == 2 && pressed { Col::Amber } else if flat { if hov || pressed { Col::Text } else { Col::Muted } } else if on { Col::Ink } else if hov { Col::Text } else { Col::Muted }, 1.0);
             let ic = r.center() - vec2(8.0, 8.0); // 아이콘 16×16(viewBox 16) 가운데
             let q = |x: f32, yy: f32| pos2(ic.x + x, ic.y + yy);
             let sk = Stroke::new(1.6, c);
@@ -640,6 +644,9 @@ impl Page {
                 let arc: Vec<Pos2> = (0..=16).map(|k| { let a = std::f32::consts::PI * (1.0 + k as f32 / 16.0 * if self.lock { 1.0 } else { 0.8 }); q(8.0 + 2.8 * a.cos(), 5.1 + 2.8 * a.sin()) }).collect();
                 let mut pts = vec![q(5.2, 7.2)]; pts.extend(arc); if self.lock { pts.push(q(10.8, 7.2)); }
                 p.add(Shape::line(pts, sk));
+            } else if n == 2 { // 점선 네모 + 막대 셋(구간 프로파일)
+                let mut k: f32 = 0.0; while k < 14.0 { for (a, b) in [((1.0 + k, 1.0), (1.0 + (k + 2.0).min(14.0), 1.0)), ((1.0 + k, 15.0), (1.0 + (k + 2.0).min(14.0), 15.0)), ((1.0, 1.0 + k), (1.0, 1.0 + (k + 2.0).min(14.0))), ((15.0, 1.0 + k), (15.0, 1.0 + (k + 2.0).min(14.0)))] { p.line_segment([q(a.0, a.1), q(b.0, b.1)], Stroke::new(1.3, c)); } k += 3.5; }
+                for (x0, h) in [(4.0, 4.0), (7.5, 8.0), (11.0, 5.5)] { p.rect_filled(Rect::from_min_max(q(x0, 12.5 - h), q(x0 + 2.2, 12.5)), 0.0, c); }
             } else {
                 let v = if wide_on { [[(6.0, 2.0), (6.0, 6.0), (2.0, 6.0)], [(10.0, 2.0), (10.0, 6.0), (14.0, 6.0)], [(6.0, 14.0), (6.0, 10.0), (2.0, 10.0)], [(10.0, 14.0), (10.0, 10.0), (14.0, 10.0)]] }
                     else { [[(2.0, 6.0), (2.0, 2.0), (6.0, 2.0)], [(14.0, 6.0), (14.0, 2.0), (10.0, 2.0)], [(2.0, 10.0), (2.0, 14.0), (6.0, 14.0)], [(14.0, 10.0), (14.0, 14.0), (10.0, 14.0)]] };
@@ -647,7 +654,7 @@ impl Page {
             }
             if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
             if hov && ui.input(|i| i.pointer.primary_clicked()) {
-                if n == 0 { self.lock = !self.lock; if self.lock { self.goal = Some(self.l.lock_y); } } else { self.set_wide(!wide_on); }
+                match n { 0 => { self.lock = !self.lock; if self.lock { self.goal = Some(self.l.lock_y); } } 1 => self.set_wide(!wide_on), _ => crate::rng::set(!crate::rng::on()) }
             }
         }
     }

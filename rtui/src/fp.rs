@@ -336,6 +336,9 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
 }
 
 /// 9403-9405 fpThin: 창이 12봉 넘고 칸 반쪽이 5px 밑
+/// 12-05 사다리 칸 숫자가 들어가는 봉 폭(숫자 28 + 막대) -- view::fit_qty 도 이 값으로 창을 고른다
+pub const LADDER_NUM_BW: f64 = 56.0;
+
 fn fp_thin(bw: f64, slot: f64, window: f64) -> bool {
     let fpc_wc = 3f64.max(8f64.min(slot * 0.14)); // 9403
     window > 12.0 + 1e-6 && 2f64.max((bw - fpc_wc - 2.0) / 2.0 - 0.5) < 5.0
@@ -389,11 +392,6 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
     let y_at = |v: f64| g.y_at(v);
     let row_lo = |k: i64| g.row_lo(k);
     let mut fg: Vec<Prim> = vec![];
-    let (mut max_buy, mut max_sell) = (0.0f64, 0.0f64); // 9390
-    for rows in bar_rows { for c in rows.values() { max_buy = max_buy.max(c[0]); max_sell = max_sell.max(c[1]); } }
-    const SHADES: [f64; 4] = [0.10, 0.22, 0.36, 0.54]; // 164 FOOTPRINT_SHADE_DARK
-    let shade = |v: f64, max: f64| SHADES[(((if max > 0.0 { v / max } else { 0.0 }) * 4.0).floor() as usize).min(3)];
-    let font_px = 9f64.min((row_px - 3.0).max(6.0)); // 9397
     let fpc_wc = 3f64.max(8f64.min(slot * 0.14)); // 9403
     let fp_thin = fp_thin(bw, slot, window);
     let fpc = bw >= 14.0 || fp_thin; // 9405 "C"
@@ -401,17 +399,6 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
     let fpc_w = if fpc { if fp_thin { bw } else { fpc_wc } } else { 0.0 }; // 9412
     let fpc_gap = if fpc { 2.0 } else { 0.0 };
     let half = 2f64.max((bw - fpc_w - fpc_gap) / 2.0 - 0.5); // 9413
-    let show_qty = half >= 18.0; // 9416
-    let mx_cell = max_sell.max(max_buy); // 9468
-    let draw_cell = |out: &mut Vec<Prim>, cx: f64, y_top: f64, v: f64, other: f64, col: Col, edge_x: f64| { // 9437-9442
-        if half > 0.0 && row_px > 0.0 { out.push(Prim::Rect { x: cx, y: y_top, w: half, h: row_px, c: col, a: shade(v, mx_cell), rx: 0.0, clip: Clip::Plot }); }
-        if v > 0.0 && row_px >= 7.0 && show_qty {
-            out.push(Prim::Text { x: cx + half / 2.0, y: y_top + row_px / 2.0 + font_px * 0.36, s: fmt_qty(v), size: font_px, wt: 400, c: Col::Ink, a: 0.82, anchor: Anchor::Middle, halo: false, clip: Clip::Plot });
-        }
-        if v > 0.0 && v > other * 3.0 { // FOOTPRINT_IMBALANCE_RATIO(150)
-            out.push(Prim::Rect { x: edge_x, y: y_top + 0.5, w: 2.0, h: (row_px - 1.0).max(1.0), c: col, a: 1.0, rx: 0.0, clip: Clip::Plot });
-        }
-    };
     struct Info { poc: Option<i64>, buy: f64, sell: f64, low: Option<i64> }
     let info = |rows: &BTreeMap<i64, [f64; 2]>| { // 9443 barInfo -- 같은 최대면 먼저 나온(낮은) 행
         let (mut poc, mut pv, mut buy, mut sell) = (None, 0.0, 0.0, 0.0);
@@ -449,22 +436,40 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
                 None => dense_col.push((k, [c.open, c.high, c.low, c.close])),
             }
         } else if dense { dense_candle(&mut fg, x, c.open, c.high, c.low, c.close, dense_fw); }
-        // 9461-9484 봉 하나(칸 → 옆 캔들)
+        let color = if c.close >= c.open { Col::Good } else { Col::Bad };
+        let (y_t, y_b) = (y_at(c.open.max(c.close)), y_at(c.open.min(c.close)));
+        // 12-05 사용자 «사진 1 사다리 + 꼬리 시안 3(1d)»: 칸마다 델타(매수 − 매도) 숫자 + 델타 막대 · 노란 칸 = POC · 뒤에 몸통 실루엣 · 실제 고가·저가 T자 꼬리
+        //   (원본 app.js 의 매도|캔들|매수 반쪽 칸 · 칸 수량은 이 화면에서 뺐다 -- 수량은 호버 툴팁 · 불균형 줄은 stack 이 그대로 그린다)
         if !dense && draw_cells {
+            let num_w = if bw >= LADDER_NUM_BW { 28.0 } else { 0.0 };
+            let bar_x = x + num_w + if num_w > 0.0 { 5.0 } else { 3.0 };
+            let bar_w = (x + bw - bar_x).max(2.0);
+            fg.push(Prim::Rect { x: x - 3.0, y: y_t, w: bw + 6.0, h: (y_b - y_t).max(2.0), c: color, a: 0.10, rx: 0.0, clip: Clip::Plot });
+            fg.push(Prim::StrokeRect { x: x - 2.5, y: y_t + 0.5, w: bw + 5.0, h: (y_b - y_t).max(2.0) - 1.0, c: color, a: 0.55, lw: 1.0, clip: Clip::Plot });
+            let dmax = rows.values().map(|v| (v[0] - v[1]).abs()).fold(1e-9, f64::max);
+            let nf = 9f64.min(row_px - 1.5);
             for (&key, cell) in rows {
                 let y_top = y_at(row_lo(key + 1));
                 if y_top + row_px < mt || y_top > mt + ch { continue; }
-                let sx = x;
-                let bx = sx + half + 1.0 + fpc_w + fpc_gap;
-                let col = if cell[1] > cell[0] { Col::Bad } else if cell[0] > cell[1] { Col::Good } else { Col::Muted };
-                draw_cell(&mut fg, sx, y_top, cell[1], cell[0], col, sx - 2.0);
-                draw_cell(&mut fg, bx, y_top, cell[0], cell[1], col, bx + half + 2.0);
-                if Some(key) == inf.poc { fg.push(Prim::StrokeRect { x: sx, y: y_top, w: bx + half - sx, h: row_px, c: Col::Amber, a: 0.85, lw: 1.0, clip: Clip::Plot }); }
+                let d = cell[0] - cell[1];
+                let col = if d > 0.0 { Col::Good } else if d < 0.0 { Col::Bad } else { Col::Muted };
+                let h = (row_px - 1.0).max(1.0);
+                fg.push(Prim::Rect { x: bar_x, y: y_top + 0.5, w: (d.abs() / dmax * (bar_w - 7.0)).max(1.5), h, c: col, a: 0.9, rx: 0.0, clip: Clip::Plot });
+                if num_w > 0.0 && row_px >= 8.0 {
+                    let s = format!("{}{}", if d < 0.0 { "−" } else { "" }, fmt_qty(d.abs()));
+                    fg.push(Prim::Text { x: x + num_w, y: y_top + row_px / 2.0 + nf * 0.36, s, size: nf, wt: 400, c: Col::Text, a: 0.82, anchor: Anchor::End, halo: false, clip: Clip::Plot });
+                }
+                if Some(key) == inf.poc { fg.push(Prim::Rect { x: bar_x + bar_w - 6.0, y: y_top + 1.5, w: 6.0, h: (h - 2.0).max(1.0), c: Col::Rgb(230, 211, 110), a: 1.0, rx: 0.0, clip: Clip::Plot }); }
             }
-        }
-        let color = if c.close >= c.open { Col::Good } else { Col::Bad };
-        let (y_t, y_b) = (y_at(c.open.max(c.close)), y_at(c.open.min(c.close)));
-        if dense {
+            let cx = bar_x - 2.5;
+            for (lw, cc) in [(4.0, Col::ChartBg), (2.0, color)] {
+                for (p, q) in [(c.high, y_t), (c.low, y_b)] {
+                    let yp = y_at(p);
+                    fg.push(Prim::Line { pts: vec![[cx, yp], [cx, q]], c: cc, a: 1.0, lw, dash: None, clip: Clip::Plot });
+                    fg.push(Prim::Line { pts: vec![[cx - 5.0, yp], [cx + 5.0, yp]], c: cc, a: 1.0, lw, dash: None, clip: Clip::Plot });
+                }
+            }
+        } else if dense {
         } else if fpc {
             let cx0 = if mob { x + (bw - fpc_w) / 2.0 } else { x + half + 1.0 + fpc_gap / 2.0 };
             let cxm = cx0 + fpc_w / 2.0;

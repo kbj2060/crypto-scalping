@@ -78,9 +78,8 @@ impl View {
     }
     /// 7298 fpFitQty -- cw = 마지막 그림의 플롯 폭(chartGeo.cw)
     pub fn fit_qty(&mut self, cw: f64) {
-        let half_at = |slot: f64| 2f64.max((slot * 0.86 - 3f64.max(8f64.min(slot * 0.14)) - 2.0) / 2.0 - 0.5); // 7297 fpHalfAt
-        let mut n = (cw / 12.0).floor();
-        while n > 12.0 && half_at(cw / n) < 18.0 { n -= 1.0; }
+        let mut n = (cw / 12.0).floor(); // 12-05 사다리: 칸 숫자가 들어가는 봉 폭(fp::LADDER_NUM_BW) -- 원본 7297 fpHalfAt(반쪽 칸 ≥ 18) 대신
+        while n > 12.0 && cw / n * 0.86 < crate::fp::LADDER_NUM_BW { n -= 1.0; }
         self.fling = None; self.pan_end = None; self.pan_frac = 0.0; self.pan_y = 0.0;
         self.bars = n; self.pan_right = 2f64.min(self.pan_right_max());
     }
@@ -212,8 +211,8 @@ mod t {
         assert_eq!(v.bars, 12.0);
         v.pan_to(&full, -50.0); // 맨 왼쪽 = 창 하나만큼
         assert_eq!(v.edge(&full), 12.0);
-        v.fit_qty(1012.0); // 칸 숫자(half ≥ 18)가 들어가는 가장 넓은 창 = 봉 칸 54.2px 이상
-        assert_eq!((v.bars, v.pan_right, v.pan_end), (18.0, 2.0, None));
+        v.fit_qty(1012.0); // 사다리 칸 숫자가 들어가는 가장 넓은 창 = 봉 폭 56 이상(1012 × .86 / 56 = 15.5)
+        assert_eq!((v.bars, v.pan_right, v.pan_end), (15.0, 2.0, None));
     }
     #[test]
     fn tf() {
