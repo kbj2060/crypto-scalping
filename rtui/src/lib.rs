@@ -129,26 +129,14 @@ impl Chart {
         let cs = acct::chips(self.feed.acct.as_ref(), &self.feed.prices);
         if acct::paint(p, &cs, self.origin.x, self.origin.y, self.cfg.w_all, now) { ui.ctx().request_repaint(); }
     }
-    /// «레벨 5분» 칸 한 장(feed.srl_only · ETH 만 -- 6094) -- 폭 = cfg.w_all(fill 이면 창) · 남은 시간이 판정을 바꾸니 1초마다 다시 그린다
-    pub fn ui_srl(&mut self, ui: &mut egui::Ui, now: f64) {
-        if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
-        let p = ui.painter();
-        if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
-        if self.feed.asset != "eth" { return; }
-        let c = srl::cell(self.feed.srl.as_ref(), self.feed.srl_now(now));
-        let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
-        let all = [0.0, 0.0, self.cfg.w_all, srl::height(&c)];
-        draw::paint(p, &srl::scene(&c, self.cfg.w_all, &measure), self.origin, all, all, 1.0);
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-    }
     /// ⑤ 예측 줄 전체(feed.dirs_only · fc.rs) -- 폭 = cfg.w_all(fill 이면 창) · 15분·90분 지연 판정·레벨 5분 남은 초가 시간에 걸리니 1초마다 다시 그린다
     pub fn ui_dirs(&mut self, ui: &mut egui::Ui, now: f64) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;
-        let i = fc::In { asset: &f.asset, now, now_s: f.srl_now(now), price: f.prices.get(&f.asset).copied(), trend: f.fc[0].as_ref(), dir4h: f.fc[1].as_ref(), open_rev: f.fc[2].as_ref(),
-                         dirs: f.dirs.as_ref(), pred: f.pred.as_ref(), rb: f.fc[3].as_ref(), rr: f.fc[4].as_ref(), srl: f.srl.as_ref(), tex: f.fc[5].as_ref() };
+        let i = fc::In { asset: &f.asset, now, price: f.prices.get(&f.asset).copied(), trend: f.fc[0].as_ref(), dir4h: f.fc[1].as_ref(),
+                         dirs: f.dirs.as_ref(), pred: f.pred.as_ref(), rb: f.fc[2].as_ref(), rr: f.fc[3].as_ref(), tex: f.fc[4].as_ref() };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;
         let (groups, h) = fc::section(&i, w, &measure);
@@ -364,7 +352,6 @@ impl Chart {
         if self.feed.mc_only { self.ui_mc(ui); return None; }
         if head::on() { head::ui(self, ui, now); return None; } // 풋프린트 머리 작은 칸(?card=head · head.rs -- 계좌·가격은 acct_only 몫)
         if self.feed.acct_only { self.ui_acct(ui, now); return None; }
-        if self.feed.srl_only { self.ui_srl(ui, now); return None; }
         if self.feed.dirs_only { self.ui_dirs(ui, now); return None; }
         if self.feed.liq_only { self.ui_liq(ui); return None; }
         if self.feed.liqx.is_some() && !tabs::on() { self.ui_liqx(ui, now); return None; } // 풋프린트 페이지 «청산» 보기도 liqx 를 든다(liqv.rs)
@@ -441,8 +428,8 @@ impl Chart {
         if let Some((x0, x1)) = sc.g.cols_left() { sc.mirror(&["profile", "liqcol"], x0, x1, &measure); } // 12-03 시안 B: 왼쪽 기둥 좌우 반전(맨 왼쪽 = 청산)
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
-        let mut sc = ovl::add_srl(sc, self.feed.srl.as_ref(), self.feed.srl_now(now), k, &self.feed.asset, &measure); // «레벨 5분» 표식(ovl.rs · 맨 위)
-        sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes", "srlean"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
+        let mut sc = sc;
+        sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
         { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
             let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
             let o = self.origin;

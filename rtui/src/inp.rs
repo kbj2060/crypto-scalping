@@ -17,13 +17,13 @@ use std::collections::HashMap;
 // ── 지표 스위치(mcLine) ──
 /// 6119 mcLine 기본값
 fn line_default() -> Value {
-    json!({ "st": {}, "poc": true, "vwap": true, "veto": true, "sma50": true, "sw1h": true, "sw30m": true, "ob": true, "fvg": false, "orb": true, "cci": true, "rsi2": true, "rdiv": false, "srl": true,
+    json!({ "st": {}, "poc": true, "vwap": true, "veto": true, "sma50": true, "sw1h": true, "sw30m": true, "ob": true, "fvg": false, "orb": true, "cci": true, "rsi2": true, "rdiv": false,
             "bb": false, "wvwap": false, "vsess": false, "ema5": false, "ema20": false, "vwma": false, "smma21": false, "smma50": false })
 }
 /// 6547 indOn 이 세는 것
-const IND_KEYS: [&str; 20] = ["ema5", "ema20", "vwma", "smma21", "smma50", "bb", "veto", "sma50", "sw1h", "sw30m", "vwap", "wvwap", "poc", "ob", "fvg", "orb", "cci", "rsi2", "rdiv", "srl"];
+const IND_KEYS: [&str; 19] = ["ema5", "ema20", "vwma", "smma21", "smma50", "bb", "veto", "sma50", "sw1h", "sw30m", "vwap", "wvwap", "poc", "ob", "fvg", "orb", "cci", "rsi2", "rdiv"];
 /// 팝업 칩(lineSw 차례 · 묶음 번호 · 이름 · 보조 칩 · 견본(선 색 · 점선)) -- 견본 없음 = None
-pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 21] = [
+pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 20] = [
     (0, "ema5", "EMA 5", false, Some((Col::Rgb(0xe6, 0xd3, 0x6e), false))), (0, "ema20", "EMA 20", false, Some((Col::Rgb(0xf0, 0x8f, 0xc6), false))),
     (0, "vwma", "VWMA 100", false, Some((Col::Rgb(0xd3, 0xc2, 0xff), false))), (0, "smma21", "SMMA 21", false, Some((Col::Rgb(0xc3, 0xe8, 0x8d), false))),
     (0, "smma50", "SMMA 50", false, Some((Col::Rgb(0x8e, 0xcb, 0xff), false))), (0, "bb", "볼린저", false, Some((Col::Muted, true))),
@@ -32,7 +32,7 @@ pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 21] = [
     (2, "poc", "POC 선", false, Some((Col::Amber, false))),
     (3, "ob", "오더블록", false, None), (3, "fvg", "FVG 15m", false, None),
     (4, "sw1h", "1h 스윙", false, Some((Col::Ink, true))), (4, "sw30m", "30m 스윙", false, Some((Col::Ink, true))),
-    (5, "orb", "뉴욕 개장 범위", false, None), (5, "cci", "CCI 1h", false, None), (5, "rsi2", "RSI2 눌림", false, None), (5, "rdiv", "RSI 다이버전스", false, None), (5, "srl", "레벨 5분", false, None),
+    (5, "orb", "뉴욕 개장 범위", false, None), (5, "cci", "CCI 1h", false, None), (5, "rsi2", "RSI2 눌림", false, None), (5, "rdiv", "RSI 다이버전스", false, None),
 ];
 
 // ── 코인 ──

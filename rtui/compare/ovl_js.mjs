@@ -16,7 +16,7 @@ const lib = [cut("// DIRCALC-BEGIN", "// DIRCALC-END"), fn("measIdx"), fn("measD
   line("const FPB_W = "), line("const OB_ASSETS = "), line("const DIRMK_ASSETS = "), line("const dirOn = "), line("const dirWant = "), line("let dirMemo = "), line("const mcLine = "),
   cut("\nconst LINE_DEF = ", "\nconst LS_DASH"), line("const LS_DASH = "), line("const LS_COL = "), fn("lineSt"), fn("renderDirMarks"),
   fn("formingVwap"), line("const tfT = "), line("const barSecs = "), line("const chartTfFull = "), fn("mcBollinger"), fn("mcEma"), fn("mcSmma"), fn("mcVwma"), line("const tfCMemo = "), fn("tfCandles"), fn("mcVwapOf"), line("const obWant = "), line("const OB_N = "), line("const obMemo = "), line("const OB_STAT = "),
-  fn("obFvgCalc"), fn("renderObFvg"), line("const SR_LEAN_POLL_MS = "), line("let latestSrLean = "), line("const srLeanNowS = "), fn("srLeanRead"), fn("renderSrLean"),
+  fn("obFvgCalc"), fn("renderObFvg"),
   fn("reach24"), line("const pctTxt = "), line("const lineDig = "), line("const lineFmt = "), fn("srLevelsLive"), fn("liqSweepIdx"), fn("liqMapKnownUntilSec"), fn("painFarLevels"),
   fn("nearestLiquidationLevel"), fn("trendFlipLevels"), line("const MARKER_W = "), fn("markerPoints")].join("\n");
 const snip = cut("      const mk = (parent, tag, attrs, text) => {", "      // ④ HL 고래");   // VWAP ±σ · 볼린저 · 이동평균 다섯 · 주간·앵커 VWAP 포함(12-01)
@@ -235,18 +235,18 @@ for (const k of cases) {
     cvRect: (q, x, y, w, h, c, a) => q.push(["rect", [x, y, w, h, 0, a, 0], `${v(c)}|`]), cvStroke() {}, cvLiveLine: null, post: [], quadY: mt + ch - 132 + 4, tradeX0: ml + cw, TRADE_L: 0,
     inkOnFill: () => "var(--on-fill)", pillW: (tw) => tw + 18, PROF: false, textW: (t) => fw(t.firstChild ? t.firstChild.nodeValue || "" : "", `${t.getAttribute("font-weight") || 400} ${t.getAttribute("font-size") || 16}px x`) };
   const px = new Proxy(env, { has: (t, q) => q !== Symbol.unscopables, get: (t, q) => (q in t ? t[q] : globalThis[q]), set: (t, q, val) => { t[q] = val; return true; } });
-  const ev = new Function("px", `with (px) { ${lib}\n${ltSnip}\n if (__ml) Object.assign(mcLine, __ml);\n latestSrLean = __srl; srLeanSkew = __skew;\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
+  const ev = new Function("px", `with (px) { ${lib}\n${ltSnip}\n if (__ml) Object.assign(mcLine, __ml);\n{\n${snip}\n svg.__lines = lines; }\n __k0 = svg.kids.length;\n${vetoSnip}\n __k1 = svg.kids.length;\n`
     + `riskLevels = [...nearestLiquidationLevel(), ...painFarLevels(), ...trendFlipLevels(true, candles)]; __lv = riskLevels.map((l) => ({ ...l }));\n`
     + `__k2 = svg.kids.length;\n${noteSnip}\n __k3 = svg.kids.length;\n`
-    + `renderObFvg(); renderDirMarks(); renderSrLean(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
+    + `renderObFvg(); renderDirMarks(); return dirMemo ? dirMemo.ev : dirCalc(chartFull(), chartFull()[chartFull().length - 1].time); }`)(px);
   const byId = (id) => { const e = svg.kids.find((q) => q.attrs.id === id); return e ? flat(e) : []; };
   outs.push({ ev, bars,
     rows: fpBoard.rows.map(({ d, name, sub }) => ({ d, name, sub })), cond: fpBoard.cond, lines: flat(svg.__lines),
     pills: svg.kids.slice(0, env.__k0).flatMap((e) => flat(e)), veto: svg.kids.slice(env.__k0, env.__k1).flatMap((e) => flat(e)),
     notes: noteFlat(svg.kids.slice(env.__k2, env.__k3)), curY: cur0 ? cur0.adjustedY : null,
-    lv: env.__lv.map((l) => ({ val: l.val, c: v(l.color), label: l.label, width: l.width, marker: !!l.marker, band: l.band || null })), band: bgI.filter((q) => !("y0" in q)).flatMap((q) => { const o = []; q.p(o); return o; }), obfvg: byId("obfvg"), dirmk: byId("dirmk"), srlean: byId("srlean") });
+    lv: env.__lv.map((l) => ({ val: l.val, c: v(l.color), label: l.label, width: l.width, marker: !!l.marker, band: l.band || null })), band: bgI.filter((q) => !("y0" in q)).flatMap((q) => { const o = []; q.p(o); return o; }), obfvg: byId("obfvg"), dirmk: byId("dirmk") });
   inputs.push({ map: lvMap, all: lvAll, c5: c5in, srl: srlIn, skew: k.skew || 0, tfK: k.tfK, asset, G: { ml, cw, n: k.n, mt, ch, ymin: lo, ymax: hi, x0b, xrr, quadY: mt + ch - 132 + 4 }, panned: !!k.pan, price: k.price, dp: 1, trend: k.trend, swing: k.swing || null, sit: k.sit || null, now: nowMs, ml: k.ml || null, ...(preIn ? { pre: preIn } : {}), ...(mctx ? { mctx } : {}) });
 }
 if (!process.env.OUT) fs.writeFileSync(here + "fixture/ovl_in.json", JSON.stringify(inputs) + "\n");
 fs.writeFileSync(process.env.OUT || here + "fixture/ovl_js.json", JSON.stringify(outs) + "\n");
-console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} 꼬리표 ${o.notes.length} OB ${o.obfvg.length} 레벨 ${o.srlean.length} 가격줄 ${o.lv.length} 고통띠 ${o.band.length}`).join("\n"));
+console.log(outs.map((o) => `사건 ${o.ev.length} 줄 ${o.rows.length} 조건 ${o.cond.length} 선 ${o.lines.length} 알약 ${o.pills.length} 표식 ${o.dirmk.length} veto ${o.veto.length} 꼬리표 ${o.notes.length} OB ${o.obfvg.length} 가격줄 ${o.lv.length} 고통띠 ${o.band.length}`).join("\n"));

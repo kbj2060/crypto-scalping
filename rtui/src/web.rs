@@ -102,13 +102,11 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>, url: Option<Str
         "LiqTail" => c.feed.on_liq_tail(body.as_deref()),
         "Mc" => c.feed.on_mc(body.as_deref()),
         "Acct" => { crate::ord::with(|s| s.on_acct(body.as_deref())); crate::tick::on_acct(body.as_deref()); c.feed.on_acct(body.as_deref()) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
-        "Srl" => c.feed.on_srl(body.as_deref(), date_now()),
         "DirShort" => c.feed.on_dirs(body.as_deref()),
         "PredRec" => c.feed.on_pred(body.as_deref()),
         "Trend" => c.feed.on_fc(feed::Kind::Trend, body.as_deref()),
         "Tex" => c.feed.on_fc(feed::Kind::Tex, body.as_deref()),
         "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body.as_deref()),
-        "OpenRev" => c.feed.on_fc(feed::Kind::OpenRev, body.as_deref()),
         "Band" => c.feed.on_fc(feed::Kind::Band, body.as_deref()),
         "Radar" => c.feed.on_fc(feed::Kind::Radar, body.as_deref()),
         "LiqTab" => c.feed.on_liq_tab(body.as_deref()),
@@ -303,7 +301,7 @@ pub async fn start_page(canvas_id: String, asset: String, tz: i32, api: String, 
 
 /// asset = ?asset= · (x, y) = 상자 왼쪽 위 · w·h = viewBox(0 이면 창에 맞춤) · tz = getTimezoneOffset · bg = 0xRRGGBB(0xFFFFFFFF 투명)
 /// week = 지표 스위치 기본값이 1주일을 늘 부르나(feed::Feed::week_always) · api·ws·hub = 주소(feed::Urls -- 빈 글자면 기본) · push = 풋프린트·체결을 rtcore 허브에서(feed::Source::Push)
-/// card = "s1" 이면 1초 수급 카드만(s1.rs · push 여야 자료가 온다) · "mc" 면 시장 맥락 ①② 만(mc.rs · 같은 출처 /api/market-context) · "acct" 면 계좌 칩만(acct.rs) · "srl" 이면 «레벨 5분» 칸만(srl.rs · 같은 출처 /api/sr-lean · ETH 만) · "dirs" 면 ⑤ 예측 줄 전체(fc.rs · 같은 출처 /api/trend · dir-short · sr-lean · dir4h · open-rev · regime-band · risk-radar · pred-record + 허브 가격 · push 로 연다) · "liq7"(liqN · N = 지도 기간 1·7·30·60·90·180·365) 이면 «청산» 탭 청산맵만(liq.rs · push 로 연다) · "rem60"(remN · N = 입력 기간 7·30·60·90·180·365) 이면 «청산» 탭 «남은 매물 일봉별»만(rem.rs · push 로 연다)
+/// card = "s1" 이면 1초 수급 카드만(s1.rs · push 여야 자료가 온다) · "mc" 면 시장 맥락 ①② 만(mc.rs · 같은 출처 /api/market-context) · "acct" 면 계좌 칩만(acct.rs) · "dirs" 면 ⑤ 예측 줄 전체(fc.rs · 같은 출처 /api/trend · dir-short · dir4h · regime-band · risk-radar · pred-record + 허브 가격 · push 로 연다) · "liq7"(liqN · N = 지도 기간 1·7·30·60·90·180·365) 이면 «청산» 탭 청산맵만(liq.rs · push 로 연다) · "rem60"(remN · N = 입력 기간 7·30·60·90·180·365) 이면 «청산» 탭 «남은 매물 일봉별»만(rem.rs · push 로 연다)
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub async fn start(canvas_id: String, asset: String, x: f32, y: f32, w: f64, h: f64, tz: i32, bg: u32, week: bool, api: String, ws: String, push: bool, hub: String, card: String) -> Result<(), JsValue> {
@@ -320,7 +318,6 @@ pub async fn start(canvas_id: String, asset: String, x: f32, y: f32, w: f64, h: 
     ch.fill = w == 0.0;
     ch.feed.s1_only = card == "s1"; // 1초 수급 카드만(index.html ?card=s1 -- 허브 밀기로 연다)
     ch.feed.mc_only = card == "mc";
-    ch.feed.srl_only = card == "srl";
     ch.feed.dirs_only = card == "dirs";
     ch.feed.opt.on = card == "opt"; // Option 카드만(opt.rs · w = 카드 폭 · h = 사다리 높이 · push 로 연다)
     if let Some(d) = card.strip_prefix("liq").and_then(|d| d.parse::<u32>().ok()).filter(|d| [1, 7, 30, 60, 90, 180, 365].contains(d)) { (ch.feed.liq_only, ch.feed.liq_days) = (true, d); }
