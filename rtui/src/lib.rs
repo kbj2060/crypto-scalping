@@ -30,6 +30,7 @@ pub mod profile;
 pub mod rem;
 pub mod mc;
 pub mod meas;
+pub mod rng;
 pub mod mt;
 pub mod opt;
 pub mod ord;
@@ -84,11 +85,13 @@ pub struct Chart {
     liq_by: LiqMemo,
     /// Shift+끌기 측정 박스(meas.rs)
     pub meas: meas::St,
+    /// 구간 분석(rng.rs · 머리 단추·A 로 켬)
+    pub rng: rng::St,
 }
 
 impl Chart {
     pub fn new(feed: feed::Feed, cfg: fp::Cfg, origin: Pos2, bg: Color32) -> Self {
-        Self { feed, view: view::View::default(), cfg, origin, bg, fill: false, geo: None, pill_max: Default::default(), s1_last: None, rem: Default::default(), liq_by: None, meas: Default::default() }
+        Self { feed, view: view::View::default(), cfg, origin, bg, fill: false, geo: None, pill_max: Default::default(), s1_last: None, rem: Default::default(), liq_by: None, meas: Default::default(), rng: Default::default() }
     }
 
     /// 1초 수급 카드 한 장(feed.s1_only) -- 상자 = cfg.w_all×h_all(fill 이면 창)
@@ -315,6 +318,7 @@ impl Chart {
         let px = g.cw / g.n; // chartSlotPx
         let at = |p: Pos2| ((sv(p).0 - g.ml) / g.cw).clamp(0.0, 1.0);
         let (events, hover, down, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.pointer.primary_down(), i.pointer.button_double_clicked(PointerButton::Primary)));
+        let typing = ui.ctx().egui_wants_keyboard_input(); // 글 칸(주문 수량 등)에 A 를 칠 때는 켜고 끄지 않는다
         for ev in events {
             match ev {
                 Event::MouseWheel { unit, delta, modifiers, .. } => {
@@ -328,17 +332,20 @@ impl Chart {
                     if button != PointerButton::Primary { continue; }
                     let (x, y) = sv(pos);
                     if self.meas.press(x, y, modifiers.shift, plot(pos)) { continue; } // Shift = 측정 박스(안 옮김 · meas.rs) · × = 지우기
+                    if self.rng.press(x, y, plot(pos), &self.feed.asset) { continue; } // 구간 분석 켜짐 = 끌어서 구간 고르기(안 옮김 · rng.rs) · × = 지우기
                     if plot(pos) { self.view.press(pos.x as f64, pos.y as f64, px); }
                 }
                 Event::PointerMoved(pos) => {
                     let (x, y) = sv(pos);
                     if self.meas.moved(x, y, down, &self.feed.asset) { continue; }
+                    if self.rng.moved(x, down) { continue; }
                     if self.view.drag.is_none() { continue; }
                     if !down { self.view.drag = None; continue; } // 7993 !(ev.buttons & 1)
                     self.view.drag_to(full, pos.x as f64, pos.y as f64, t, px);
                 }
-                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => if !self.meas.release() { self.view.release(full, t) },
-                Event::Key { key: egui::Key::Escape, pressed: true, .. } => self.meas.clear(),
+                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => if !self.meas.release() && !self.rng.release() { self.view.release(full, t) },
+                Event::Key { key: egui::Key::Escape, pressed: true, .. } => { self.meas.clear(); self.rng.clear(); }
+                Event::Key { key: egui::Key::A, pressed: true, repeat: false, modifiers, .. } if !typing && modifiers.is_none() => { rng::set(!rng::on()); if !rng::on() { self.rng.clear(); } }
                 _ => {}
             }
         }
@@ -458,6 +465,8 @@ impl Chart {
             let mv = self.meas.prims(&sc.g, sc.candles.iter().map(|c| c.time).collect(), &self.feed.asset, pos, &self.cfg.unit, &mono);
             let all = [-1e5, -1e5, 2e5, 2e5];
             if !mv.is_empty() { draw::paint(p, &mv, self.origin, all, all, 1.0); }
+            let rv = self.rng.prims(&sc, &self.feed.asset, self.cfg.tz_off_min, &|s: &str| p.layout_no_wrap(s.to_owned(), draw::mono(10.0, 700), Color32::WHITE).size().x as f64);
+            if !rv.is_empty() { draw::paint(p, &rv, self.origin, all, all, 1.0); }
         }
         if let Some(t) = hv.as_mut().and_then(|h| h.tip.as_mut()) { let sr = ui.ctx().content_rect(); draw::tip(&draw::tip_painter(ui.ctx()), t, sr.width(), sr.height()); } // 12-03 툴팁 = 맨 위 층(주문 선·꼬리표·팝업 위)
         Some((sc, hv))
