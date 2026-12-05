@@ -2,7 +2,6 @@
 //! 판 = 머리(«지표 방향» · 접기 단추 모양 · 위/아래 개수 막대) · 줄(rows: 보이는 표식마다 한 줄) · 바닥(cond: 큰 스윙 «넘으면 ▲ / 깨면 ▼») · «지금 읽기»(/api/situation read · ETH 만 · 3분 낡으면 없음).
 //! rows·cond 는 원본에서 차트 그리기(SMA50·스윙 · renderObFvg · renderDirMarks -- 캔들로 계산)가 채운다 = 차트 카드 몫. 이 카드는 그 자리가 비어 «지금 읽기»만 산다(차트 표식을 옮기면 같은 Row·Cond 로 넘긴다).
 //! 안 옮김: 툴팁(fpTipOn) · 접기 누르기(모양만 · 늘 펼침) · 휴대폰 목록(renderDirReadMob).
-use crate::data::Candle;
 use crate::feed::{Kind, Req};
 use crate::fp::{Anchor, Clip, Col, Prim};
 use serde_json::Value;
@@ -39,21 +38,6 @@ fn tex_icon(loud: bool, x: f64, y: f64) -> [Vec<[f64; 2]>; 2] {
     if loud { [p(&[[2.0, 3.2], [5.2, 7.6], [7.2, 5.4], [10.4, 1.8]]), p(&[[8.2, 1.6], [10.6, 1.5], [10.6, 3.9]])] }
     else { [p(&[[1.6, 2.4], [5.0, 5.6], [6.8, 4.4], [10.4, 9.4]]), p(&[[10.6, 6.8], [10.6, 9.6], [7.8, 9.6]])] }
 }
-
-/// 국면 «압축»(12-05 · docs/experiments/claude_judge_rule_accuracy_results_20261205.md -- ETH 만 검정: 압축 뒤 30분이 직전 2시간 범위 안 65.6% 대 비압축 53.2%).
-/// 완결 5분봉 끝 30개(이어진 것 · 마지막 마감이 10분 안): 최근 6봉 평균 폭 ÷ 그 앞 24봉 평균 폭 < 0.6 이고 거래량 평균 비도 < 0.6 → 폭 비 · 아니면 없음
-pub const COMP_R: f64 = 0.6;
-pub fn comp_of(c5: &[Candle], asset: &str, now_ms: f64) -> Option<f64> {
-    if asset != "eth" { return None; }
-    let now = now_ms / 1000.0;
-    let end = c5.iter().rposition(|c| (c.time + 300) as f64 <= now)?;
-    let w = c5.get(end.checked_sub(29)?..=end)?;
-    if now - (w[29].time + 300) as f64 > 600.0 || w.windows(2).any(|p| p[1].time - p[0].time != 300) { return None; }
-    let avg = |s: &[Candle], f: &dyn Fn(&Candle) -> f64| s.iter().map(f).sum::<f64>() / s.len() as f64;
-    let (r, v) = (avg(&w[24..], &|c| c.high - c.low) / avg(&w[..24], &|c| c.high - c.low), avg(&w[24..], &|c| c.volume) / avg(&w[..24], &|c| c.volume));
-    (r < COMP_R && v < COMP_R).then_some(r)
-}
-pub fn comp_h(x: Option<f64>) -> f64 { if x.is_some() { TEX_H } else { 0.0 } }
 
 /// dirReadNow -- ETH 만 · 줄 없음·3분(180초) 넘게 안 갱신 = 없음 · 근거·약함 = 줄 · 나머지 = «설명»
 pub fn read_now(s: Option<&Value>, asset: &str, now_ms: f64) -> Option<Read> {
@@ -95,15 +79,15 @@ fn t(v: &mut Vec<E>, x: f64, y: f64, s: impl Into<String>, size: f64, wt: u16, c
 fn stripe(v: &mut Vec<E>, l: f64, y: f64, i: usize) { if i % 2 == 0 { v.push(E::R { x: l + 6.0, y, w: W - 12.0, h: RH - 2.0, rx: 5.0, c: Col::Text, a: 0.035, stroke: false }); } }
 
 /// renderDirBoard -- (l, t0) = 판 왼쪽 위(원본 G.ml + 6 · G.mt + B.top) · 반환 = (요소, 높이) · 그릴 것이 없으면 None
-pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, tex: Option<&Tex>, comp: Option<f64>, fold: bool, l: f64, t0: f64, m: Measure) -> Option<(Vec<E>, f64)> {
-    if rows.is_empty() && cond.is_empty() && r.is_none() && tex.is_none() && comp.is_none() { return None; }
+pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, tex: Option<&Tex>, fold: bool, l: f64, t0: f64, m: Measure) -> Option<(Vec<E>, f64)> {
+    if rows.is_empty() && cond.is_empty() && r.is_none() && tex.is_none() { return None; }
     let up = rows.iter().filter(|q| q.d > 0).count();
     let dn = rows.iter().filter(|q| q.d < 0).count();
     let ups: Vec<&Cond> = cond.iter().filter(|c| c.d > 0).collect();
     let dns: Vec<&Cond> = cond.iter().filter(|c| c.d < 0).collect();
     let head = if rows.is_empty() { 30.0 } else { 44.0 };
     let foot = if fold { 0.0 } else { (if ups.is_empty() { 0.0 } else { 20.0 }) + if dns.is_empty() { 0.0 } else { 20.0 } };
-    let hb = head + rows.len() as f64 * RH + if foot > 0.0 { foot + 10.0 } else { 4.0 } + tex_h(tex) + comp_h(comp);
+    let hb = head + rows.len() as f64 * RH + if foot > 0.0 { foot + 10.0 } else { 4.0 } + tex_h(tex);
     let h = if fold { head } else { hb + read_h(r) };
     let mut v = vec![E::R { x: l, y: t0, w: W, h, rx: 10.0, c: PANEL, a: 0.92 * 0.95, stroke: true }];
     t(&mut v, l + 12.0, t0 + 19.0, "지표 방향", 11.0, 700, Col::Muted, false);
@@ -150,13 +134,6 @@ pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, tex: Option<&Tex>, c
         for pts in tex_icon(x.loud, l + 13.0, yt + 5.0) { v.push(E::Pl { pts, c }); }
         t(&mut v, l + 32.0, yt + 16.0, if x.loud { "요란한 하락 · 숏 추격 조심" } else { "조용한 하락 · 롱 물타기 조심" }, 12.0, 700, c, false);
         t(&mut v, l + W - 12.0, yt + 16.0, format!("{:.2}배", x.ratio), 11.0, 550, Col::Muted, true);
-    }
-    if let Some(x) = comp { // ── 국면 «압축»(한 줄) -- 하락의 결 아래 · 방향 아님(개수엔 안 세고 방향색도 안 쓴다) · 아이콘 = 좁아지는 두 선 ──
-        let yt = t0 + head + rows.len() as f64 * RH + if foot > 0.0 { foot + 10.0 } else { 4.0 } + tex_h(tex);
-        if !rows.is_empty() || foot > 0.0 || tex.is_some() { v.push(E::Ln { x1: l + 10.0, x2: l + W - 10.0, y: yt }); }
-        for (y0, y1) in [(7.0, 10.0), (15.0, 12.0)] { v.push(E::Pl { pts: vec![[l + 14.5, yt + y0], [l + 23.5, yt + y1]], c: Col::Muted }); }
-        t(&mut v, l + 32.0, yt + 16.0, "압축 · 30분 횡보 우세", 12.0, 700, Col::Text, false);
-        t(&mut v, l + W - 12.0, yt + 16.0, format!("폭 {x:.2}배"), 11.0, 550, Col::Muted, true);
     }
     let Some(r) = r else { return Some((v, h)) };
     // ── 지금 읽기 ──
@@ -246,7 +223,7 @@ impl crate::Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| crate::draw::measure(p, s, z, wt);
         let r = ST.with(|s| s.borrow().as_ref().and_then(|s| read_now(s.sit.as_ref(), &self.feed.asset, now)));
-        if let Some((v, h)) = board(&[], &[], r.as_ref(), None, None, false, 0.0, 0.0, &measure) { crate::draw::paint(p, &prims(&v), self.origin, [0.0, 0.0, W, h], [0.0, 0.0, W, h], 1.0); }
+        if let Some((v, h)) = board(&[], &[], r.as_ref(), None, false, 0.0, 0.0, &measure) { crate::draw::paint(p, &prims(&v), self.origin, [0.0, 0.0, W, h], [0.0, 0.0, W, h], 1.0); }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
 }
@@ -316,7 +293,7 @@ mod t {
             let cond: Vec<Cond> = serde_json::from_value(s["cond"].clone()).unwrap();
             let r = read_now(Some(&s["S"]).filter(|v| !v.is_null()), s["asset"].as_str().unwrap(), s["now"].as_f64().unwrap() * 1000.0);
             let (l, t0) = (s["G"]["ml"].as_f64().unwrap() + 6.0, s["G"]["mt"].as_f64().unwrap() + s["top"].as_f64().unwrap());
-            let out = board(&rows, &cond, r.as_ref(), None, None, s["fold"].as_bool().unwrap(), l, t0, &m);
+            let out = board(&rows, &cond, r.as_ref(), None, s["fold"].as_bool().unwrap(), l, t0, &m);
             let e: Vec<K> = d["els"].as_array().unwrap().iter().filter_map(exp).collect();
             let a: Vec<K> = out.as_ref().map_or(vec![], |o| o.0.iter().map(act).collect());
             assert_eq!(a.len(), e.len(), "입력 {k} 요소 수\nrtui {a:#?}\n원본 {e:#?}");
@@ -343,44 +320,17 @@ mod t {
         let m = |s: &str, z: f64, _: u16| s.chars().count() as f64 * z * 0.6;
         let rows = vec![Row { d: 1, name: "1h 스윙".into(), sub: "".into() }];
         let x = Tex { loud: false, ratio: 0.71 };
-        let (a, ha) = board(&rows, &[], None, None, None, false, 0.0, 0.0, &m).unwrap();
-        let (b, hb) = board(&rows, &[], None, Some(&x), None, false, 0.0, 0.0, &m).unwrap();
+        let (a, ha) = board(&rows, &[], None, None, false, 0.0, 0.0, &m).unwrap();
+        let (b, hb) = board(&rows, &[], None, Some(&x), false, 0.0, 0.0, &m).unwrap();
         assert_eq!(hb - ha, 24.0);
         assert_eq!(b.len() - a.len(), 5);
         assert!(b.iter().any(|e| matches!(e, E::T { s, c: Col::Bad, .. } if s.starts_with("조용한 하락"))));
         assert!(b.iter().any(|e| matches!(e, E::T { s, .. } if s == "0.71배")));
         assert!(b.iter().any(|e| matches!(e, E::T { s, .. } if s == "위 1"))); // 개수는 rows 만
-        let (_, hf) = board(&rows, &[], None, Some(&x), None, true, 0.0, 0.0, &m).unwrap();
+        let (_, hf) = board(&rows, &[], None, Some(&x), true, 0.0, 0.0, &m).unwrap();
         assert_eq!(hf, 44.0);
-        assert!(board(&[], &[], None, Some(&Tex { loud: true, ratio: 2.0 }), None, false, 0.0, 0.0, &m).is_some()); // 줄이 없어도 결만으로 판
+        assert!(board(&[], &[], None, Some(&Tex { loud: true, ratio: 2.0 }), false, 0.0, 0.0, &m).is_some()); // 줄이 없어도 결만으로 판
         assert!(prims(&b).iter().any(|p| matches!(p, Prim::Line { lw, .. } if *lw == 1.6)));
-    }
-
-    /// 국면 «압축»: ETH · 이어진 완결 30봉 · 폭·거래량 비 둘 다 0.6 미만일 때만 · 형성 봉은 안 봄 · 묵으면 없음 · 판 높이 +24(하락의 결 아래) · 접으면 안 그림
-    #[test]
-    fn comp_row() {
-        let bar = |k: i64, rng: f64, vol: f64| Candle { time: k * 300, high: 100.0 + rng, low: 100.0, close: 100.0, volume: vol, ..Default::default() };
-        let mk = |rng: f64, vol: f64| -> Vec<Candle> { (0..24).map(|k| bar(k, 1.0, 10.0)).chain((24..30).map(|k| bar(k, rng, vol))).chain([bar(30, 9.0, 99.0)]).collect() }; // 30 = 형성 중
-        let now = (30.0 * 300.0 + 10.0) * 1000.0;
-        assert_eq!(comp_of(&mk(0.5, 5.0), "eth", now), Some(0.5));
-        assert_eq!(comp_of(&mk(0.5, 7.0), "eth", now), None); // 거래량 비 0.7
-        assert_eq!(comp_of(&mk(0.7, 5.0), "eth", now), None); // 폭 비 0.7
-        assert_eq!(comp_of(&mk(0.5, 5.0), "btc", now), None);
-        assert_eq!(comp_of(&mk(0.5, 5.0), "eth", now + 900e3), None); // 봉 31·32 가 없다 = 묵음
-        assert_eq!(comp_of(&mk(0.5, 5.0)[1..], "eth", now), None); // 완결 29개
-        let mut gap = mk(0.5, 5.0); gap[10].time += 1;
-        assert_eq!(comp_of(&gap, "eth", now), None);
-        let m = |s: &str, z: f64, _: u16| s.chars().count() as f64 * z * 0.6;
-        let rows = vec![Row { d: 1, name: "1h 스윙".into(), sub: "".into() }];
-        let x = Tex { loud: false, ratio: 0.71 };
-        let (a, ha) = board(&rows, &[], None, Some(&x), None, false, 0.0, 0.0, &m).unwrap();
-        let (b, hb) = board(&rows, &[], None, Some(&x), Some(0.42), false, 0.0, 0.0, &m).unwrap();
-        assert_eq!((hb - ha, b.len() - a.len()), (24.0, 5)); // 구분선 + 아이콘 둘 + 글 둘
-        assert!(b.iter().any(|e| matches!(e, E::T { s, c: Col::Text, .. } if s.starts_with("압축"))) && b.iter().any(|e| matches!(e, E::T { s, .. } if s == "폭 0.42배")));
-        let ty = |v: &[E], p: &str| v.iter().find_map(|e| match e { E::T { s, y, .. } if s.starts_with(p) => Some(*y), _ => None }).unwrap();
-        assert_eq!(ty(&b, "압축") - ty(&b, "조용한 하락"), 24.0);
-        assert_eq!(board(&rows, &[], None, None, Some(0.42), true, 0.0, 0.0, &m).unwrap().1, 44.0);
-        assert!(board(&[], &[], None, None, Some(0.42), false, 0.0, 0.0, &m).is_some());
     }
 
     /// 1초 · 숨으면·ETH 아니면 안 묻는다 · 실패 = 없음

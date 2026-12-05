@@ -1010,13 +1010,12 @@ pub fn on_get(kind: &str, body: Option<&str>) {
 ///   price = latestLivePriceByAsset · shown = 현재가 알약 값 · map = 1일 지도(latestLiquidationMap) · cs = candleHistoryByAsset(5분봉)
 #[allow(clippy::too_many_arguments)]
 pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, price: f64, shown: f64, asset: &str, map: Option<&Value>, cs: &[Candle], pre: &[[f64; 3]], now: f64, m: Measure) -> crate::fp::Scene {
-    let comp = crate::dirb::comp_of(c5, asset, now);
     let (o, read, tex) = ST.with(|s| {
         let s = s.borrow();
         let read = crate::dirb::read_now(s.sit.as_ref(), asset, now);
         let tex = crate::dirb::tex_of(s.tex.as_ref(), asset, now);
         let g = &sc.g;
-        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) + crate::dirb::tex_h(tex.as_ref()) + crate::dirb::comp_h(comp) }]; // fpBoardBox(접힘 = 48)
+        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) + crate::dirb::tex_h(tex.as_ref()) }]; // fpBoardBox(접힘 = 48)
         let bars = live_bars(c5, &sc.candles, tf_k);
         let lv = levels(map, s.all.as_ref(), s.trend.as_ref(), price, cs, tf_k, asset, &sc.candles);
         let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv, pre };
@@ -1031,7 +1030,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("ovl_veto", vt);
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
-    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), comp, crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
+    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
     sc.add("board", b);
     sc
 }
