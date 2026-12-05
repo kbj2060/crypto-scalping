@@ -29,6 +29,9 @@ fn top_l() -> f64 { TW.with(|c| c.get().0) }
 fn top_w() -> f64 { TW.with(|c| c.get().1) }
 fn narrow() -> bool { TW.with(|c| c.get().2) }
 fn head_cx() -> f64 { top_l() + top_w() / 2.0 }
+// 12-05: 머리 포지션 덩이 왼쪽 끝 하한(카드 머리 단추 줄 오른쪽 끝 + 12 · page.rs) -- 청산맵 단추가 늘어 가운데 덩이와 겹쳤다
+thread_local! { static MINX: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }; }
+pub fn set_min_x(x: f64) { MINX.with(|c| c.set(x)); }
 /// .snap-head 에서 경보 칸·코인 탭 말고 고정 폭: 간격 20×4 + «전체» 단추 67.03125 + 다크·알림 66×2 − «전체» 왼쪽 여백 12
 const SNAP_FIXED: f64 = 267.03125;
 const TABS_W: f64 = 230.0;
@@ -244,7 +247,7 @@ pub fn blocks(i: &In, rm: Option<Room>, pulse: f64, m: Measure) -> [Option<Block
     let chips = spike_chips(i.spk, i.now / 1000.0 + i.skew);
     let (av, ax, aw, ah) = alerts(i.alert, &chips, rm.unwrap_or_else(|| room(cw)), pulse, m);
     let a = (aw > 0.0).then(|| (av, [ax, TOP_CY - ah / 2.0, aw, ah]));
-    let p = fp_pos(i.acct, i.prices, i.asset).map(|p| { let (v, w, h) = pos(&p, m); (v, [head_cx() - w / 2.0, HEAD_CY - h / 2.0, w, h]) });
+    let p = fp_pos(i.acct, i.prices, i.asset).map(|p| { let (v, w, h) = pos(&p, m); (v, [(head_cx() - w / 2.0).max(MINX.with(|c| c.get())), HEAD_CY - h / 2.0, w, h]) });
     if narrow() { return [s, None, None, p]; }
     [s, Some(c), a, p]
 }

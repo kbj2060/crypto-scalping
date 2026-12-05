@@ -15,6 +15,10 @@ thread_local! { static WIN: std::cell::Cell<u32> = const { std::cell::Cell::new(
 /// 막대 기간(app.js fpLiqWin · 기본 1일)
 pub fn win() -> u32 { WIN.with(|w| w.get()) }
 pub fn set_win(d: u32) { WIN.with(|w| w.set(d)); }
+// 12-05 사용자 «구간분석 옆에 청산맵 켜고 끄는 그림 단추»: 끄면 청산 기둥·기간 단추·밀도 층·가격축 자를 안 그린다 · ponytail: 안 기억(새로 열면 켬) -- 기억하려면 localStorage
+thread_local! { static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
+pub fn shown() -> bool { SHOW.with(|s| s.get()) }
+pub fn set_shown(v: bool) { SHOW.with(|s| s.set(v)); }
 /// 기간 단추 [1d][7d][30d](app.js fpColTogEl · placeFpColTog 9316 · styles.css 2593-2603 .fp-col-tog · 원본 1920 실측 1029·176 26/28/35×15):
 ///   오른쪽 끝 = colX0 − 2(원본 청산 기둥 왼쪽 = trade_x0 + 4) − 빈 «SLTP» 묶음 앞 간격 6 · 위 = mt − 16 · 높이 15 · 사이 2 · 안쪽 6 · 테 1 · 반지름 4 ·
 ///   글 10px · 고른 것 = 800 on-fill · muted 바탕 / 나머지 = 600 muted · 차트 바탕 + 선 테. 반환 (그리기, 누르기 상자 [x, y, w, h] · 날)

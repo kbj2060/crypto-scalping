@@ -437,7 +437,7 @@ impl Chart {
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = sc;
         sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
-        { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
+        if liqcol::shown() { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
             let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
             let o = self.origin;
             let hit = |q: Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
@@ -473,6 +473,7 @@ impl Chart {
     }
     /// 오른쪽 기둥: 맨 왼쪽 = 지난 5분 호가 띠(book.rs) · 옛 TPO 칸 = 청산(liqcol.rs) -- 원본 층 차례대로 프로파일 묶음 앞
     fn add_side_columns(&mut self, sc: &mut fp::Scene, k: i64) {
+        let show = liqcol::shown();
         let f = &mut self.feed;
         let live = f.prices.get(&f.asset).copied().unwrap_or(0.0);
         let mc = f.mc.as_ref().filter(|m| m["asset"].as_str() == Some(f.asset.as_str()));
@@ -482,7 +483,7 @@ impl Chart {
         let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
         let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
         let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
-        let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
+        let (lv, info) = if show { liqcol::draw(&sc.g, &li, sc.g.current) } else { (vec![], None) };
         sc.liqi = info;
         let (bv, bi) = book::draw_now(&sc.g);
         sc.booki = bi;
@@ -492,7 +493,7 @@ impl Chart {
         sc.insert_before("profile", "book", bv);
         sc.insert_before("profile", "liqcol", lv);
         // 청산 밀도 층(bg 맨 아래 · 격자 앞) + 가격축 자(svg · 체결 기둥 왼쪽) -- 1일 지도 heatmap_history(app.js liquidationDensityHistory)
-        if let Some(d) = f.fpl_maps[0].as_ref().and_then(liqcol::dens) {
+        if let Some(d) = f.fpl_maps[0].as_ref().filter(|_| show).and_then(liqcol::dens) {
             let (bg, ruler) = liqcol::dens_draw(&sc.g, &sc.candles, &d, k, sc.g.current, sc.dp);
             sc.insert_before("bg", "dens", bg);
             sc.insert_before("lane_text", "ruler", ruler);
