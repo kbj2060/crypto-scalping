@@ -2,7 +2,6 @@
 //! 그리고 그 결과로 채운 «지표 방향» 판(renderDirBoard = dirb::board). 자료 = 원본과 같은 주소·주기: /api/trend?asset= 60초 · /api/swing-lines?asset= 60초(모든 자산 · 실패면 마지막 정상값) ·
 //! /api/situation 1초(판 «지금 읽기» · ETH) · 캔들 = chartFull(5분봉 1주일).
 //! 11-29 여덟째: 하루 VWAP ±1·2σ(③ VWAP 조각 · formingVwap) · 추세 veto 띠(SMA144 ±K·ATR · 형성 봉 한 칸 전진 · 꼬리표) · 오더블록(obFvgCalc · renderObFvg -- 판 줄 · 버팀/깨짐 알약) ·
-//!   «레벨 5분» 표식(renderSrLean · /api/sr-lean 2초 ETH 만 · 응답은 Feed::on_srl 이 받는다).
 //! 11-29 아홉째: 선 이름 꼬리표 칸(fpNotes · VWAP·SMA50·스윙 이름 → 현재가 꼬리표와 겹침 회피 · 제자리 색 눈금 + 지시선 · 플롯 위 두 줄 범례 -- notes · add_notes).
 //!   ponytail: 범례 왼쪽 끝 = ml + 8(원본은 «선» 단추 오른쪽 + 14 -- 9px 로 줄이는 문턱만 바뀐다) · CODE(앵커·HL 줄임)는 이름을 넣을 때 미리 줄인다 · 화면 밖 이름(↑↓)은 원본도 안 넣는다.
 //! 11-29 열둘째: 가격 꼬리표 칸 통째(priceLabels -- levels = 지지1~3·저항1~3(srLevelsLive · 24시간 닿을 확률) · 12h·1일·1주·1달 최대 고통(painFarLevels · ±0.5% 띠) ·
@@ -902,57 +901,6 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
     }
 }
 
-// ── «레벨 5분» 표식(renderSrLean) ──
-/// r = /api/sr-lean 응답 · now_s = 서버 시계(srLeanNowS) · boxes = #obfvg·#dirmk rect[rx](문서 차례)
-#[allow(clippy::too_many_arguments)]
-pub fn srlean(g: &Geo, bars: &[Candle], tf_k: i64, asset: &str, r: Option<&Value>, now_s: f64, mut boxes: Vec<[f64; 4]>, m: Measure) -> Vec<E> {
-    let mut out = vec![];
-    let Some(r) = r.filter(|r| r["ok"] == true && crate::inp::line_on("srl")) else { return out };
-    if asset != "eth" || bars.is_empty() || !(g.y_max > g.y_min) { return out; }
-    let step = match tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
-    let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
-    let (ml, mt, pb, xr) = (g.ml, g.mt, g.plot_bottom, g.ml + g.cw);
-    let x_t = |t: f64| ml + (meas_idx(bars, t) + g.x0b) * g.slot;
-    let y_p = |v: f64| mt + (g.y_max - v) * (pb - mt) / (g.y_max - g.y_min);
-    let stale = crate::srl::truthy(&r["stale"]);
-    let mut at: Vec<[f64; 2]> = vec![];
-    for e in r["ev"].as_array().into_iter().flatten() {
-        let f = |k: &str| e[k].as_f64().unwrap_or(f64::NAN);
-        let (a, lv, dd) = (f("a"), f("L"), f("d"));
-        if !(a >= tv0 && a < tv1 && lv > g.y_min && lv < g.y_max) { continue; }
-        let cont = e["grp"] == "top";
-        let up = (if cont { f("side") } else { -f("side") }) > 0.0;
-        let st = if e["y"].is_null() { if now_s - dd < crate::srl::HZ { "live" } else { "na" } } else if (f("y") == 1.0) == cont { "hit" } else { "miss" };
-        let left = (crate::srl::HZ - (now_s - dd)).max(0.0);
-        let live = st == "live" && !stale;
-        let c = if live || st == "hit" { if up { Col::Good } else { Col::Bad } } else { Col::Muted };
-        let (y, d) = (y_p(lv), if up { -1.0 } else { 1.0 });
-        let mut x = (ml + 10.0).max((xr - 12.0).min(x_t(a)));
-        while at.iter().any(|o| (o[0] - x).abs() < 13.0 && (o[1] - y).abs() < 20.0) && x + 14.0 < xr - 10.0 { x += 14.0; }
-        at.push([x, y]);
-        let (y0, y1) = (if cont { y - d * 7.0 } else { y + d * 4.0 }, y + d * 17.0);
-        let segs = vec![vec![[x - 9.0, y], [x + 9.0, y]], vec![[x, y0], [x, y1]], vec![[x - 4.5, y1 - d * 6.0], [x, y1], [x + 4.5, y1 - d * 6.0]]];
-        out.push(E::Path { segs: segs.clone(), c: BG, a: 0.9, w: 5.0, dash: None });
-        out.push(E::Path { segs, c, a: if st == "miss" { 0.8 } else { 1.0 }, w: if live { 2.2 } else { 1.8 }, dash: (st == "miss").then_some([2.5, 3.0]) });
-        if !live { continue; }
-        let look = f("look");
-        let nm = format!("{} {}", if look == 60.0 { "1h" } else if look == 240.0 { "4h" } else { "24h" }, if f("side") > 0.0 { "고점" } else { "저점" });
-        let txt = format!("{nm} · {} {}%", if cont { "이어짐" } else { "되돌림" }, crate::srl::js(&r["pct"][if cont { "top" } else { "bot" }]));
-        let (w, h) = (m(&txt, 11.0, 650) + 12.0, 19.0);
-        let l = if x - 14.0 - w >= ml + 2.0 { x - 14.0 - w } else { (xr - 2.0 - w).min(x + 14.0) };
-        let cl = |t: f64| (mt + 1.0).max((pb - 1.0 - h).min(t));
-        let t0 = cl(y - d * 4.0 - if d > 0.0 { 0.0 } else { h });
-        let hit = |t: f64| boxes.iter().any(|b| l < b[0] + b[2] && b[0] < l + w && t < b[1] + b[3] + 2.0 && b[1] < t + h + 2.0);
-        let mut t = t0;
-        for of in [21.0, -21.0, 42.0, -42.0, 63.0, -63.0] { if !hit(t) { break; } t = cl(t0 + of); }
-        boxes.push([l, t, w, h]);
-        out.push(E::Rect { x: l, y: t, w, h, rx: 4.0, fill: BG, fa: 0.96, stroke: Some((c, 0.9)), dash: None });
-        out.push(E::Text { x: l + w / 2.0, y: t + h / 2.0 - 0.5, s: txt, size: 11.0, wt: 650, c, anchor: Anchor::Middle, mid: true, halo: false });
-        out.push(E::Rect { x: l + 4.0, y: t + h - 3.5, w: (w - 8.0) * (left / 300.0).min(1.0), h: 1.6, rx: 0.8, fill: c, fa: 0.85, stroke: None, dash: None });
-    }
-    out
-}
-
 /// 요소 → 그리기 목록. clip = 자르기(겹침 선·#dirmk 몸 = 플롯 · 알약 = 없음)
 pub fn prims(v: &[E], clip: Clip) -> Vec<Prim> {
     let mut out = vec![];
@@ -1024,19 +972,19 @@ fn band(u0: [f64; 2], u1: [f64; 2], l0: [f64; 2], l1: [f64; 2], y0: f64, y1: f64
 // ── 받기(트렌드 60초 · 스윙 60초 · 상황 1초) ──
 // ponytail: 상태를 스레드 지역에 둔다(dirb.rs 와 같은 까닭 -- 공용 Feed 줄을 안 고치려고) · 코인은 페이지마다 하나라 코인 확인을 안 한다
 #[derive(Default)]
-struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, /** /api/trend-tex(하락의 결 · 12-03) */ tex: Option<Value>, at: [f64; 6], /** 레벨 5분 꼬리표가 피할 .edge-l·현재가 숫자 + #obfvg·#dirmk rect[rx] */ boxes: Vec<[f64; 4]>,
+struct Store { trend: Option<Value>, swing: Option<Value>, sit: Option<Value>, /** /api/trend-tex(하락의 결 · 12-03) */ tex: Option<Value>, at: [f64; 5],
                /** 이번 장 가격 꼬리표(add → add_notes) */ tags: Tags, /** /api/liq-tab?asset=all(S.all -- 24시간 닿을 확률 · 최대 고통 · 코인을 바꿔도 둔다) */ all: Option<Value> }
-thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 6], ..Default::default() }); }
+thread_local! { static ST: RefCell<Store> = RefCell::new(Store { at: [f64::NEG_INFINITY; 5], ..Default::default() }); }
 /// 코인을 바꾸면(inp.rs switch) 받은 것·묻기 시각을 비운다(S.all 은 둔다 -- 원본 fetchAll 도 안 지운다)
-pub fn reset() { ST.with(|s| { let mut s = s.borrow_mut(); let (all, at) = (s.all.take(), s.at[4]); *s = Store { all, ..Default::default() }; s.at = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, at, f64::NEG_INFINITY]; }); }
-/// refreshTrend · refreshSwing(모든 자산 -- 12-01 순수 계산 지표) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) · refreshSrLean(2초 · ETH 만 · 응답 = Kind::Srl → Feed::on_srl) ·
+pub fn reset() { ST.with(|s| { let mut s = s.borrow_mut(); let (all, at) = (s.all.take(), s.at[3]); *s = Store { all, ..Default::default() }; s.at = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, at, f64::NEG_INFINITY]; }); }
+/// refreshTrend · refreshSwing(모든 자산 -- 12-01 순수 계산 지표) · refreshSituation(ETH 만 -- 판 «지금 읽기»가 ETH 만) ·
 ///   liq_tab.js fetchAll(10분 · 탭이 꺼져도 -- 풋프린트 «지지1 58%»·최대 고통) -- 숨으면 안 묻는다
 pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) {
     if hidden { return; }
     ST.with(|s| {
         let mut s = s.borrow_mut();
         for (k, (kind, gap, on, path)) in [(Kind::OvlTrend, 60e3, true, format!("/api/trend?asset={asset}")), (Kind::OvlSwing, 60e3, true, format!("/api/swing-lines?asset={asset}")),
-                                          (Kind::OvlSit, 1e3, asset == "eth", "/api/situation".into()), (Kind::Srl, 2e3, asset == "eth", "/api/sr-lean".into()),
+                                          (Kind::OvlSit, 1e3, asset == "eth", "/api/situation".into()),
                                           (Kind::LiqAll, 600e3, true, "/api/liq-tab?asset=all".into()),
                                           (Kind::OvlTex, 60e3, crate::dirb::TEX_ASSETS.contains(&asset), format!("/api/trend-tex?asset={asset}"))].into_iter().enumerate() {
             if on && now - s.at[k] >= gap { s.at[k] = now; out.push(Req::Get { kind, url: format!("{api}{path}") }); }
@@ -1058,7 +1006,7 @@ pub fn on_get(kind: &str, body: Option<&str>) {
     });
 }
 
-/// 장면에 얹기(층 = 알약 뒤: 겹침 선 → 돌파 알약 → 추세 veto → #obfvg → #dirmk → 판 · 그 위 꼬리표 칸 = add_notes · 레벨 5분 = add_srl) -- c5 = chartFull · now = Date.now() ·
+/// 장면에 얹기(층 = 알약 뒤: 겹침 선 → 돌파 알약 → 추세 veto → #obfvg → #dirmk → 판 · 그 위 꼬리표 칸 = add_notes) -- c5 = chartFull · now = Date.now() ·
 ///   price = latestLivePriceByAsset · shown = 현재가 알약 값 · map = 1일 지도(latestLiquidationMap) · cs = candleHistoryByAsset(5분봉)
 #[allow(clippy::too_many_arguments)]
 pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, price: f64, shown: f64, asset: &str, map: Option<&Value>, cs: &[Candle], pre: &[[f64; 3]], now: f64, m: Measure) -> crate::fp::Scene {
@@ -1074,7 +1022,6 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
         (build(&i, m), read, tex)
     });
     ST.with(|s| { let mut s = s.borrow_mut();
-        s.boxes = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], e[3] + 4.0]).chain([rx_boxes(&o.ob_marks), rx_boxes(&o.body), rx_boxes(&o.marks)].concat()).collect();
         s.tags = o.tags.clone(); });
     sc.insert_before("bg", "painband", prims(&o.tags.band, Clip::No)); // 격자 바로 위(밀도 층 뒤) -- 원본 bgI 차례
     sc.add("ovl_lines", prims(&o.lines, Clip::Plot));
@@ -1097,13 +1044,6 @@ pub fn add_notes(mut sc: crate::fp::Scene) -> crate::fp::Scene {
         for p in &mut sc.prims[a..b] { if let Prim::Rect { y, .. } | Prim::Text { y, .. } = p { *y += dy; } }
     }
     sc.add("notes", prims(&t.v, Clip::No));
-    sc
-}
-/// «레벨 5분» 표식(renderSrLean · 맨 위) -- r = Feed::srl · now_s = Feed::srl_now
-pub fn add_srl(mut sc: crate::fp::Scene, r: Option<&Value>, now_s: f64, tf_k: i64, asset: &str, m: Measure) -> crate::fp::Scene {
-    let boxes = ST.with(|s| s.borrow().boxes.clone());
-    let v = srlean(&sc.g, &sc.candles, tf_k, asset, r, now_s, boxes, m);
-    sc.add("srlean", prims(&v, Clip::No));
     sc
 }
 
@@ -1177,7 +1117,7 @@ mod t {
     #[test]
     fn js_parity() {
         let (inp, js) = (fx("ovl_in.json"), std::env::var("OVL_JS").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx("ovl_js.json")));
-        let (mut n_ev, mut n_ob, mut n_sl, mut n_vt, mut n_nt, mut n_lv, mut n_bd) = (0, 0, 0, 0, 0, 0, 0);
+        let (mut n_ev, mut n_ob, mut n_vt, mut n_nt, mut n_lv, mut n_bd) = (0, 0, 0, 0, 0, 0);
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js.as_array().unwrap()).enumerate() {
             let (c5, bars, g) = (candles(&s["c5"]), candles(&d["bars"]), geo(&s["G"]));
             crate::inp::set_lines(&s["ml"]); // 지표 팝업 스위치(없으면 기본값)
@@ -1240,13 +1180,10 @@ mod t {
             let jy = d["curY"].as_f64().map(|y| (g.mt + 9.0).max((g.plot_bottom - 9.0).min(y)));
             assert!(match (o.tags.cur_y, jy) { (Some(a), Some(b)) => (a - b).abs() < 1e-9, (None, None) => true, _ => false }, "입력 {k} 현재가 꼬리표 {:?} vs {jy:?}", o.tags.cur_y);
             n_nt += o.tags.v.len(); n_bd += o.tags.band.len();
-            let boxes = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], e[3] + 4.0]).chain([rx_boxes(&o.ob_marks), rx_boxes(&o.body), rx_boxes(&o.marks)].concat()).collect();
-            let sl = srlean(&g, &bars, i.tf_k, i.asset, nn("srl"), s["now"].as_f64().unwrap() / 1000.0 + s["skew"].as_f64().unwrap(), boxes, &fw);
-            same(k, "레벨 5분", &sl, &d["srlean"]);
-            n_ob += o.ob_marks.len(); n_sl += sl.len(); n_vt += o.veto.len();
+            n_ob += o.ob_marks.len(); n_vt += o.veto.len();
             assert!(!prims(&o.body, Clip::Plot).is_empty() || o.body.is_empty());
         }
-        assert!(n_ev > 200 && n_ob > 30 && n_sl > 50 && n_vt > 100 && n_nt > 150 && n_lv > 200 && n_bd > 15, "{n_ev} {n_ob} {n_sl} {n_vt} {n_nt} {n_lv} {n_bd}");
+        assert!(n_ev > 200 && n_ob > 30 && n_vt > 100 && n_nt > 150 && n_lv > 200 && n_bd > 15, "{n_ev} {n_ob} {n_vt} {n_nt} {n_lv} {n_bd}");
     }
 
     /// veto 띠 면 = 두 선 사이 ∩ 플롯 [y0, y1] -- 면 조각 넓이 합 = 촘촘한 표본 넓이(기운 선 · 위·아래 경계를 넘는 칸 · 가운데 h 가 안 서는 칸)
@@ -1310,7 +1247,7 @@ mod t {
         tick(1e6 + 60e3, true, "eth", "", &mut out);
         tick(1e6 + 60e3, false, "eth", "", &mut out);
         tick(1e6 + 60.5e3, false, "eth", "", &mut out);
-        assert_eq!(out.iter().map(|r| match r { Req::Get { url, .. } => url.as_str(), _ => "" }).collect::<Vec<_>>(), vec!["/api/trend?asset=eth", "/api/swing-lines?asset=eth", "/api/situation", "/api/sr-lean", "/api/trend-tex?asset=eth"]);
+        assert_eq!(out.iter().map(|r| match r { Req::Get { url, .. } => url.as_str(), _ => "" }).collect::<Vec<_>>(), vec!["/api/trend?asset=eth", "/api/swing-lines?asset=eth", "/api/situation", "/api/trend-tex?asset=eth"]);
         on_get("OvlSwing", Some(r#"{"ok":true,"1h":{}}"#));
         on_get("OvlSwing", None);
         on_get("OvlSwing", Some(r#"{"ok":false}"#));

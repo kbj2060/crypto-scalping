@@ -266,7 +266,7 @@ impl Page {
             }
         }
         crate::set_cur(slot::ALL);
-        let rad = self.cards.iter().find(|c| c.k == K::Fc).and_then(|c| c.ch.feed.fc[4].clone()); // 원본 latestRiskRadar 하나(⑤ 줄이 30초마다 받는 것) -- 주문 꼬리표 15분 닿을 확률
+        let rad = self.cards.iter().find(|c| c.k == K::Fc).and_then(|c| c.ch.feed.fc[3].clone()); // 원본 latestRiskRadar 하나(⑤ 줄이 30초마다 받는 것) -- 주문 꼬리표 15분 닿을 확률
         crate::ord::with(|s| { if let Some(r) = rad { s.radar = r; } s.tick(now) }); // 주문 층 타이머(미리보기 0.5초 · 상태 조회 · 무장 풀기 -- 그리기 장 사이에도)
     }
     /// 허브 글 하나(주인 소켓) → 주인 + «모든 종목» 가격 줄은 가격 카드에도

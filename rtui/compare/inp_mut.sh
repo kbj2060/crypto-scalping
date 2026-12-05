@@ -22,7 +22,7 @@ run() {   # $1 이름 · $2 inp|ovl · $3 sed 식
   fi
 }
 # 지표 팝업
-run ind_count inp '/^  const indOn = /s/"rdiv", "srl"\]/"rdiv"]/'
+run ind_count inp '/^  const indOn = /s/"rsi2", "rdiv"\]/"rsi2"]/'
 run ind_vsess inp 's/\${sub \&\& !mcLine.vwap ? " disabled" : ""}/${sub \&\& mcLine.vwap ? " disabled" : ""}/'
 run ind_mig inp 's/^if (!mcLine.sw30mOn) { mcLine.sw30m = true;/if (!mcLine.sw30mOn) { mcLine.sw30m = false;/'
 run ind_out inp 's/if (fpIndOpen \&\& !e.target.closest("#fpLineSwitch")) fpIndSet(false);/if (fpIndOpen \&\& !e.target.closest("#fpLineSwitch")) fpIndSet(true);/'
