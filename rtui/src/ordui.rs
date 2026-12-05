@@ -364,7 +364,7 @@ fn line_row(pen: &mut Pen, s: &St, g: crate::LastGeo, fr: &Fr) {
     if s.pop.is_some() { pen.over(|q| pop(q, s, rr, price)); }
 }
 
-/// 진입 꼬리표용 풀어 쓴 덧말: «15분 37%» → «15 분 내 닿을 확률 37%»(24h 도 같은 꼴) -- 손절·익절 꼬리표는 짧은 글 그대로
+/// 꼬리표(진입·손절·익절·초안)에 그리는 풀어 쓴 덧말: «15분 37%» → «15 분 내 닿을 확률 37%»(24h 도 같은 꼴) -- 정답지와 맞대는 ord.rs reach_span 글은 짧은 그대로
 fn reach_long(rs: &str) -> String {
     rs.replacen("15분 ", "15 분 내 닿을 확률 ", 1).replacen("24h ", "24 시간 내 닿을 확률 ", 1)
 }
@@ -419,7 +419,8 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
         let acts_on = !s.acts_hidden();
         let tags: Vec<(Rect, &'static str, Option<usize>, Color32)> = at.iter().map(|t| {
             let col = if t.cross { amb } else if t.k == "tp" { good } else { bad };
-            let ms: Vec<&str> = [t.pc.as_deref().unwrap_or(""), t.st.as_str(), t.reach.as_str()].into_iter().filter(|m| !m.is_empty()).collect();
+            let rl = reach_long(&t.reach);
+            let ms: Vec<&str> = [t.pc.as_deref().unwrap_or(""), t.st.as_str(), rl.as_str()].into_iter().filter(|m| !m.is_empty()).collect();
             (pen.atag(pos2(cx, t.y as f32), &format!("{}{}", t.off, t.amt), &ms, col, acts_on), t.k, t.i, col)
         }).collect();
         let busy = s.edit.as_ref().is_some_and(|e| e.busy);
@@ -485,7 +486,7 @@ fn draft(pen: &mut Pen, s: &St, fr: &Fr, d: &ord::Draft) {
     let name = if d.leg == "sl" { "손절" } else { "익절" };
     let dp = if price > 0.0 { (d.level / price - 1.0) * 100.0 } else { 0.0 };
     let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
-    let rs = s.reach_span(d.level);
+    let rs = reach_long(&s.reach_span(d.level));
     let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
     let rr = pen.atag_d(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(dp.abs(), 2)), &ms, col, false, true); // 1074 .lt-draft .lt-tag.lt-mini(점선 테)
     if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
@@ -511,7 +512,7 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
         for (k, v, c) in [("tp", t.tp, good), ("sl", t.sl, bad)] {
             let off = s.off_arrow(v);
             if off.is_empty() { hline(p, l, rp, fr.cy(v), 1.5, c, true); }
-            let rs = s.reach_span(v);
+            let rs = reach_long(&s.reach_span(v));
             let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
             let rr = pen.atag(pos2(cx, fr.cy(v)), &format!("{off}{}", s.tag_amt(v)), &ms, c, false); // 876 .lt-tag.lt-mini
             pen.hit(rr, A::LtTag(k));
