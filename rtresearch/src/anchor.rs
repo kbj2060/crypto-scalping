@@ -121,6 +121,12 @@ pub fn a0(ev: &[Ev], seed: u64) -> Vec<Ev> {
     ev.iter().zip(len).filter(|(e, l)| *l <= e.e + 1).map(|(e, l)| Ev { s: e.e + 1 - l, e: e.e, tau: e.tau }).collect()
 }
 
+/// A0_4v2(사전등록 9b903933): 같은 끝·τ · 길이 = 다른 팔 길이 모음에서 시드 고정 뽑기
+pub fn a0p(ev: &[Ev], pool: &[usize], seed: u64) -> Vec<Ev> {
+    let mut r = Rng(seed);
+    ev.iter().filter_map(|e| { let l = pool[r.next(pool.len())]; (l <= e.e + 1).then(|| Ev { s: e.e + 1 - l, e: e.e, tau: e.tau }) }).collect()
+}
+
 /// 상자 프로파일(1분봉 거래량을 [l, h] 칸에 고르게) → (POC, VAH, VAL) 가격 · 칸 폭 = 첫 종가 × 0.1%
 pub fn levels(k: &K, ev: &Ev) -> Option<[f64; 3]> {
     let (m0, m1) = (5 * ev.s, 5 * ev.e + 5);
@@ -251,6 +257,10 @@ pub fn run(a: &[String]) {
     }
     let a1now: Vec<Ev> = evs[0].iter().map(|e| Ev { s: e.s, e: e.tau, tau: e.tau }).collect();
     measure(&k, &b, &a1now, 8, 0xA11C_E008, &mut rs);
+    let pool: Vec<usize> = evs[..3].iter().flatten().map(|e| e.e - e.s + 1).collect();
+    let v2 = a0p(&evs[3], &pool, 0x5EED_A4A4);
+    measure(&k, &b, &v2.iter().copied().filter(|e| e.e - e.s < 24).collect::<Vec<_>>(), 10, 0, &mut rs); // 대조 길이 ≤ 24
+    measure(&k, &b, &v2.iter().copied().filter(|e| e.e - e.s >= 24).collect::<Vec<_>>(), 11, 0, &mut rs); // > 24
     let mut o = String::new();
     let end = T0 + k.c.len() as i64 * 60_000;
     writeln!(o, "# 결과 원표 — 구간 분석 고정점 4종 (rtresearch anchor)\n\n1분봉 {} 개 · 2024-01-01 ~ {}분 뒤 끝(UTC ms {end}) · 사전등록 81b67533\n", k.c.len(), k.c.len()).unwrap();
@@ -328,6 +338,25 @@ pub fn run(a: &[String]) {
     let (x, y) = (pick(0, 0, 1, 1), pick(8, 0, 1, 1));
     let c = cmp(&y, &x);
     writeln!(o, "\n### A1 끝점: 극값 봉 vs 지금(τ) 까지\n- 극값 봉 끝 {} · 지금까지 {} → 지금 − 극값 {:+.3} [{:+.3}, {:+.3}] · 지금까지 판의 옆 띠 대비 {:+.3}", rate(&x), rate(&y), c.0, c.2, c.3, cmp(&y, &pick(8, 1, 1, 1)).0).unwrap();
+    // A4 대조 v2 (사전등록 9b903933)
+    let mut ln: Vec<usize> = v2.iter().map(|e| e.e - e.s + 1).collect(); ln.sort();
+    let v2p = |kind: u8, x: u8, p: u8, lt: Option<u8>| -> Vec<&R> { rs.iter().filter(|r| (r.arm == 10 || r.arm == 11) && r.kind == kind && r.x == x && per(r, p) && lt.is_none_or(|l| r.lt == l)).collect() };
+    let a4 = |x: u8, p: u8, lt: Option<u8>| -> Vec<&R> { rs.iter().filter(|r| r.arm == 3 && r.kind == 0 && r.x == x && per(r, p) && lt.is_none_or(|l| r.lt == l)).collect() };
+    let (x, y) = (a4(1, 1, None), v2p(0, 1, 1, None));
+    let c = cmp(&x, &y);
+    let rep = cmp(&a4(1, 0, None), &v2p(0, 1, 0, None)).0;
+    let mut all: Vec<f64> = ps.iter().filter(|p| p.0 != "J2_A4 사건").map(|p| p.1).collect();
+    all.push(c.4); all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let holm = all.iter().enumerate().take_while(|(r, p)| **p <= 0.10 / (9 - r) as f64).any(|(_, p)| *p == c.4);
+    writeln!(o, "\n## A4 대조 v2 (사전등록 9b903933 · 대조 길이 = A1~A3 모음 · 상자 {}건 · 길이 중앙 {} 봉)\n- J2_A4v2: A4 {} vs 대조 {} → Δ {:+.3} · 90% 하한 {:+.3} · 95% [{:+.3}, {:+.3}] · p {:.4} · 2024-25 Δ {:+.3} · Holm 9 {}",
+        v2.len(), ln[ln.len() / 2], rate(&x), rate(&y), c.0, c.1, c.2, c.3, c.4, rep, if holm { "통과" } else { "—" }).unwrap();
+    writeln!(o, "- 판정: {}", if c.4 < 0.10 && rep > 0.0 && holm { "**통과**" } else if c.4 < 0.10 && rep > 0.0 { "통과 후보" } else { "불통과" }).unwrap();
+    for lt in 0..3u8 { writeln!(o, "- {}: {} vs {} → Δ {:+.3}", LT[lt as usize], rate(&a4(1, 1, Some(lt))), rate(&v2p(0, 1, 1, Some(lt))), cmp(&a4(1, 1, Some(lt)), &v2p(0, 1, 1, Some(lt))).0).unwrap() }
+    for (arm, nm) in [(10u8, "대조 ≤24봉"), (11u8, "대조 >24봉")] {
+        let z: Vec<&R> = rs.iter().filter(|r| r.arm == arm && r.kind == 0 && r.x == 1 && per(r, 1)).collect();
+        writeln!(o, "- {nm}: {} → A4 − 대조 {:+.3}", rate(&z), cmp(&x, &z).0).unwrap();
+    }
+    writeln!(o, "- 닿음 A4 {} vs 대조 {} · x=0.5A Δ {:+.3} · x=2A Δ {:+.3}", rate(&pick(3, 9, 1, 1)), rate(&v2p(9, 1, 1, None)), cmp(&a4(0, 1, None), &v2p(0, 0, 1, None)).0, cmp(&a4(2, 1, None), &v2p(0, 2, 1, None)).0).unwrap();
     std::fs::write(format!("{OUT}/results.md"), &o).unwrap();
     print!("{o}");
 }
@@ -353,6 +382,8 @@ pub fn selftest() {
     assert!(z.iter().zip(&ev).all(|(a, b)| a.e == b.e && a.tau == b.tau));
     let mut l: Vec<usize> = z.iter().map(|x| x.e - x.s + 1).collect(); l.sort();
     assert_eq!(l, vec![10, 30]);
+    let z = a0p(&ev, &[5, 25, 40], 3); // 40 > e+1 = 20 인 첫 사건은 그 길이면 빠짐
+    assert!(z.iter().all(|a| [5, 25, 40].contains(&(a.e - a.s + 1)) && a.s <= a.e));
     // levels: 상자 하나에 한 분(100~100.3 · 칸 0.1) → POC 칸 = 100.0 칸
     let k = K { h: vec![100.3; 5], l: vec![100.0; 5], c: vec![100.0; 5], v: vec![0.0, 0.0, 0.0, 0.0, 4.0] };
     let lv = levels(&k, &Ev { s: 0, e: 0, tau: 0 }).unwrap();
