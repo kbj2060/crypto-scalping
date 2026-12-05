@@ -136,7 +136,7 @@ fn stat(a: &[(i64, f64)], b: &[(i64, f64)]) -> (f64, f64, usize, usize, f64) {
     (est, lo, a.len(), b.len(), a.iter().map(|x| x.1).sum())
 }
 /// 적중 줄: «맞은 수/건수 = xx.x% (하한 yy.y) · 평균 +z.zz bp (하한 w.ww)» — dir·ret 쌍에서 ret = 0 은 적중 분모에서 뺀다
-fn hit(rows: &[(i64, f64, f64)]) -> String {
+pub(crate) fn hit(rows: &[(i64, f64, f64)]) -> String {
     let h: Vec<(i64, f64)> = rows.iter().filter(|r| r.2 != 0.0).map(|r| (r.0, (r.1 * r.2 > 0.0) as i8 as f64)).collect();
     let m: Vec<(i64, f64)> = rows.iter().map(|r| (r.0, r.1.signum() * r.2)).collect();
     let (a, b) = (stat(&h, &[]), stat(&m, &[]));
