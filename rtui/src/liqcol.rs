@@ -15,7 +15,7 @@ thread_local! { static WIN: std::cell::Cell<u32> = const { std::cell::Cell::new(
 /// 막대 기간(app.js fpLiqWin · 기본 1일)
 pub fn win() -> u32 { WIN.with(|w| w.get()) }
 pub fn set_win(d: u32) { WIN.with(|w| w.set(d)); }
-// 12-05 사용자 «구간분석 옆에 청산맵 켜고 끄는 그림 단추»: 끄면 청산 기둥·기간 단추·밀도 층·가격축 자를 안 그린다 · ponytail: 안 기억(새로 열면 켬) -- 기억하려면 localStorage
+// 12-05 사용자 «구간분석 옆에 청산맵 켜고 끄는 그림 단추»: 끄면 청산맵(밀도 층·가격축 자)만 안 그린다 -- 청산 프로파일 기둥·기간 단추는 그대로(12-05 사용자 «청산 프로파일까지는 제거하지 말고») · ponytail: 안 기억(새로 열면 켬) -- 기억하려면 localStorage
 thread_local! { static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
 pub fn shown() -> bool { SHOW.with(|s| s.get()) }
 pub fn set_shown(v: bool) { SHOW.with(|s| s.set(v)); }
