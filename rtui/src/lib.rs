@@ -437,7 +437,7 @@ impl Chart {
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = sc;
         sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
-        if liqcol::shown() { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
+        { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
             let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
             let o = self.origin;
             let hit = |q: Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
@@ -483,7 +483,7 @@ impl Chart {
         let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
         let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
         let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
-        let (lv, info) = if show { liqcol::draw(&sc.g, &li, sc.g.current) } else { (vec![], None) };
+        let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
         sc.liqi = info;
         let (bv, bi) = book::draw_now(&sc.g);
         sc.booki = bi;
