@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 const OUT: &str = "tmp/anchor_20261205";
-const T0: i64 = 1_704_067_200_000; // 2024-01-01 00:00 UTC (ms)
+pub const T0: i64 = 1_704_067_200_000; // 2024-01-01 00:00 UTC (ms)
 const JUDGE: i64 = 1_767_225_600_000; // 2026-01-01
 const MID: i64 = 1_780_272_000_000; // 2026-06-01 (보조 나눔)
 const ARMS: [&str; 4] = ["A1 추세 한 다리", "A2 횡보 박스", "A3 세션", "A4 사건"];
@@ -14,6 +14,7 @@ const XS: [f64; 3] = [0.5, 1.0, 2.0];
 
 pub struct K { pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub v: Vec<f64> }
 
+pub fn load_pub(m: &str, d: &str) -> K { load(m, d) }
 fn load(m: &str, d: &str) -> K {
     let c = duckdb::Connection::open_in_memory().unwrap();
     let q = format!("select t, h, l, c, v from (select * from read_parquet('{m}/ETHUSDT-1m-202[4-6]-*.parquet') union all select * from read_parquet('{d}/ETHUSDT-1m-2026-1*.parquet')) where t >= {T0} order by t");
