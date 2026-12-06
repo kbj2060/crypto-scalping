@@ -1,10 +1,12 @@
 //! rtapp -- 트레이딩룸 안드로이드 앱. 설계 = docs/android_app_design_20261206.md.
-//! A0(지금): rtui 풋프린트 한 장을 합성 픽스처로 폰에 띄운다 -- 폰 성능·한글·두 손가락 확대 확인용. 접착(통신)·휴대폰 배치·주문은 A1 부터.
-use eframe::egui::{self, Align2, Color32, Event, FontId, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
+//! 지금: 휴대폰 배치(phone.rs)에 rtui 풋프린트 차트를 합성 픽스처로 띄운다 -- 접착(통신)·주문은 A1 부터.
+pub mod phone;
+use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 
 // ponytail: 상태 표시줄 여백 고정 40pt(egui-winit 은 안드로이드 안전 영역을 안 준다) -- 잘리는 기종이 있으면 MainActivity 에서 JNI 로 실제 값
 const TOP: f32 = if cfg!(target_os = "android") { 40.0 } else { 0.0 };
-const BG: Color32 = Color32::from_rgb(0x1e, 0x22, 0x29);
+// ponytail: 아래 제스처 줄 여백도 고정 -- 위와 같이 JNI 로
+const BOTTOM: f32 = if cfg!(target_os = "android") { 16.0 } else { 0.0 };
 /// 두 손가락 벌리기 배율(자연로그) → 휠 px. ponytail: 손에 맞는 값은 폰에서 보고 고친다
 const PINCH_PX: f32 = 300.0;
 
@@ -16,22 +18,17 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
     })
 }
 
-struct A0 { app: rtui::App, shot: Option<String>, frames: u32 }
+struct App { ph: phone::Phone, shot: Option<String>, frames: u32, tab0: usize }
 
-impl eframe::App for A0 {
+impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some(e) = ctx.multi_touch().and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
-        self.app.ui(ui, frame);
-        // 판독 줄(A0 통과 기준: 프레임 시간) -- 다른 것이 다시 그릴 때만 바뀐다
-        let r = ctx.content_rect();
-        let ms = frame.info().cpu_usage.map_or("–".into(), |s| format!("{:.1}", s * 1000.0));
-        ui.painter().text(pos2(8.0, r.max.y - 4.0), Align2::LEFT_BOTTOM,
-            format!("{:.0}×{:.0} pt · ppp {:.2} · cpu {ms} ms", r.width(), r.height(), ctx.pixels_per_point()), FontId::monospace(10.0), Color32::GRAY);
+        self.ph.ui(ui, TOP, BOTTOM, frame.info().cpu_usage.map(|s| s * 1000.0));
         if let Some(path) = self.shot.clone() {
             self.frames += 1;
-            if self.frames < 2 { ctx.request_repaint(); } // 첫 장은 글꼴 배치 -- 둘째 장을 찍는다
-            if self.frames == 2 { ctx.request_screenshot(move |img| { save_png(&path, &img); std::process::exit(0); }); }
+            if self.frames < 3 { ctx.request_repaint(); } // 첫 장은 글꼴 배치 -- 셋째 장을 찍는다
+            if self.frames == 3 { ctx.request_screenshot(move |img| { save_png(&path, &img); std::process::exit(0); }); }
         }
     }
 }
@@ -46,14 +43,14 @@ fn save_png(path: &str, img: &egui::ColorImage) {
 #[cfg(target_os = "android")]
 fn save_png(_: &str, _: &egui::ColorImage) {}
 
-fn a0(cc: &eframe::CreationContext, shot: Option<String>) -> A0 {
+fn app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
     cc.egui_ctx.set_fonts(rtui::draw::fonts());
     rtui::draw::canvas_like(&cc.egui_ctx);
-    let mut cfg = rtui::default_cfg(12.0, 412.0, 800.0, -540);
-    cfg.split = 0.0; // 오른쪽 칸 없음(1단)
-    let mut chart = rtui::Chart::from_json(include_str!("../../rtui/compare/fixture/footprint.json"), include_str!("../../rtui/compare/fixture/market-history.json"), cfg, pos2(0.0, TOP), BG);
-    chart.fill = true;
-    A0 { app: rtui::App { chart, last: None, now: || 0.0 }, shot, frames: 0 }
+    let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
+    (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
+    let mut chart = rtui::Chart::from_json(include_str!("../../rtui/compare/fixture/footprint.json"), include_str!("../../rtui/compare/fixture/market-history.json"), cfg, pos2(0.0, 0.0), phone::CHART_BG);
+    chart.view.bars = phone::BARS;
+    App { ph: phone::Phone { chart, tab, note: None }, shot, frames: 0, tab0: tab }
 }
 
 fn options() -> eframe::NativeOptions {
@@ -67,9 +64,11 @@ fn options() -> eframe::NativeOptions {
     }
 }
 
-/// PC 창(412×915) · shot = 둘째 장을 png 로 찍고 끝
-pub fn run(shot: Option<String>) -> eframe::Result {
-    eframe::run_native("트레이딩룸", options(), Box::new(|cc| Ok(Box::new(a0(cc, shot)))))
+/// PC 창(w×h · 기본 412×915) · shot = 셋째 장을 png 로 찍고 끝 · tab = 처음 탭
+pub fn run(shot: Option<String>, size: [f32; 2], tab: usize) -> eframe::Result {
+    let mut o = options();
+    o.viewport = o.viewport.with_inner_size(size);
+    eframe::run_native("트레이딩룸", o, Box::new(move |cc| Ok(Box::new(app(cc, shot, tab)))))
 }
 
 #[cfg(target_os = "android")]
@@ -77,7 +76,7 @@ pub fn run(shot: Option<String>) -> eframe::Result {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let mut o = options();
     o.android_app = Some(app);
-    eframe::run_native("트레이딩룸", o, Box::new(|cc| Ok(Box::new(a0(cc, None))))).unwrap();
+    eframe::run_native("트레이딩룸", o, Box::new(|cc| Ok(Box::new(app(cc, None, 0))))).unwrap();
 }
 
 #[cfg(test)]

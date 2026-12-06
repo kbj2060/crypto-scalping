@@ -73,6 +73,8 @@ pub struct Cfg {
     pub split: f64,
     /// 전체화면(8664 FPW -- html.fp-wide · 2단만): 오른쪽 칸 폭 0(위 한 줄·기둥·아래 띠는 2단 그대로)
     pub wide: bool,
+    /// 휴대폰 앱(rtapp)만 켠다 -- 1단(split 0)에서 호가 띠·호가 기둥·아래 1초 수급 자리·위 범례 줄을 빼고 체결·델타·청산 기둥을 좁힌다(폭 412 에 옆 기둥 442 가 안 들어간다). 웹은 늘 false = 그대로
+    pub phone: bool,
     /// 창 봉 수(app.js 118 FP_BARS 36 · 버튼·휠이 바꾼다)
     pub window: f64,
     /// 브라우저 new Date().getTimezoneOffset()(분, 서울 −540)
@@ -277,22 +279,23 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
 /// 기하 8420-8603(데스크톱 넓은 화면 2단 · split 0 = 1단: 창 폭 < 1700 -- --fp-split 없음 · S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) + 세로 범위 8646-8689 + 행 크기 9040-9056
 fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64) -> Geo {
     let one = cfg.split == 0.0;
+    let ph = one && cfg.phone;
     let (w_all, h_all) = (cfg.w_all, cfg.h_all);
     let sub_w = if one { w_all } else if cfg.wide { 0.0 } else { ((w_all - 20.0) * cfg.split).round() + 35.0 }; // 8669 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
     let w = if one { w_all } else { w_all - 20.0 - sub_w }; // 8670
-    let h = if one { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
-    let sub_total = if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
-    let ml = (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
+    let h = if one && !ph { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
+    let sub_total = if ph { 10.0 } else if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
+    let ml = if ph { 6.0 } else { (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 } }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
     let mr = 34.0 - 26.0; // 8742
     let mt = if one { 12.0 + sub_total } else { 4.0 + sub_total + 6.0 }; // 8743 mtTop(1단 12 · 2단 4) + SUB_TOTAL + FP_TOP_ALIGN(6561 · 2단만)
     let mb = if one { 28.0 } else { 4.0 }; // 8743 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
     let ps: f64 = if w >= 1000.0 { 0.75 } else { 0.76 }; // 8573
-    let trade_w = (88.0 * ps).round(); // 8577
-    let (liq_c, dt_w, dt_g) = ((72.0 * ps).round(), (64.0 * ps).round(), 6.0); // 8584
+    let trade_w = if ph { 34.0 } else { (88.0 * ps).round() }; // 8577
+    let (liq_c, dt_w, dt_g) = (if ph { 0.0 } else { (72.0 * ps).round() }, if ph { 30.0 } else { (64.0 * ps).round() }, 6.0); // 8584
     // 8816 BOOK_W: 원본 1단은 오른쪽 끝 호가 기둥(84 · 플롯 폭 < 1000 이면 64) -- 그 안 호가 막대·위 막대 계기 넷 = bookcol.rs(lib.rs 가 1단만 그린다)
-    let book_w = if one { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
+    let book_w = if one && !ph { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
     // 11-30 사용자 «호가 프로파일 너비 2배»: 맨 왼쪽 호가 띠(book.rs · trade_x0 + 4 ~ 체결·델타 − 6 = liq_c + trade_w + 2·dt_g − 2)를 그 폭만큼 더 -- 캔들 칸이 그만큼 좁아진다(원본 화면엔 이 칸이 없다)
-    let book2 = liq_c + trade_w + 2.0 * dt_g - 2.0;
+    let book2 = if ph { 0.0 } else { liq_c + trade_w + 2.0 * dt_g - 2.0 };
     let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2; // 8826 + 호가 띠 2배
     let cw = w - ml - mr - reg_w; // 8586
     // 12-03 펜 메모(시안 B): 2단 = 체결·델타 + 청산 기둥(블록 lb)을 차트 왼쪽으로 -- 플롯이 lb + 8 만큼 오른쪽으로 가고 오른쪽엔 호가 띠만 남는다(플롯 폭 그대로).
@@ -359,7 +362,7 @@ fn time_axis(g: &Geo, candles: &[Candle], tz_off_min: i64, one: bool, panned: bo
     let bar_sec = if candles.len() > 1 { candles[1].time - candles[0].time } else { 300 };
     let tz = tz_off_min * 60;
     let tick_sec = [300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172_800, 345_600].into_iter()
-        .find(|&qq| qq % bar_sec == 0 && (qq / bar_sec) as f64 * slot >= cw / 7.0).unwrap_or(604_800);
+        .find(|&qq| qq % bar_sec == 0 && (qq / bar_sec) as f64 * slot >= (cw / 7.0).max(min_tick_px)).unwrap_or(604_800); // 좁은 플롯(휴대폰 앱 · cw < 364)에서 글자가 겹치지 않게 -- 데스크톱 플롯(cw/7 ≥ 52)은 그대로
     let mut idx: Vec<usize> = vec![];
     for (i, c) in candles.iter().enumerate() {
         let x = g.x_at(i) + bw / 2.0;

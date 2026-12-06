@@ -1,0 +1,177 @@
+//! 휴대폰 배치(docs/android_app_design_20261206.md §3) -- rtui 카드를 폰 화면에 놓는다. rtui 는 차트만 그리고(fp::Cfg::phone), 단추·탭은 여기서.
+//! 세로: 머리 줄(코인 · 봉) → 차트 → 도구 줄(구간·청산맵 · LONG/SHORT) → 아래 탭 5. 가로: 머리 줄 하나에 도구까지 넣고 나머지는 전부 차트.
+//! 서버 연결(A1) 전이라 보이는 것은 합성 자료다 -- 연결이 있어야 하는 것(보기 전환·주문·다른 탭)은 잠근 모양으로만 두고 가짜 숫자는 그리지 않는다.
+use eframe::egui::{self, Align2, Color32, CornerRadius, Painter, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
+use rtui::{draw::{fid, rgba, DISPLAY}, fp::Col};
+
+/// 페이지 바닥(DESIGN night-desk) · 차트 바탕(rtui 가 칠한다)
+pub const NIGHT: Color32 = Color32::from_rgb(0x16, 0x1a, 0x22);
+pub const CHART_BG: Color32 = Color32::from_rgb(0x1e, 0x22, 0x29);
+/// 손가락 자리 최소(44pt) · 줄 높이
+const HIT: f32 = 44.0;
+const BAR_H: f32 = 52.0;
+const TOOL_H: f32 = 56.0;
+const NAV_H: f32 = 56.0;
+const PAD: f32 = 14.0;
+pub const TABS: [&str; 5] = ["풋프린트", "매크로", "뉴스", "옵션", "계좌"];
+const TFS: [(&str, i64); 3] = [("5m", 1), ("30m", 6), ("1h", 12)];
+
+/// 한 장의 자리(화면 pt) -- 세로·가로가 같은 구조체를 채운다
+#[derive(Debug, PartialEq)]
+pub struct Lay { pub bar: Rect, pub chart: Rect, pub tools: Option<Rect>, pub nav: Option<Rect> }
+
+/// top·bottom = 상태 표시줄·제스처 줄 여백. 가로(폭 > 높이)는 도구 줄·아래 탭이 없다(머리 줄이 도구를 든다)
+pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
+    let (x0, x1) = (full.min.x, full.max.x);
+    let row = |y: f32, h: f32| Rect::from_min_max(pos2(x0, y), pos2(x1, y + h));
+    let bar = row(full.min.y + top, if full.width() > full.height() { HIT } else { BAR_H });
+    if full.width() > full.height() { return Lay { bar, chart: Rect::from_min_max(bar.left_bottom(), full.max), tools: None, nav: None }; }
+    let nav = row(full.max.y - bottom - NAV_H, NAV_H + bottom);
+    let tools = row(nav.min.y - TOOL_H, TOOL_H);
+    Lay { bar, chart: Rect::from_min_max(bar.left_bottom(), tools.right_top()), tools: Some(tools), nav: Some(nav) }
+}
+
+pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str> }
+
+fn txt(p: &Painter, at: egui::Pos2, a: Align2, s: &str, size: f32, wt: u16, c: Color32) -> Rect { p.text(at, a, s, fid(size, wt), c) }
+fn tap(ui: &egui::Ui, r: Rect, id: &str) -> bool { ui.interact(r, ui.id().with(id), Sense::click()).clicked() }
+
+/// 칩(DESIGN chip · chip-on): 보이는 높이 30 · 누르는 자리는 줄 높이 전체. 반환 = (눌림, 오른쪽 끝)
+fn chip(ui: &egui::Ui, x: f32, row: Rect, label: &str, on: bool, id: &str) -> (bool, f32) {
+    let p = ui.painter();
+    let w = p.layout_no_wrap(label.to_owned(), fid(12.5, 700), Color32::WHITE).size().x + 22.0;
+    let r = Rect::from_center_size(pos2(x + w / 2.0, row.center().y), vec2(w, 30.0));
+    let (fill, line, ink) = if on { (rgba(Col::Amber, 0.13), rgba(Col::Amber, 0.45), rgba(Col::Amber, 1.0)) } else { (rgba(Col::Lift, 0.05), rgba(Col::Line, 1.0), rgba(Col::Muted, 1.0)) };
+    p.rect(r, CornerRadius::same(7), fill, Stroke::new(1.0, line), StrokeKind::Inside);
+    txt(p, r.center(), Align2::CENTER_CENTER, label, 12.5, 700, ink);
+    (tap(ui, Rect::from_x_y_ranges(r.x_range(), row.y_range()), id), r.max.x)
+}
+
+/// LONG·SHORT(DESIGN button-long/short: 채우지 않는 알약 · 방향색 글자와 테) -- locked = 45% 투명(입력이 잠긴 모양)
+fn side_btn(ui: &egui::Ui, right: f32, row: Rect, label: &str, c: Col, locked: bool, id: &str) -> (bool, f32) {
+    let p = ui.painter();
+    let k = if locked { 0.45 } else { 1.0 };
+    let r = Rect::from_min_max(pos2(right - 76.0, row.center().y - 19.0), pos2(right, row.center().y + 19.0));
+    p.rect(r, CornerRadius::same(19), rgba(Col::Lift, 0.04 * k), Stroke::new(1.0, rgba(c, 0.45 * k)), StrokeKind::Inside);
+    txt(p, r.center(), Align2::CENTER_CENTER, label, 13.0, 800, rgba(c, k));
+    (tap(ui, Rect::from_x_y_ranges(r.x_range(), row.y_range()), id), r.min.x)
+}
+
+impl Phone {
+    pub fn ui(&mut self, ui: &mut egui::Ui, top: f32, bottom: f32, cpu_ms: Option<f32>) {
+        let full = ui.ctx().content_rect();
+        let l = lay(full, top, bottom);
+        ui.painter().rect_filled(full, 0.0, NIGHT);
+        if self.tab == 0 { self.chart_ui(ui, l.chart); } else { self.empty(ui, l.chart); }
+        self.bar(ui, &l, cpu_ms);
+        if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0)), r.max.x - PAD); } }
+        if let Some(r) = l.nav { self.nav(ui, r, bottom); }
+    }
+
+    fn chart_ui(&mut self, ui: &mut egui::Ui, r: Rect) {
+        let c = &mut self.chart;
+        (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, r.width() as f64, r.height() as f64);
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| { ui.set_clip_rect(r); c.ui(ui, 0.0); });
+    }
+
+    /// 머리 줄: 코인 이름 · 자료 꼬리표 | (가로면 도구) | 봉 [5m][30m][1h]
+    fn bar(&mut self, ui: &mut egui::Ui, l: &Lay, cpu_ms: Option<f32>) {
+        let (r, p) = (l.bar, ui.painter().clone());
+        p.rect_filled(Rect::from_min_max(pos2(r.min.x, r.min.y - 200.0), r.max), 0.0, NIGHT); // 상태 표시줄 밑까지 같은 바닥
+        let name = txt(&p, pos2(r.min.x + PAD, r.center().y), Align2::LEFT_CENTER, &self.chart.cfg.unit.clone(), 20.0, DISPLAY, rgba(Col::Ink, 1.0));
+        // 거짓 없는 꼬리표: 지금 보이는 것은 합성 자료(서버 연결 전) -- 프레임 시간은 A0 통과 기준이라 같이 적는다
+        let tag = cpu_ms.map_or("합성 자료".to_owned(), |m| format!("합성 자료 · {m:.1}ms"));
+        let mut x = txt(&p, pos2(name.max.x + 10.0, r.center().y + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(Col::Amber, 1.0)).max.x + 12.0;
+        if self.tab != 0 { return; }
+        // 봉 고르기(오른쪽 붙임 · 한 덩이 테 안에 칸 셋 -- 고른 칸만 밝은 면)
+        let cw = 46.0;
+        let seg = Rect::from_min_max(pos2(r.max.x - PAD - cw * TFS.len() as f32, r.center().y - 16.0), pos2(r.max.x - PAD, r.center().y + 16.0));
+        p.rect(seg, CornerRadius::same(10), rgba(Col::Lift, 0.04), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+        for (i, (s, k)) in TFS.iter().enumerate() {
+            let cell = Rect::from_min_size(pos2(seg.min.x + cw * i as f32, seg.min.y), vec2(cw, seg.height()));
+            let on = self.chart.view.tf_k == *k;
+            if on { p.rect(cell.shrink(3.0), CornerRadius::same(7), rgba(Col::Accent, 0.16), Stroke::new(1.0, rgba(Col::Accent, 0.7)), StrokeKind::Inside); }
+            txt(&p, cell.center(), Align2::CENTER_CENTER, s, 12.5, 700, rgba(if on { Col::Ink } else { Col::Muted }, 1.0));
+            if tap(ui, Rect::from_x_y_ranges(cell.x_range(), r.y_range()), s) && !on { self.chart.view.tf_button(*k); self.chart.view.bars = BARS; }
+        }
+        if l.tools.is_none() { // 가로: 도구가 머리 줄 안(봉 고르기 왼쪽)
+            x = self.toggles(ui, x, r);
+            let _ = x;
+            self.sides(ui, seg.min.x - 12.0, r);
+        }
+    }
+
+    fn toggles(&mut self, ui: &egui::Ui, x: f32, row: Rect) -> f32 {
+        let (hit, x) = chip(ui, x, row, "구간 분석", rtui::rng::on(), "rng");
+        if hit { rtui::rng::set(!rtui::rng::on()); if !rtui::rng::on() { self.chart.rng.clear(); } }
+        let (hit, x) = chip(ui, x + 8.0, row, "청산맵", rtui::liqcol::shown(), "liqmap");
+        if hit { rtui::liqcol::set_shown(!rtui::liqcol::shown()); }
+        x
+    }
+    fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
+        let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, true, "short");
+        let (b, _) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, true, "long");
+        if a || b { self.note = Some("주문은 서버에 연결된 뒤에 열립니다"); }
+    }
+
+    /// 도구 줄(엄지 자리): 왼쪽 = 켜고 끄는 칩 · 오른쪽 = LONG·SHORT · 잠긴 단추를 누르면 줄 위에 이유 한 줄
+    fn tools(&mut self, ui: &mut egui::Ui, row: Rect, right: f32) {
+        ui.painter().rect_filled(row.expand2(vec2(PAD, 0.0)), 0.0, NIGHT);
+        self.toggles(ui, row.min.x, row);
+        self.sides(ui, right, row);
+        if let Some(s) = self.note {
+            let p = ui.painter();
+            let g = p.layout_no_wrap(s.to_owned(), fid(11.5, 600), rgba(Col::Text, 1.0));
+            let b = Rect::from_min_size(pos2(right - g.size().x - 20.0, row.min.y - 34.0), g.size() + vec2(20.0, 14.0));
+            p.rect(b, CornerRadius::same(8), Color32::from_rgb(0x2e, 0x34, 0x3e), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+            p.galley(b.min + vec2(10.0, 7.0), g, Color32::WHITE);
+            if ui.input(|i| i.pointer.any_pressed()) && !ui.rect_contains_pointer(row) { self.note = None; }
+        }
+    }
+
+    /// 아래 탭 5(데스크톱 레일과 같은 차례) -- 고른 탭 = 밝은 글 + 위 3px 띠
+    fn nav(&mut self, ui: &mut egui::Ui, r: Rect, bottom: f32) {
+        let p = ui.painter().clone();
+        p.rect_filled(r, 0.0, NIGHT);
+        p.hline(r.x_range(), r.min.y, Stroke::new(1.0, rgba(Col::SoftLine, 1.0)));
+        let w = r.width() / TABS.len() as f32;
+        for (i, s) in TABS.iter().enumerate() {
+            let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height() - bottom));
+            let on = self.tab == i;
+            if on { p.rect_filled(Rect::from_center_size(pos2(cell.center().x, r.min.y + 1.5), vec2(28.0, 3.0)), CornerRadius::same(2), rgba(Col::Accent, 1.0)); }
+            txt(&p, cell.center(), Align2::CENTER_CENTER, s, 12.5, if on { 800 } else { 600 }, rgba(if on { Col::Ink } else { Col::Muted }, 1.0));
+            if tap(ui, cell, s) { self.tab = i; self.note = None; }
+        }
+    }
+
+    /// 아직 서버가 없어 못 그리는 탭 -- 가짜 숫자 대신 무엇이 올 자리인지와 언제 보이는지만
+    fn empty(&self, ui: &mut egui::Ui, r: Rect) {
+        let p = ui.painter();
+        let what = ["", "금리·달러·지수 흐름과 오늘 발표", "코인·매크로 기사와 다음 24시간 일정", "예상 폭·딜러 감마·행사가 사다리", "순자산·오늘 손익·포지션·달력"][self.tab];
+        let t = txt(p, pos2(r.min.x + PAD + 6.0, r.min.y + 56.0), Align2::LEFT_TOP, TABS[self.tab], 24.0, DISPLAY, rgba(Col::Ink, 1.0));
+        let w = txt(p, t.left_bottom() + vec2(0.0, 10.0), Align2::LEFT_TOP, what, 14.0, 400, rgba(Col::Text, 1.0));
+        txt(p, w.left_bottom() + vec2(0.0, 8.0), Align2::LEFT_TOP, "서버에 연결되면 여기에 표시됩니다.", 12.5, 400, rgba(Col::Muted, 1.0));
+    }
+}
+
+/// 세로 화면 기본 창(봉 수) -- 폰 폭에서 칸 막대가 보이는 넓이(봉 폭 ≥ 14)
+pub const BARS: f64 = 14.0;
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    #[test]
+    fn rows_tile_without_gaps() {
+        // 세로: 머리 → 차트 → 도구 → 탭이 빈틈·겹침 없이 화면을 채우고, 누르는 줄은 44pt 이상
+        let l = lay(Rect::from_min_size(pos2(0.0, 0.0), vec2(412.0, 915.0)), 40.0, 16.0);
+        let (tools, nav) = (l.tools.unwrap(), l.nav.unwrap());
+        assert_eq!((l.bar.min.y, l.bar.max.y), (40.0, l.chart.min.y));
+        assert_eq!((l.chart.max.y, tools.max.y, nav.max.y), (tools.min.y, nav.min.y, 915.0));
+        assert!(l.bar.height() >= HIT && tools.height() >= HIT && nav.height() - 16.0 >= HIT);
+        assert!(l.chart.height() > 915.0 * 0.7, "차트가 화면의 대부분");
+        // 가로: 도구 줄·아래 탭 없이 머리 줄 밑이 전부 차트
+        let l = lay(Rect::from_min_size(pos2(0.0, 0.0), vec2(915.0, 412.0)), 0.0, 0.0);
+        assert!(l.tools.is_none() && l.nav.is_none());
+        assert_eq!((l.chart.min.y, l.chart.max.y), (HIT, 412.0));
+    }
+}

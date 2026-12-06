@@ -485,9 +485,9 @@ impl Chart {
         let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
         let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
         sc.liqi = info;
-        let (bv, bi) = book::draw_now(&sc.g);
+        let (bv, bi) = if self.cfg.phone { Default::default() } else { book::draw_now(&sc.g) }; // 휴대폰 앱: 호가 띠·호가 기둥 없음(fp::Cfg::phone)
         sc.booki = bi;
-        if self.cfg.split == 0.0 { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
+        if self.cfg.split == 0.0 && !self.cfg.phone { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
             if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(&sc.g, &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
         }
         sc.insert_before("profile", "book", bv);
@@ -588,7 +588,7 @@ impl eframe::App for App {
 }
 
 pub fn default_cfg(window: f64, w_all: f64, h_all: f64, tz_off_min: i64) -> fp::Cfg {
-    fp::Cfg { w_all, h_all, split: 0.25, wide: false, window, tz_off_min, dp: 1, unit: "ETH".into() }
+    fp::Cfg { w_all, h_all, split: 0.25, wide: false, phone: false, window, tz_off_min, dp: 1, unit: "ETH".into() }
 }
 
 /// app.js 44-53 ASSET_CONFIG(흐름 코인 FLOW_ASSETS 55 만) -- (심볼, dp, 이름)
