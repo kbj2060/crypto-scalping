@@ -313,8 +313,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     cx.k = kb;
     match tab {
         "cy" => cycle(&mut cx, &mut out, i, &open, equity, bx, body_y, bw, body_h),
-        // 앱(plain)은 입력 위젯을 안 만든다 → 빈 화면 대신 한 줄
-        "wr" if crate::plain() => empty(&mut cx, bx, body_y, bw.min(400.0), "오답노트는 PC 화면에서 적습니다 (휴대폰은 준비 중)"),
+        "wr" if crate::plain() => {} // 앱: 입력·목록은 inputs() 가 화면에 직접 그린다
         "wr" => out.wr = Some([bx, body_y, bw, body_h]), // 오답노트(inp.rs acc_ui 가 입력·목록)
         "st" => if sa.is_empty() { empty(&mut cx, bx, body_y, bw, "이 기간에 닫힌 왕복이 없습니다."); } else { stats(&mut cx, &sa, bx, body_y, bw, body_h); },
         _ => {
@@ -1235,6 +1234,21 @@ thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
 /// 상태 읽기(앱 배치 · 시험)
 pub fn peek<R>(f: impl FnOnce(&Store) -> R) -> Option<R> { ST.with(|s| s.borrow().as_ref().map(f)) }
+/// 앱: 메모(달력 탭)·오답노트(오답노트 탭) 입력 칸을 at 에 폭 w 로 직접 그린다(카드 그림은 화면 밖에서 잘라 쌓으므로 위젯은 따로) → 쓴 높이
+pub fn inputs(ui: &mut eframe::egui::Ui, at: eframe::egui::Pos2, w: f64, now: f64, api: &str) -> f32 {
+    let h = inputs_h();
+    let Some((tab, has, day)) = ST.with(|s| s.borrow().as_ref().map(|st| (st.shown.clone(), st.input(now).acct.is_some(), st.sel.clone().filter(|k| *k < key(now)).unwrap_or_else(|| key(now))))) else { return 0.0 };
+    crate::set_plain(true);
+    match tab.as_str() {
+        "cal" => crate::inp::acc_ui(ui, at, has, Some(([0.0, 0.0, w, h as f64], day.clone())), None, &day, now, api),
+        "wr" => crate::inp::acc_ui(ui, at, has, None, Some([0.0, 0.0, w, h as f64]), &day, now, api),
+        _ => {}
+    }
+    crate::set_plain(false);
+    h
+}
+/// inputs 가 쓸 높이(그리기 전에 자리 잡기용)
+pub fn inputs_h() -> f32 { peek(|s| match s.shown.as_str() { "cal" => 150.0, "wr" => 330.0, _ => 0.0 }).unwrap_or(0.0) }
 /// 상태 놓기(캡처·시험)
 pub fn poke(f: impl FnOnce(&mut Store)) { ST.with(|s| if let Some(st) = s.borrow_mut().as_mut() { f(st) }) }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) && crate::cur(crate::slot::ACC) }

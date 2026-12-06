@@ -22,7 +22,14 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
 
 /// 서버 연결: 접착 + 마지막 500ms 박자(웹 접착의 setInterval(tick, 500))
 struct Live { glue: glue::Glue, at: f64 }
-struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32 }
+struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32, /** 글 칸을 쓰는 동안 화면 키보드가 가진 글(지난 장) */ #[allow(dead_code)] ime: Option<String> }
+
+/// 화면 키보드의 글이 prev → cur 로 바뀌었을 때 글 칸에 줄 것: (지울 글자 수, 넣을 글). 한글 조합(ㅎ → 하 → 한)은 끝 글자가 바뀌므로 지우고 다시 넣는다
+#[allow(dead_code)]
+fn ime_diff(prev: &str, cur: &str) -> (usize, String) {
+    let same = prev.chars().zip(cur.chars()).take_while(|(a, b)| a == b).count();
+    (prev.chars().count() - same, cur.chars().skip(same).collect())
+}
 fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0) }
 
 impl App {
@@ -31,6 +38,7 @@ impl App {
         let (Some(l), Some(side), Some(tabs)) = (self.live.as_mut(), self.ph.side.as_mut(), self.ph.tabs.as_mut()) else { return };
         let (now, main) = (now_ms(), &mut self.ph.chart);
         self.ph.now = now;
+        l.glue.inp(now);
         for ev in l.glue.poll() {
             match ev {
                 glue::Ev::Get { at, kind, body } => rtui::route(match at { 0 => &mut *main, 1..=3 => &mut side[at - 1], _ => &mut tabs[(at - 4).min(3)] }, &kind, body.as_deref(), now),
@@ -80,6 +88,31 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// 안드로이드 화면 키보드: winit 0.30 은 키보드가 쓴 글(한글 조합 포함)을 사건으로 주지 않는다 → 글 칸을 쓰는 동안 키보드의 글을 장마다 읽어 달라진 만큼 넣는다
+    /// ponytail: 칸 끝에만 이어 쓴다(가운데 고치기는 지우고 다시) · 폰 실기 확인 전
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        use winit::platform::android::activity::input::{TextInputState, TextSpan};
+        let Some(app) = APP.get() else { return };
+        if !ctx.egui_wants_keyboard_input() { self.ime = None; return; }
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        let Some(prev) = self.ime.as_mut() else {
+            app.set_text_input_state(TextInputState { text: String::new(), selection: TextSpan { start: 0, end: 0 }, compose_region: None });
+            self.ime = Some(String::new());
+            return;
+        };
+        let cur = app.text_input_state().text;
+        let (del, add) = ime_diff(prev, &cur);
+        *prev = cur;
+        if del == 0 && add.is_empty() { return; }
+        raw.events.retain(|e| !matches!(e, Event::Text(_)));
+        let key = |k| [true, false].map(|pressed| Event::Key { key: k, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+        for _ in 0..del { raw.events.extend(key(egui::Key::Backspace)); }
+        for (n, part) in add.split('\n').enumerate() {
+            if n > 0 { raw.events.extend(key(egui::Key::Enter)); }
+            if !part.is_empty() { raw.events.push(Event::Text(part.to_string())); }
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) { self.frame(ui, frame.info().cpu_usage.map(|s| s * 1000.0)); }
 }
 impl App {
@@ -177,7 +210,7 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
     let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
-    App { ph, live, shot, frames: 0 }
+    App { ph, live, shot, frames: 0, ime: None }
 }
 
 /// 1단 · 휴대폰 기하(옆 기둥은 아래 칸 · 좌우 여백 0)
@@ -245,6 +278,14 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn ime() {
+        assert_eq!(ime_diff("", "ㅎ"), (0, "ㅎ".into()));
+        assert_eq!(ime_diff("ㅎ", "하"), (1, "하".into()));
+        assert_eq!(ime_diff("한", "한그"), (0, "그".into()));
+        assert_eq!(ime_diff("한글", "한"), (1, String::new()));
+        assert_eq!(ime_diff("abc", "abc"), (0, String::new()));
+    }
     #[test]
     fn pinch() {
         assert!(pinch_wheel(1.0).is_none());

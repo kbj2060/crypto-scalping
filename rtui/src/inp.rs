@@ -890,7 +890,8 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
                         ui.label(RichText::new(js_str(&row["date"]).get(5..).unwrap_or("").to_string()).font(crate::draw::mono(11.5, 400)).color(muted));
                         ui.label(js_str(&row["text"]));
                         if truthy(&row["tag"]) { ui.label(RichText::new(js_str(&row["tag"])).font(f(11.5, "w400")).color(muted)); }
-                        if ui.small_button("✕").on_hover_text("이 줄 지우기").clicked() { del = row["id"].as_f64(); }
+                        // 앱: 글꼴에 ✕ 가 없고 손가락엔 작은 단추가 안 눌린다 → «지움» 큰 단추
+                        if if crate::plain() { ui.add(egui::Button::new(RichText::new("지움").font(f(11.5, "w400"))).min_size(egui::vec2(44.0, 28.0))) } else { ui.small_button("✕").on_hover_text("이 줄 지우기") }.clicked() { del = row["id"].as_f64(); }
                     });
                     ui.separator();
                 }

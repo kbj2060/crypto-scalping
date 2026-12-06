@@ -18,13 +18,18 @@ fn serve() -> (String, Log) {
         let (Ok(mut s), lg) = (s, lg.clone()) else { continue };
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
-            let n = s.read(&mut buf).unwrap_or(0);
+            let mut n = s.read(&mut buf).unwrap_or(0);
+            // 올리기: 본문이 다 올 때까지(머리 끝 + Content-Length)
+            let want = |t: &str| t.find("\r\n\r\n").map(|h| h + 4 + t.to_lowercase().split("content-length:").nth(1).and_then(|v| v.lines().next()?.trim().parse::<usize>().ok()).unwrap_or(0));
+            while want(&String::from_utf8_lossy(&buf[..n])).is_none_or(|w| n < w) && n < buf.len() { match s.read(&mut buf[n..]) { Ok(k) if k > 0 => n += k, _ => break } }
             let q = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = q.split_whitespace().nth(1).unwrap_or("").to_string();
-            lg.lock().unwrap().push(path.clone());
+            lg.lock().unwrap().push(if q.starts_with("POST") { format!("POST {path} {}", q.split("\r\n\r\n").nth(1).unwrap_or("")) } else { path.clone() });
             let name = path.trim_start_matches("/api/").split('?').next().unwrap_or("").to_string();
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/api").join(&name);
             let body = if q.to_lowercase().contains("upgrade: websocket") || name.contains("..") { None } else { std::fs::read(file).ok() };
+            // 올리기 답: 오답노트 = 보낸 줄에 id 를 붙여 · 메모 = 저장 시각
+            let body = if q.starts_with("POST") { let mut v: serde_json::Value = serde_json::from_str(q.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or_default(); v["id"] = 77.into(); v["at"] = 1.into(); Some(v.to_string().into_bytes()) } else { body };
             let (code, body) = body.map_or((404, b"{}".to_vec()), |b| (200, b));
             let _ = write!(s, "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             let _ = s.write_all(&body);
@@ -373,4 +378,47 @@ fn server_down_says_so_and_keeps_drawing() {
     r.until("끊김 표시", 8.0, |r| r.link() == glue::Link::Down);
     assert!(r.app.ph.tag.as_ref().is_some_and(|t| !t.0.is_empty()), "머리 줄에 끊김 꼬리표: {:?}", r.app.ph.tag.as_ref().map(|t| &t.0));
     for i in 1..5 { let p = r.nav(i); r.tap(p); r.frames(5); assert_eq!(r.app.ph.tab, i); } // 자료가 없어도 탭은 넘어가고 죽지 않는다
+}
+
+// ───────────── 계좌: 오답노트·메모 쓰기(가짜 서버가 올리기를 받는다)
+
+impl Rig {
+    /// 화면을 격자로 눌러 글 칸(키보드를 바라는 위젯)을 잡는다 → 잡은 자리
+    fn focus(&mut self) -> Pos2 {
+        let top = self.lay().bar.max.y;
+        self.below(top, 12.0, 3, |on: &bool| *on, |r| r.ctx.egui_wants_keyboard_input());
+        assert!(self.ctx.egui_wants_keyboard_input(), "글 칸을 못 찾음");
+        self.at
+    }
+    fn typed(&mut self, s: &str) { self.frame(vec![Event::Text(s.into())]); self.frames(2); }
+    fn posted(&self, part: &str) -> bool { self.log.lock().unwrap().iter().any(|p| p.starts_with("POST") && p.contains(part)) }
+}
+
+#[test]
+fn wrong_note_add_and_memo_save() {
+    let mut r = Rig::live(PORT, 0);
+    r.go(4, "/api/binance-account");
+    // 오답노트: 한 줄 쓰고 엔터 → 서버에 올라가고 목록이 늘어난다
+    rtui::acc::poke(|s| s.tab = "wr".into());
+    r.until("오답노트 받음", 8.0, |r| r.asked("/api/acct-wrong") && rtui::inp::wrong_n().as_deref() == Some("2"));
+    r.focus();
+    r.typed("추격 매수");
+    r.key(egui::Key::Enter);
+    r.until("오답 올림", 8.0, |r| r.posted("acct-wrong") && r.posted("추격 매수"));
+    r.until("목록 3줄", 8.0, |_| rtui::inp::wrong_n().as_deref() == Some("3"));
+    // 메모: 달력 탭에서 쓰고 «저장»
+    rtui::acc::poke(|s| s.tab = "cal".into());
+    r.until("메모 목록 물음", 8.0, |r| r.asked("/api/acct-notes"));
+    std::thread::sleep(std::time::Duration::from_millis(400)); // 답이 와야 칸·저장이 풀린다
+    r.frames(10);
+    // 메모 칸은 페이지 맨 아래 → 끝까지 밀고 아래에서 위로 찾는다(위에서부터 누르면 탭 줄을 건드린다)
+    r.wheel(pos2(200.0, 500.0), -5000.0); r.frames(30);
+    let (mut at, bottom) = (Pos2::ZERO, r.lay().nav.unwrap().min.y);
+    'find: for k in 1..40 { for x in [60.0, 200.0, 340.0] { at = pos2(x, bottom - 12.0 * k as f32); r.tap(at); if r.ctx.egui_wants_keyboard_input() { break 'find; } } }
+    assert!(r.ctx.egui_wants_keyboard_input(), "메모 칸을 못 찾음");
+    r.typed("메모 시험");
+    assert_eq!(rtui::inp::with(|s| s.ta.2.clone()), "메모 시험", "쓴 글이 칸에 들어가야");
+    eprintln!("DBG2 foc={:?}", r.ctx.memory(|m| m.focused()));
+    r.below(at.y - 160.0, 8.0, 1,|on: &bool| *on, |r| r.posted("acct-notes"));
+    r.until("메모 올림", 8.0, |r| r.posted("acct-notes") && r.posted("메모 시험"));
 }

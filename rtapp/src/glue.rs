@@ -34,6 +34,7 @@ pub struct Glue {
     cfg: Cfg, agent: ureq::Agent, tx: Sender<Msg>, rx: Receiver<Msg>, ctx: egui::Context,
     waiting: HashMap<String, Vec<(usize, String)>>,
     ws: HashMap<usize, (u64, Sender<String>)>, ws_id: u64,
+    /** 계좌 메모·오답노트(rtui::inp) 답 줄 */ itx: Sender<(String, Option<String>)>, irx: Receiver<(String, Option<String>)>,
     pub link: Link,
     /// 마지막으로 잘 안 된 답의 까닭(«HTTP 404» · 오류 글) -- 머리 줄 꼬리표 옆에 보인다(폰에는 로그 창이 없다)
     pub why: String,
@@ -60,12 +61,38 @@ impl Glue {
     pub fn new(cfg: Cfg, ctx: egui::Context) -> Self {
         let (tx, rx) = channel();
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().new_agent();
-        Glue { cfg, agent, tx, rx, ctx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new() }
+        let (itx, irx) = channel();
+        Glue { cfg, agent, tx, rx, ctx, itx, irx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new() }
     }
     /// 코인을 바꿀 때: 오는 중인 답은 버리고(기다리는 카드가 없으면 안 나눠 준다) 소켓은 닫는다(보내는 쪽이 사라지면 스레드가 닫는다)
     pub fn reset(&mut self) { self.waiting.clear(); self.ws.clear(); }
     pub fn api(&self) -> &str { &self.cfg.api }
     pub fn trade_ws(&self) -> Option<&str> { self.cfg.trade_ws.as_deref() }
+
+    /// 계좌 메모·오답노트(rtui::inp)의 받기·올리기 → 답을 inp 에 돌려준다(올리기 답 = {"s":상태,"b":본문} 글 -- 웹과 같은 모양) · 우리 서버 주소만 보낸다(토큰 머리가 실린다)
+    pub fn inp(&mut self, now: f64) {
+        while let Ok((kind, body)) = self.irx.try_recv() { rtui::inp::with(|s| s.on_get(&kind, body.as_deref(), now, &self.cfg.api)); }
+        for r in rtui::inp::take_out() {
+            let (post, q) = match (r.get("Post"), r.get("Get")) { (Some(q), _) => (true, q), (_, Some(q)) => (false, q), _ => continue }; // Store·Push = 브라우저 것
+            let (Some(kind), Some(url)) = (q["kind"].as_str().map(String::from), q["url"].as_str().map(String::from)) else { continue };
+            if !url.starts_with(&format!("{}/", self.cfg.api)) { continue; }
+            let body = q["body"].as_str().unwrap_or_default().to_string();
+            let (agent, tx, ctx, hs) = (self.agent.clone(), self.itx.clone(), self.ctx.clone(), self.cfg.headers.clone());
+            std::thread::spawn(move || {
+                let out = if post {
+                    let mut q = agent.post(&url).header("Content-Type", "application/json");
+                    for (k, v) in &hs { q = q.header(k, v); }
+                    q.send(body).ok().map(|mut r| serde_json::json!({"s": r.status().as_u16(), "b": r.body_mut().read_to_string().unwrap_or_default()}).to_string())
+                } else {
+                    let mut q = agent.get(&url);
+                    for (k, v) in &hs { q = q.header(k, v); }
+                    q.call().ok().and_then(|mut r| r.body_mut().read_to_string().ok())
+                };
+                let _ = tx.send((kind, out));
+                ctx.request_repaint();
+            });
+        }
+    }
 
     /// 카드 at 의 할 일 -- ws = 이 카드가 소켓 주인인가(아니면 소켓 할 일은 버린다 · page.rs owns_ws)
     pub fn exec(&mut self, at: usize, reqs: Vec<Req>, ws: bool) {

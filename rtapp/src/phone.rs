@@ -388,7 +388,8 @@ impl Phone {
             let s = (avail / tw).min(SCALE_MAX);
             (s, tw * s, th * s)
         }).collect();
-        let total = sized.iter().map(|q| q.2 + GAP_Y).sum::<f32>() + 24.0;
+        let (api, extra) = (ch.feed.urls.api.clone(), if i == 3 { rtui::acc::inputs_h() } else { 0.0 });
+        let total = sized.iter().map(|q| q.2 + GAP_Y).sum::<f32>() + 24.0 + extra;
         let mut taps = vec![];
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
@@ -412,6 +413,8 @@ impl Phone {
                     }
                     y += h + GAP_Y;
                 }
+                // push_id: 글 칸 id 가 앞선 위젯 수에 따라 장마다 달라지면 누른 다음 장에 초점이 풀린다
+                if extra > 0.0 { ui.push_id("acc-inputs", |ui| rtui::acc::inputs(ui, pos2(area.min.x + EDGE, y), avail as f64, now, &api)); }
             });
         });
         self.taps = taps;
@@ -470,7 +473,7 @@ fn tab_plan(i: usize, ch: &rtui::Chart, h: f32) -> (Vec<f64>, Vec<Slice>) {
             match tab.as_str() {
                 "st" => { v.push(one(1, [44.0, 322.0, 412.0, 30.0])); v.extend([47.0, 468.0, 889.0].map(|x| one(2, [x, 356.0, 416.0, ACC_ST as f32 - 356.0]))); }
                 "cal" => v.extend([one(1, [44.0, 322.0, 412.0, 30.0]), one(0, [46.0, 352.0, 484.0, 520.0]), one(0, [539.0, 350.0, 481.0, 40.0 + list.max(23.0)]), one(0, [60.0, 872.0, 420.0, 26.0])]),
-                "wr" => v.push(one(1, [44.0, 322.0, 412.0, 110.0])),
+                "wr" => v.push(one(1, [44.0, 322.0, 412.0, 30.0])),
                 _ => v.extend([one(1, [44.0, 322.0, 412.0, 100.0]), one(2, [47.0, 424.0, 416.0, 76.0]), one(2, [468.0, 424.0, 416.0, 76.0]), one(2, [889.0, 424.0, 416.0, 76.0]), one(1, [44.0, 556.0, 412.0, 364.0])]),
             }
             (vec![1065.0, 500.0, 1352.0, 723.0], v) } // 폭 723 = 손익 곡선이 폰 폭(≈392)으로 나오는 그림
