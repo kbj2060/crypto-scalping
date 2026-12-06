@@ -1,0 +1,170 @@
+//! 뉴스 판정 모델 교체 비교(docs/prereg/news_judge_model_swap_20261207.md).
+//!   news_eval ask <팔> <정답지.jsonl> <답.jsonl>   -- 팔 = jevk5new(ollaya /api/decide · OLLAYA_URL) | ollama:<모델>(OLLAMA_URL 기본 127.0.0.1:11436)
+//!                                                     이미 답한 id 는 건너뛴다(끊겨도 이어서).
+//!   news_eval score <정답지.jsonl> <답.jsonl>...    -- 팔마다 macro-F1(BTC·ETH 600칸 · + − 0) · 지금 판정(base) 대비 짝 부트스트랩 10번째 백분위 · 종류 정확도 · 시간
+use rtcollect::news_judge::{text_of, AskErr};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+const KINDS: [(&str, &str, &str); 6] = [
+    ("cause", "C", "A new event, decision or announcement that could move markets"),
+    ("price_report", "R", "A report that prices already moved (rose, fell, crashed, hit a high or low)"),
+    ("promo", "P", "A coin project or company promoting its own product, roadmap, listing or partnership"),
+    ("opinion", "O", "Commentary, analysis, interview or market sentiment reading"),
+    ("macro", "M", "Macroeconomy, central banks, rates, inflation, geopolitics"),
+    ("other", "N", "Unrelated to crypto or financial markets"),
+];
+const SYS: &str = "You label crypto news headlines. For each headline answer three things.\n\
+btc: the likely short-term effect of this news on the price of Bitcoin (BTC) -- bullish (up), bearish (down) or neutral (no clear effect). \
+News about other coins, tokens or projects usually has no effect on Bitcoin.\n\
+eth: the same for Ether (ETH). News about other coins, tokens or projects usually has no effect on Ether.\n\
+kind: cause = a new event, decision or announcement that could move markets; price_report = a report that prices already moved; \
+promo = a coin project or company promoting its own product, roadmap, listing or partnership; opinion = commentary, analysis or interview; \
+macro = macroeconomy, central banks, rates, inflation, geopolitics; other = unrelated to crypto or financial markets.\n\
+Answer only with JSON.";
+
+fn asset_q(name: &str, sym: &str) -> Value {
+    json!({"type": "choice", "instructions": format!("What is the likely short-term effect of this news on the price of {name} ({sym})? News about other coins, tokens or projects usually has no effect on {name}."),
+           "criteria": {"bullish": format!("Likely to push {name} price up"), "bearish": format!("Likely to push {name} price down"), "neutral": format!("No clear effect on {name} price")}})
+}
+fn new_questions() -> Value {
+    let kc: serde_json::Map<String, Value> = KINDS.iter().map(|k| (k.0.to_string(), json!(k.2))).collect();
+    json!({"btc": asset_q("Bitcoin", "BTC"), "eth": asset_q("Ether", "ETH"), "kind": {"type": "choice", "instructions": "What kind of news is this?", "criteria": kc}})
+}
+fn schema() -> Value {
+    let e = json!({"type": "string", "enum": ["bullish", "bearish", "neutral"]});
+    json!({"type": "object", "properties": {"btc": e, "eth": e, "kind": {"type": "string", "enum": KINDS.iter().map(|k| k.0).collect::<Vec<_>>()}}, "required": ["btc", "eth", "kind"]})
+}
+fn sign(s: &str) -> &'static str { match s { "bullish" => "+", "bearish" => "-", _ => "0" } }
+fn kind_code(s: &str) -> &'static str { KINDS.iter().find(|k| k.0 == s).map_or("N", |k| k.1) }
+
+fn post(agent: &ureq::Agent, url: &str, body: &Value) -> Result<Value, AskErr> {
+    let to = |e: ureq::Error| match e { ureq::Error::Timeout(_) => AskErr::Timeout, e => AskErr::Other(e.to_string()) };
+    let mut r = agent.post(url).header("Content-Type", "application/json").send(body.to_string()).map_err(to)?;
+    let st = r.status().as_u16();
+    let txt = r.body_mut().read_to_string().map_err(to)?;
+    if st != 200 { return Err(AskErr::Other(format!("{st} {}", txt.chars().take(200).collect::<String>()))); }
+    serde_json::from_str(&txt).map_err(|e| AskErr::Other(e.to_string()))
+}
+
+/// 한 건 → (btc, eth, kind 코드)
+fn ask_one(agent: &ureq::Agent, arm: &str, text: &str) -> Result<(String, String, String), AskErr> {
+    let pick = |v: &Value| -> Option<(String, String, String)> {
+        Some((sign(v["btc"].as_str()?).into(), sign(v["eth"].as_str()?).into(), kind_code(v["kind"].as_str()?).into()))
+    };
+    if arm == "jevk5new" {
+        let url = format!("{}/api/decide", std::env::var("OLLAYA_URL").unwrap_or("http://127.0.0.1:11435".into()));
+        let a = post(agent, &url, &json!({"model": "jevk5:4b", "state": text, "questions": new_questions(), "keep_alive": "30m"}))?;
+        let ch = |k: &str| a["answers"][k]["choice"].clone();
+        return pick(&json!({"btc": ch("btc"), "eth": ch("eth"), "kind": ch("kind")})).ok_or_else(|| AskErr::Other(format!("모양 {a}")));
+    }
+    let model = arm.strip_prefix("ollama:").ok_or_else(|| AskErr::Other(format!("모르는 팔 {arm}")))?;
+    let url = format!("{}/api/chat", std::env::var("OLLAMA_URL").unwrap_or("http://127.0.0.1:11436".into()));
+    let mut body = json!({"model": model, "stream": false, "format": schema(), "think": false, "keep_alive": "30m",
+        "options": {"temperature": 0, "num_thread": 2, "num_ctx": 4096},
+        "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": text}]});
+    let r = match post(agent, &url, &body) {
+        Err(AskErr::Other(e)) if e.contains("think") => { body.as_object_mut().unwrap().remove("think"); post(agent, &url, &body)? } // 생각 모드 없는 모델(gemma3)
+        r => r?,
+    };
+    let c: Value = serde_json::from_str(r["message"]["content"].as_str().unwrap_or("")).map_err(|e| AskErr::Other(format!("JSON {e}")))?;
+    pick(&c).ok_or_else(|| AskErr::Other(format!("모양 {c}")))
+}
+
+fn read_jsonl(p: &str) -> Vec<Value> {
+    std::fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).expect("JSON 줄")).collect()
+}
+fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }
+
+fn ask(arm: &str, gold: &str, out: &str) {
+    let done: HashSet<String> = read_jsonl(out).iter().map(|v| s(&v["id"]).to_string()).collect();
+    let agent = rtcollect::rest::agent(Duration::from_secs(180));
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("답 파일");
+    for g in read_jsonl(gold).iter().filter(|g| !done.contains(s(&g["id"]))) {
+        let t0 = Instant::now();
+        let r = ask_one(&agent, arm, &text_of(s(&g["title"]), s(&g["summary"])));
+        let ms = t0.elapsed().as_millis() as u64;
+        let line = match r {
+            Ok((b, e, k)) => json!({"id": g["id"], "arm": arm, "btc": b, "eth": e, "kind": k, "ms": ms}),
+            Err(e) => { eprintln!("{} 실패 {e:?}", s(&g["id"])); json!({"id": g["id"], "arm": arm, "err": format!("{e:?}"), "ms": ms}) }
+        };
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+/// 3분류(+ − 0) macro-F1 -- 쌍(정답, 예측)
+fn macro_f1(p: &[(&str, &str)]) -> f64 {
+    ["+", "-", "0"].iter().map(|c| {
+        let tp = p.iter().filter(|q| q.0 == *c && q.1 == *c).count() as f64;
+        let (np, ng) = (p.iter().filter(|q| q.1 == *c).count() as f64, p.iter().filter(|q| q.0 == *c).count() as f64);
+        let (pr, rc) = (if np > 0.0 { tp / np } else { 0.0 }, if ng > 0.0 { tp / ng } else { 0.0 });
+        if pr + rc > 0.0 { 2.0 * pr * rc / (pr + rc) } else { 0.0 }
+    }).sum::<f64>() / 3.0
+}
+
+/// 기사 → (정답 btc, 정답 eth, 예측 btc, 예측 eth) · 답 없음·실패 = 0
+type Row<'a> = (&'a str, &'a str, &'a str, &'a str);
+fn f1_rows(rows: &[Row], idx: &[usize]) -> f64 {
+    let p: Vec<(&str, &str)> = idx.iter().flat_map(|&i| [(rows[i].0, rows[i].2), (rows[i].1, rows[i].3)]).collect();
+    macro_f1(&p)
+}
+
+fn score(gold: &str, outs: &[String]) {
+    let g = read_jsonl(gold);
+    let n = g.len();
+    let base: Vec<Row> = g.iter().map(|x| (s(&x["btc"]), s(&x["eth"]), s(&x["base_btc"]), s(&x["base_eth"]))).collect();
+    let all: Vec<usize> = (0..n).collect();
+    let mut rng = 20261207u64;
+    let mut next = || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; rng };
+    let boots: Vec<Vec<usize>> = (0..5000).map(|_| (0..n).map(|_| (next() % n as u64) as usize).collect()).collect();
+    let part = |rows: &[Row], pre: char| { let ix: Vec<usize> = (0..n).filter(|&i| s(&g[i]["id"]).starts_with(pre)).collect(); f1_rows(rows, &ix) };
+    println!("팔 | 답 | macro-F1 | 기준 대비 | 부트 10% | 판정 | 폭락 F1 | 평상시 F1 | 악재 재현 | 거짓 호재 | 종류 정확 | 시간 중앙(ms)");
+    let b0 = f1_rows(&base, &all);
+    let rec = |rows: &[Row]| { let ix: Vec<(&str, &str)> = rows.iter().flat_map(|r| [(r.0, r.2), (r.1, r.3)]).collect();
+        let neg = ix.iter().filter(|q| q.0 == "-").count(); let hit = ix.iter().filter(|q| q.0 == "-" && q.1 == "-").count();
+        let fp = ix.iter().filter(|q| q.1 == "+" && q.0 != "+").count(); format!("{hit}/{neg} | {fp}/{}", ix.iter().filter(|q| q.0 != "+").count()) };
+    println!("base(jevk5 지금) | {n} | {b0:.3} | - | - | - | {:.3} | {:.3} | {} | - | -", part(&base, 'e'), part(&base, 'o'), rec(&base));
+    for o in outs {
+        let ans: HashMap<String, Value> = read_jsonl(o).into_iter().map(|v| (s(&v["id"]).to_string(), v)).collect();
+        let arm = ans.values().next().map(|v| s(&v["arm"]).to_string()).unwrap_or_default();
+        let get = |i: usize, k: &str| ans.get(s(&g[i]["id"])).and_then(|v| v[k].as_str()).map(|x| x.to_string());
+        let pred: Vec<(String, String, String)> = (0..n).map(|i| (get(i, "btc").unwrap_or("0".into()), get(i, "eth").unwrap_or("0".into()), get(i, "kind").unwrap_or("N".into()))).collect();
+        let rows: Vec<Row> = (0..n).map(|i| (base[i].0, base[i].1, pred[i].0.as_str(), pred[i].1.as_str())).collect();
+        let ok = ans.values().filter(|v| v.get("err").is_none()).count();
+        let f = f1_rows(&rows, &all);
+        let mut d: Vec<f64> = boots.iter().map(|ix| f1_rows(&rows, ix) - f1_rows(&base, ix)).collect();
+        d.sort_by(f64::total_cmp);
+        let lo = d[d.len() / 10];
+        let kacc = (0..n).filter(|&i| pred[i].2 == s(&g[i]["kind"])).count();
+        let mut ms: Vec<u64> = ans.values().filter_map(|v| v["ms"].as_u64()).collect();
+        ms.sort();
+        let verdict = if lo > 0.0 { "통과" } else if f > b0 { "통과 후보" } else { "불통과" };
+        println!("{arm} | {ok}/{n} | {f:.3} | {:+.3} | {lo:+.3} | {verdict} | {:.3} | {:.3} | {} | {kacc}/{n} | {}",
+                 f - b0, part(&rows, 'e'), part(&rows, 'o'), rec(&rows), ms.get(ms.len() / 2).copied().unwrap_or(0));
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    match a.first().map(String::as_str) {
+        Some("ask") if a.len() == 4 => ask(&a[1], &a[2], &a[3]),
+        Some("score") if a.len() >= 2 => score(&a[1], &a[2..]),
+        _ => { eprintln!("news_eval ask <jevk5new|ollama:모델> <정답지> <답> | score <정답지> <답>..."); std::process::exit(2) }
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    #[test]
+    fn f1() {
+        // 다 맞음 = 1 · 다 0 으로 찍음 = 0 칸만 F1(정답 + 1 · − 1 · 0 2 → 0 의 F1 = 2·.5·1/1.5 = .667) / 3
+        let g = [("+", "+"), ("-", "-"), ("0", "0"), ("0", "0")];
+        assert!((macro_f1(&g) - 1.0).abs() < 1e-12);
+        let z = [("+", "0"), ("-", "0"), ("0", "0"), ("0", "0")];
+        assert!((macro_f1(&z) - (2.0 / 3.0) / 3.0).abs() < 1e-12);
+        assert_eq!((sign("bearish"), sign("x"), kind_code("promo"), kind_code("??")), ("-", "0", "P", "N"));
+    }
+}
