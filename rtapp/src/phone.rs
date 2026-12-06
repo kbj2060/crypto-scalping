@@ -403,7 +403,7 @@ impl Phone {
                     0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
                     1 => { ch.cfg.h_all = 9000.0; rtui::news::ui(ch, ui, now); rtui::news::peek(|s| s.list[1] + s.list[3] + 16.0).unwrap_or(0.0) } // 폰 배치: 카드 높이 = 목록 바닥
                     2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui) }
-                    _ => { ch.cfg.h_all = acc_h(); rtui::acc::ui(ch, ui, now); ACC_H }
+                    _ => { ch.cfg.h_all = 9000.0; rtui::acc::ui(ch, ui, now); rtui::acc::peek(|s| s.ph_h).unwrap_or(0.0) } // 폰 배치: 카드가 알려 주는 높이
                 }
             }).inner;
             }
@@ -473,11 +473,6 @@ pub fn back_of(pick: bool, full: bool, home: bool) -> Back {
     if pick { Back::Pick } else if full { Back::Full } else if !home { Back::Home } else { Back::Leave }
 }
 
-/// 줄여 보는 탭의 카드 폭(데스크톱 1단 배치의 본문 폭 -- page.rs Narrow · 창 1200) · 계좌 본문 높이(page.rs ACC_H 좁은 쪽 − 머리)
-const ACC_H: f64 = 959.0;
-/// 성과 통계는 줄이 본문 높이만큼 벌어진다 → 폰에서는 낮게(줄 사이 ≈ 50)
-const ACC_ST: f64 = 600.0;
-fn acc_h() -> f64 { if rtui::acc::peek(|s| s.shown == "st").unwrap_or(false) { ACC_ST } else { ACC_H } }
 /// 구역 쌓기: 화면 옆 여백 · 구역 사이 · 이어 붙인 상자 사이 · 키우는 한도
 const EDGE: f32 = 10.0;
 const GAP_Y: f32 = 18.0;
@@ -486,6 +481,7 @@ const SCALE_MAX: f32 = 1.12;
 /// 카드가 폰 배치로 그리는 폭(화면 392 → 배율 ≈ 1.05)
 const MT_W: f32 = 372.0;
 const OPT_W: f32 = 376.0;
+const ACC_W: f32 = 392.0;
 
 type Slice = (usize, Vec<[f32; 4]>);
 /// 탭 i 의 휴대폰 배치 = (카드를 그릴 폭들, 구역들[(몇째 그림, 카드 안 상자 x·y·폭·높이 …)]). h = 지난 장 카드 높이.
@@ -502,22 +498,8 @@ fn tab_plan(i: usize, h: f32) -> (Vec<f64>, Vec<Slice>) {
         2 if !rtui::opt::is_eq() => (vec![OPT_W as f64], vec![one(0, [9.0, 26.0, OPT_W - 18.0, (h - 26.0).max(300.0)])]),
         2 => (vec![1065.0, 1352.0], vec![one(0, [16.0, 28.0, 380.0, 34.0]), one(1, [14.0, 64.0, 350.0, 390.0]), one(0, [300.0, 66.0, 436.0, 650.0]), one(1, [936.0, 64.0, 404.0, 380.0]), one(1, [936.0, 514.0, 404.0, 200.0]),
             one(1, [14.0, 514.0, 350.0, 70.0]), one(0, [12.0, 724.0, 512.0, 232.0]), one(0, [542.0, 724.0, 566.0, 232.0])]),
-        // 계좌: 순자산 요약 · 손익 곡선(폭 1065) · 아래 탭·순환 머리(폭 500 -- 폰 폭에 맞게 놓인다) · 순환 숫자 여섯 칸(폭 1352 를 둘씩) · 순환 차트·체결 줄(폭 500)
-        // 아래 탭마다 구역이 다르다(포지션이 없으면 처음부터 성과 통계):
-        //   성과 통계 = 폭 1352 그림의 세 열(합산·USDC·USDT)을 하나씩 · 달력 = 폭 1065 그림의 달력 → 그날 요약·목록(내용 높이만큼) · 오답노트 = 안내 한 줄
-        _ => { let mut v = vec![one(2, [884.0, 18.0, 426.0, 284.0]), one(3, [45.0, 18.0, 400.0, 274.0])];
-            let (tab, list) = rtui::acc::peek(|s| (s.shown.clone(), s.day.map_or(0.0, |d| d.1 as f32))).unwrap_or_default();
-            match tab.as_str() {
-                "st" => { v.push(one(1, [44.0, 322.0, 412.0, 30.0])); v.extend([47.0, 468.0, 889.0].map(|x| one(2, [x, 356.0, 416.0, ACC_ST as f32 - 356.0]))); }
-                "cal" => v.extend([one(1, [44.0, 322.0, 412.0, 30.0]), one(0, [46.0, 352.0, 484.0, 520.0]), one(0, [539.0, 350.0, 481.0, 40.0 + list.max(23.0)]), one(0, [60.0, 872.0, 420.0, 26.0])]),
-                "wr" => v.push(one(1, [44.0, 322.0, 412.0, 30.0])),
-                // 순환: 탭 줄·(고르기 칩)·머리(폭 500) → 타일 여섯을 둘씩(폭 1352) → 그림·체결 줄(폭 500). 자리는 카드가 알려 준다(순환이 하나면 칩 줄이 없다)
-                _ => { let [ty, gy, gh] = rtui::acc::peek(|s| s.cy).flatten().unwrap_or([426.0, 506.0, 380.0]).map(|v| v as f32);
-                    v.push(one(1, [44.0, 322.0, 412.0, ty - 4.0 - 322.0]));
-                    v.extend([47.0, 468.0, 889.0].map(|x| one(2, [x, ty - 2.0, 416.0, 72.0])));
-                    v.push(one(1, [44.0, gy - 2.0, 412.0, gh + 2.0 + 10.0 + 26.0])); }
-            }
-            (vec![1065.0, 500.0, 1352.0, 723.0], v) } // 폭 723 = 손익 곡선이 폰 폭(≈392)으로 나오는 그림
+        // 계좌: 카드가 폰 배치로 그린다(rtui acc.rs body 의 ph 갈래 · 폭 392 = 배율 1) -- 한 구역 · 메모·오답노트 글 칸은 그 아래(inputs)
+        _ => (vec![ACC_W as f64], vec![one(0, [0.0, 0.0, ACC_W, h.max(120.0)])]),
     }
 }
 
