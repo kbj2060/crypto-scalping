@@ -167,6 +167,8 @@ pub struct Page {
     /** fit1 밖: 안 보이는 Macro·①②④·⑤ 높이를 마지막으로 잰 시각(1초마다 -- 아래 카드 자리) */ nat_at: f64,
 }
 
+/// 맨 위 줄 자리: 1단 = 카드 · 2단 = 판 안쪽 12(차트와 같은 왼쪽 -- 레일 선에 붙지 않게 · 12-06 카드 테 제거) ~ 맨 위 줄 오른쪽 끝(알림 단추)
+fn head_top(l: &L) { if l.mode == Mode::Narrow { crate::head::set_top(l.x, l.w, true); } else { crate::head::set_top(l.x + 12.0, l.row[0] - l.x - 12.0, false); } }
 fn urls(u: &feed::Urls) -> feed::Urls { feed::Urls { api: u.api.clone(), trade_ws: u.trade_ws.clone(), hub: u.hub.clone() } }
 
 /// 카드 하나(web.rs start 의 ?card= 깃발과 같은 것) -- main = 풋프린트(Poll · 1주일 늘 받음 · 바이낸스 @trade 직결)
@@ -244,7 +246,7 @@ impl Page {
     pub fn new(asset: &str, u: &feed::Urls, tz: i64, now: f64) -> Option<Self> {
         let l = L::new(1920.0, 1080.0); // 첫 장에 창으로 바뀐다
         let cards = KS.iter().map(|&k| card(k, asset, u, tz, &l).map(|ch| Card { k, ch })).collect::<Option<Vec<_>>>()?;
-        crate::head::start(); crate::head::set_top(l.x, l.w, false); crate::news::start(); crate::acc::start();
+        crate::head::start(); head_top(&l); crate::news::start(); crate::acc::start();
         crate::tabs::place((TABS[0] - l.chart[0]) as f32, (TABS[1] - l.chart[1]) as f32);
         crate::inp::enable(asset, now, &u.api);
         Some(Self { cards, y: LOCK_Y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, side: None, cache: vec![], l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
@@ -407,7 +409,7 @@ impl Page {
         self.l = l;
         for c in &mut self.cards { size(c.k, &mut c.ch, &l); c.ch.feed.dirty = true; }
         self.opt_at = f64::NEG_INFINITY; // Option 높이 다시 재기
-        if l.mode == Mode::Narrow { crate::head::set_top(l.x, l.w, true); } else { crate::head::set_top(l.x + 12.0, l.row[0] - l.x - 12.0, false); } // 2단 = 판 안쪽 12(차트와 같은 왼쪽 -- 레일 선에 붙지 않게) ~ 맨 위 줄 오른쪽 끝(알림 단추)
+        head_top(&l);
         crate::news::set_natural(!l.fit());
         crate::fc::set_wide(l.mode == Mode::Narrow);
         crate::ordui::set_one(l.mode == Mode::Narrow);

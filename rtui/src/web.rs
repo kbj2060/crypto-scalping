@@ -55,7 +55,7 @@ fn flush(ch: &mut Chart, at: u32) {
     crate::inp::with(|s| s.sent(ch.feed.out.iter().filter_map(|r| match r { feed::Req::Get { kind, url } => Some(format!("{at}|{kind:?}|{url}")), _ => None }))); // 코인 바꾼 뒤 옛 응답 버리기(inp.rs stale · 요청마다 그때 코인 세대)
     let io = crate::inp::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 지표·코인·알림·메모 할 일(inp.rs)
     let io = crate::ord::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 주문 층 요청(ord.rs · ?orders=1 일 때만 생긴다)
-    let io = crate::tick::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 틱 보기 기억(tickOrd5k)
+    let io = crate::tick::take_out(); if !io.is_empty() { rtui_io(&serde_json::Value::Array(io).to_string(), at); } // 틱 보기 기억(tickOrd2k)
     if !ch.feed.out.is_empty() { rtui_io(&serde_json::to_string(&std::mem::take(&mut ch.feed.out)).unwrap(), at); }
     if ch.feed.take_dirty() { CTX.with(|c| if let Some(c) = c.borrow().as_ref() { c.request_repaint(); }); }
 }

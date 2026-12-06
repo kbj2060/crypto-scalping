@@ -1,7 +1,7 @@
 //! 틱 보기(tick_charts.js) -- 카드 머리 보기 «틱»(tabs.rs)이 켠다. 100·500·1000·2000·5000틱 다섯 칸(5분 차트 svg 상자 전체 · 위 44 = 위 줄 자리 · 6열 2줄 격자 -- 위 셋 · 아래 둘).
 //! 칸 그림 = 원본 drawPanel 을 캔버스 명령 하나씩 그대로(fpd.rs 가짜 붓 G): 가격 눈금 · 청산맵 배경(1일 지도 마지막 판 · densityColor) · POC · 거래량(델타 부호 색) · 캔들 ·
 //!   고래 버블(같은 봉·가격·방향 합침 · 큰 것 40) · 가격선(진입 · 무장 익절·손절 · 지금가 -- 주문 칸은 주문 층이 그린다) · 시각 눈금 · 커서(다섯 칸이 같은 체결 시각) · 봉 정보 한 줄.
-//! 주문 칸(칸 제목 누르기 · 기본 5000 · 기억 tickOrd5k -- 12-01 사용자 «SL/TP 를 5000틱에서»: 5000틱 범위라야 SL·TP 가 보여 끌 수 있다 · 옛 기억 tickOrd(2000·100 등)는 새 열쇠로 한 번 버린다) = 주문 층(ordui.rs)의 자리(원본 fpTickFrame → ordFrame) -- 선 도구·들어간 선·초안·peg 가 그 칸 위에서 같은 함수·같은 주소로.
+//! 주문 칸(칸 제목 누르기 · 기본 2000 · 기억 tickOrd2k -- 12-06 펜 메모 «내 포지션 SL/TP 선을 2000틱 차트로»(12-01 «5000틱에서» → 바꿈) · 옛 기억 tickOrd5k·tickOrd(100 등)는 새 열쇠로 한 번 버린다) = 주문 층(ordui.rs)의 자리(원본 fpTickFrame → ordFrame) -- 선 도구·들어간 선·초안·peg 가 그 칸 위에서 같은 함수·같은 주소로.
 //! 자료 = 원본과 같은 주소·주기: /api/tick-bars?asset=(1초 · since = 칸마다 마지막 봉 번호 + 1 · big = 마지막 고래 번호 + 1 · 답 오기 전엔 안 묻는다 · 숨으면 안 묻는다).
 //! 12-01: 지표 선(EMA 5·20 · SMMA 21·50 · 볼린저 -- 지표 팝업 스위치 inp::line_on ·
 //!   색 --ma-* · 계산 ovl::ema·smma·bollinger)을 원본 그대로. 새 기능(원본 없음): 다섯 칸 왼쪽 «호가» 기둥(12-01 사용자 «오른쪽 → 왼쪽»)(카드 위 칸 가격 영역 위 ~ 아래 칸 가격 영역 바닥 · 세로 = 띠 자신의 지난 5분 중간가 범위(12-01 · band_span) ·
@@ -55,7 +55,7 @@ pub struct St {
     pub hover: Option<(f64, usize, Option<f64>)>, pub ord: usize, at: f64, req_asset: String,
     /// 칸마다 지난 그림(원본 cell._geo) · 캔버스 화면 자리
     pub geo: HashMap<usize, (Pg, Vw, [f64; 2])>, pub price: f64, pub acct: Value,
-    /// 할 일(기억 tickOrd5k)
+    /// 할 일(기억 tickOrd2k)
     pub out: Vec<Value>,
     /// 휠 확대(12-01 사용자 «휠로 확대/축소»): 칸마다 보이는 봉 수(소수 · 없음 = 칸 폭에 맞춘 기본) · 바닥 띠 보이는 열 수(없음 = 받은 2시간 통째)
     pub zoom: HashMap<usize, f64>, pub band: Option<f64>,
@@ -410,7 +410,7 @@ impl St {
         Some((v.rows[i as usize].v[1], n, Some(yy)))
     }
     /// 주문 칸 고르기(칸 제목) -- 기억
-    pub fn pick(&mut self, n: usize) { if n == self.ord { return; } self.ord = n; self.out.push(serde_json::json!({"Store": {"key": "tickOrd5k", "val": n.to_string()}})); }
+    pub fn pick(&mut self, n: usize) { if n == self.ord { return; } self.ord = n; self.out.push(serde_json::json!({"Store": {"key": "tickOrd2k", "val": n.to_string()}})); }
 }
 /// 칸 폭에 맞춘 기본 봉 수(봉당 7px 안팎 · 최소 30)
 fn auto_cnt(plot_w: f64) -> f64 { 30f64.max((plot_w / 7.0).floor()) }
@@ -449,22 +449,22 @@ pub fn price_lines(acct: &Value, asset: &str, price: f64) -> Vec<Pl> {
 // ── 자리(styles.css .tkc: 위 44 · 6열 2줄 · 칸 사이 12·10 · 칸 = 위 테 1 + 4 + 제목 줄 · 나머지 캔버스) ──
 const PAD_TOP: f64 = 44.0;
 const TITLE_H: f64 = 17.0;
-/// 바닥 호가 띠(12-01 사용자 «바닥에 최대 너비» · 길이 2시간): 높이 = 격자 높이의 28%(150~260) -- 1920×1080 에서 ~245 → 띠 행 3px 이 ~70줄 ·
-///   다섯 칸 캔버스는 ~400 → ~290(캔들 가격 영역 ~230 · 지금 칸 높이의 72%) · 칸 사이 10 -- 상자 폭이 1000 미만이면 없음
-fn band_h(gh: f64) -> f64 { (gh * 0.28).clamp(150.0, 260.0) }
+/// 오른쪽 호가 띠(12-06 펜 메모 «호가 차트를 오른쪽 사이드로 위아래로 길게» · 전엔 바닥 전폭 12-01): 폭 = 상자의 13%(200~280) -- 1920×1080 에서 ~237 ·
+///   높이 = 다섯 칸 격자 전체(위 줄 위 ~ 아래 줄 바닥) · 칸 격자는 그 왼쪽(사이 12) -- 상자 폭이 1000 미만이면 없음
+fn band_w(w0: f64) -> f64 { (w0 * 0.13).clamp(200.0, 280.0) }
 fn col_on(w: f64) -> bool { w >= 1000.0 }
 /// 띠 길이 = cols 900 × AGG 초 = 2시간(12-01 사용자 «2시간으로» · 서버 최대 = 900 × 60 = 15시간) · 묻기도 AGG 초마다(열 하나가 새로 차는 주기)
 const AGG: u32 = 8;
-/// 격자 높이(상태 글이 있으면 그 줄 + 8 만큼 짧게) · 바닥 띠 [x, y, w, h](없으면 None)
-fn band_rect(w0: f64, h: f64, status: bool) -> (f64, Option<[f64; 4]>) {
+/// (격자 폭, 격자 높이(상태 글이 있으면 그 줄 + 8 만큼 짧게)) · 오른쪽 띠 [x, y, w, h](없으면 None)
+fn band_rect(w0: f64, h: f64, status: bool) -> ((f64, f64), Option<[f64; 4]>) {
     let gh = h - PAD_TOP - if status { 26.0 } else { 0.0 };
-    if !col_on(w0) { return (gh, None); }
-    let bh = band_h(gh);
-    (gh - bh - 10.0, Some([0.0, PAD_TOP + gh - bh, w0, bh]))
+    if !col_on(w0) { return ((w0, gh), None); }
+    let bw = band_w(w0);
+    ((w0 - bw - 12.0, gh), Some([w0 - bw, PAD_TOP, bw, gh]))
 }
-/// 칸 n 의 (칸 왼쪽 위, 칸 폭, 칸 높이) -- 상자 = 차트 svg 상자 w×h(바닥 호가 띠 몫 빼고)
-pub fn cells(w: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
-    let gh = band_rect(w, h, status).0;
+/// 칸 n 의 (칸 왼쪽 위, 칸 폭, 칸 높이) -- 상자 = 차트 svg 상자 w×h(오른쪽 호가 띠 몫 빼고)
+pub fn cells(w0: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
+    let (w, gh) = band_rect(w0, h, status).0;
     let (cw6, rh) = ((w - 5.0 * 12.0) / 6.0, (gh - 10.0) / 2.0);
     SIZES.iter().enumerate().map(|(i, n)| {
         let (col, span, rr) = if i < 3 { (2 * i, 2, 0) } else { (3 * (i - 3), 3, 1) };
@@ -472,11 +472,11 @@ pub fn cells(w: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
     }).collect()
 }
 
-thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 5000, ..Default::default() }); }
+thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 2000, ..Default::default() }); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) }
 pub fn set_on(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = on; if !on { s.geo.clear(); } }); }
-/// 기억(localStorage tickOrd5k)
-pub fn init(v: &Value) { if let Some(n) = v["tickOrd5k"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
+/// 기억(localStorage tickOrd2k)
+pub fn init(v: &Value) { if let Some(n) = v["tickOrd2k"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
 pub fn on_get(body: Option<&str>) { ST.with(|s| s.borrow_mut().on_get(body)); }
 pub fn on_acct(body: Option<&str>) { let j: Value = body.and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null); ST.with(|s| s.borrow_mut().acct = if crate::ord::truthy(&j["ok"]) { j } else { Value::Null }); }
 pub fn take_out() -> Vec<Value> { ST.with(|s| std::mem::take(&mut s.borrow_mut().out)) }
@@ -599,14 +599,16 @@ fn band_span(mid: Option<(f64, f64, f64)>, price: f64, fallback: (f64, f64)) -> 
     (lo - pad, hi + pad)
 }
 /// 시각 눈금 간격(초): 창 길이에 8개 안쪽으로 들어가는 첫 값 -- 15시간 = 2시간 · 1.5시간 = 15분 · 10분(휠 확대 끝) = 2분
-fn tick_step(total_s: f64) -> f64 { [60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0].into_iter().find(|s| total_s / s <= 8.0).unwrap_or(43200.0) }
+/// 시각 눈금 간격: 눈금이 n 개 이하가 되는 가장 짧은 간격(n = 플롯 폭 / 55 · 2~8 -- 좁은 세로 띠에서 «05:30» 글이 겹치지 않게)
+fn tick_step(total_s: f64, n: f64) -> f64 { [60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0].into_iter().find(|s| total_s / s <= n).unwrap_or(43200.0) }
+fn tick_n(plot_w: f64) -> f64 { (plot_w / 55.0).floor().clamp(2.0, 8.0) }
 /// 띠 플롯 [x0, 위, x1, 바닥](상자 b 안 · 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 가격 눈금 84 앞)
 fn band_plot(b: [f64; 4]) -> [f64; 4] { [b[0] + 6.0, b[1] + 5.0 + TITLE_H + 6.0, b[0] + b[2] - 84.0, b[1] + b[3] - 16.0] }
 /// 띠 머리 창 길이: 90분 이상 = 시간(소수 한 자리) · 아래 = 분 -- 기본 7200초 = «2시간»
 fn span_txt(s: f64) -> String { if s >= 5400.0 { format!("{}시간", (s / 360.0).round() / 10.0) } else { format!("{}분", (s / 60.0).round()) } }
 /// 1px 당 초: 1 이상 = 정수(기본 그대로) · 아래 = 소수 한 자리
 fn px_secs(v: f64) -> String { if v >= 1.0 { format!("{}", v.round()) } else { to_fixed(v, 1) } }
-/// 바닥 호가 띠(12-01 사용자 «호가 5분 프로파일을 바닥에 최대 너비» · 시안 15시간 → «2시간으로»): 풋프린트 «지난 5분 호가 띠»(book.rs 농도 4단 · 기울기 색 중간가 선 · 툴팁)를
+/// 호가 띠(12-06 오른쪽 세로 칸 · 전엔 바닥 -- 12-01 사용자 «호가 5분 프로파일을 바닥에 최대 너비» · 시안 15시간 → «2시간으로»): 풋프린트 «지난 5분 호가 띠»(book.rs 농도 4단 · 기울기 색 중간가 선 · 툴팁)를
 ///   카드 전폭 · cols 900 × agg 8초(2시간) 래스터로. 가로 = 칸 캔버스와 같은 왼쪽 6 ~ 오른쪽 가격 눈금 84 앞(위 칸 가격 축과 줄 맞춤) ·
 ///   세로 = 보이는 창 중간가 범위(band_span) · cols = 보이는 열(휠 확대 · 오른쪽 끝 = 지금) · 오른쪽 눈금 = 위·아래 끝 + 지금가 알약 · 바닥 = 시각 눈금(tick_step).
 #[allow(clippy::too_many_arguments)]
@@ -621,7 +623,8 @@ fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Opt
     let ty = o.y + (b[1] + 5.0 + TITLE_H / 2.0) as f32;
     p.line_segment([o + vec2(b[0] as f32, b[1] as f32 + 0.5), o + vec2((b[0] + b[2]) as f32, b[1] as f32 + 0.5)], eframe::egui::Stroke::new(1.0, crate::draw::rgba(Col::SoftLine, 1.0)));
     p.text(pos2(o.x + b[0] as f32, ty), Align2::LEFT_CENTER, "호가", crate::draw::fid(12.0, 700), crate::draw::rgba(Col::Text, 1.0));
-    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &format!("{} · 1px ≈ {}초 · 기울기", if back < 1.0 { format!("지난 {}", span_txt(secs)) } else { format!("{} 창 · {} 전까지", span_txt(secs), span_txt(back)) }, px_secs(secs / (x1 - x0))), crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
+    p.text(pos2(o.x + b[0] as f32 + crate::draw::measure(p, "호가", 12.0, 700) as f32 + 8.0, ty + 0.5), Align2::LEFT_CENTER, &{ let span = if back < 1.0 { format!("지난 {}", span_txt(secs)) } else { format!("{} 창 · {} 전까지", span_txt(secs), span_txt(back)) };
+        if b[2] < 400.0 { span } else { format!("{span} · 1px ≈ {}초 · 기울기", px_secs(secs / (x1 - x0))) } }, crate::draw::fid(11.0, 500), crate::draw::rgba(Col::Muted, 1.0));
     if !(span > 0.0) || !(ch > 20.0) { return; }
     let g = crate::fp::Geo { w: b[2], h: pb, ml: x0, mr: 0.0, mt, mb: 0.0, cw: 0.0, ch, plot_bottom: pb, quad_y: pb + 6.0, lane_top: pb, y_min: lo, y_max: hi, y_span: span,
         slot: 0.0, x0b: 0.0, bw: 0.0, row_size: span / ch * 3.0, off: 0.0, row_px: 3.0, current: price, draw_cells: false, trade_x0: x0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: x1 };
@@ -643,7 +646,7 @@ fn book_band(ui: &eframe::egui::Ui, o: eframe::egui::Pos2, b: [f64; 4], ord: Opt
     }
     // 바닥 시각 눈금(쪽 시계 · tick_step 의 배수 시각) + 오른쪽 끝 «지금»
     let (t0, tot) = (i.t0, i.cols as f64 * i.dt);
-    let st = tick_step(tot);
+    let st = tick_step(tot, tick_n(x1 - x0));
     let xt = |t: f64| x0 + (t - t0) / tot * (x1 - x0);
     let mut t = ((t0 - tz as f64 * 60.0) / st).ceil() * st + tz as f64 * 60.0;
     while t < t0 + tot - st * 0.4 {
@@ -722,17 +725,18 @@ mod t {
         let (lo, hi) = band_span(Some((1700.0, 1700.2, 0.5)), 1700.1, (0.0, 0.0));
         assert!((lo - 1698.5).abs() < 1e-9 && (hi - 1701.7).abs() < 1e-9, "좁으면 칸 3개 여유 {lo} {hi}");
     }
-    /// 바닥 띠 자리: 다섯 칸 아래 · 칸과 띠가 안 겹치고 상자 바닥까지 · 좁으면 없음 · 시각 눈금 간격
+    /// 오른쪽 띠 자리(12-06): 다섯 칸 오른쪽 · 칸과 띠가 안 겹치고 위아래 격자 전체 · 좁으면 없음 · 시각 눈금 간격(좁은 띠 = 적게)
     #[test]
     fn band_layout() {
-        let (w, h) = (1780.0, 915.0);
+        let (w, h) = (1824.0, 915.0);
         let b = band_rect(w, h, false).1.unwrap();
         let cs = cells(w, h, false);
+        let right = cs.iter().map(|(_, c)| c[0] + c[2]).fold(0.0, f64::max);
         let bot = cs.iter().map(|(_, c)| c[1] + c[3]).fold(0.0, f64::max);
-        assert!((b[1] - bot - 10.0).abs() < 1e-9 && (b[1] + b[3] - h).abs() < 1e-9 && b[2] == w, "{b:?} {bot}");
-        assert!((150.0..=260.0).contains(&b[3]));
-        assert!(band_rect(900.0, h, false).1.is_none() && (cells(900.0, h, false)[3].1[1] + cells(900.0, h, false)[3].1[3] - h).abs() < 1e-9, "좁으면 띠 없이 칸이 바닥까지");
-        assert_eq!((tick_step(54_000.0), tick_step(5_400.0)), (7200.0, 900.0));
+        assert!((b[0] - right - 12.0).abs() < 1e-9 && (b[0] + b[2] - w).abs() < 1e-9 && b[1] == PAD_TOP && (b[1] + b[3] - h).abs() < 1e-9 && (bot - h).abs() < 1e-9, "오른쪽 띠 = 칸 오른쪽 + 12 ~ 상자 끝 · 위아래 = 격자 전체 {b:?} {right} {bot}");
+        assert!((200.0..=280.0).contains(&b[2]));
+        assert!(band_rect(900.0, h, false).1.is_none() && (cells(900.0, h, false)[2].1[0] + cells(900.0, h, false)[2].1[2] - 900.0).abs() < 1e-9, "좁으면 띠 없이 칸이 오른쪽 끝까지");
+        assert_eq!((tick_step(54_000.0, 8.0), tick_step(5_400.0, 8.0), tick_step(7_200.0, tick_n(147.0))), (7200.0, 900.0, 3600.0));
     }
     /// 휠 확대(12-01): 한 번 = 풋프린트 배율 · 한계(12 ~ 받은 봉 수 · 보관 240) · 오른쪽 끝 최신 봉 · 세로 = 보이는 봉 · 칸마다 따로 · 더블클릭(지움) = 기본 ·
     ///   바닥 띠 열(10분 ~ 2시간) · 머리 글 · 눈금 간격
@@ -765,7 +769,7 @@ mod t {
         assert_eq!(st.band_cols(), 900, "띠 최대 = 받은 2시간");
         assert_eq!((span_txt(7200.0), span_txt(600.0), span_txt(5600.0)), ("2시간".into(), "10분".into(), "1.6시간".into()));
         assert_eq!((px_secs(7200.0 / 1690.0), px_secs(600.0 / 1690.0)), ("4".into(), "0.4".into()));
-        assert_eq!((tick_step(600.0), tick_step(7200.0)), (120.0, 900.0));
+        assert_eq!((tick_step(600.0, 8.0), tick_step(7200.0, 8.0)), (120.0, 900.0));
     }
     /// 끌기 이동(12-01): 5px 문턱 · 오른쪽으로 끌면 과거(봉 폭 단위) · 왼쪽 한계(첫 봉) · 끝까지 끌면 실시간 · 새 봉이 와도 옮긴 창 그대로 · 세로 끌기 = 가격 밀기 ·
     ///   옮긴 창 휠 = 커서 밑 봉 고정 · 더블클릭 = 처음 · 띠: 시각으로 붙듦(새 열이 와도) · 한계 · 지금으로 돌아감
