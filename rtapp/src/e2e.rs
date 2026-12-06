@@ -414,11 +414,15 @@ fn wrong_note_add_and_memo_save() {
     // 메모 칸은 페이지 맨 아래 → 끝까지 밀고 아래에서 위로 찾는다(위에서부터 누르면 탭 줄을 건드린다)
     r.wheel(pos2(200.0, 500.0), -5000.0); r.frames(30);
     let (mut at, bottom) = (Pos2::ZERO, r.lay().nav.unwrap().min.y);
-    'find: for k in 1..40 { for x in [60.0, 200.0, 340.0] { at = pos2(x, bottom - 12.0 * k as f32); r.tap(at); if r.ctx.egui_wants_keyboard_input() { break 'find; } } }
+    'find: for k in 1..70 { for x in [60.0, 200.0, 340.0] { at = pos2(x, bottom - 12.0 * k as f32); r.tap(at); if r.ctx.egui_wants_keyboard_input() { break 'find; } } }
     assert!(r.ctx.egui_wants_keyboard_input(), "메모 칸을 못 찾음");
     r.typed("메모 시험");
     assert_eq!(rtui::inp::with(|s| s.ta.2.clone()), "메모 시험", "쓴 글이 칸에 들어가야");
-    eprintln!("DBG2 foc={:?}", r.ctx.memory(|m| m.focused()));
+    // 화면 키보드가 아래 절반을 가린다 → 쓰는 동안 메모 칸은 화면 위쪽으로 올라와 있어야
+    r.frames(40);
+    let top = rtui::inp::with(|s| s.rects.0).expect("메모 칸")[1] as f32;
+    assert!(top < PORT.y * 0.3, "메모 칸이 키보드에 가린다: 위 y = {top}");
+    let at = pos2(at.x, top + 80.0);
     r.below(at.y - 160.0, 8.0, 1,|on: &bool| *on, |r| r.posted("acct-notes"));
     r.until("메모 올림", 8.0, |r| r.posted("acct-notes") && r.posted("메모 시험"));
 }

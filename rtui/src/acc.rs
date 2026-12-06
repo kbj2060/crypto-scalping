@@ -202,7 +202,7 @@ pub enum Hit { Span(usize), Month(i64), Day(String), Tab(&'static str), Cy(Strin
 #[derive(Default)]
 pub struct Out { pub items: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, /** 받아야 할 순환 가격선(키 · 심볼 · 시작ms) */ pub want: Vec<(String, String, f64)>,
                  /** 메모 칸 자리 · 날(inp.rs 가 그 위에 입력) · 오답노트 탭 본문 자리 */ pub note: Option<([f64; 4], String)>, pub wr: Option<[f64; 4]>,
-                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)>, /** 실제로 그린 아래 탭(cy·st·cal·wr -- 고른 것이 없으면 포지션 유무로) */ pub tab: String }
+                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)>, /** 진행 중 순환: 타일 위 y · 그림 위 y · 그림 높이(앱이 구역을 잡는다 -- 순환이 하나면 고르기 칩 줄이 없어 36 올라간다) */ pub cy: Option<[f64; 3]>, /** 실제로 그린 아래 탭(cy·st·cal·wr -- 고른 것이 없으면 포지션 유무로) */ pub tab: String }
 
 const SPANS: [(&str, f64); 4] = [("오늘", 0.0), ("1주", 7.0), ("1개월", 30.0), ("전체", -1.0)];
 const CHIP: St = st(11.5, 700, true, false, Col::Muted);
@@ -901,6 +901,7 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
     // 그림(높이 = 칸 높이 − 나머지 · 2962 cyRest)
     let rest = (y - y0) + 10.0 + 24.0;
     let ch = (h - rest).max(60.0);
+    out.cy = Some([y - 80.0, y, ch]);
     cx.b(x0, y, w, ch, Col::ChartBg, 1.0, 10.0);
     cx.v.push(It::S { x: x0, y, w, h: ch, vb: [w, ch], k: cx.k, els: cycle_svg(&legs, long, mark, n0(&pos["entry_price"]), &rows, now, w, ch) });
     y += ch + 10.0;
@@ -1080,10 +1081,10 @@ pub struct Store {
     acct_at: f64,
     /** 낡은 값의 시각(staleAccount.at) · 강제 조회 묻는 중 · 단추 다시 켜는 시각(응답 + 3초) */ stale_at: f64, ref_busy: bool, ref_until: f64,
     pub hits: Vec<([f64; 4], Hit)>, /** 지난 그림의 아래 탭 */ pub shown: String,
-    /** 고른 날 거래 목록 스크롤 · 지난 그림의 목록 상자·내용 높이 */ pub day_scroll: f64, pub day: Option<([f64; 4], f64)>,
+    /** 고른 날 거래 목록 스크롤 · 지난 그림의 목록 상자·내용 높이 */ pub day_scroll: f64, pub day: Option<([f64; 4], f64)>, pub cy: Option<[f64; 3]>,
 }
 impl Default for Store {
-    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], shown: String::new(), day_scroll: 0.0, day: None } }
+    fn default() -> Self { Self { cy: None, acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], shown: String::new(), day_scroll: 0.0, day: None } }
 }
 /// 한 화면(page.rs): 고른 날 거래 목록 상자(카드 몸 기준) -- 넘칠 때만(그 위 휠 = 목록 · 아니면 페이지)
 pub fn list_rect() -> Option<[f64; 4]> { ST.with(|s| s.borrow().as_ref().and_then(|st| st.day).filter(|d| d.1 > d.0[3]).map(|d| d.0)) }
@@ -1282,6 +1283,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         }
         let out = body(&st.input(now), w, h, &measure);
         st.day = out.day;
+        st.cy = out.cy;
         if let Some((r, full)) = out.day { st.day_scroll = st.day_scroll.clamp(0.0, (full - r[3]).max(0.0)); }
         st.hits = out.hits;
         st.shown = out.tab;

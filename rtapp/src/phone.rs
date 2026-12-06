@@ -388,8 +388,10 @@ impl Phone {
             let s = (avail / tw).min(SCALE_MAX);
             (s, tw * s, th * s)
         }).collect();
+        // 글 칸이 있는 화면은 아래에 빈 자리를 둔다(맨 아래 메모 칸도 키보드 위로 올라올 수 있게) -- 쓰는 동안만 두면 «저장»을 누르는 순간 초점이 풀려 화면이 도로 내려가 단추를 놓친다
         let (api, extra) = (ch.feed.urls.api.clone(), if i == 3 { rtui::acc::inputs_h() } else { 0.0 });
-        let total = sized.iter().map(|q| q.2 + GAP_Y).sum::<f32>() + 24.0 + extra;
+        let pad = if extra > 0.0 { r.height() * 0.7 } else { 0.0 };
+        let total = sized.iter().map(|q| q.2 + GAP_Y).sum::<f32>() + 24.0 + extra + pad;
         let mut taps = vec![];
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
@@ -474,7 +476,11 @@ fn tab_plan(i: usize, ch: &rtui::Chart, h: f32) -> (Vec<f64>, Vec<Slice>) {
                 "st" => { v.push(one(1, [44.0, 322.0, 412.0, 30.0])); v.extend([47.0, 468.0, 889.0].map(|x| one(2, [x, 356.0, 416.0, ACC_ST as f32 - 356.0]))); }
                 "cal" => v.extend([one(1, [44.0, 322.0, 412.0, 30.0]), one(0, [46.0, 352.0, 484.0, 520.0]), one(0, [539.0, 350.0, 481.0, 40.0 + list.max(23.0)]), one(0, [60.0, 872.0, 420.0, 26.0])]),
                 "wr" => v.push(one(1, [44.0, 322.0, 412.0, 30.0])),
-                _ => v.extend([one(1, [44.0, 322.0, 412.0, 100.0]), one(2, [47.0, 424.0, 416.0, 76.0]), one(2, [468.0, 424.0, 416.0, 76.0]), one(2, [889.0, 424.0, 416.0, 76.0]), one(1, [44.0, 556.0, 412.0, 364.0])]),
+                // 순환: 탭 줄·(고르기 칩)·머리(폭 500) → 타일 여섯을 둘씩(폭 1352) → 그림·체결 줄(폭 500). 자리는 카드가 알려 준다(순환이 하나면 칩 줄이 없다)
+                _ => { let [ty, gy, gh] = rtui::acc::peek(|s| s.cy).flatten().unwrap_or([426.0, 506.0, 380.0]).map(|v| v as f32);
+                    v.push(one(1, [44.0, 322.0, 412.0, ty - 4.0 - 322.0]));
+                    v.extend([47.0, 468.0, 889.0].map(|x| one(2, [x, ty - 2.0, 416.0, 72.0])));
+                    v.push(one(1, [44.0, gy - 2.0, 412.0, gh + 2.0 + 10.0 + 26.0])); }
             }
             (vec![1065.0, 500.0, 1352.0, 723.0], v) } // 폭 723 = 손익 곡선이 폰 폭(≈392)으로 나오는 그림
     }

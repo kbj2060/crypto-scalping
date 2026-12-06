@@ -866,6 +866,8 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
         });
         let ta = rc([r[0], r[1] + 34.0, r[2], r[3] - 34.0]);
         let resp = ui.put(ta, |ui: &mut egui::Ui| ui.add_enabled(!ta_off, egui::TextEdit::multiline(&mut text).font(f(13.0, "w400")).hint_text("이 날의 복기·메모 -- 저장을 누르면 서버에 남습니다").char_limit(4000).desired_width(ta.width())));
+        // 앱: 화면 키보드가 아래 절반을 가린다 → 쓰는 동안 칸(과 그 위 저장 줄)을 화면 위쪽에 붙여 둔다
+        if crate::plain() && resp.has_focus() { ui.scroll_to_rect(resp.rect.translate(egui::vec2(0.0, -44.0)), Some(egui::Align::TOP)); }
         with(|s| { if resp.changed() { s.note_input(text); } if save { s.note_save(api); } });
     }
     if let Some(r) = wr {
@@ -878,6 +880,7 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
                 let tw = (r[2] as f32 - 110.0 - 70.0 - 12.0).max(120.0);
                 let e = ui.add(egui::TextEdit::singleline(&mut win).hint_text("틀린 점 한 줄 — 엔터로 추가").char_limit(300).desired_width(tw));
                 if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { add = true; }
+                if crate::plain() && e.has_focus() { ui.scroll_to_rect(e.rect.translate(egui::vec2(0.0, -50.0)), Some(egui::Align::TOP)); }
                 egui::ComboBox::from_id_salt("rtui_wrong_tag").width(100.0).selected_text(if tag.is_empty() { "원인".to_string() } else { tag.clone() }).show_ui(ui, |ui| {
                     for o in ["", "진입 성급", "원칙 위반", "가짜 돌파", "사이징", "기타"] { ui.selectable_value(&mut tag, o.to_string(), if o.is_empty() { "원인" } else { o }); }
                 });
