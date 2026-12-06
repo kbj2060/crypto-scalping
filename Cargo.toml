@@ -4,7 +4,7 @@
 #   rtorder 실전송 = `cargo build --release --offline -p rtorder --features live --bin rtorder`.
 [workspace]
 resolver = "2"
-members = ["rtbase", "rtcore", "rtcollect", "rtmodel", "rtduck", "rtserve", "rtorder", "rtui", "rtresearch"]
+members = ["rtbase", "rtcore", "rtcollect", "rtmodel", "rtduck", "rtserve", "rtorder", "rtui", "rtresearch", "rtapp"]
 exclude = ["rtui_proto"] # 11-20 시안(따로 빌드)
 
 # rtui 웹어셈블리 묶음(rtui/compare/build.sh): 작업공간 전 rtui/Cargo.toml 의 [profile.release] 그대로 -- 다른 크레이트 release 는 기본값 그대로.

@@ -148,3 +148,13 @@ rtapp/           (새로) 작업공간 구성원
 - 서비스 토큰 머리로 `/rt` 웹소켓이 Cloudflare 를 지나는지(문서에 명시 없음).
 - 개발기의 안드로이드 빌드 환경(SDK 36·NDK r29·JDK 17)이 12-06 디스크 정리 뒤에도 남아 있는지.
 - 카드 안 작은 단추(11~13px 글)의 터치 크기 — 시안에서 손가락으로 확인.
+
+## 9. 진행 기록
+
+### A0 (12-06)
+
+- 빌드 환경은 남아 있었다(`~/android-toolchain` 3.7GB · JDK·SDK 36·NDK r29 · cargo-ndk 4.1.2 · arm64 타깃).
+- `rtapp/` 추가(작업공간 구성원): `src/lib.rs` = rtui 풋프린트 차트(`rtui::Chart` · 합성 픽스처 `rtui/compare/fixture`)를 그대로 띄움 + 두 손가락 벌리기 → 휠(`pinch_wheel` · 시험 1) + 판독 줄. `android/` = 1판 껍데기 복구(GameActivity + wgpu).
+- PC 창 412×915: `GALLIUM_DRIVER=llvmpipe cargo run --release -p rtapp -- shot <png>` → 뜸 · 한글 보임 · cpu 1.7ms(개발기). 배치는 데스크톱 것이라 좁게 눌려 보인다(휴대폰 배치 = A3).
+- APK: `bash rtapp/android/build.sh` → 22MB(arm64 `libmain.so` 14.6MB · 디버그 서명 · 인터넷 권한 없음 · 앱 id 는 시제품 그대로 `dev.tradingroom.m0`). rtui 를 안드로이드로 빌드하는 데 rtui 수정은 필요 없었다.
+- 남은 A0 = 사용자 폰에서: 뜨는지 · 두 손가락 확대 · 한글 선명도 · 판독 줄의 cpu ms.

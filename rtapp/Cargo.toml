@@ -1,0 +1,20 @@
+[package]
+name = "rtapp"
+version = "0.1.0"
+edition = "2024"
+
+# 트레이딩룸 안드로이드 앱(docs/android_app_design_20261206.md) -- 화면은 rtui 를 그대로 쓰고 여기엔 접착·휴대폰 배치·터치만 둔다.
+[lib]
+name = "main" # 안드로이드가 libmain.so 를 싣는다(MainActivity · manifest lib_name)
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+rtui = { path = "../rtui" }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+png = "0.18" # PC 창 캡처(shot) 전용 -- 이미 eframe 의존성 안에 있다
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "android-game-activity"] }
+winit = { version = "0.30", features = ["android-game-activity"] } # android_main 의 AndroidApp 형(eframe 이 다시 내보내지 않는다)
