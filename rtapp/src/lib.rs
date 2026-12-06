@@ -2,6 +2,8 @@
 //! 지금: 휴대폰 배치(phone.rs)에 rtui 풋프린트 차트를 합성 픽스처로 띄운다 -- 접착(통신)·주문은 A1 부터.
 pub mod glue;
 pub mod phone;
+#[cfg(test)]
+mod e2e;
 use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 
 // 시스템 줄(상태 표시줄·아래 단추 줄) 여백은 MainActivity 가 화면 자체를 들여서 낸다 -- 여기서는 0
@@ -78,13 +80,17 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) { self.frame(ui, frame.info().cpu_usage.map(|s| s * 1000.0)); }
+}
+impl App {
+    /// 한 장(eframe 없이도 돈다 -- 기능 시험 e2e.rs 가 창 없이 부른다)
+    fn frame(&mut self, ui: &mut egui::Ui, cpu_ms: Option<f32>) {
         let ctx = ui.ctx().clone();
         if let Some(e) = ctx.multi_touch().filter(|_| self.ph.tab == 0).and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
         // 폰 «뒤로»(winit 안드로이드 = BrowserBack) · PC 창 = Esc
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) && !self.ph.back() { leave(); }
         self.pump();
-        self.ph.ui(ui, TOP, BOTTOM, frame.info().cpu_usage.map(|s| s * 1000.0));
+        self.ph.ui(ui, TOP, BOTTOM, cpu_ms);
         self.wants(&ctx);
         self.flush();
         if self.live.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
@@ -156,11 +162,13 @@ fn demo_chart(cfg: rtui::fp::Cfg) -> (rtui::Chart, f64, rtui::liqx::State) {
     (chart, demo_now, x)
 }
 
-fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
-    cc.egui_ctx.set_fonts(rtui::draw::fonts());
-    rtui::draw::canvas_like(&cc.egui_ctx);
+fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App { make(&cc.egui_ctx, glue::Cfg::load(), shot, tab) }
+/// 앱 만들기 -- server = 서버 주소·머리(없으면 합성 자료)
+fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, tab: usize) -> App {
+    ctx.set_fonts(rtui::draw::fonts());
+    rtui::draw::canvas_like(ctx);
     let cfg = phone_cfg();
-    let live = glue::Cfg::load().map(|c| Live { glue: glue::Glue::new(c, cc.egui_ctx.clone()), at: 0.0 });
+    let live = server.map(|c| Live { glue: glue::Glue::new(c, ctx.clone()), at: 0.0 });
     let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg, "eth"); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)

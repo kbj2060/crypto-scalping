@@ -101,6 +101,10 @@ fn seg_view(ph: &mut Phone, ui: &egui::Ui, x: f32, row: Rect) -> f32 {
     x1
 }
 
+/// 플롯에서 시작한 끌기는 플롯 몫: 끌기를 받는 위젯을 플롯 위에 얹어 밀기 영역(ScrollArea)이 그 끌기를 못 잡게 한다(차트는 사건을 직접 읽는다).
+/// 전엔 누른 자리를 보고 밀기를 껐다 켰는데, egui 는 지난 장 위젯으로 누르기를 나눠서 떼는 순간 페이지가 같이 튀었다(e2e page_scrolls_*)
+fn grab(ui: &egui::Ui, plot: Rect) { if plot.is_positive() { ui.interact(plot, ui.scope_id().with("plot-grab"), Sense::drag()); } }
+
 impl Phone {
     pub fn ui(&mut self, ui: &mut egui::Ui, top: f32, bottom: f32, cpu_ms: Option<f32>) {
         let full = ui.ctx().content_rect();
@@ -135,11 +139,12 @@ impl Phone {
         self.peek = down && ui.ctx().multi_touch().is_none() && from.zip(at).is_some_and(|(a, b)| self.plot.contains(a) && (self.peek || (held > 0.35 && a.distance(b) < 10.0)));
         if self.peek { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_)))); } else if down && in_plot { ui.ctx().request_repaint(); }
         rtui::set_quiet(!self.peek);
-        let src = egui::scroll_area::ScrollSource { scroll_bar: false, drag: if in_plot { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::Always }, mouse_wheel: !in_plot };
+        let src = egui::scroll_area::ScrollSource { scroll_bar: false, drag: egui::scroll_area::DragScroll::Always, mouse_wheel: !in_plot };
         ui.scope_builder(UiBuilder::new().max_rect(view), |ui| {
             ui.set_clip_rect(view);
             ui.painter().rect_filled(view, 0.0, CHART_BG); // 바탕은 여기서 한 번(카드마다 rtui 가 칠하면 앞 카드를 덮는다 -- Chart::bg 는 투명)
-            let mut sa = egui::ScrollArea::vertical();
+            // 스크롤 막대는 안 둔다: 폰 오른쪽 끝 8px 을 누르면 막대가 받아 페이지가 튄다(시험 option_scope_chips 가 찾음)
+            let mut sa = egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
             if let Some(y) = self.jump.take() { sa = sa.vertical_scroll_offset(y); }
             sa.auto_shrink(false).scroll_source(src).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 let w = ui.available_width();
@@ -148,6 +153,7 @@ impl Phone {
                 let r = ui.allocate_exact_size(vec2(w, if full { view.height() } else { chart_h }), Sense::hover()).0;
                 let r = Rect::from_min_size(r.min, vec2(w, chart_h));
                 self.plot = Rect::from_min_max(r.min, r.max - vec2(0.0, rtui::fp::PROF_PANEL as f32)).intersect(view);
+                grab(ui, self.plot);
                 let (now, t, c) = (if self.side.is_some() { self.now } else { self.demo_now }, self.now, &mut self.chart);
                 (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, w as f64, chart_h as f64);
                 ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
@@ -184,6 +190,7 @@ impl Phone {
         let b = ps[0].1.body();
         let (top, lh) = c.rem_top_lh(ui, now, b[2]);
         self.plot = Rect::from_min_size(o(b), vec2(b[2] as f32, b[3] as f32)).intersect(view); // 남은 매물 그림은 끌어 옮긴다 -- 거기서 시작한 끌기는 페이지를 안 민다
+        grab(ui, self.plot);
         c.rem_at(ui, now, o(b), b[2], b[3] - top - 5.0 - lh);
         let b = ps[1].1.body();
         c.liq_at(ui, o(b), b[2], b[3] - liqv::LEG1);
@@ -351,9 +358,14 @@ impl Phone {
             let clip = Rect::from_min_size(FAR - vec2(50.0, 50.0), vec2(BIG, BIG));
             (ch.origin, ch.cfg.w_all) = (FAR, w);
             rtui::help::origin(FAR);
-            rtui::set_tap(tap.filter(|t| t.0 == j).map(|t| t.1));
+            // 누르기가 이 그림 것이면 먼저 한 번 그냥 그린다: 카드는 «지난 그림»의 단추 자리로 누르기를 읽는데, 같은 카드를 여러 폭으로 그리면 지난 그림이 다른 폭의 것이다
+            let hit = tap.filter(|t| t.0 == j).map(|t| t.1);
             rtui::set_plain(true);
-            let h = ui.scope_builder(UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
+            let mut h = 0.0;
+            for pass in [None, hit].into_iter().skip(if hit.is_some() { 0 } else { 1 }) {
+            ctx.graphics_mut(|g| { std::mem::take(g.entry(layer)); });
+            rtui::set_tap(pass);
+            h = ui.scope_builder(UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
                 ui.set_clip_rect(clip);
                 match i {
                     0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
@@ -362,6 +374,7 @@ impl Phone {
                     _ => { ch.cfg.h_all = ACC_H; rtui::acc::ui(ch, ui, now); ACC_H }
                 }
             }).inner;
+            }
             rtui::set_tap(None);
             rtui::set_plain(false);
             if j == 0 && h > 0.0 { self.tab_h[i] = h as f32; }
@@ -379,7 +392,7 @@ impl Phone {
         let mut taps = vec![];
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
-            egui::ScrollArea::vertical().id_salt(("tabflow", i)).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(("tabflow", i)).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 let (area, _) = ui.allocate_exact_size(vec2(r.width(), total), Sense::hover());
                 let view = ui.clip_rect();
                 let mut y = area.min.y + 10.0;
@@ -447,8 +460,11 @@ fn tab_plan(i: usize, ch: &rtui::Chart, h: f32) -> (Vec<f64>, Vec<Slice>) {
         2 => (vec![1065.0, 1352.0], vec![one(0, [16.0, 28.0, 380.0, 34.0]), one(1, [14.0, 64.0, 350.0, 390.0]), one(0, [300.0, 66.0, 436.0, 650.0]), one(1, [936.0, 64.0, 404.0, 380.0]), one(1, [936.0, 514.0, 404.0, 200.0]),
             one(1, [14.0, 514.0, 350.0, 70.0]), one(0, [12.0, 724.0, 512.0, 232.0]), one(0, [542.0, 724.0, 566.0, 232.0])]),
         // 계좌: 순자산 요약 · 손익 곡선(폭 1065) · 아래 탭·순환 머리(폭 500 -- 폰 폭에 맞게 놓인다) · 순환 숫자 여섯 칸(폭 1352 를 둘씩) · 순환 차트·체결 줄(폭 500)
-        _ => (vec![1065.0, 500.0, 1352.0], vec![one(0, [700.0, 18.0, 322.0, 278.0]), one(1, [44.0, 18.0, 244.0, 240.0]), one(1, [44.0, 322.0, 412.0, 100.0]),
-            one(2, [47.0, 424.0, 416.0, 76.0]), one(2, [468.0, 424.0, 416.0, 76.0]), one(2, [889.0, 424.0, 416.0, 76.0]), one(1, [44.0, 556.0, 412.0, 364.0])]),
+        // 아래 탭이 «진행 중 순환»이 아니면(성과 통계·달력·오답노트 -- 포지션이 없으면 처음부터 성과 통계) 순환용 칸 자리가 안 맞는다 → 탭 줄부터 본문 끝까지 폭 500 그림 한 장
+        _ => { let mut v = vec![one(0, [700.0, 18.0, 322.0, 278.0]), one(1, [44.0, 18.0, 244.0, 240.0])];
+            if rtui::acc::peek(|s| s.shown == "cy").unwrap_or(false) { v.extend([one(1, [44.0, 322.0, 412.0, 100.0]), one(2, [47.0, 424.0, 416.0, 76.0]), one(2, [468.0, 424.0, 416.0, 76.0]), one(2, [889.0, 424.0, 416.0, 76.0]), one(1, [44.0, 556.0, 412.0, 364.0])]); }
+            else { v.push(one(1, [44.0, 322.0, 412.0, ACC_H as f32 - 322.0])); }
+            (vec![1065.0, 500.0, 1352.0], v) }
     }
 }
 

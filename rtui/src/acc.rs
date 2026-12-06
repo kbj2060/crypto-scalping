@@ -202,7 +202,7 @@ pub enum Hit { Span(usize), Month(i64), Day(String), Tab(&'static str), Cy(Strin
 #[derive(Default)]
 pub struct Out { pub items: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, /** 받아야 할 순환 가격선(키 · 심볼 · 시작ms) */ pub want: Vec<(String, String, f64)>,
                  /** 메모 칸 자리 · 날(inp.rs 가 그 위에 입력) · 오답노트 탭 본문 자리 */ pub note: Option<([f64; 4], String)>, pub wr: Option<[f64; 4]>,
-                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)> }
+                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)>, /** 실제로 그린 아래 탭(cy·st·cal·wr -- 고른 것이 없으면 포지션 유무로) */ pub tab: String }
 
 const SPANS: [(&str, f64); 4] = [("오늘", 0.0), ("1주", 7.0), ("1개월", 30.0), ("전체", -1.0)];
 const CHIP: St = st(11.5, 700, true, false, Col::Muted);
@@ -309,6 +309,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let open: Vec<(String, &Value, &Value)> = pick.into_iter().filter_map(|(k, t)| positions.iter().find(|p| p["symbol"] == t["symbol"] && p["side"] == t["side"]).map(|p| (k, t, *p))).collect();
     let tab = if ["cy", "st", "cal", "wr"].contains(&i.tab) { i.tab } else if has_pos { "cy" } else { "st" };
     tabs(&mut cx, &mut out, bx, by, tab, Some(open.len()));
+    out.tab = tab.to_string();
     cx.k = kb;
     match tab {
         "cy" => cycle(&mut cx, &mut out, i, &open, equity, bx, body_y, bw, body_h),
@@ -1059,11 +1060,11 @@ pub struct Store {
     pub span: usize, pub back: i64, pub sel: Option<String>, pub tab: String, pub cytab: String,
     acct_at: f64,
     /** 낡은 값의 시각(staleAccount.at) · 강제 조회 묻는 중 · 단추 다시 켜는 시각(응답 + 3초) */ stale_at: f64, ref_busy: bool, ref_until: f64,
-    pub hits: Vec<([f64; 4], Hit)>,
+    pub hits: Vec<([f64; 4], Hit)>, /** 지난 그림의 아래 탭 */ pub shown: String,
     /** 고른 날 거래 목록 스크롤 · 지난 그림의 목록 상자·내용 높이 */ pub day_scroll: f64, day: Option<([f64; 4], f64)>,
 }
 impl Default for Store {
-    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], day_scroll: 0.0, day: None } }
+    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], shown: String::new(), day_scroll: 0.0, day: None } }
 }
 /// 한 화면(page.rs): 고른 날 거래 목록 상자(카드 몸 기준) -- 넘칠 때만(그 위 휠 = 목록 · 아니면 페이지)
 pub fn list_rect() -> Option<[f64; 4]> { ST.with(|s| s.borrow().as_ref().and_then(|st| st.day).filter(|d| d.1 > d.0[3]).map(|d| d.0)) }
@@ -1212,6 +1213,8 @@ pub fn head_ui(ui: &eframe::egui::Ui, p: &eframe::egui::Painter, o: eframe::egui
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 /// ?card=acc 로 켠다(web.rs start)
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
+/// 상태 읽기(앱 배치 · 시험)
+pub fn peek<R>(f: impl FnOnce(&Store) -> R) -> Option<R> { ST.with(|s| s.borrow().as_ref().map(f)) }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) && crate::cur(crate::slot::ACC) }
 /// 시험(compare/inp_e2e.py): 아래 탭 누르기 자리(카드 상자 기준) · 이름 = "Tab:cy" 꼴
 pub fn tab_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().as_ref().map(|st| st.hits.iter().filter_map(|(r, h)| if let Hit::Tab(k) = h { Some((*r, format!("Tab:{k}"))) } else { None }).collect()).unwrap_or_default()) }
@@ -1245,6 +1248,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         st.day = out.day;
         if let Some((r, full)) = out.day { st.day_scroll = st.day_scroll.clamp(0.0, (full - r[3]).max(0.0)); }
         st.hits = out.hits;
+        st.shown = out.tab;
         st.want(&out.want, now, &api, &mut ch.feed.out);
         let paint = |run: &[Prim], k: K| { let r = k.unwrap_or([0.0, 0.0, w, h]); crate::draw::paint(p, run, o, r, r, 1.0); };
         let (mut run, mut cur): (Vec<Prim>, K) = (vec![], None);

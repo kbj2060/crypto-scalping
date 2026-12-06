@@ -608,6 +608,8 @@ impl Store {
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 /// ?card=news 로 켠다(web.rs start)
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
+/// 상태 읽기(시험)
+pub fn peek<R>(f: impl FnOnce(&Store) -> R) -> Option<R> { ST.with(|s| s.borrow().as_ref().map(f)) }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) && crate::cur(crate::slot::NEWS) }
 /// 한 화면(page.rs): 기사 목록 상자(카드 기준 · 휠 = 목록) · 넘칠 게 없으면 None(휠 = 페이지)
 pub fn list_rect() -> Option<[f64; 4]> { ST.with(|s| s.borrow().as_ref().filter(|st| st.list_h > st.list[3]).map(|st| st.list)) }
