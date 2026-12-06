@@ -49,7 +49,10 @@ fi
 # 기본 심볼 = 대시보드 흐름 엔진이 도는 코인: server.py:1722~1723 `FLOW_SPECS 중 DASHBOARD_ASSETS 에 든 것`
 #   (DASHBOARD_ASSETS 기본 server.py:425 eth,btc,sol,xrp,sndk,soxl,skhynix,mu · FLOW_SPECS coin_flow.py:269~279 같은 8개).
 #   서버가 DASHBOARD_ASSETS 를 바꿔 띄우면 여기도 같이 바꾼다.
-export RTCORE_SYMBOLS="${RTCORE_SYMBOLS:-ethusdt,btcusdt,soxlusdt,qqqusdt,spyusdt}"   # 2026-12-07 사용자 «5종목만»
+# 2026-12-07 사용자 «5종목만»(ETH·BTC·SOXL·QQQ·SPY). 🔴sol·xrp·sndk 는 화면용이 아니라 rtorder 감시 가격 때문에 남긴다 --
+#   rtorder 가 SOLUSDT·XRPUSDT·SNDKUSDT 를 허브에서 받고(watch.rs MARKET_SYMBOLS · account.rs), 허브 가격이 낡으면 그 심볼을 거래소 REST 로
+#   되묻는다(account.rs stale) = 빼면 IP 한도 부담. rtorder 목록을 줄일 때(주문 경로 · 사용자 확인 뒤) 여기서도 뺀다.
+export RTCORE_SYMBOLS="${RTCORE_SYMBOLS:-ethusdt,btcusdt,soxlusdt,qqqusdt,spyusdt,solusdt,xrpusdt,sndkusdt}"
 export RUST_BACKTRACE=1   # 패닉 자리가 로그에 남게(70 으로 끝나는 사유 줄과 같이 본다)
 
 exec "$ROOT/scripts/ops/_supervise.sh" \
