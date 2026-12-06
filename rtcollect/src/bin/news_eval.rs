@@ -77,7 +77,8 @@ fn oai_chat(agent: &ureq::Agent, rest: &str, sys: &str, user: &str) -> Result<Va
         }
     };
     let t = r["choices"][0]["message"]["content"].as_str().unwrap_or("");
-    let t = t.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim(); // 코드 울타리 붙여 오는 모델
+    let t = t.rsplit("</thought>").next().unwrap_or(t); // Gemma 는 <thought>…</thought> 뒤에 답
+    let t = match (t.find('{'), t.rfind('}')) { (Some(a), Some(b)) if a < b => &t[a..=b], _ => t.trim() }; // 코드 울타리·앞뒤 글 떼기
     serde_json::from_str(t).map_err(|e| AskErr::Other(format!("JSON {e} {t}")))
 }
 
