@@ -1,0 +1,185 @@
+//! 네이티브 접착(설계 §2-1) -- rtui 가 내놓는 할 일(feed::Req)을 HTTP·웹소켓으로 하고 답을 돌려준다. 웹 접착(rtui/index.html rtui_io)과 같은 규칙:
+//!   같은 주소 GET 이 오는 중이면 새로 안 묻고 기다리는 카드에 같이 준다 · 20초 제한 · 실패 = None(틱 봉은 «HTTP n» · 체결 버블은 «400») · 소켓은 카드 차례마다 하나.
+//! 주소·머리(토큰 A)는 저장소에 없다: 실행 때 환경 변수, 없으면 빌드 때 환경 변수(APK 에 박힌다) -- RTAPP_API(https://… 끝 / 없이) · RTAPP_HDR(«이름: 값; 이름: 값») · RTAPP_TRADE_WS(체결 소켓 바꿔치기 · 시험용).
+//! ponytail: 토큰이 APK 안 글자다(내 폰 전용 디버그 빌드) -- 배포 전 Kotlin Keystore 로(설계 §4). 요청마다 스레드 하나 -- 초당 십여 개 수준이라 충분 · 늘면 일꾼 풀로.
+//! ponytail: 앱이 뒤로 가도 소켓 스레드는 읽는다(화면이 안 돌아 쌓이기만) -- 안드로이드 pause/resume 에 맞춰 닫기는 A2.
+use eframe::egui;
+use rtui::feed::Req;
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::time::Duration;
+use tungstenite::{client::IntoClientRequest, http::{HeaderName, HeaderValue}, stream::MaybeTlsStream, Message};
+
+pub struct Cfg { pub api: String, pub trade_ws: Option<String>, pub headers: Vec<(String, String)> }
+impl Cfg {
+    pub fn load() -> Option<Cfg> {
+        let get = |k: &str, built: Option<&'static str>| std::env::var(k).ok().or(built.map(String::from)).filter(|s| !s.is_empty());
+        let api = get("RTAPP_API", option_env!("RTAPP_API"))?.trim_end_matches('/').to_string();
+        Some(Cfg { api, trade_ws: get("RTAPP_TRADE_WS", option_env!("RTAPP_TRADE_WS")), headers: headers(&get("RTAPP_HDR", option_env!("RTAPP_HDR")).unwrap_or_default()) })
+    }
+    /// 허브 등 «/» 로 시작하는 소켓 주소 = 같은 서버의 ws(s)
+    fn ws_base(&self) -> String { self.api.replacen("http", "ws", 1) }
+}
+fn headers(s: &str) -> Vec<(String, String)> { s.split(';').filter_map(|kv| kv.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).filter(|(k, _)| !k.is_empty()).collect() }
+
+/// 화면으로 돌아가는 것
+pub enum Ev { Get { at: usize, kind: String, body: Option<String> }, Ws { at: usize, text: String }, WsClose { at: usize } }
+/// 머리 줄 꼬리표(설계 띠 규칙): 인증 실패 = 401·403·3xx·JSON 자리에 HTML · 끊김 = 연결 실패·5xx·408·429
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Link { Wait, Ok, Down, Auth }
+
+enum Msg { Done { url: String, status: Option<u16>, text: String }, Ws { at: usize, id: u64, text: String }, WsClose { at: usize, id: u64 } }
+
+pub struct Glue {
+    cfg: Cfg, agent: ureq::Agent, tx: Sender<Msg>, rx: Receiver<Msg>, ctx: egui::Context,
+    waiting: HashMap<String, Vec<(usize, String)>>,
+    ws: HashMap<usize, (u64, Sender<String>)>, ws_id: u64,
+    pub link: Link,
+}
+
+/// 응답 → 카드에 줄 글(웹 접착의 read 와 같은 규칙)
+pub fn body_for(kind: &str, status: Option<u16>, text: &str) -> Option<String> {
+    let s = status?;
+    if (200..300).contains(&s) { return Some(text.to_string()); }
+    if kind == "TickBars" { return Some(format!("HTTP {s}")); }
+    (kind.starts_with("Bbm") && s == 400).then(|| "400".to_string())
+}
+pub fn link_for(status: Option<u16>, text: &str) -> Option<Link> {
+    match status {
+        None => Some(Link::Down),
+        Some(401 | 403) | Some(300..=399) => Some(Link::Auth),
+        Some(200..=299) => Some(if text.trim_start().starts_with('<') { Link::Auth } else { Link::Ok }),
+        Some(408 | 429) | Some(500..=599) => Some(Link::Down),
+        _ => None, // 그 밖 4xx = 그 주소만의 일(안 모으는 코인 등) -- 연결 상태는 그대로
+    }
+}
+
+impl Glue {
+    pub fn new(cfg: Cfg, ctx: egui::Context) -> Self {
+        let (tx, rx) = channel();
+        let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().new_agent();
+        Glue { cfg, agent, tx, rx, ctx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait }
+    }
+    pub fn api(&self) -> &str { &self.cfg.api }
+    pub fn trade_ws(&self) -> Option<&str> { self.cfg.trade_ws.as_deref() }
+
+    /// 카드 at 의 할 일 -- ws = 이 카드가 소켓 주인인가(아니면 소켓 할 일은 버린다 · page.rs owns_ws)
+    pub fn exec(&mut self, at: usize, reqs: Vec<Req>, ws: bool) {
+        for r in reqs {
+            match r {
+                Req::Get { kind, url } => {
+                    let kind = format!("{kind:?}");
+                    if let Some(w) = self.waiting.get_mut(&url) { w.push((at, kind)); continue; }
+                    self.waiting.insert(url.clone(), vec![(at, kind)]);
+                    let (agent, tx, ctx, hs) = (self.agent.clone(), self.tx.clone(), self.ctx.clone(), self.cfg.headers.clone());
+                    std::thread::spawn(move || {
+                        let mut q = agent.get(&url);
+                        for (k, v) in &hs { q = q.header(k, v); }
+                        let (status, text) = match q.call() { Ok(mut r) => (Some(r.status().as_u16()), r.body_mut().read_to_string().unwrap_or_default()), Err(_) => (None, String::new()) };
+                        let _ = tx.send(Msg::Done { url, status, text });
+                        ctx.request_repaint();
+                    });
+                }
+                Req::WsOpen(u) if ws => {
+                    let own = u.starts_with('/'); // 우리 서버 소켓만 토큰 머리를 싣는다(거래소 체결 소켓에 토큰을 보내지 않는다)
+                    let url = if own { format!("{}{u}", self.cfg.ws_base()) } else { u };
+                    self.ws_id += 1;
+                    let (id, (stx, srx)) = (self.ws_id, channel());
+                    self.ws.insert(at, (id, stx));
+                    let (tx, ctx, hs) = (self.tx.clone(), self.ctx.clone(), if own { self.cfg.headers.clone() } else { vec![] });
+                    std::thread::spawn(move || { let _ = ws_run(&url, &hs, at, id, srx, &tx, &ctx); let _ = tx.send(Msg::WsClose { at, id }); ctx.request_repaint(); });
+                }
+                Req::WsSend(t) if ws => if let Some((_, s)) = self.ws.get(&at) { let _ = s.send(t); },
+                Req::WsClose if ws => { self.ws.remove(&at); } // 보내는 쪽이 사라지면 스레드가 닫는다
+                _ => {}
+            }
+        }
+    }
+
+    /// 온 답들(매 장) -- 옛 소켓의 글·닫힘은 버린다
+    pub fn poll(&mut self) -> Vec<Ev> {
+        let mut out = vec![];
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Done { url, status, text } => {
+                    if let Some(l) = link_for(status, &text) { self.link = l; }
+                    for (at, kind) in self.waiting.remove(&url).unwrap_or_default() { let body = body_for(&kind, status, &text); out.push(Ev::Get { at, kind, body }); }
+                }
+                Msg::Ws { at, id, text } => if self.ws.get(&at).is_some_and(|w| w.0 == id) { out.push(Ev::Ws { at, text }); },
+                Msg::WsClose { at, id } => if self.ws.get(&at).is_some_and(|w| w.0 == id) { self.ws.remove(&at); out.push(Ev::WsClose { at }); },
+            }
+        }
+        out
+    }
+}
+
+fn ws_run(url: &str, hs: &[(String, String)], at: usize, id: u64, rx: Receiver<String>, tx: &Sender<Msg>, ctx: &egui::Context) -> Result<(), Box<dyn std::error::Error>> {
+    let mut req = url.into_client_request()?;
+    for (k, v) in hs { req.headers_mut().insert(HeaderName::from_bytes(k.as_bytes())?, HeaderValue::from_str(v)?); }
+    let (mut s, _) = tungstenite::connect(req)?;
+    // 읽기를 0.1초마다 풀어 보낼 글·닫기를 본다
+    let t = Some(Duration::from_millis(100));
+    match s.get_mut() { MaybeTlsStream::Plain(p) => p.set_read_timeout(t)?, MaybeTlsStream::Rustls(r) => r.get_mut().set_read_timeout(t)?, _ => {} }
+    loop {
+        loop {
+            match rx.try_recv() { Ok(t) => s.send(Message::text(t))?, Err(TryRecvError::Empty) => break, Err(TryRecvError::Disconnected) => { let _ = s.close(None); return Ok(()); } }
+        }
+        match s.read() {
+            Ok(Message::Text(t)) => { tx.send(Msg::Ws { at, id, text: t.to_string() })?; ctx.request_repaint(); }
+            Ok(Message::Close(_)) => return Ok(()),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn rules() {
+        assert_eq!(headers("A: 1; B-C: x:y ;"), vec![("A".to_string(), "1".to_string()), ("B-C".to_string(), "x:y".to_string())]);
+        assert_eq!(body_for("Mc", Some(200), "{}"), Some("{}".into()));
+        assert_eq!((body_for("Mc", Some(503), "x"), body_for("Mc", None, "")), (None, None));
+        assert_eq!((body_for("TickBars", Some(503), "x"), body_for("TickBars", None, "")), (Some("HTTP 503".into()), None));
+        assert_eq!((body_for("BbmTape", Some(400), ""), body_for("BbmTape", Some(404), "")), (Some("400".into()), None));
+        assert_eq!([link_for(None, ""), link_for(Some(403), ""), link_for(Some(302), ""), link_for(Some(200), " <html>"), link_for(Some(200), "{}"), link_for(Some(502), ""), link_for(Some(404), "")],
+                   [Some(Link::Down), Some(Link::Auth), Some(Link::Auth), Some(Link::Auth), Some(Link::Ok), Some(Link::Down), None]);
+    }
+
+    /// 가짜 서버 하나로: 토큰 머리가 실린다 · 같은 주소를 두 카드가 물으면 한 번만 가고 둘 다 받는다 · 인증 실패 = 꼬리표
+    #[test]
+    fn get_roundtrip() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (seen_tx, seen) = channel();
+        std::thread::spawn(move || for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = s.read(&mut buf).unwrap();
+            let q = String::from_utf8_lossy(&buf[..n]).to_string();
+            let (code, body) = if q.to_lowercase().contains("x-token: abc") { ("200 OK", "{\"ok\":true}") } else { ("403 Forbidden", "no") };
+            std::thread::sleep(Duration::from_millis(150)); // 둘째 물음이 «오는 중»에 걸리게
+            write!(s, "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            seen_tx.send(q.lines().next().unwrap_or("").to_string()).unwrap();
+        });
+        let wait = |g: &mut Glue, n: usize| { let mut v = vec![]; for _ in 0..100 { v.extend(g.poll()); if v.len() >= n { break; } std::thread::sleep(Duration::from_millis(30)); } v };
+        let url = format!("http://127.0.0.1:{port}/api/market-context?asset=eth");
+        let get = || vec![Req::Get { kind: rtui::feed::Kind::Mc, url: url.clone() }];
+        let mut g = Glue::new(Cfg { api: format!("http://127.0.0.1:{port}"), trade_ws: None, headers: headers("X-Token: abc") }, egui::Context::default());
+        g.exec(2, get(), false);
+        g.exec(3, get(), false);
+        let ev = wait(&mut g, 2);
+        assert_eq!(ev.len(), 2);
+        assert!(ev.iter().all(|e| matches!(e, Ev::Get { kind, body: Some(b), .. } if kind == "Mc" && b == "{\"ok\":true}")));
+        assert_eq!(seen.try_iter().count(), 1, "같은 주소는 한 번만");
+        assert_eq!(g.link, Link::Ok);
+        let mut g = Glue::new(Cfg { api: String::new(), trade_ws: None, headers: vec![] }, egui::Context::default());
+        g.exec(0, get(), false);
+        assert!(matches!(&wait(&mut g, 1)[..], [Ev::Get { body: None, .. }]));
+        assert_eq!(g.link, Link::Auth);
+    }
+}

@@ -3126,7 +3126,10 @@ dependencies = [
  "eframe",
  "png",
  "rtui",
+ "rustls",
  "serde_json",
+ "tungstenite",
+ "ureq",
  "winit",
 ]
 
@@ -4054,6 +4057,7 @@ dependencies = [
  "sha1",
  "thiserror 2.0.21",
  "utf-8",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

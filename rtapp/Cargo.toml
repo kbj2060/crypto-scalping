@@ -11,6 +11,10 @@ crate-type = ["lib", "cdylib"]
 [dependencies]
 rtui = { path = "../rtui" }
 serde_json = "1" # 합성 카드 자료 읽기(rtui 가 이미 쓴다)
+# 접착(glue.rs): 형제 크레이트와 같은 것(새로 안 내려받음) -- HTTP = ureq 3(rustls) · 웹소켓 = tungstenite 0.26 · rustls 는 암호 제공자 ring 하나만 켠다(rtcore 와 같은 까닭)
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

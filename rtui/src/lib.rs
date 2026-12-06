@@ -580,6 +580,66 @@ pub fn scene_json(sc: &fp::Scene, hv: Option<&hover::Hover>) -> String {
 
 /// 창 있는 앱(네이티브 glow · 웹 WebGL)
 /// last = 마지막으로 그린 장면 JSON(비교 하네스가 읽는다 -- 장면이 바뀐 프레임만 만든다)
+/// 답 하나를 카드에 나눠 준다(kind = feed::Kind 이름 또는 접착이 붙인 이름 · body = 응답 글 · 실패면 None) -- 웹 접착(web.rs on_get)과 앱 접착(rtapp glue.rs)이 같이 부른다
+pub fn route(c: &mut Chart, kind: &str, body: Option<&str>, now: f64) {
+    match kind {
+        k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body, now, &api)); c.feed.dirty = true; }
+        "OrdAll" => crate::ord::with(|s| s.on_all(body)).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
+        "TickBars" => { crate::tick::on_get(body); c.feed.dirty = true; }
+        k if k.starts_with("Ord") => { // 주문 층 답 = {"s": 상태, "b": 글} · 끊김 = null
+            let r = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).map(|v| (v["s"].as_u64().unwrap_or(0) as u16, v["b"].as_str().unwrap_or("").to_string()));
+            crate::ord::with(|s| s.on_resp(k, r, now)); c.feed.dirty = true;
+        }
+        "Footprint" => c.feed.on_footprint(body),
+        "History" => c.feed.on_history(body, now),
+        "Week" => c.feed.on_week(body, now),
+        "Oi" => c.feed.on_oi(body),
+        "LiqSig" => c.feed.on_liq_sig(body),
+        "Liq" => c.feed.on_liq(body),
+        "LiqTail" => c.feed.on_liq_tail(body),
+        "Mc" => c.feed.on_mc(body),
+        "Acct" => { crate::ord::with(|s| s.on_acct(body)); crate::tick::on_acct(body); c.feed.on_acct(body) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
+        "DirShort" => c.feed.on_dirs(body),
+        "PredRec" => c.feed.on_pred(body),
+        "Trend" => c.feed.on_fc(feed::Kind::Trend, body),
+        "Tex" => c.feed.on_fc(feed::Kind::Tex, body),
+        "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body),
+        "Band" => c.feed.on_fc(feed::Kind::Band, body),
+        "Radar" => c.feed.on_fc(feed::Kind::Radar, body),
+        "LiqTab" => c.feed.on_liq_tab(body),
+        "LiqMap" => c.feed.on_liq_map(body),
+        "FplMap1" => c.feed.on_fpl_map(0, body),
+        "FplMap7" => c.feed.on_fpl_map(1, body),
+        "FplMap30" => c.feed.on_fpl_map(2, body),
+        "Book" => { crate::book::on_get(body); c.feed.dirty = true; }
+        "BookLong" => { crate::book::on_long(body); c.feed.dirty = true; }
+        "BookFine" => { crate::book::on_fine(body); c.feed.dirty = true; }
+        "BookCol" => { crate::bookcol::on_get(body, &c.feed.asset); c.feed.dirty = true; }
+        "Tilt" => { crate::book::on_tilt(body); c.feed.dirty = true; }
+        "LiqAll" => { crate::ovl::on_get(kind, body); c.feed.dirty = true; if let Some(x) = c.feed.liqx.as_mut() { x.on_all(body) } } // 풋프린트 꼬리표도 쓴다(ovl.rs)
+        "LiqBars" => if let Some(x) = c.feed.liqx.as_mut() { x.on_bars(body) },
+        "MtTrend" | "MtToday" | "MtTreas" | "MtXyz" | "MtCal" => if let Some(m) = c.feed.mt.as_mut() {
+            use feed::Kind::*;
+            m.on_get(match kind { "MtTrend" => MtTrend, "MtToday" => MtToday, "MtTreas" => MtTreas, "MtXyz" => MtXyz, _ => MtCal }, body, now);
+            c.feed.dirty = true;
+        },
+        "Gex" => c.feed.on_gex(body, now),
+        "Smile" => c.feed.on_smile(body),
+        "OvlTrend" | "OvlSwing" | "OvlSit" | "OvlTex" => { crate::ovl::on_get(kind, body); c.feed.dirty = true; }
+        "Situation" => { crate::dirb::on_get(body); c.feed.dirty = true; }
+        "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body, now); c.feed.dirty = true; }
+        "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body); c.feed.dirty = true; }
+        "Ob5m" => { crate::ob5m::on_get(body, &c.feed.asset.clone()); c.feed.dirty = true; }
+        "Fp1m" => { crate::fp1m::on_get(body, &c.feed.asset.clone()); c.feed.dirty = true; }
+        "FpdPp" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body, &api, &mut c.feed.out); c.feed.dirty = true; }
+        "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body, &api, &mut c.feed.out); c.feed.dirty = true; }
+        "BbmTape" | "BbmHeatF" | "BbmHeatC" => { crate::bbm::on_get(kind, body); c.feed.dirty = true; }
+        "AccAcct" | "AccPath" => { crate::acc::on_get(kind, body, now); c.feed.dirty = true; }
+        "Ice" => { crate::ice::on_get(body, now); c.feed.dirty = true; }
+        _ => {}
+    }
+}
+
 pub struct App { pub chart: Chart, pub last: Option<String>, pub now: fn() -> f64 }
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

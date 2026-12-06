@@ -33,7 +33,9 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 }
 
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
-pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
+pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
+    /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
+    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(&'static str, Col)>, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
 fn txt(p: &Painter, at: egui::Pos2, a: Align2, s: &str, size: f32, wt: u16, c: Color32) -> Rect { p.text(at, a, s, fid(size, wt), c) }
 fn tap(ui: &egui::Ui, r: Rect, id: &str) -> bool { ui.interact(r, ui.scope_id().with(id), Sense::click()).clicked() }
@@ -102,7 +104,7 @@ impl Phone {
             ui.painter().rect_filled(view, 0.0, CHART_BG);
             let now = ui.input(|i| i.time) * 1000.0;
             ui.scope_builder(UiBuilder::new().max_rect(view), |ui| { ui.set_clip_rect(view); rtui::tick::ui(&mut self.chart, ui, now, view.min - vec2(0.0, 38.0), view.width() as f64, view.height() as f64 + 38.0); });
-            self.chart.feed.out.clear(); // 서버 연결 전: 물을 곳이 없다
+            if self.side.is_none() { self.chart.feed.out.clear(); } // 서버 연결 전: 물을 곳이 없다
             return;
         }
         let land = view.width() > view.height();
@@ -119,11 +121,13 @@ impl Phone {
                 if self.view == 1 { self.liq_flow(ui, w, view); return; }
                 let r = ui.allocate_exact_size(vec2(w, chart_h), Sense::hover()).0;
                 self.plot = Rect::from_min_max(r.min, r.max - vec2(0.0, rtui::fp::PROF_PANEL as f32)).intersect(view);
-                let (now, c) = (self.demo_now, &mut self.chart);
+                let (now, t, c) = (if self.side.is_some() { self.now } else { self.demo_now }, self.now, &mut self.chart);
                 (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, w as f64, chart_h as f64);
-                ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, 0.0); });
+                ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
+                let mut side = self.side.as_mut();
                 // 아래 카드: rtui 카드를 폰 폭으로 그대로(1초 수급 · 시장 맥락 ①② · ⑤ 예측 줄 -- 데스크톱 오른쪽 칸과 같은 것)
-                let mut card = |ui: &mut egui::Ui, title: &str, h: Option<f32>, draw: &mut dyn FnMut(&mut rtui::Chart, &mut egui::Ui) -> f32| {
+                let mut card = |ui: &mut egui::Ui, i: usize, title: &str, h: Option<f32>, draw: &mut dyn FnMut(&mut rtui::Chart, &mut egui::Ui) -> f32| {
+                    let c: &mut rtui::Chart = match side.as_mut() { Some(s) => &mut s[i], None => &mut *c };
                     let at = ui.cursor().min + vec2(PAD, 22.0);
                     txt(ui.painter(), at, Align2::LEFT_BOTTOM, title, 11.0, 700, rgba(Col::Muted, 1.0));
                     (c.origin, c.cfg.w_all) = (at + vec2(0.0, 8.0), (w - 2.0 * PAD) as f64);
@@ -131,9 +135,9 @@ impl Phone {
                     let h = draw(c, ui);
                     ui.allocate_space(vec2(w, 30.0 + h + 10.0));
                 };
-                card(ui, "1초 수급", Some(300.0), &mut |c, ui| { c.ui_s1(ui); 300.0 });
-                card(ui, "시장 맥락", None, &mut |c, ui| { c.ui_mc(ui); rtui::mc::H as f32 });
-                card(ui, "예측", None, &mut |c, ui| c.ui_dirs(ui, now) as f32);
+                card(ui, 0, "1초 수급", Some(300.0), &mut |c, ui| { c.ui_s1(ui); 300.0 });
+                card(ui, 1, "시장 맥락", None, &mut |c, ui| { c.ui_mc(ui); rtui::mc::H as f32 });
+                card(ui, 2, "예측", None, &mut |c, ui| c.ui_dirs(ui, now) as f32);
             });
         });
     }
@@ -146,7 +150,7 @@ impl Phone {
         let at = ui.allocate_exact_size(vec2(w, total as f32), Sense::hover()).0.min;
         let mut y = 1.0;
         let ps: Vec<(usize, P)> = HS.iter().enumerate().map(|(i, (h, hh))| { let p = P { r: [1.0, y, w as f64 - 2.0, *h], hh: *hh }; y += h + 1.0; (i, p) }).collect();
-        let (now, c) = (self.demo_now, &mut self.chart);
+        let (now, c) = (if self.side.is_some() { self.now } else { self.demo_now }, &mut self.chart);
         if let Some(hit) = liqv::frame(c, ui, at, [0.0, 0.0, w as f64, total], &ps, 0.0) { liqv::press(c, hit); }
         let o = |b: [f64; 4]| at + vec2(b[0] as f32, b[1] as f32);
         let b = ps[0].1.body();
@@ -164,9 +168,10 @@ impl Phone {
         p.rect_filled(Rect::from_min_max(pos2(r.min.x, r.min.y - 200.0), r.max), 0.0, NIGHT); // 상태 표시줄 밑까지 같은 바닥
         let y1 = if l.tools.is_none() { r.center().y } else { r.min.y + r.height() / 4.0 };
         let name = txt(&p, pos2(r.min.x + PAD, y1), Align2::LEFT_CENTER, &self.chart.cfg.unit.clone(), 20.0, DISPLAY, rgba(Col::Ink, 1.0));
-        // 거짓 없는 꼬리표: 지금 보이는 것은 합성 자료(서버 연결 전) -- 프레임 시간은 A0 통과 기준이라 같이 적는다
-        let tag = cpu_ms.map_or("합성 자료".to_owned(), |m| format!("합성 자료 · {m:.1}ms"));
-        let mut x = txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(Col::Amber, 1.0)).max.x + 12.0;
+        // 거짓 없는 꼬리표: 서버 연결 상태(glue::Link) · 연결이 없으면 «합성 자료» -- 프레임 시간은 A0 통과 기준이라 같이 적는다
+        let (word, col) = self.tag.unwrap_or(("합성 자료", Col::Amber));
+        let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
+        let mut x = txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0;
         if self.tab != 0 { return; }
         // 세로 = 둘째 줄(보기 왼쪽 · 봉/틱 크기 오른쪽) · 가로 = 같은 줄 오른쪽 끝부터 [봉][SHORT][LONG] … 왼쪽은 [보기][칩]
         let land = l.tools.is_none();

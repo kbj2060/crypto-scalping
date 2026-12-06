@@ -1,5 +1,6 @@
 //! rtapp -- 트레이딩룸 안드로이드 앱. 설계 = docs/android_app_design_20261206.md.
 //! 지금: 휴대폰 배치(phone.rs)에 rtui 풋프린트 차트를 합성 픽스처로 띄운다 -- 접착(통신)·주문은 A1 부터.
+pub mod glue;
 pub mod phone;
 use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 
@@ -18,17 +19,58 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
     })
 }
 
-struct App { ph: phone::Phone, shot: Option<String>, frames: u32 }
+/// 서버 연결: 접착 + 마지막 500ms 박자(웹 접착의 setInterval(tick, 500))
+struct Live { glue: glue::Glue, at: f64 }
+struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32 }
+fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0) }
+
+impl App {
+    /// 온 답을 카드에 나눠 주고(rtui::route) 500ms 마다 카드들이 물을 것을 낸다 -- 카드 차례: 0 풋프린트(제 체결 소켓) · 1 1초 수급(허브 소켓 주인) · 2 시장 맥락 · 3 예측(허브 «모든 종목» 가격도 받음) = page.rs 와 같은 규칙
+    fn pump(&mut self) {
+        let (Some(l), Some(side)) = (self.live.as_mut(), self.ph.side.as_mut()) else { return };
+        let (now, main) = (now_ms(), &mut self.ph.chart);
+        self.ph.now = now;
+        for ev in l.glue.poll() {
+            match ev {
+                glue::Ev::Get { at, kind, body } => rtui::route(if at == 0 { &mut *main } else { &mut side[(at - 1).min(2)] }, &kind, body.as_deref(), now),
+                glue::Ev::Ws { at: 0, text } => main.feed.on_ws(&text, now),
+                glue::Ev::Ws { text, .. } => { side[0].feed.on_ws(&text, now); if text.starts_with("{\"s\":\"*\"") { side[2].feed.on_ws(&text, now); } }
+                glue::Ev::WsClose { at: 0 } => main.feed.on_ws_close(),
+                glue::Ev::WsClose { .. } => { side[0].feed.on_ws_close(); side[2].feed.on_ws_close(); }
+            }
+        }
+        if now - l.at >= 500.0 {
+            l.at = now;
+            let w = main.view.want_week();
+            main.feed.tick(now, false, w);
+            let bar_s = if rtui::fp1m::on() { 60.0 } else { 300.0 * main.view.tf_k as f64 }; // 1단 호가 기둥(page.rs tick 과 같은 줄)
+            rtui::bookcol::tick(now, false, &main.feed.asset, &main.feed.urls.api, rtui::bookcol::agg(main.view.bars, bar_s), &mut main.feed.out);
+            for s in side.iter_mut() { s.feed.tick(now, false, false); }
+        }
+        self.ph.tag = Some(match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("연결됨", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) });
+    }
+    /// 이번 장에 쌓인 할 일을 접착으로
+    fn flush(&mut self) {
+        let (Some(l), Some(side)) = (self.live.as_mut(), self.ph.side.as_mut()) else { return };
+        l.glue.exec(0, std::mem::take(&mut self.ph.chart.feed.out), true);
+        for (i, s) in side.iter_mut().enumerate() { l.glue.exec(i + 1, std::mem::take(&mut s.feed.out), i == 0); }
+        rtui::tick::take_out(); // 틱 주문 칸 기억(Store) -- ponytail: 앱 저장은 아직 없다
+    }
+}
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some(e) = ctx.multi_touch().and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
+        self.pump();
         self.ph.ui(ui, TOP, BOTTOM, frame.info().cpu_usage.map(|s| s * 1000.0));
+        self.flush();
+        if self.live.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
         if let Some(path) = self.shot.clone() {
             self.frames += 1;
-            if self.frames < 3 { ctx.request_repaint(); } // 첫 장은 글꼴 배치 -- 셋째 장을 찍는다
-            if self.frames == 3 { ctx.request_screenshot(move |img| { save_png(&path, &img); std::process::exit(0); }); }
+            let at = if self.live.is_some() { 150 } else { 3 }; // 첫 장은 글꼴 배치 -- 셋째 장을 찍는다(서버 연결이면 답이 올 때까지 150장)
+            if self.frames < at { ctx.request_repaint(); }
+            if self.frames == at { ctx.request_screenshot(move |img| { save_png(&path, &img); std::process::exit(0); }); }
         }
     }
 }
@@ -45,11 +87,20 @@ fn save_png(_: &str, _: &egui::ColorImage) {}
 
 fn get_of(v: &serde_json::Value, k: &str) -> Option<serde_json::Value> { Some(v[k].clone()).filter(|v| !v.is_null()) }
 
-fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
-    cc.egui_ctx.set_fonts(rtui::draw::fonts());
-    rtui::draw::canvas_like(&cc.egui_ctx);
-    let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
-    (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
+/// 서버 연결 카드 넷(page.rs card 와 같은 깃발): 풋프린트 = 묻기(Poll · 1주일 늘) · 나머지 = 허브·제 주소
+fn live_cards(l: &Live, cfg: rtui::fp::Cfg) -> (rtui::Chart, [rtui::Chart; 3]) {
+    use rtui::feed::{Feed, Source, Urls};
+    let (asset, (sym, dp, unit)) = ("eth", rtui::asset_cfg("eth").unwrap()); // ponytail: 코인 고정 -- 코인 바꾸기는 머리 줄 작업 때
+    let urls = || { let d = Urls::default(); Urls { api: l.glue.api().to_string(), trade_ws: l.glue.trade_ws().map_or(d.trade_ws, str::to_string), hub: d.hub } };
+    let mk = |src: Source, main: bool| { let mut c = rtui::default_cfg(phone::BARS, 412.0, 700.0, cfg.tz_off_min); (c.split, c.phone, c.dp, c.unit) = (cfg.split, cfg.phone, dp, unit.into()); rtui::Chart::new(Feed::new(asset, sym, src, urls(), main), c, pos2(0.0, 0.0), egui::Color32::TRANSPARENT) };
+    let (mut main, mut s1, mut mc, mut fc) = (mk(Source::Poll, true), mk(Source::Push, false), mk(Source::Push, false), mk(Source::Push, false));
+    main.view.bars = phone::BARS;
+    (s1.feed.s1_only, mc.feed.mc_only, fc.feed.dirs_only) = (true, true, true);
+    (main, [s1, mc, fc])
+}
+
+/// 합성 자료(서버 주소가 없을 때): rtui 시험 입력을 그대로 싣는다 -- (차트, 카드 자료가 지어진 시각, 청산 아랫줄 자료)
+fn demo_chart(cfg: rtui::fp::Cfg) -> (rtui::Chart, f64, rtui::liqx::State) {
     let mut chart = rtui::Chart::from_json(include_str!("../../rtui/compare/fixture/footprint.json"), include_str!("../../rtui/compare/fixture/market-history.json"), cfg, pos2(0.0, 0.0), eframe::egui::Color32::TRANSPARENT);
     chart.view.bars = phone::BARS;
     // 아래 카드의 합성 자료 = rtui 시험 입력(지어낸 값 · 서버 연결 A1 전까지 -- 머리 줄 «합성 자료» 꼬리표가 알린다)
@@ -72,11 +123,21 @@ fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> Ap
     x.on_all(Some(&lx["all"].to_string()));
     x.on_bars(Some(&serde_json::json!({ "bars": lx["bars"] }).to_string()));
     rtui::tick::demo(&fx(include_str!("../../rtui/compare/fixture/tick_in.json"))[8]);
+    (chart, demo_now, x)
+}
+
+fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
+    cc.egui_ctx.set_fonts(rtui::draw::fonts());
+    rtui::draw::canvas_like(&cc.egui_ctx);
+    let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
+    (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
+    let live = glue::Cfg::load().map(|c| Live { glue: glue::Glue::new(c, cc.egui_ctx.clone()), at: 0.0 });
+    let (chart, side, demo_now, x) = match &live { Some(l) => { let (m, s) = live_cards(l, cfg); (m, Some(s), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, t, Some(x)) } };
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     rtui::liqv::set_phone(true);
-    let mut ph = phone::Phone { chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, view: 0, tick_n: 2000, liqx: Some(x), jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
-    App { ph, shot, frames: 0 }
+    App { ph, live, shot, frames: 0 }
 }
 
 fn options() -> eframe::NativeOptions {
