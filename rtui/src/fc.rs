@@ -13,18 +13,6 @@ use serde_json::Value;
 
 /// 5687 DIR4H_ASSETS
 pub const DIR4H: [&str; 3] = ["eth", "sol", "xrp"];
-/// 4h 변동성을 묻는 코인(app.js 5765 VOL4H_ASSETS)
-pub const VOL4H: [&str; 4] = ["eth", "xrp", "btc", "sol"];
-/// «4h 예측» 줄 툴팁의 변동성 글(app.js 5935·5950 vTip) -- 다섯 값이 다 있고 지금 코인 것일 때만 · 원본은 한 줄(«·» 이음)이고 여기는 줄마다
-pub fn vol_tip(v: Option<&Value>, asset: &str) -> Vec<String> {
-    let Some(v) = ok(v).filter(|v| v["asset"].as_str().unwrap_or("eth") == asset) else { return vec![] };
-    let n = |k: &str| v[k].as_f64().filter(|x| x.is_finite());
-    let (Some(pct), Some(usd), Some(lvl), Some(x), Some(p)) = (n("sig4h_pct"), n("sig4h_usd"), n("lvl"), n("x_now"), n("p_expand")) else { return vec![] };
-    let f = crate::data::to_fixed;
-    vec![format!("4시간 1σ ±{}% (±${})", f(pct, 2), f(usd, if usd < 10.0 { 4 } else { 0 })),
-         format!("최근 {}일 평소의 {}배", v["ref_days"].as_f64().map_or("-".into(), |d| f(d, 0)), f(lvl, 2)),
-         format!("직전 4시간의 {}배", f(x, 2)), format!("더 커질 확률 {}%", f((p * 100.0).round(), 0))]
-}
 /// 글자 폭(글, 크기, 굵기, 고정폭 --font-mono 인가)
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16, bool) -> f64;
 
@@ -464,7 +452,7 @@ pub(crate) mod t {
         f.tick(1e6, false, false);
         assert!(matches!(&f.out[..2], [Req::WsOpen(_), Req::WsSend(s)] if s == r#"{"subscribe":[]}"#), "{:?}", f.out);
         let kinds = |v: Vec<(Kind, String)>| v.into_iter().map(|q| q.0).collect::<Vec<_>>();
-        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Band, Kind::Radar, Kind::Tex, Kind::Vol4h, Kind::DirShort, Kind::PredRec]);
+        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Band, Kind::Radar, Kind::Tex, Kind::DirShort, Kind::PredRec]);
         f.tick(1e6 + 2000.0, false, false);
         assert!(gets(&mut f).is_empty(), "12-05 레벨 5분 뺌 -- 2초 묻기 없음");
         f.tick(1e6 + 30_000.0, false, false);
@@ -477,8 +465,8 @@ pub(crate) mod t {
         assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Radar, Kind::Tex, Kind::DirShort, Kind::PredRec]);
         f.tick(1e6 + 300_000.0, false, false);
         assert!(gets(&mut f).contains(&(Kind::Band, "/api/regime-band".into())));
-        for (a, sym, want) in [("sol", "SOLUSDT", vec!["/api/trend?asset=sol", "/api/dir4h?asset=sol", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=sol", "/api/vol-forecast?asset=sol", "/api/dir-short?asset=sol", "/api/pred-record"]),
-                               ("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/vol-forecast?asset=btc", "/api/dir-short?asset=btc", "/api/pred-record"]),
+        for (a, sym, want) in [("sol", "SOLUSDT", vec!["/api/trend?asset=sol", "/api/dir4h?asset=sol", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=sol", "/api/dir-short?asset=sol", "/api/pred-record"]),
+                               ("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/dir-short?asset=btc", "/api/pred-record"]),
                                ("soxl", "SOXLUSDT", vec!["/api/trend?asset=soxl", "/api/regime-band", "/api/risk-radar", "/api/pred-record"])] {
             let mut g = Feed::new(a, sym, Source::Push, Urls::default(), false);
             g.dirs_only = true;
@@ -494,13 +482,5 @@ pub(crate) mod t {
         assert_eq!(f.fc[3], Some(serde_json::json!({ "ok": true })));
         f.on_fc(Kind::Trend, Some("<html>"));
         assert_eq!(f.fc[0], Some(serde_json::json!({ "ok": false })), "못 읽음도 실패");
-    }
-    #[test]
-    fn vol_tip_lines() {
-        let v = serde_json::json!({"ok": true, "asset": "eth", "sig4h_pct": 0.8137, "sig4h_usd": 13.4, "lvl": 1.234, "x_now": 0.5, "p_expand": 0.416, "ref_days": 30});
-        assert_eq!(vol_tip(Some(&v), "eth"), ["4시간 1σ ±0.81% (±$13)", "최근 30일 평소의 1.23배", "직전 4시간의 0.50배", "더 커질 확률 42%"]);
-        assert!(vol_tip(Some(&v), "sol").is_empty()); // 다른 코인 응답
-        let mut bad = v.clone(); bad["lvl"] = serde_json::Value::Null;
-        assert!(vol_tip(Some(&bad), "eth").is_empty() && vol_tip(None, "eth").is_empty()); // 값 하나 빠짐 = 줄 없음(빈 값을 0 으로 보이지 않는다)
     }
 }
