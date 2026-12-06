@@ -137,7 +137,7 @@ fn round_aggs(mid: &[f64], step: f64, round: &[f64], fake: &[f64], keep: &dyn Fn
     for (g, offs) in [(0usize, round), (2, fake)] {
         for &off in offs {
             for (i, l, a) in touches(mid, step, off) {
-                if !keep(l) { continue }
+                if g == 0 && !keep(l) { continue } // 걸러내기는 라운드 쪽만(가짜 격자는 그대로 대조)
                 let (r, c) = outcome(mid, i, l, a);
                 let d = i / DAY as usize;
                 if let Some(r) = r { b1[d][g] += r as u8 as f64; b1[d][g + 1] += 1.0 }
