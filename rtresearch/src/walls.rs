@@ -348,12 +348,12 @@ fn read_csv(prefix: &str) -> Vec<Vec<f64>> {
     files.iter().flat_map(|f| std::fs::read_to_string(f).unwrap().lines().filter(|l| !l.is_empty()).map(|l| l.split(',').map(|x| x.parse().unwrap()).collect()).collect::<Vec<Vec<f64>>>()).collect()
 }
 
-/// H3: 다가옴 사건 → 300초 안 1bp 넘게 넘어가지 않으면 «버팀». 반환 날짜별 [층 k][버팀 늙음, 수 늙음, 버팀 젊음, 수 젊음]
-fn h3_days(d: &Dt, cuts: &[f64; 4], t: &[Vec<f64>]) -> Vec<[[f64; 4]; 5]> {
+/// H3: 다가옴 사건 → 300초 안 1bp 넘게 넘어가지 않으면 «버팀». 반환 날짜별 [층 k][버팀 늙음, 수 늙음, 버팀 젊음, 수 젊음] · 층 = strat(사건 줄, 초 색인)(None = 제외)
+fn h3_days(d: &Dt, t: &[Vec<f64>], nk: usize, strat: &dyn Fn(&[f64], usize) -> Option<usize>) -> Vec<Vec<[f64; 4]>> {
     let nd = ((T_END - T_DES) / DAY) as usize;
-    let mut out = vec![[[0.0; 4]; 5]; nd];
+    let mut out = vec![vec![[0.0; 4]; nk]; nd];
     for r in t {
-        let (s, side, bin, age, ratio) = (r[0] as i64, r[1] as usize, r[2] as i64, r[3] as i64, r[4]);
+        let (s, side, bin, age) = (r[0] as i64, r[1] as usize, r[2] as i64, r[3] as i64);
         let g = if age >= OLD_S { 0 } else if age < YNG_S { 2 } else { continue };
         let i = (s - T_DES) as usize;
         if i + 300 >= d.n() { continue }
@@ -361,7 +361,7 @@ fn h3_days(d: &Dt, cuts: &[f64; 4], t: &[Vec<f64>]) -> Vec<[[f64; 4]; 5]> {
         let w = &d.c[MID][i + 1..=i + 300];
         if w.iter().filter(|m| m.is_finite()).count() < 270 { continue }
         let broke = w.iter().any(|&m| if side == 0 { m < p * (1.0 - 1e-4) } else { m > p * (1.0 + 1e-4) });
-        let k = cuts.iter().filter(|&&c| ratio > c).count();
+        let Some(k) = strat(r, i) else { continue };
         let o = &mut out[i / DAY as usize][k];
         o[g] += (!broke) as u8 as f64;
         o[g + 1] += 1.0;
@@ -369,9 +369,9 @@ fn h3_days(d: &Dt, cuts: &[f64; 4], t: &[Vec<f64>]) -> Vec<[[f64; 4]; 5]> {
     out
 }
 /// 층 가중 버팀률 차(늙음 − 젊음) · 가중 = 층 사건 수(두 쪽 다 있는 층만)
-fn h3_stat(days: &[[[f64; 4]; 5]]) -> f64 {
-    let mut s = [[0.0; 4]; 5];
-    for dd in days { for k in 0..5 { for j in 0..4 { s[k][j] += dd[k][j] } } }
+fn h3_stat(days: &[Vec<[f64; 4]>]) -> f64 {
+    let mut s = vec![[0.0; 4]; days[0].len()];
+    for dd in days { for k in 0..s.len() { for j in 0..4 { s[k][j] += dd[k][j] } } }
     let (mut num, mut den) = (0.0, 0.0);
     for v in s {
         if v[1] > 0.0 && v[3] > 0.0 { let w = v[1] + v[3]; num += w * (v[0] / v[1] - v[2] / v[3]); den += w; }
@@ -410,13 +410,11 @@ fn ana() {
     let t = read_csv("touch_");
     let mut des_ratio: Vec<f64> = t.iter().filter(|r| (r[0] as i64) < T_TEST).map(|r| r[4]).collect();
     let cuts = [qt(&mut des_ratio, 0.2), qt(&mut des_ratio, 0.4), qt(&mut des_ratio, 0.6), qt(&mut des_ratio, 0.8)];
-    let hd = h3_days(&d, &cuts, &t);
+    let hd = h3_days(&d, &t, 5, &|r, _| Some(cuts.iter().filter(|&&c| r[4] > c).count()));
     let dd = ((T_TEST - T_DES) / DAY) as usize;
     let (hdes, htest) = (h3_stat(&hd[..dd]), h3_stat(&hd[dd..]));
     let tdays = &hd[dd..];
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-    let mut bs: Vec<f64> = (0..2000).map(|_| { let s: Vec<_> = (0..tdays.len()).map(|_| tdays[rng.next(tdays.len())]).collect(); h3_stat(&s) }).filter(|x| x.is_finite()).collect();
-    let h3lo = qt(&mut bs, 0.10);
+    let h3lo = h3_lo(tdays);
     let cnt = |g: usize, a: usize, b: usize| hd[a..b].iter().map(|x| x.iter().map(|v| v[g + 1]).sum::<f64>()).sum::<f64>();
     let rate = |g: usize, a: usize, b: usize| hd[a..b].iter().map(|x| x.iter().map(|v| v[g]).sum::<f64>()).sum::<f64>() / cnt(g, a, b);
     let nt = hd.len();
@@ -448,6 +446,60 @@ fn ana() {
     println!("{md}");
 }
 
+/// 날짜 붓스트랩 2000회 단측 90% 하한
+fn h3_lo(days: &[Vec<[f64; 4]>]) -> f64 {
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut bs: Vec<f64> = (0..2000).map(|_| { let s: Vec<_> = (0..days.len()).map(|_| days[rng.next(days.len())].clone()).collect(); h3_stat(&s) }).filter(|x| x.is_finite()).collect();
+    qt(&mut bs, 0.10)
+}
+
+/// 직전 30분(i−1799..=i) 1초 mid 수익(bp) 표준편차 · 유효 1500초 미만 = NaN
+fn vol30(d: &Dt, i: usize) -> f64 {
+    if i < 1800 { return f64::NAN }
+    let r: Vec<f64> = (i - 1799..=i).map(|j| (d.c[MID][j] / d.c[MID][j - 1] - 1.0) * 1e4).filter(|x| x.is_finite()).collect();
+    if r.len() < 1500 { return f64::NAN }
+    let m = r.iter().sum::<f64>() / r.len() as f64;
+    (r.iter().map(|x| (x - m).powi(2)).sum::<f64>() / r.len() as f64).sqrt()
+}
+
+/// 부록 A: H3 를 크기 5분위 × 직전 30분 변동성 3분위(15층)로 재분석 → tmp/walls/results_h3vol.md
+fn ana3() {
+    let d = Dt::load();
+    let t = read_csv("touch_");
+    let dd = ((T_TEST - T_DES) / DAY) as usize;
+    let des: Vec<&Vec<f64>> = t.iter().filter(|r| (r[0] as i64) < T_TEST).collect();
+    let mut sr: Vec<f64> = des.iter().map(|r| r[4]).collect();
+    let sc = [qt(&mut sr, 0.2), qt(&mut sr, 0.4), qt(&mut sr, 0.6), qt(&mut sr, 0.8)];
+    let vol: HashMap<i64, f64> = t.iter().map(|r| (r[0] as i64, vol30(&d, (r[0] as i64 - T_DES) as usize))).collect();
+    let mut vr: Vec<f64> = des.iter().map(|r| vol[&(r[0] as i64)]).filter(|v| v.is_finite()).collect();
+    let vc = [qt(&mut vr, 1.0 / 3.0), qt(&mut vr, 2.0 / 3.0)];
+    let szk = |r: &[f64]| sc.iter().filter(|&&c| r[4] > c).count();
+    let vk = |r: &[f64]| { let v = vol[&(r[0] as i64)]; v.is_finite().then(|| vc.iter().filter(|&&c| v > c).count()) };
+    let base = h3_days(&d, &t, 5, &|r, _| Some(szk(r)));
+    let base_v = h3_days(&d, &t, 5, &|r, _| vk(r).map(|_| szk(r))); // 같은 사건(변동성 있는 것만) · 크기 층만
+    let both = h3_days(&d, &t, 15, &|r, _| vk(r).map(|v| szk(r) * 3 + v));
+    let mut md = String::from("# H3 변동성 통제 재분석(부록 A · 사후 재분석 · walls ana3)\n\n");
+    let _ = writeln!(md, "변동성 3분위 경계(직전 30분 1초 수익 표준편차 bp, 설계): {:.3} / {:.3}\n", vc[0], vc[1]);
+    md += "| 층 | 설계 차 | 시험 차 | 시험 단측 90% 하한 |\n|---|---|---|---|\n";
+    for (name, h) in [("크기 5층(원 H3 재현)", &base), ("크기 5층 · 변동성 있는 사건만", &base_v), ("크기 5 × 변동성 3 = 15층", &both)] {
+        let _ = writeln!(md, "| {name} | {:+.2}pp | **{:+.2}pp** | {:+.2}pp |", h3_stat(&h[..dd]) * 100.0, h3_stat(&h[dd..]) * 100.0, h3_lo(&h[dd..]) * 100.0);
+    }
+    // 보조: 늙은·젊은 벽 변동성 중앙값 · 변동성 3분위별 버팀률(설계+시험 따로)
+    let med = |old: bool, a: i64, b: i64| { let mut v: Vec<f64> = t.iter().filter(|r| (r[0] as i64) >= a && (r[0] as i64) < b && if old { r[3] >= OLD_S as f64 } else { r[3] < YNG_S as f64 })
+        .map(|r| vol[&(r[0] as i64)]).filter(|x| x.is_finite()).collect(); if v.is_empty() { f64::NAN } else { qt(&mut v, 0.5) } };
+    let _ = writeln!(md, "\n변동성 중앙값(bp/초): 설계 늙음 {:.3} · 젊음 {:.3} | 시험 늙음 {:.3} · 젊음 {:.3}\n", med(true, T_DES, T_TEST), med(false, T_DES, T_TEST), med(true, T_TEST, T_END), med(false, T_TEST, T_END));
+    md += "| 변동성 층 | 구간 | 늙음 버팀 | 젊음 버팀 |\n|---|---|---|---|\n";
+    let byv = h3_days(&d, &t, 3, &|r, _| vk(r));
+    for v in 0..3 {
+        for (nm, a, b) in [("설계", 0, dd), ("시험", dd, byv.len())] {
+            let s = byv[a..b].iter().fold([0.0; 4], |mut acc, x| { for j in 0..4 { acc[j] += x[v][j] } acc });
+            let _ = writeln!(md, "| {} | {nm} | {:.1}% ({:.0}/{:.0}) | {:.1}% ({:.0}/{:.0}) |", ["낮음", "중간", "높음"][v], s[0] / s[1] * 100.0, s[0], s[1], s[2] / s[3] * 100.0, s[2], s[3]);
+        }
+    }
+    std::fs::write(format!("{OUT}/results_h3vol.md"), &md).unwrap();
+    println!("{md}");
+}
+
 pub fn run(a: &[String]) {
     match a.first().map(String::as_str) {
         Some("panel") => {
@@ -468,6 +520,7 @@ pub fn run(a: &[String]) {
             });
         }
         Some("ana") => ana(),
+        Some("ana3") => ana3(),
         Some("selftest") => selftest(),
         _ => eprintln!("walls panel <from> <to> | ana | selftest"),
     }
@@ -512,6 +565,11 @@ pub fn selftest() {
     for _ in 0..1000 { let (a, b) = (r.next(1000) as f64 / 100.0, r.next(1000) as f64 / 100.0); o.add(&[1.0, a, b], 2.0 + 3.0 * a - b); }
     o.solve();
     assert!((o.b[0] - 2.0).abs() < 1e-6 && (o.b[1] - 3.0).abs() < 1e-6 && (o.b[2] + 1.0).abs() < 1e-6, "{:?}", o.b);
+    let mut dv = Dt { c: vec![vec![f64::NAN; 4000]; 6] };
+    for j in 0..4000 { dv.c[MID][j] = 3000.0 * if j % 2 == 0 { 1.0 } else { 1.0001 } }
+    assert!((vol30(&dv, 3000) - 1.0).abs() < 1e-3, "±1bp 번갈아 = 표준편차 1bp {}", vol30(&dv, 3000));
+    for j in 1500..2000 { dv.c[MID][j] = f64::NAN }
+    assert!(vol30(&dv, 2500).is_nan(), "유효 1500초 미만 = NaN");
     assert_eq!(day_sec("2026-11-01"), T_TEST);
     assert_eq!(day_sec("2026-12-06"), T_END);
     assert_eq!(day_sec("2026-11-29"), T_LATE);
