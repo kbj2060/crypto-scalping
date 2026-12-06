@@ -1,7 +1,7 @@
 """방향 전진 기록기(#8) · 개장 되돌림 · 4h 변동성 HGB(지평 사다리 대체 길) · 7일/4~13주 신호(dir_signals) 정답지 (2026-11-21 · tests/signals.rs).
 원본을 가짜 시계·가짜 fetch 로 부른다 -- 네트워크 없음 · FRED 키는 가짜 문자열(환경 변수는 지운 채로 부른다).
   - scripts/live_eth_direction_forward_recorder_20261010.record(): 00:31·08:40·16:31 · 03:00(시각 밖 → 종료) · SOL 00:25 봉 빠짐(KeyError · 앞 코인은 이미 씀) · BTC 첫 30분 거래 0
-  - dashboard/dir_signals.open_rev_from_klines · vol4h_from_klines(개발기 ETH 모델 data/live/eth_sizing_vol_model.joblib) · dir_signals_payload
+  - dashboard/dir_signals.open_rev_from_klines · dir_signals_payload
     (tools/server_env.sh 의 환경) python rtmodel/tools/gen_signals_fixture.py      # → tests/fixtures/signals_fixture.json · svm_eth.json
 """
 import json
@@ -12,7 +12,6 @@ import time
 import types
 from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
 
@@ -21,12 +20,10 @@ sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts")); sys.pa
 import live_eth_direction_forward_recorder_20261010 as R  # noqa: E402
 from dashboard import dir_signals as DS  # noqa: E402
 from export_hgb import SKLEARN_OK  # noqa: E402
-from export_svm import export  # noqa: E402
 import sklearn  # noqa: E402
 
 BAR, DAY = 300_000, 86_400_000
 MODELS = Path("/home/kbj20/crypto-scalping/tmp/rtmodel_models_20261121")   # 서버 사본(md5 같음 · data/live 로 옮기지 않는다 -- 로컬 핸들러 REST 함정)
-SVM = {"eth": MODELS / "eth_sizing_vol_model.joblib", "xrp": MODELS / "xrp_sizing_vol_model.joblib"}
 D0 = 1_795_000_000_000 // DAY * DAY            # 기준 날
 T0 = D0 - 100 * DAY
 
@@ -104,19 +101,6 @@ def main():
     for now in (D0 + 1_200_000, D0 + 1_860_000, D0 + 5 * 3_600_000, D0 + DAY - 60_000, D0 + 5 * 3_600_000 + 0.5):   # 끝 = 서버 시계(time.time()*1000 실수)
         daily, m5 = ex.klines("ETHUSDT", "1d", 93, int(now)), ex.klines("ETHUSDT", "5m", 600, int(now))
         orv.append({"now": now, "daily": daily, "m5": m5, "out": json.dumps(DS.open_rev_from_klines(daily, m5, now))})
-    # ── 3. 4h 변동성 HGB(서버 사본 eth·xrp · QX4 실패 때 대체 길)
-    arts = {a: joblib.load(p) for a, p in SVM.items()}
-    for a, p in SVM.items():
-        export(p, fx / f"svm_{a}.json")
-    vol = []
-    for asset, sym in (("eth", "ETHUSDT"), ("xrp", "XRPUSDT")):
-        art = arts[asset]
-        for k, now in enumerate((D0 + 7 * 3_600_000 + 30_000, D0 + 2 * DAY + 61_000)):
-            rows = ex.klines(sym, "5m", 10_000 if k == 0 else 3000, now)
-            a = dict(art) if k == 0 else {**art, "expand_logit": None}                 # 둘째 = 아티팩트에 expand_logit 없음 → 기본 상수
-            vol.append({"asset": asset, "now": now, "rows": rows, "expand_logit": a.get("expand_logit"), "out": json.dumps(DS.vol4h_from_klines(rows, a, now))})
-        print("4h 변동성", asset, art.get("expand_logit"), art.get("train_end"), vol[-2]["out"][:160])
-    short = DS.vol4h_from_klines(ex.klines("ETHUSDT", "5m", 600, D0), arts["eth"], D0)
     # ── 4. 7일·4~13주 신호(코인베이스·바이낸스 현물·FRED)
     rng = np.random.default_rng(5)
     days = pd.date_range("2015-01-01", pd.Timestamp(D0 + 2 * DAY, unit="ms"))
@@ -148,7 +132,7 @@ def main():
         out = DS.dir_signals_payload(fred_key=key, now=now_s)
         sig.append({"now": now_s, "key": key, "urls": urls, "out": json.dumps(out)})
         print("신호", now_s, len(urls), out["cb"].get("v"), out["z91"].get("v", out["z91"].get("reason")))
-    (fx / "signals_fixture.json").write_text(json.dumps({"rec": rec, "open_rev": orv, "vol": vol, "vol_short": json.dumps(short), "sig": sig}))
+    (fx / "signals_fixture.json").write_text(json.dumps({"rec": rec, "open_rev": orv, "sig": sig}))
     print((fx / "signals_fixture.json").stat().st_size)
 
 

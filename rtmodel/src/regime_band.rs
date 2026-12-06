@@ -6,7 +6,6 @@
 //! 순서 규칙: 청산 칸 합 = 파이썬 딕셔너리 넣은 순서대로 차례 합 · 1시간 거래량 = pandas groupby sum(Kahan) · 5분칸 행 합 = numpy 짝 합(12칸) ·
 //!   rolling sum/mean/var = pandas(Kahan · 같은 값 연속) · np.round = 짝수 쪽 반올림 · round(x, 4) = 파이썬 round.
 use crate::box_hold::{npsum, py_round};
-use crate::qx4::roll_sum;
 use crate::risk_radar::iso;
 use crate::sr_lean::{jf, roll_ext, roll_var};
 use crate::{predict_proba, Model};
@@ -514,4 +513,36 @@ pub fn cron(get: &mut Get, now_ms: i64, b: &Bundle, log: &Path, scored: &Path, s
     }
     std::fs::write(summary, s).map_err(|e| format!("{}: {e}", summary.display()))?;
     Ok(format!("{{\"recorded\": {new}, \"newly_scored\": {n}, \"n_scored_total\": {tot}, \"decision_ts\": {}}}", jstr(&ts_str(dt))))
+}
+
+/// pandas rolling(w, min_periods).sum(): Kahan(더하기·빼기 따로) · 같은 값 연속이면 값×개수.
+fn roll_sum(x: &[f64], w: usize, minp: usize) -> Vec<f64> {
+    let x: Vec<f64> = x.iter().map(|v| if v.is_infinite() { f64::NAN } else { *v }).collect();
+    let (mut nobs, mut sx, mut ca, mut cr, mut same) = (0i64, 0.0f64, 0.0f64, 0.0f64, 0i64);
+    let mut prev = x.first().copied().unwrap_or(f64::NAN);
+    let mut out = vec![f64::NAN; x.len()];
+    for i in 0..x.len() {
+        if i >= w && !x[i - w].is_nan() {
+            let v = x[i - w];
+            nobs -= 1;
+            let y = -v - cr;
+            let t = sx + y;
+            cr = t - sx - y;
+            sx = t;
+        }
+        let v = x[i];
+        if !v.is_nan() {
+            nobs += 1;
+            let y = v - ca;
+            let t = sx + y;
+            ca = t - sx - y;
+            sx = t;
+            same = if v == prev { same + 1 } else { 1 };
+            prev = v;
+        }
+        if nobs >= minp.max(1) as i64 {
+            out[i] = if same >= nobs { prev * nobs as f64 } else { sx };
+        }
+    }
+    out
 }
