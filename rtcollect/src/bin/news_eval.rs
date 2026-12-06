@@ -81,16 +81,31 @@ fn oai_chat(agent: &ureq::Agent, rest: &str, sys: &str, user: &str) -> Result<Va
     serde_json::from_str(t).map_err(|e| AskErr::Other(format!("JSON {e} {t}")))
 }
 
-/// 묶음(사전등록 docs/prereg/news_judge_batch_20261207.md): 기사 n건을 번호 붙여 한 번에 → 번호별 (btc, eth, kind 코드)
-fn ask_batch(agent: &ureq::Agent, rest: &str, texts: &[String]) -> Result<Vec<(String, String, String)>, AskErr> {
-    let sys = format!("{SYS}\nYou will get several numbered headlines. Judge each one on its own. \
-Return exactly {{\"items\": [{{\"n\": 1, \"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"}}, ...]}} with one entry per headline, in order.");
+/// 묶음(사전등록 docs/prereg/news_judge_batch_20261207.md): 기사 n건을 번호 붙여 한 번에 → 번호별 {btc, eth, kind[, asset, incident]}
+/// extra = 자산·해킹 두 칸 더 묻기(docs/prereg/news_judge_asset_incident_20261207.md)
+const ASSETS: [&str; 7] = ["BTC", "ETH", "SOL", "XRP", "HYPE", "macro", "other"];
+fn ask_batch(agent: &ureq::Agent, rest: &str, texts: &[String], extra: bool) -> Result<Vec<Value>, AskErr> {
+    let (more_q, more_f) = if extra {
+        ("\nasset: which asset the news is mainly about -- BTC (Bitcoin, or the crypto market as a whole), ETH (Ethereum / Ether), SOL (Solana), XRP (Ripple / XRP), \
+HYPE (Hyperliquid), macro (macroeconomy, central banks, rates, inflation, geopolitics, commodities), other (other coins, companies or topics).\n\
+incident: true only if the news reports that a hack, exploit, theft of crypto or an outage of a network, exchange or protocol actually happened; warnings and plans are false.",
+         ", \"asset\": \"BTC|ETH|SOL|XRP|HYPE|macro|other\", \"incident\": true|false")
+    } else { ("", "") };
+    let sys = format!("{SYS}{more_q}\nYou will get several numbered headlines. Judge each one on its own. \
+Return exactly {{\"items\": [{{\"n\": 1, \"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"{more_f}}}, ...]}} with one entry per headline, in order.");
     let user: String = texts.iter().enumerate().map(|(i, t)| format!("[{}] {}\n\n", i + 1, t)).collect();
     let c = oai_chat(agent, rest, &sys, &user)?;
     let items = c["items"].as_array().ok_or_else(|| AskErr::Other(format!("모양 {c}")))?;
     (1..=texts.len()).map(|n| {
         let v = items.iter().find(|v| v["n"].as_u64() == Some(n as u64)).ok_or_else(|| AskErr::Other(format!("{n}번 없음")))?;
-        (|| Some((sign(v["btc"].as_str()?).into(), sign(v["eth"].as_str()?).into(), kind_code(v["kind"].as_str()?).into())))().ok_or_else(|| AskErr::Other(format!("모양 {v}")))
+        (|| {
+            let mut o = json!({"btc": sign(v["btc"].as_str()?), "eth": sign(v["eth"].as_str()?), "kind": kind_code(v["kind"].as_str()?)});
+            if extra {
+                o["asset"] = json!(ASSETS.iter().find(|a| a.eq_ignore_ascii_case(v["asset"].as_str().unwrap_or("")))?);
+                o["incident"] = json!(v["incident"].as_bool().or_else(|| v["incident"].as_str().map(|x| x == "true"))?);
+            }
+            Some(o)
+        })().ok_or_else(|| AskErr::Other(format!("모양 {v}")))
     }).collect()
 }
 
@@ -148,16 +163,16 @@ fn ask(arm: &str, gold: &str, out: &str) {
     let done: HashSet<String> = read_jsonl(out).iter().map(|v| s(&v["id"]).to_string()).collect();
     let agent = rtcollect::rest::agent(Duration::from_secs(180));
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("답 파일");
-    if let Some(rest) = arm.strip_prefix("oaib10:") {
+    if let Some((extra, rest)) = arm.strip_prefix("oaib10a:").map(|r| (true, r)).or_else(|| arm.strip_prefix("oaib10:").map(|r| (false, r))) {
         let todo: Vec<Value> = read_jsonl(gold).into_iter().filter(|g| !done.contains(s(&g["id"]))).collect();
         for ch in todo.chunks(10) {
             let t0 = Instant::now();
             let texts: Vec<String> = ch.iter().map(|g| text_of(s(&g["title"]), s(&g["summary"]))).collect();
-            let r = ask_batch(&agent, rest, &texts);
+            let r = ask_batch(&agent, rest, &texts, extra);
             let ms = t0.elapsed().as_millis() as u64 / ch.len() as u64;
             for (i, g) in ch.iter().enumerate() {
                 let line = match &r {
-                    Ok(v) => json!({"id": g["id"], "arm": arm, "btc": v[i].0, "eth": v[i].1, "kind": v[i].2, "ms": ms}),
+                    Ok(v) => { let mut o = v[i].clone(); o["id"] = g["id"].clone(); o["arm"] = json!(arm); o["ms"] = json!(ms); o }
                     Err(e) => { eprintln!("{} 실패 {e:?}", s(&g["id"])); json!({"id": g["id"], "arm": arm, "err": format!("{e:?}"), "ms": ms}) }
                 };
                 writeln!(f, "{line}").unwrap();
@@ -235,11 +250,47 @@ fn score(gold: &str, outs: &[String]) {
     }
 }
 
+/// 자산·해킹 채점(docs/prereg/news_judge_asset_incident_20261207.md): 정답 tsv · 기준 jevk5 tsv(id asset incident model) · 답들
+fn score_asset(gold_tsv: &str, base_tsv: &str, outs: &[String]) {
+    let tsv = |p: &str| -> Vec<Vec<String>> { std::fs::read_to_string(p).unwrap().lines().filter(|l| !l.starts_with("id\t")).map(|l| l.split('\t').map(String::from).collect()).collect() };
+    let g = tsv(gold_tsv);
+    let bm: HashMap<String, (String, bool)> = tsv(base_tsv).into_iter().map(|r| (r[0].clone(), (r[1].clone(), r[2].parse::<f64>().unwrap_or(0.0) >= 0.8))).collect();
+    let n = g.len();
+    let mut rng = 20261207u64;
+    let mut next = || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; rng };
+    let boots: Vec<Vec<usize>> = (0..5000).map(|_| (0..n).map(|_| (next() % n as u64) as usize).collect()).collect();
+    let f1 = |p: &[(String, String)]| ASSETS.iter().map(|c| {
+        let tp = p.iter().filter(|q| q.0 == *c && q.1 == *c).count() as f64;
+        let (pp, ap) = (p.iter().filter(|q| q.1 == *c).count() as f64, p.iter().filter(|q| q.0 == *c).count() as f64);
+        if tp == 0.0 { 0.0 } else { 2.0 * tp / (pp + ap) } }).sum::<f64>() / ASSETS.len() as f64;
+    let show = |name: &str, pa: Vec<String>, pi: Vec<bool>, base_hit: &[bool]| {
+        let hit: Vec<bool> = (0..n).map(|i| pa[i] == g[i][1]).collect();
+        let acc = hit.iter().filter(|x| **x).count();
+        let mut d: Vec<f64> = boots.iter().map(|ix| ix.iter().map(|&i| hit[i] as i32 as f64 - base_hit[i] as i32 as f64).sum::<f64>() / n as f64).collect();
+        d.sort_by(f64::total_cmp);
+        let gi: Vec<bool> = g.iter().map(|r| r[2] == "1").collect();
+        let tp = (0..n).filter(|&i| gi[i] && pi[i]).count(); let fp = (0..n).filter(|&i| !gi[i] && pi[i]).count();
+        let pairs: Vec<(String, String)> = (0..n).map(|i| (g[i][1].clone(), pa[i].clone())).collect();
+        println!("{name} | {acc}/{n} | {:+.3} | {:+.3} | {:.3} | {tp}/{} | {fp}/{}", (acc as f64 - base_hit.iter().filter(|x| **x).count() as f64) / n as f64, d[d.len() / 10], f1(&pairs), gi.iter().filter(|x| **x).count(), n - gi.iter().filter(|x| **x).count());
+    };
+    println!("팔 | 자산 맞음 | jevk5 대비 | 부트 10% | 자산 macro-F1 | 해킹 잡음 | 거짓 해킹");
+    let ba: Vec<String> = g.iter().map(|r| bm.get(&r[0]).map(|x| x.0.clone()).unwrap_or_default()).collect();
+    let bh: Vec<bool> = (0..n).map(|i| ba[i] == g[i][1]).collect();
+    show("base(jevk5)", ba, g.iter().map(|r| bm.get(&r[0]).is_some_and(|x| x.1)).collect(), &bh);
+    for o in outs {
+        let ans: HashMap<String, Value> = read_jsonl(o).into_iter().map(|v| (s(&v["id"]).to_string(), v)).collect();
+        let arm = ans.values().next().map(|v| s(&v["arm"]).to_string()).unwrap_or_default();
+        show(&arm, g.iter().map(|r| ans.get(&r[0]).map(|v| s(&v["asset"]).to_string()).unwrap_or_default()).collect(),
+             g.iter().map(|r| ans.get(&r[0]).is_some_and(|v| v["incident"] == true)).collect(), &bh);
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     match a.first().map(String::as_str) {
         Some("ask") if a.len() == 4 => ask(&a[1], &a[2], &a[3]),
         Some("score") if a.len() >= 2 => score(&a[1], &a[2..]),
+        Some("score_asset") if a.len() >= 3 => score_asset(&a[1], &a[2], &a[3..]),
         _ => { eprintln!("news_eval ask <jevk5new|ollama:모델> <정답지> <답> | score <정답지> <답>..."); std::process::exit(2) }
     }
 }
