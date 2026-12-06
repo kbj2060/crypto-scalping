@@ -479,6 +479,8 @@ pub fn set_on(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = on; i
 /// 기억(localStorage tickOrd2k)
 pub fn init(v: &Value) { if let Some(n) = v["tickOrd2k"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
 pub fn on_get(body: Option<&str>) { ST.with(|s| s.borrow_mut().on_get(body)); }
+/// 버린 옛 코인 답(web.rs inp stale) -- 답 기다림만 푼다(reset 은 이 칸이 그려질 때 코인이 바뀐 것을 봐야 돌아서, 그리기 사이에 갔다 오면 busy 가 남았다)
+pub fn release() { ST.with(|s| s.borrow_mut().busy = false); }
 pub fn on_acct(body: Option<&str>) { let j: Value = body.and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null); ST.with(|s| s.borrow_mut().acct = if crate::ord::truthy(&j["ok"]) { j } else { Value::Null }); }
 pub fn take_out() -> Vec<Value> { ST.with(|s| std::mem::take(&mut s.borrow_mut().out)) }
 /// 주문 층 자리(원본 fpTickFrame): 주문 칸 캔버스 화면 자리 + 그 칸 가격 축 · 지금가 -- 틱 보기가 아니거나 칸에 봉이 없으면 None
