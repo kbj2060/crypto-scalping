@@ -43,6 +43,8 @@ fn save_png(path: &str, img: &egui::ColorImage) {
 #[cfg(target_os = "android")]
 fn save_png(_: &str, _: &egui::ColorImage) {}
 
+fn get_of(v: &serde_json::Value, k: &str) -> Option<serde_json::Value> { Some(v[k].clone()).filter(|v| !v.is_null()) }
+
 fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
     cc.egui_ctx.set_fonts(rtui::draw::fonts());
     rtui::draw::canvas_like(&cc.egui_ctx);
@@ -60,7 +62,21 @@ fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> Ap
     (f.fc, f.dirs, f.pred) = ([get("trend"), get("dir4h"), get("rb"), get("rr"), None], get("dirShort"), get("pred"));
     if let Some(px) = d["price"].as_f64() { f.prices.insert(f.asset.clone(), px); }
     let demo_now = d["now"].as_f64().unwrap_or(0.0);
-    App { ph: phone::Phone { chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, jump: std::env::var("RTAPP_SCROLL").ok().and_then(|s| s.parse().ok()) }, shot, frames: 0 }
+    // «청산» 보기·청산 기둥·틱 보기 합성 자료(같은 시험 입력)
+    let lx = fx(include_str!("../../rtui/compare/fixture/liqx_in.json"))[0].clone();
+    let lq = fx(include_str!("../../rtui/compare/fixture/liq_in.json"));
+    (f.liq_tab, f.liq_map) = (get_of(&lx, "tab"), get_of(&lq[0], "map"));
+    if let Some(t) = f.liq_tab.as_mut() { t["remain"] = fx(include_str!("../../rtui/compare/fixture/rem_in.json"))[0]["tab"]["remain"].clone(); }
+    f.on_fpl_map(0, Some(&lq[2]["map"].to_string()));
+    let mut x = rtui::liqx::State::new("24H").unwrap();
+    x.on_all(Some(&lx["all"].to_string()));
+    x.on_bars(Some(&serde_json::json!({ "bars": lx["bars"] }).to_string()));
+    rtui::tick::demo(&fx(include_str!("../../rtui/compare/fixture/tick_in.json"))[8]);
+    let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
+    rtui::liqv::set_phone(true);
+    let mut ph = phone::Phone { chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, view: 0, tick_n: 2000, liqx: Some(x), jump: env("RTAPP_SCROLL") };
+    ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
+    App { ph, shot, frames: 0 }
 }
 
 fn options() -> eframe::NativeOptions {

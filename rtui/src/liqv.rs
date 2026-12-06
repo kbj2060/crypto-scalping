@@ -14,7 +14,7 @@ pub const Y: f64 = 1.0;
 const WINS: [u32; 6] = [7, 30, 60, 90, 180, 365];
 const LAD: [(u32, &str); 9] = [(1, "1일"), (7, "7일"), (30, "30일"), (60, "60일"), (90, "90일"), (180, "180일"), (365, "1년"), (0, "실측 7일"), (0, "HL 고래")];
 /// 범례 한 줄(.lq-b gap 5 + 10.5 × 1.4) -- 청산맵 범례는 1920 에서 한 줄
-const LEG1: f64 = 5.0 + 10.5 * 1.4;
+pub const LEG1: f64 = 5.0 + 10.5 * 1.4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Win(u32), Lad(u32), Pp(&'static str) }
@@ -45,6 +45,9 @@ pub fn layout(w: f64, h: f64) -> Vec<P> {
     v
 }
 
+thread_local! { static PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 휴대폰 앱(rtapp)만 켠다 -- 판 머리를 줄인다(head)
+pub fn set_phone(on: bool) { PHONE.with(|p| p.set(on)); }
 pub enum Right { Seg(Vec<(String, bool, Option<Hit>)>), Small(String) }
 /// 머리 한 줄: 그림(머리 상자 기준) · 점선 꼬리표 테(그림엔 없다) · 누르기 자리
 pub struct Head { pub items: Vec<It>, pub dashed: Option<[f64; 4]>, /** 자리 · 단추 · 눌림 */ pub hits: Vec<([f64; 4], Hit, bool)> }
@@ -54,12 +57,15 @@ pub fn head(w: f64, hh: f64, title: &str, tag: (&str, &str), right: Right, m: Me
     let mut v = vec![t(0.0, (hh - 15.0) / 2.0, title, 12.5, 600, false, Col::Text, false)];
     let (tx, ty, tw) = (m(title, 12.5, 600, false) + 7.0, (hh - 18.0) / 2.0, m(tag.0, 10.0, 600, false) + 12.0);
     let real = tag.1 == "real";
-    if real { v.push(It::B { x: tx, y: ty, w: tw, h: 18.0, c: Col::Neutral, a: 1.0, rad: 4.0, k: false }); }
-    let dashed = if tag.1 == "est" { Some([tx, ty, tw, 18.0]) } else { v.push(It::O { x: tx, y: ty, w: tw, h: 18.0, lw: 1.0, c: Col::Neutral, a: if real { 1.0 } else { 0.26 }, rad: 4.0, k: false }); None };
+    let narrow = PHONE.with(|p| p.get()); // 휴대폰 앱(판 폭 ~390 · set_phone): 꼬리표·누를 수 없는 단추·오른쪽 덧글을 뺀다(제목과 겹친다) -- 데스크톱은 좁은 판(오늘 누적 ~300)도 그대로
+    let tag = if narrow { ("", "") } else { tag };
+    if real && !narrow { v.push(It::B { x: tx, y: ty, w: tw, h: 18.0, c: Col::Neutral, a: 1.0, rad: 4.0, k: false }); }
+    let dashed = if narrow { None } else if tag.1 == "est" { Some([tx, ty, tw, 18.0]) } else { v.push(It::O { x: tx, y: ty, w: tw, h: 18.0, lw: 1.0, c: Col::Neutral, a: if real { 1.0 } else { 0.26 }, rad: 4.0, k: false }); None };
     v.push(t(tx + 6.0, ty + 3.0, tag.0, 10.0, 600, false, if real { Col::OnFill } else { Col::Muted }, false));
     let mut hits = vec![];
     match right {
         Right::Seg(bs) => {
+            let bs: Vec<_> = bs.into_iter().filter(|b| !narrow || b.2.is_some()).collect();
             let bw: Vec<f64> = bs.iter().map(|b| m(&b.0, 11.0, 600, true) + 18.0).collect();
             let (sw, y) = (4.0 + bw.iter().sum::<f64>() + (bs.len() as f64 - 1.0), (hh - 26.0) / 2.0);
             v.push(It::B { x: w - sw, y, w: sw, h: 26.0, c: Col::White, a: 0.06, rad: 999.0, k: false });
@@ -71,7 +77,7 @@ pub fn head(w: f64, hh: f64, title: &str, tag: (&str, &str), right: Right, m: Me
                 x += bw + 1.0;
             }
         }
-        Right::Small(s) => if !s.is_empty() { v.push(t(w - m(&s, 11.0, 400, false), (hh - 13.0) / 2.0, &s, 11.0, 400, false, Col::Muted, true)); },
+        Right::Small(s) => if !s.is_empty() && !narrow { v.push(t(w - m(&s, 11.0, 400, false), (hh - 13.0) / 2.0, &s, 11.0, 400, false, Col::Muted, true)); },
     }
     Head { items: v, dashed, hits }
 }

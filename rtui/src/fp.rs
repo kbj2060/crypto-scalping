@@ -291,8 +291,8 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let w = if one { w_all } else { w_all - 20.0 - sub_w }; // 8670
     let h = if ph { h_all - PROF_PANEL } else if one { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
     let sub_total = if ph { 10.0 } else if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
-    let ml = if ph { 14.0 } else { (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 } }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
-    let mr = 34.0 - 26.0; // 8742
+    let ml = if ph { 0.0 } else { (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 } }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
+    let mr = if ph { 0.0 } else { 34.0 - 26.0 }; // 8742 (휴대폰 앱: 좌우 여백 없음 -- 12-06 사용자)
     let mt = if one { 12.0 + sub_total } else { 4.0 + sub_total + 6.0 }; // 8743 mtTop(1단 12 · 2단 4) + SUB_TOTAL + FP_TOP_ALIGN(6561 · 2단만)
     let mb = if one { 28.0 } else { 4.0 }; // 8743 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
     let ps: f64 = if w >= 1000.0 { 0.75 } else { 0.76 }; // 8573
@@ -302,7 +302,7 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let book_w = if one && !ph { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
     // 11-30 사용자 «호가 프로파일 너비 2배»: 맨 왼쪽 호가 띠(book.rs · trade_x0 + 4 ~ 체결·델타 − 6 = liq_c + trade_w + 2·dt_g − 2)를 그 폭만큼 더 -- 캔들 칸이 그만큼 좁아진다(원본 화면엔 이 칸이 없다)
     let book2 = if ph { 0.0 } else { liq_c + trade_w + 2.0 * dt_g - 2.0 };
-    let reg_w = if ph { 70.0 } else { liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2 }; // 8826 + 호가 띠 2배 · 휴대폰 앱 = 현재가 알약 자리만
+    let reg_w = if ph { 0.0 } else { liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2 }; // 8826 + 호가 띠 2배 · 휴대폰 앱 = 플롯이 폭 전부(현재가 알약은 마지막 봉 위에 겹친다)
     let cw = w - ml - mr - reg_w; // 8586
     // 12-03 펜 메모(시안 B): 2단 = 체결·델타 + 청산 기둥(블록 lb)을 차트 왼쪽으로 -- 플롯이 lb + 8 만큼 오른쪽으로 가고 오른쪽엔 호가 띠만 남는다(플롯 폭 그대로).
     //   기둥 그리기 코드는 그대로 블록 [ml, ml + lb] 안에 그리고, 좌우 반전은 lib.rs(Scene::mirror)가 한다(맨 왼쪽 = 청산). 1단은 원래 배치.
