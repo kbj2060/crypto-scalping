@@ -1202,8 +1202,8 @@ pub fn head_ui(ui: &eframe::egui::Ui, p: &eframe::egui::Painter, o: eframe::egui
         p.add(eframe::egui::Shape::line(vec![q(20.5, 4.5), q(20.5, 10.0), q(15.0, 10.0)], sk));
         if hov {
             ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand);
-            if ui.input(|i| i.pointer.primary_clicked()) { st.ref_click(now); }
         }
+        if !dis && crate::click_at(ui).is_some_and(|q| r.contains(q)) { st.ref_click(now); }
         if dis { ui.ctx().request_repaint(); }
         Some(bx)
     })
@@ -1231,7 +1231,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let p = ui.painter();
     if ch.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, ch.bg); }
     let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
-    let (click, hover, dy) = ui.input(|i| (if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }, i.pointer.hover_pos(), i.smooth_scroll_delta.y as f64));
+    let (click, hover, dy) = (crate::click_at(ui), ui.input(|i| i.pointer.hover_pos()), ui.input(|i| i.smooth_scroll_delta.y as f64));
     let api = ch.feed.urls.api.clone();
     let inp = ST.with(|s| {
         let mut b = s.borrow_mut();

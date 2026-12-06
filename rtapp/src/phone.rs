@@ -36,7 +36,7 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
 pub struct Phone { /** 전체화면(가로로 돌려 차트만) · 앱에 바라는 것: 전체화면 켜고 끄기 · 코인 바꾸기(lib.rs 가 하고 비운다) · 코인 고르기 판 열림 */ pub full: bool, pub want_full: Option<bool>, pub want_asset: Option<&'static str>, pub pick: bool,
-    /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4],
+    /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4], /** 지난 장에 쌓은 구역들(화면 상자 · 카드 자리 → 화면 변환 · 몇째 그림) -- 누르기를 카드 자리로 되돌린다 */ pub taps: Vec<(Rect, egui::emath::TSTransform, usize)>,
     pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
     pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 차트를 길게 눌러 캔들 정보를 보는 중 */ pub peek: bool, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
@@ -319,7 +319,8 @@ impl Phone {
 
     /// 나머지 탭 = rtui 카드(데스크톱과 같은 코드·글자)를 화면 밖 자리에 제 폭으로 그린 뒤, 구역(Slice)별로 잘라 세로로 쌓는다(휴대폰 배치 = tab_plan).
     /// 구역 = 카드 안 상자 하나 또는 여럿(옆으로 이어 붙임 -- 표의 이름 칸 + 뒤쪽 칸). 폭에 맞춰 줄이되 SCALE_MAX 까지만 키운다. 위아래 = 밀기.
-    /// ponytail: 카드 안 누르기(칩·기사 열기·계좌 아래 탭·줄 고르기)는 아직 안 된다 -- rtui 카드는 화면 좌표의 누르기만 안다. 구역 자리로 되돌려 넣는 일은 다음 판.
+    /// 카드 안 누르기: 화면을 누른 자리를 지난 장 구역 변환으로 카드 자리(FAR)로 되돌려 rtui::set_tap 으로 넘긴다(그 그림을 그리는 동안만).
+    /// ponytail: 누르기 한 번만 넘긴다 -- 카드 안 목록 밀기(뉴스 목록·계좌 그날 목록 휠)·길게 누르기 툴팁은 아직 없다
     fn shrunk(&mut self, ui: &mut egui::Ui, r: Rect) {
         const FAR: Pos2 = pos2(0.0, 30000.0);
         const BIG: f32 = 4000.0;
@@ -330,6 +331,8 @@ impl Phone {
         // 자리 재기용(개발): RTAPP_FULL=폭 → 카드 전체를 그 폭으로 한 구역(넓은 창에서 캡처해 구역 자리를 잰다)
         if let Some(w) = std::env::var("RTAPP_FULL").ok().and_then(|v| v.parse::<f32>().ok()) { (widths, slices) = (vec![w as f64], vec![(0, vec![[0.0, 0.0, w + 40.0, 1400.0]])]); }
         let ctx = ui.ctx().clone();
+        let tap = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }).filter(|q| r.contains(*q) && !self.pick)
+            .and_then(|q| self.taps.iter().find(|t| t.0.contains(q)).map(|t| (t.2, t.1.inverse() * q)));
         // 카드 그리기(폭마다 한 번) → 그 그림을 걷어 둔다
         let mut shots: Vec<Vec<(Rect, Rect, egui::Shape)>> = vec![]; // (카드가 건 자르기 상자 · 그림 테두리 · 그림)
         for (j, &w) in widths.iter().enumerate() {
@@ -337,6 +340,7 @@ impl Phone {
             let clip = Rect::from_min_size(FAR - vec2(50.0, 50.0), vec2(BIG, BIG));
             (ch.origin, ch.cfg.w_all) = (FAR, w);
             rtui::help::origin(FAR);
+            rtui::set_tap(tap.filter(|t| t.0 == j).map(|t| t.1));
             let h = ui.scope_builder(UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
                 ui.set_clip_rect(clip);
                 match i {
@@ -346,6 +350,7 @@ impl Phone {
                     _ => { ch.cfg.h_all = ACC_H; rtui::acc::ui(ch, ui, now); ACC_H }
                 }
             }).inner;
+            rtui::set_tap(None);
             if j == 0 && h > 0.0 { self.tab_h[i] = h as f32; }
             let list = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
             shots.push(list.all_entries().map(|c| (c.clip_rect, c.shape.visual_bounding_rect(), c.shape.clone())).collect());
@@ -358,6 +363,7 @@ impl Phone {
             (s, tw * s, th * s)
         }).collect();
         let total = sized.iter().map(|q| q.2 + GAP_Y).sum::<f32>() + 24.0;
+        let mut taps = vec![];
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
             egui::ScrollArea::vertical().id_salt(("tabflow", i)).auto_shrink([false, false]).show(ui, |ui| {
@@ -374,6 +380,7 @@ impl Phone {
                             let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with(("tabpart", i, k, m)));
                             ctx.graphics_mut(|g| { let pl = g.entry(layer); for (c0, b, sh) in &shots[*j] { let c = clip.intersect(*c0); if c.is_positive() && b.intersects(c) { pl.add(c, sh.clone()); } } });
                             ctx.set_transform_layer(layer, tf);
+                            taps.push((tf * clip, tf, *j));
                             x += (q[2] + SEAM) * s;
                         }
                     }
@@ -381,6 +388,7 @@ impl Phone {
                 }
             });
         });
+        self.taps = taps;
     }
 
     /// 아직 서버가 없어 못 그리는 탭 -- 가짜 숫자 대신 무엇이 올 자리인지와 언제 보이는지만

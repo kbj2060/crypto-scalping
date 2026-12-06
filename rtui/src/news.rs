@@ -628,7 +628,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let p = ui.painter();
     if ch.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, ch.bg); }
     let measure = |s: &str, z: f64, wt: u16, _mono: bool| crate::draw::measure(p, s, z, wt);
-    let (click, hover, dy) = ui.input(|i| (if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }, i.pointer.hover_pos(), i.smooth_scroll_delta.y as f64));
+    let (click, hover, dy) = (crate::click_at(ui), ui.input(|i| i.pointer.hover_pos()), ui.input(|i| i.smooth_scroll_delta.y as f64));
     ST.with(|s| {
         let mut b = s.borrow_mut();
         let Some(st) = b.as_mut() else { return };

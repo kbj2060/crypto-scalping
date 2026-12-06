@@ -59,6 +59,11 @@ thread_local! { static QUIET: Cell<bool> = const { Cell::new(false) }; }
 /// 휴대폰 앱: true 인 동안 차트의 캔들 정보(호버)와 «지표 방향» 판을 안 그린다(앱이 길게 누를 때만 false) · 기본 false = 데스크톱 그대로
 pub fn set_quiet(q: bool) { QUIET.with(|c| c.set(q)); }
 pub(crate) fn quiet() -> bool { QUIET.with(|c| c.get()) }
+thread_local! { static TAP: Cell<Option<eframe::egui::Pos2>> = const { Cell::new(None) }; }
+/// 앱(rtapp): 카드를 화면 밖 자리에 그리는 동안, 그 자리 좌표로 옮긴 누르기 한 번(그린 뒤 None 으로) -- 카드는 `click_at` 으로 읽는다
+pub fn set_tap(p: Option<eframe::egui::Pos2>) { TAP.with(|c| c.set(p)); }
+/// 이번 장의 누르기 자리(화면 좌표) -- 앱이 넘긴 것이 있으면 그것
+pub(crate) fn click_at(ui: &eframe::egui::Ui) -> Option<eframe::egui::Pos2> { TAP.with(|c| c.get()).or_else(|| ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None })) }
 
 /// 마지막 그림의 자리(app.js chartGeo -- 끌기·휠이 화면 px → 봉으로 바꾼다)
 /// 청산 탭 툴팁(원본 showTooltip · 맨 위 층) -- 빈 줄이면 안 띄운다
@@ -187,7 +192,7 @@ impl Chart {
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
-        let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
+        let click = click_at(ui);
         let Some(m) = self.feed.mt.as_mut() else { return None };
         if m.head {
             let (v, hw, hh) = mt::head(&m.input(now, tz), &measure);
@@ -214,7 +219,7 @@ impl Chart {
     /// Option 카드 한 장(feed.opt.on) -- 폭 = cfg.w_all(fill 이면 창) · 사다리 높이 = cfg.h_all(0 이면 1080 창 fitLadderFormula 514) · /api/gex 가 온 시각·가격으로 그린다(원본도 그때만 다시 그린다)
     pub fn ui_opt(&mut self, ui: &mut egui::Ui) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
-        if let Some(c) = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }) { opt::scope_click((c.x - self.origin.x) as f64, (c.y - self.origin.y) as f64); } // 사다리 범위 칩(5327)
+        if let Some(c) = click_at(ui) { opt::scope_click((c.x - self.origin.x) as f64, (c.y - self.origin.y) as f64); } // 사다리 범위 칩(5327)
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;
