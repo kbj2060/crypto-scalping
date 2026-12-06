@@ -280,7 +280,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         (Some(a), Some(b)) => { // 휴대폰 앱: 기둥 머리는 줄마다 prof_spine 이 쓴다(profile.rs 의 한 줄짜리 머리는 뺀다)
             let mut v = crate::profile::draw(b, d);
             v.retain(|p| !matches!(p, Prim::Text { size, wt: 700, c: Col::Muted, .. } if *size == 9.0));
-            v.extend(prof_spine(a, cfg.dp, &[(a.trade_x0 + 4.0, "호가 흐름"), (a.c_tpo, "청산"), (crate::bookcol::col(a).0, "호가 잔량")]));
+            v.extend(prof_spine(a, cfg.dp, &[(a.trade_x0 + 4.0, "호가 흐름"), (a.c_tpo, "청산")]));
             v.extend(prof_spine(b, cfg.dp, &[(crate::profile::cols(b).0, "체결"), (crate::profile::cols(b).1 + 4.0, "델타")]));
             v
         }
@@ -360,15 +360,15 @@ pub const PROF_HEAD: f64 = 36.0;
 pub const PROF_ROW: f64 = 156.0;
 pub const PROF_PANEL: f64 = 8.0 + 2.0 * (PROF_HEAD + PROF_ROW) + 6.0;
 /// 아래 칸 기하 둘: 가격 범위·행 격자는 플롯 그대로 · 세로 = 줄 · 가로 = 폭 전부(플롯 폭 0 -- trade_x0 = ml).
-///   첫 줄 = [호가 띠 | 청산 | 호가 기둥](체결 칸 폭 0) · 둘째 줄 = [체결 | 델타](오른쪽 46 = 가격 눈금 자리)
+///   첫 줄 = [호가 띠 | 청산](체결 칸 폭 0 · 12-07 사용자 «호가 잔량은 제거») · 둘째 줄 = [체결 | 델타](오른쪽 46 = 가격 눈금 자리)
 fn prof_geo(g: &Geo, h_all: f64) -> (Geo, Geo) {
     let dt_g = 6.0;
     let row = |k: f64| { let top = g.h + 8.0 + PROF_HEAD + k * (PROF_HEAD + PROF_ROW); (top, top + PROF_ROW) };
     debug_assert!((row(1.0).1 - (h_all - 6.0)).abs() < 1.0, "h_all = 플롯 + PROF_PANEL");
     let base = |(top, bot): (f64, f64)| Geo { mt: top, ch: bot - top, plot_bottom: bot, quad_y: bot + 6.0, lane_top: bot, row_px: g.row_size * (bot - top) / g.y_span, trade_x0: g.ml, ..g.clone() };
     let inner = g.w - g.ml - g.mr;
-    let col_w = (inner * 0.27).round(); // 청산 · 호가 기둥 폭(나머지 = 호가 띠)
-    let c_tpo = g.w - g.mr - 4.0 - col_w - dt_g - col_w; // bookcol::col: 기둥 왼쪽 = c_tpo + 6 + dt_w · 폭 = w − mr − 4 − 왼쪽
+    let col_w = (inner * 0.36).round(); // 청산 칸 폭(나머지 = 호가 띠 · 오른쪽 46 = 가격 눈금 자리 -- 둘째 줄과 같다)
+    let c_tpo = g.w - g.mr - 46.0 - col_w;
     let a = Geo { trade_w: 0.0, dt_w: col_w, c_tpo, c_del: c_tpo - dt_g - col_w, t_anc: c_tpo - dt_g, ..base(row(0.0)) };
     let half = ((inner - 6.0 - 46.0) / 2.0).round();
     let b = Geo { trade_w: half, dt_w: half, t_anc: g.ml + 6.0 + half, c_del: g.ml + 6.0 + half, c_tpo: g.ml + 6.0 + 2.0 * half + dt_g, ..base(row(1.0)) };

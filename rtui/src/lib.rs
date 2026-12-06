@@ -55,6 +55,10 @@ pub mod slot { pub const MAIN: u8 = 1; pub const HEAD: u8 = 2; pub const NEWS: u
 thread_local! { static CUR: Cell<u8> = const { Cell::new(slot::ALL) }; }
 pub fn cur(s: u8) -> bool { CUR.with(|c| c.get() & s != 0) }
 pub fn set_cur(s: u8) { CUR.with(|c| c.set(s)); }
+thread_local! { static QUIET: Cell<bool> = const { Cell::new(false) }; }
+/// 휴대폰 앱: true 인 동안 차트의 캔들 정보(호버)와 «지표 방향» 판을 안 그린다(앱이 길게 누를 때만 false) · 기본 false = 데스크톱 그대로
+pub fn set_quiet(q: bool) { QUIET.with(|c| c.set(q)); }
+pub(crate) fn quiet() -> bool { QUIET.with(|c| c.get()) }
 
 /// 마지막 그림의 자리(app.js chartGeo -- 끌기·휠이 화면 px → 봉으로 바꾼다)
 /// 청산 탭 툴팁(원본 showTooltip · 맨 위 층) -- 빈 줄이면 안 띄운다
@@ -449,7 +453,7 @@ impl Chart {
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
         self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr, ymin: g.y_min, ymax: g.y_max, cur: g.current }); // 8589 fpProfileSpan[1]
         // svg.onmousemove(10727) -- 끄는 중에도 호버는 그대로(지금 화면도 다시 그린 뒤 마지막 커서로 재생 8299)
-        let mut hv = ui.input(|i| i.pointer.hover_pos()).and_then(|pos| {
+        let mut hv = ui.input(|i| i.pointer.hover_pos()).filter(|_| !quiet()).and_then(|pos| {
             let (mx, my) = ((pos.x - self.origin.x) as f64, (pos.y - self.origin.y) as f64);
             if mx < 0.0 || my < 0.0 || mx > self.cfg.w_all || my > self.cfg.h_all { return None; }
             Some(hover::hover(&sc, mx, my, [pos.x as f64, pos.y as f64], self.cfg.tz_off_min, &measure))
@@ -487,7 +491,7 @@ impl Chart {
         sc.liqi = info;
         let (bv, bi) = book::draw_now(sc.cg());
         sc.booki = bi;
-        if self.cfg.split == 0.0 { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
+        if self.cfg.split == 0.0 && !self.cfg.phone { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
             if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(sc.cg(), &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
         }
         sc.insert_before("profile", "book", bv);

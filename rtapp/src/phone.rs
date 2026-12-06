@@ -39,7 +39,7 @@ pub struct Phone { /** 전체화면(가로로 돌려 차트만) · 앱에 바라
     /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4],
     pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
-    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
+    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 차트를 길게 눌러 캔들 정보를 보는 중 */ pub peek: bool, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
 /// 전체화면 단추 그림: 모서리 꺾쇠 넷(켜짐 = 안쪽으로 꺾인 꺾쇠 + 강조 테)
 fn full_icon(p: &Painter, b: Rect, on: bool) {
@@ -130,6 +130,11 @@ impl Phone {
         let panel = rtui::fp::PROF_PANEL as f32;
         let chart_h = if land { view.height() + panel } else { (view.height() - (rtui::fp::PROF_HEAD + rtui::fp::PROF_ROW) as f32 - 8.0).max(360.0) + panel };
         let in_plot = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos())).is_some_and(|q| self.plot.contains(q));
+        // 캔들 정보·«지표 방향» 판 = 차트를 길게 누르는 동안만(0.35초 · 그 전에 10px 넘게 움직이면 끌기) -- 누른 채 움직이면 차트는 서고 십자선만 따라간다
+        let (down, from, at, held) = ui.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.press_start_time().map_or(0.0, |t| i.time - t)));
+        self.peek = down && ui.ctx().multi_touch().is_none() && from.zip(at).is_some_and(|(a, b)| self.plot.contains(a) && (self.peek || (held > 0.35 && a.distance(b) < 10.0)));
+        if self.peek { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_)))); } else if down && in_plot { ui.ctx().request_repaint(); }
+        rtui::set_quiet(!self.peek);
         let src = egui::scroll_area::ScrollSource { scroll_bar: false, drag: if in_plot { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::Always }, mouse_wheel: !in_plot };
         ui.scope_builder(UiBuilder::new().max_rect(view), |ui| {
             ui.set_clip_rect(view);
@@ -199,8 +204,10 @@ impl Phone {
             Rect::from_min_max(name.min, pos2(c.x + 6.0, name.max.y)) } else { name };
         // 거짓 없는 꼬리표: 서버 연결 상태(glue::Link) · 연결이 없으면 «합성 자료» -- 프레임 시간은 A0 통과 기준이라 같이 적는다
         let (word, col) = self.tag.clone().unwrap_or(("합성 자료".into(), Col::Amber));
-        let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
-        let mut x = txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0;
+        // 연결됨(글 없음) = 초록 점 하나 · 나머지 상태는 글로(무엇이 잘못됐는지 읽혀야 한다)
+        let mut x = if word.is_empty() { p.circle_filled(pos2(name.max.x + 13.0, y1 + 1.0), 3.5, rgba(col, 1.0)); name.max.x + 28.0 } else {
+            let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
+            txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0 };
         if self.tab != 0 { return; }
         let land = l.tools.is_none();
         // 세로 = 둘째 줄(보기 왼쪽 · 봉/틱 크기 오른쪽) · 가로 = 같은 줄 오른쪽 끝부터 [봉][SHORT][LONG] … 왼쪽은 [보기][칩]

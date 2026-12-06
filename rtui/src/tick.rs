@@ -510,7 +510,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     use eframe::egui::{pos2, vec2, Align2, Event, Rect};
     let p = ui.painter();
     let measure = |s: &str, z: f64, wt: u16| crate::draw::measure(p, s, z, wt);
-    let (events, hover, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.pointer.button_double_clicked(eframe::egui::PointerButton::Primary)));
+    let (events, hover, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos().filter(|_| !crate::quiet()), i.pointer.button_double_clicked(eframe::egui::PointerButton::Primary)));
     let asset = ch.feed.asset.clone();
     let price = ch.feed.prices.get(&asset).copied().filter(|v| *v > 0.0).unwrap_or(ch.feed.price);
     let dens = ch.feed.fpl_maps[0].as_ref().and_then(|m| { // 1일 지도 heatmap_history 마지막 판(liquidationDensityHistory)

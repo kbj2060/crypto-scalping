@@ -42,14 +42,12 @@ impl App {
             l.at = now;
             let w = main.view.want_week();
             main.feed.tick(now, false, w);
-            let bar_s = if rtui::fp1m::on() { 60.0 } else { 300.0 * main.view.tf_k as f64 }; // 1단 호가 기둥(page.rs tick 과 같은 줄)
-            rtui::bookcol::tick(now, false, &main.feed.asset, &main.feed.urls.api, rtui::bookcol::agg(main.view.bars, bar_s), &mut main.feed.out);
             rtui::set_cur(rtui::slot::NONE);
             for s in side.iter_mut() { s.feed.tick(now, false, false); }
             // 나머지 탭 = 보고 있는 것만 묻는다(page.rs tick 의 자리 깃발 -- 뉴스·계좌는 제 깃발일 때만 제 주소를 묻는다)
             if let Some(i) = self.ph.tab.checked_sub(1) { rtui::set_cur(TAB_SLOT[i]); tabs[i].feed.tick(now, false, false); rtui::set_cur(rtui::slot::MAIN); }
         }
-        let (word, col) = match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("연결됨", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) };
+        let (word, col) = match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) };
         self.ph.tag = Some((if l.glue.link == glue::Link::Ok || l.glue.why.is_empty() { word.to_string() } else { format!("{word} · {}", l.glue.why) }, col));
     }
     /// 화면이 바란 것: 전체화면(안드로이드 = 화면 방향 · PC 창 = 폭·높이 맞바꿈) · 코인 바꾸기(카드를 새 코인으로 다시 짓고 옛 물음·소켓은 버린다)
@@ -165,7 +163,7 @@ fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> Ap
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
-    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, pick: env("RTAPP_PICK").is_some(), tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     App { ph, live, shot, frames: 0 }
 }

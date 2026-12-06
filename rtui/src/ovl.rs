@@ -1031,7 +1031,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
     let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
-    sc.add("board", b);
+    sc.add("board", if crate::quiet() { vec![] } else { b });
     sc
 }
 /// 가격 꼬리표 칸(tags -- add 가 센 것) -- 현재가 알약(fp «pill» 묶음)도 겹침 회피한 자리로 옮긴다
