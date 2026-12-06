@@ -145,6 +145,16 @@ impl Chart {
         let (groups, h) = fc::section(&i, w, &measure);
         let all = [0.0, 0.0, w, h];
         for (y, v) in &groups { draw::paint(p, v, self.origin + vec2(0.0, *y as f32), all, all, 1.0); }
+        // «4h 예측» 줄에 올리면 4시간 변동성(원본 그 줄 title 의 vTip) -- 줄 = 그 글이 든 묶음의 y ~ 다음 묶음 y
+        if let Some(q) = ui.input(|i| i.pointer.hover_pos()) {
+            let is4 = |v: &Vec<fp::Prim>| v.iter().any(|p| matches!(p, fp::Prim::Text { s, .. } if s == "4h 예측"));
+            if let Some(k) = groups.iter().position(|(_, v)| is4(v)) {
+                let (y0, y1) = (groups[k].0, groups.get(k + 1).map_or(h, |g| g.0));
+                let (x, y) = ((q.x - self.origin.x) as f64, (q.y - self.origin.y) as f64);
+                let rows = if x >= 0.0 && x <= w && y >= y0 && y < y1 { fc::vol_tip(f.fc[5].as_ref(), &f.asset).into_iter().map(|s| vec![(s, None, 400)]).collect() } else { vec![] };
+                if let Some(mut t) = hover::tip_rows(rows, [q.x as f64, q.y as f64]) { let sr = ui.ctx().content_rect(); draw::tip(&draw::tip_painter(ui.ctx()), &mut t, sr.width(), sr.height()); }
+            }
+        }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         h
     }
