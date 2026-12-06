@@ -4,10 +4,9 @@ pub mod glue;
 pub mod phone;
 use eframe::egui::{self, Event, MouseWheelSource, MouseWheelUnit, TouchPhase, pos2, vec2};
 
-// ponytail: 상태 표시줄 여백 고정 40pt(egui-winit 은 안드로이드 안전 영역을 안 준다) -- 잘리는 기종이 있으면 MainActivity 에서 JNI 로 실제 값
-const TOP: f32 = if cfg!(target_os = "android") { 40.0 } else { 0.0 };
-// ponytail: 아래 제스처 줄 여백도 고정 -- 위와 같이 JNI 로
-const BOTTOM: f32 = if cfg!(target_os = "android") { 16.0 } else { 0.0 };
+// 시스템 줄(상태 표시줄·아래 단추 줄) 여백은 MainActivity 가 화면 자체를 들여서 낸다 -- 여기서는 0
+const TOP: f32 = 0.0;
+const BOTTOM: f32 = 0.0;
 /// 두 손가락 벌리기 배율(자연로그) → 휠 px. ponytail: 손에 맞는 값은 폰에서 보고 고친다
 const PINCH_PX: f32 = 300.0;
 
@@ -148,7 +147,7 @@ fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> Ap
     let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     rtui::liqv::set_phone(true);
-    let mut ph = phone::Phone { tabs, zoom: [(0.0, eframe::egui::Vec2::ZERO); 4], tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     App { ph, live, shot, frames: 0 }
 }

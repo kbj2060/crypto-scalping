@@ -1,7 +1,7 @@
 //! 휴대폰 배치(docs/android_app_design_20261206.md §3) -- rtui 카드를 폰 화면에 놓는다. rtui 는 차트만 그리고(fp::Cfg::phone), 단추·탭은 여기서.
 //! 세로: 머리 줄(코인 · 봉) → 차트 → 도구 줄(구간·청산맵 · LONG/SHORT) → 아래 탭 5. 가로: 머리 줄 하나에 도구까지 넣고 나머지는 전부 차트.
 //! 서버 연결(A1) 전이라 보이는 것은 합성 자료다 -- 연결이 있어야 하는 것(보기 전환·주문·다른 탭)은 잠근 모양으로만 두고 가짜 숫자는 그리지 않는다.
-use eframe::egui::{self, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, UiBuilder, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 use rtui::{draw::{fid, rgba, DISPLAY}, fp::Col};
 
 /// 페이지 바닥(DESIGN night-desk) · 차트 바탕(rtui 가 칠한다)
@@ -33,7 +33,7 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 }
 
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
-pub struct Phone { /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭별 보기(확대 배율 · 밀린 자리) · 내용 높이 */ pub zoom: [(f32, Vec2); 4], pub tab_h: [f32; 4],
+pub struct Phone { /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4],
     pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
     pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
@@ -252,49 +252,70 @@ impl Phone {
         }
     }
 
-    /// 나머지 탭 = 데스크톱 카드를 그대로 그려 폰 폭에 맞춰 줄여 보인다(설계 §3 «줄여 보기» · 글자·칸 = 데스크톱과 같은 코드).
-    /// 끌기 = 옮김 · 두 손가락(PC: Ctrl+휠) = 확대 · 두 번 두드리기 = 폭 맞춤 ↔ 제 크기. 카드는 화면 밖 자리(FAR)에 그리고 층째로 옮겨 보인다 --
-    /// ponytail: 그래서 카드 안 누르기(칩·기사 열기·계좌 탭)는 안 된다(rtui 카드는 화면 좌표의 누르기만 안다) -- 탭별 휴대폰 배치를 쓸 때 같이
+    /// 나머지 탭 = rtui 카드(데스크톱과 같은 코드·글자)를 화면 밖 자리에 제 폭으로 그린 뒤, 구역(Slice)별로 잘라 세로로 쌓는다(휴대폰 배치 = tab_plan).
+    /// 구역 = 카드 안 상자 하나 또는 여럿(옆으로 이어 붙임 -- 표의 이름 칸 + 뒤쪽 칸). 폭에 맞춰 줄이되 SCALE_MAX 까지만 키운다. 위아래 = 밀기.
+    /// ponytail: 카드 안 누르기(칩·기사 열기·계좌 아래 탭·줄 고르기)는 아직 안 된다 -- rtui 카드는 화면 좌표의 누르기만 안다. 구역 자리로 되돌려 넣는 일은 다음 판.
     fn shrunk(&mut self, ui: &mut egui::Ui, r: Rect) {
         const FAR: Pos2 = pos2(0.0, 30000.0);
+        const BIG: f32 = 4000.0;
         let r = Rect::from_min_max(r.min - vec2(0.0, 38.0), r.max); // 머리 둘째 줄(보기 전환)은 풋프린트 탭 것 -- 그 자리까지 쓴다
         let (i, now) = (self.tab - 1, self.now);
         let Some(ch) = self.tabs.as_mut().map(|t| &mut t[i]) else { return };
-        let tw = TAB_W[i];
-        let w = tw as f32 + 2.0 * PAD;
-        let fit = r.width() / w;
-        let (z, pan) = &mut self.zoom[i];
-        let read = (READ / fit).max(1.0); // 처음 = 글이 읽히는 크기(옆으로 밀어 본다) · 두 번 두드리면 폭 맞춤(한눈에)
-        if *z == 0.0 { *z = read; }
-        // 손짓(이 칸 안에서만)
-        let resp = ui.interact(r, ui.id().with(("tab", i)), egui::Sense::click_and_drag());
-        let (zd, wheel, at) = ui.input(|n| (n.zoom_delta(), n.smooth_scroll_delta, n.pointer.hover_pos().filter(|q| r.contains(*q))));
-        let old = *z;
-        if resp.double_clicked() { *z = if *z > 1.0 { 1.0 } else { read }; } else if at.is_some() { *z = (*z * zd).clamp(1.0, 1.5 / fit); }
-        if let Some(q) = at.or(resp.interact_pointer_pos()).filter(|_| *z != old) { let c = q - r.min; *pan = c - (c - *pan) * (*z / old); } // 손가락 아래 점이 그 자리에
-        *pan += resp.drag_delta() + if at.is_some() { wheel } else { Vec2::ZERO };
-        let s = fit * *z;
-        let h = self.tab_h[i].max(200.0);
-        pan.x = pan.x.clamp((r.width() - w * s).min(0.0), 0.0);
-        pan.y = pan.y.clamp((r.height() - h * s - 24.0).min(0.0), 0.0);
-        // 카드 = 제 층에 제 크기로 → 층을 줄이고 옮긴다
-        let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with(("tabcard", i)));
-        let tf = egui::emath::TSTransform::new((r.min + *pan) + vec2(PAD * s, 0.0) - FAR.to_vec2() * s - Pos2::ZERO, s);
-        let clip = tf.inverse() * r;
-        ch.origin = FAR;
-        ch.cfg.w_all = tw;
-        rtui::help::origin(FAR);
-        let got = ui.scope_builder(egui::UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
-            ui.set_clip_rect(clip);
-            match i {
-                0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
-                1 => { let h = rtui::news::natural(tw).0; ch.cfg.h_all = h; rtui::news::ui(ch, ui, now); h }
-                2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui) }
-                _ => { ch.cfg.h_all = ACC_H; rtui::acc::ui(ch, ui, now); ACC_H }
-            }
-        }).inner;
-        if got > 0.0 { self.tab_h[i] = got as f32; }
-        ui.ctx().set_transform_layer(layer, tf);
+        let (mut widths, mut slices) = tab_plan(i, ch, self.tab_h[i]);
+        // 자리 재기용(개발): RTAPP_FULL=폭 → 카드 전체를 그 폭으로 한 구역(넓은 창에서 캡처해 구역 자리를 잰다)
+        if let Some(w) = std::env::var("RTAPP_FULL").ok().and_then(|v| v.parse::<f32>().ok()) { (widths, slices) = (vec![w as f64], vec![(0, vec![[0.0, 0.0, w + 40.0, 1400.0]])]); }
+        let ctx = ui.ctx().clone();
+        // 카드 그리기(폭마다 한 번) → 그 그림을 걷어 둔다
+        let mut shots: Vec<Vec<(Rect, Rect, egui::Shape)>> = vec![]; // (카드가 건 자르기 상자 · 그림 테두리 · 그림)
+        for (j, &w) in widths.iter().enumerate() {
+            let layer = egui::LayerId::new(egui::Order::Background, ui.id().with(("tabdraw", i, j)));
+            let clip = Rect::from_min_size(FAR - vec2(50.0, 50.0), vec2(BIG, BIG));
+            (ch.origin, ch.cfg.w_all) = (FAR, w);
+            rtui::help::origin(FAR);
+            let h = ui.scope_builder(UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
+                ui.set_clip_rect(clip);
+                match i {
+                    0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
+                    1 => { let h = rtui::news::natural(w).0; ch.cfg.h_all = h; rtui::news::ui(ch, ui, now); h }
+                    2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui) }
+                    _ => { ch.cfg.h_all = ACC_H; rtui::acc::ui(ch, ui, now); ACC_H }
+                }
+            }).inner;
+            if j == 0 && h > 0.0 { self.tab_h[i] = h as f32; }
+            let list = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
+            shots.push(list.all_entries().map(|c| (c.clip_rect, c.shape.visual_bounding_rect(), c.shape.clone())).collect());
+        }
+        // 구역 쌓기
+        let avail = r.width() - 2.0 * EDGE;
+        let sized: Vec<(f32, f32, f32)> = slices.iter().map(|(_, parts)| {
+            let (tw, th) = (parts.iter().map(|q| q[2]).sum::<f32>() + SEAM * (parts.len() - 1) as f32, parts.iter().map(|q| q[3]).fold(0.0, f32::max));
+            let s = (avail / tw).min(SCALE_MAX);
+            (s, tw * s, th * s)
+        }).collect();
+        let total = sized.iter().map(|q| q.2 + GAP_Y).sum::<f32>() + 24.0;
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+            ui.set_clip_rect(r);
+            egui::ScrollArea::vertical().id_salt(("tabflow", i)).auto_shrink([false, false]).show(ui, |ui| {
+                let (area, _) = ui.allocate_exact_size(vec2(r.width(), total), Sense::hover());
+                let view = ui.clip_rect();
+                let mut y = area.min.y + 10.0;
+                for (k, ((j, parts), (s, _, h))) in slices.iter().zip(&sized).enumerate() {
+                    let mut x = area.min.x + EDGE;
+                    if y + h >= view.min.y && y <= view.max.y {
+                        for (m, q) in parts.iter().enumerate() {
+                            let src = Rect::from_min_size(FAR + vec2(q[0], q[1]), vec2(q[2], q[3]));
+                            let tf = egui::emath::TSTransform::new(pos2(x, y) - src.min.to_vec2() * *s - Pos2::ZERO, *s);
+                            let clip = src.intersect(tf.inverse() * view);
+                            let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with(("tabpart", i, k, m)));
+                            ctx.graphics_mut(|g| { let pl = g.entry(layer); for (c0, b, sh) in &shots[*j] { let c = clip.intersect(*c0); if c.is_positive() && b.intersects(c) { pl.add(c, sh.clone()); } } });
+                            ctx.set_transform_layer(layer, tf);
+                            x += (q[2] + SEAM) * s;
+                        }
+                    }
+                    y += h + GAP_Y;
+                }
+            });
+        });
     }
 
     /// 아직 서버가 없어 못 그리는 탭 -- 가짜 숫자 대신 무엇이 올 자리인지와 언제 보이는지만
@@ -308,10 +329,35 @@ impl Phone {
 }
 
 /// 줄여 보는 탭의 카드 폭(데스크톱 1단 배치의 본문 폭 -- page.rs Narrow · 창 1200) · 계좌 본문 높이(page.rs ACC_H 좁은 쪽 − 머리)
-const TAB_W: [f64; 4] = [1031.0, 1031.0, 1065.0, 1065.0];
 const ACC_H: f64 = 959.0;
-/// 처음 배율(데스크톱 12px 글 → 7.4pt)
-const READ: f32 = 0.62;
+/// 구역 쌓기: 화면 옆 여백 · 구역 사이 · 이어 붙인 상자 사이 · 키우는 한도
+const EDGE: f32 = 10.0;
+const GAP_Y: f32 = 18.0;
+const SEAM: f32 = 10.0;
+const SCALE_MAX: f32 = 1.12;
+
+type Slice = (usize, Vec<[f32; 4]>);
+/// 탭 i 의 휴대폰 배치 = (카드를 그릴 폭들, 구역들[(몇째 그림, 카드 안 상자 x·y·폭·높이 …)]). h = 지난 장 카드 높이.
+/// 매크로: 폭 402 로 그리면 표 앞 네 칸(지표~위치)과 아래 상세가 폰 폭에 맞게 놓인다(mt.rs cols 최소 폭: 104·66·118·84 | 52×4 | 96 · 사이 10) -- 뒤쪽 칸(국면·편향·수신)은 이름 칸과 이어 붙여 한 구역 더.
+/// 뉴스: 왼쪽 요약 칸 380 | 오른쪽 목록 칸(폭 − 412). 옵션·계좌: 폭 1065 그림의 칸을 실측 자리로 자른다 --
+/// ponytail: 옵션·계좌 자리는 12-06 캡처에서 잰 고정값(내용 줄 수가 크게 바뀌면 어긋난다) -- rtui 가 칸 자리를 내주면 그 값으로
+fn tab_plan(i: usize, ch: &rtui::Chart, h: f32) -> (Vec<f64>, Vec<Slice>) {
+    let one = |j: usize, q: [f32; 4]| (j, vec![q]);
+    match i {
+        0 => {
+            let h = h.max(300.0);
+            let tb = ch.feed.mt.as_ref().and_then(|m| m.rows.last().map(|q| q.1 as f32 + 4.0)).filter(|tb| *tb < h);
+            (vec![402.0], match tb { Some(tb) => vec![one(0, [0.0, 0.0, 402.0, tb]), (0, vec![[0.0, 0.0, 104.0, tb], [412.0, 0.0, 344.0, tb]]), one(0, [0.0, tb, 402.0, h - tb])], None => vec![one(0, [0.0, 0.0, 402.0, h])] })
+        }
+        1 => { let (w, h) = (932.0, h.max(300.0)); (vec![w as f64], vec![one(0, [0.0, 0.0, 380.0, h]), one(0, [412.0, 0.0, w - 412.0, h])]) }
+        // 옵션: 머리 · 지금(예상 폭) · 행사가 사다리 · 블록 거래 · 심리 · 실현 감마 · 만기 · 순매수 흐름 -- 글 칸은 폭 1352 그림(칸이 넓어 글이 덜 겹친다) · 그림 칸은 폭 1065 그림(덜 줄어든다)
+        2 => (vec![1065.0, 1352.0], vec![one(0, [16.0, 28.0, 380.0, 34.0]), one(1, [14.0, 64.0, 350.0, 390.0]), one(0, [300.0, 66.0, 436.0, 650.0]), one(1, [936.0, 64.0, 404.0, 380.0]), one(1, [936.0, 514.0, 404.0, 200.0]),
+            one(1, [14.0, 514.0, 350.0, 70.0]), one(0, [12.0, 724.0, 512.0, 232.0]), one(0, [542.0, 724.0, 566.0, 232.0])]),
+        // 계좌: 순자산 요약 · 손익 곡선(폭 1065) · 아래 탭·순환 머리(폭 500 -- 폰 폭에 맞게 놓인다) · 순환 숫자 여섯 칸(폭 1352 를 둘씩) · 순환 차트·체결 줄(폭 500)
+        _ => (vec![1065.0, 500.0, 1352.0], vec![one(0, [700.0, 18.0, 322.0, 278.0]), one(0, [44.0, 18.0, 606.0, 278.0]), one(1, [44.0, 322.0, 412.0, 100.0]),
+            one(2, [47.0, 424.0, 416.0, 76.0]), one(2, [468.0, 424.0, 416.0, 76.0]), one(2, [889.0, 424.0, 416.0, 76.0]), one(1, [44.0, 556.0, 412.0, 364.0])]),
+    }
+}
 
 /// 세로 화면 기본 창(봉 수) -- 폰 폭에서 칸 막대가 보이는 넓이(봉 폭 ≥ 14)
 pub const BARS: f64 = 14.0;
