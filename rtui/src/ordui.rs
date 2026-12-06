@@ -213,11 +213,11 @@ impl<'a> Pen<'a> {
         r
     }
     /// 진입·대기 꼬리표(.lt-tag.en.lt-mini · 893 · 대기 728): 진입선 색 · 테 = 지정가(.lim) 실선 / 아니면 점선(dotted) · 손잡이 · 글 700 11.5 등폭 · 높이 19.8 ·
-    ///   덧칸(kind · 앞마다 flex gap 3): 0 PEG·TAKER · 3 = 그 바쁨(«…» · 폭은 글 그대로 -- ✕ 가 안 밀린다)(.lt-tkr 왼쪽 6 · 안쪽 1|7 · 테 1 · 10px 700 등폭 자간 .08em · 높이 15 · pg = 진입선 색 · 무장 = 채움) · 1 상자(.lt-unf 10px 700 · 테 55%) · 2 ✕(.lt-tx 왼쪽 4 · 안쪽 0|4 · 800)
+    ///   덧칸(kind · 앞마다 flex gap 3): 4 = 흐린 덧말(닿을 확률 · 누름 없음 · 반환 상자에 없음) · 0 PEG·TAKER · 3 = 그 바쁨(«…» · 폭은 글 그대로 -- ✕ 가 안 밀린다)(.lt-tkr 왼쪽 6 · 안쪽 1|7 · 테 1 · 10px 700 등폭 자간 .08em · 높이 15 · pg = 진입선 색 · 무장 = 채움) · 1 상자(.lt-unf 10px 700 · 테 55%) · 2 ✕(.lt-tx 왼쪽 4 · 안쪽 0|4 · 800)
     ///   x = 왼쪽 끝(center 면 가운데) · 반환 = (꼬리표 상자, 덧칸 상자들)
     fn etag(&self, x: f32, center: bool, y: f32, text: &str, ex: &[(String, u8, Color32, bool)], col: Color32, solid: bool) -> (Rect, Vec<Rect>) {
         let (f, fk) = (mono(11.5, 700), mono(10.0, 700));
-        let ew = |q: &str, k: u8| 3.0 + match k { 0 | 3 => 6.0 + 8.0 + self.w(q, &fk) + 0.8 * q.chars().count() as f32 + 8.0, 1 => 6.0 + 8.0 + self.w(q, &fid(10.0, 700)) + 8.0, _ => 4.0 + 4.0 + self.w(q, &mono(11.5, 800)) + 4.0 }; // 3 = .lt-mini flex gap(3216 -- 11-30 빠져 있어 덧칸마다 3px 좁았다)
+        let ew = |q: &str, k: u8| 3.0 + match k { 0 | 3 => 6.0 + 8.0 + self.w(q, &fk) + 0.8 * q.chars().count() as f32 + 8.0, 1 => 6.0 + 8.0 + self.w(q, &fid(10.0, 700)) + 8.0, 4 => self.w("·", &mono(11.5, 600)) + 3.0 + self.w(q, &mono(11.5, 600)), _ => 4.0 + 4.0 + self.w(q, &mono(11.5, 800)) + 4.0 }; // 3 = .lt-mini flex gap(3216 -- 11-30 빠져 있어 덧칸마다 3px 좁았다)
         let w = 1.0 + 5.0 + 4.0 + 3.0 + self.w(text, &f) + ex.iter().map(|e| ew(&e.0, e.1)).sum::<f32>() + 7.0 + 1.0;
         let r = Rect::from_min_size(pos2(if center { x - w / 2.0 } else { x }, y - 9.9), vec2(w, 19.8));
         if solid { self.p.rect(r, 10.0, crate::draw::cover(0.9), Stroke::new(1.0, col), StrokeKind::Inside); } else { self.p.rect_filled(r, 10.0, crate::draw::cover(0.9)); dash_rrect(self.p, r, 10.0, col, 1.0, 1.5); }
@@ -229,6 +229,12 @@ impl<'a> Pen<'a> {
         let mut out = vec![];
         for (q, k, c, armed) in ex {
             let wq = ew(q, *k);
+            if *k == 4 { // 덧말(.lt-m · atag_d 와 같은 꼴: «·» + 3 + 글 · 600 · .72) -- 12-06 지정가 «15분 안 닿을 확률»
+                let (fm, dim) = (mono(11.5, 600), c.gamma_multiply(0.72));
+                self.t(pos2(cx + 3.0, y), Align2::LEFT_CENTER, "·", fm.clone(), dim);
+                self.t(pos2(cx + 3.0 + self.w("·", &fm) + 3.0, y), Align2::LEFT_CENTER, q, fm, dim);
+                cx += wq; continue;
+            }
             let b = match k { 2 => Rect::from_min_size(pos2(cx + 7.0, y - 8.0), vec2(wq - 7.0, 16.0)), _ => Rect::from_min_size(pos2(cx + 9.0, y - 7.5), vec2(wq - 9.0, 15.0)) };
             match k {
                 0 | 3 => { if *armed { self.p.rect_filled(b, 7.5, *c); } else { self.p.rect_stroke(b, 7.5, Stroke::new(1.0, *c), StrokeKind::Inside); }
@@ -358,6 +364,11 @@ fn line_row(pen: &mut Pen, s: &St, g: crate::LastGeo, fr: &Fr) {
     if s.pop.is_some() { pen.over(|q| pop(q, s, rr, price)); }
 }
 
+/// 꼬리표(진입·손절·익절·초안)에 그리는 풀어 쓴 덧말: «15분 37%» → «15 분 내 닿을 확률 37%»(24h 도 같은 꼴) -- 정답지와 맞대는 ord.rs reach_span 글은 짧은 그대로
+fn reach_long(rs: &str) -> String {
+    rs.replacen("15분 ", "15 분 내 닿을 확률 ", 1).replacen("24h ", "24 시간 내 닿을 확률 ", 1)
+}
+
 /// 세워 둔 추가 진입 대기
 fn parked(pen: &mut Pen, s: &St, fr: &Fr) {
     let (x0, r, acc) = (fr.x0, fr.r, fr.acc);
@@ -365,7 +376,9 @@ fn parked(pen: &mut Pen, s: &St, fr: &Fr) {
         let y = fr.cy(t.entry);
         hline(pen.p, x0, r, y, 1.0, acc.gamma_multiply(0.8), t.stop_p);
         let lbl = format!("{} 추가{} {}", if t.add_side == "SHORT" { "SHORT" } else { "LONG" }, if t.stop_p { " 감시" } else { "" }, line_fmt(t.entry));
-        let (rr, xs) = pen.etag(x0 + (r - x0) * 0.3, true, y, &lbl, &[("✕".into(), 2, acc, false)], acc, true); // 728 .lt-tag.en.lt-mini.lim.wait-c
+        let rs = reach_long(&s.reach_span(t.entry));
+        let ex: Vec<(String, u8, Color32, bool)> = (!rs.is_empty()).then(|| (rs, 4, acc, false)).into_iter().chain([("✕".into(), 2, acc, false)]).collect();
+        let (rr, xs) = pen.etag(x0 + (r - x0) * 0.3, true, y, &lbl, &ex, acc, true); // 728 .lt-tag.en.lt-mini.lim.wait-c
         pen.hit(rr, A::Parked(t.wid1()));
         pen.hit(xs[0], A::ParkedX(t.wid1()));
     }
@@ -406,7 +419,8 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
         let acts_on = !s.acts_hidden();
         let tags: Vec<(Rect, &'static str, Option<usize>, Color32)> = at.iter().map(|t| {
             let col = if t.cross { amb } else if t.k == "tp" { good } else { bad };
-            let ms: Vec<&str> = [t.pc.as_deref().unwrap_or(""), t.st.as_str(), t.reach.as_str()].into_iter().filter(|m| !m.is_empty()).collect();
+            let rl = reach_long(&t.reach);
+            let ms: Vec<&str> = [t.pc.as_deref().unwrap_or(""), t.st.as_str(), rl.as_str()].into_iter().filter(|m| !m.is_empty()).collect();
             (pen.atag(pos2(cx, t.y as f32), &format!("{}{}", t.off, t.amt), &ms, col, acts_on), t.k, t.i, col)
         }).collect();
         let busy = s.edit.as_ref().is_some_and(|e| e.busy);
@@ -472,7 +486,7 @@ fn draft(pen: &mut Pen, s: &St, fr: &Fr, d: &ord::Draft) {
     let name = if d.leg == "sl" { "손절" } else { "익절" };
     let dp = if price > 0.0 { (d.level / price - 1.0) * 100.0 } else { 0.0 };
     let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
-    let rs = s.reach_span(d.level);
+    let rs = reach_long(&s.reach_span(d.level));
     let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
     let rr = pen.atag_d(pos2(dcx, y), &format!("{name} 초안 {} · {}{}%", line_fmt(d.level), if dp >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(dp.abs(), 2)), &ms, col, false, true); // 1074 .lt-draft .lt-tag.lt-mini(점선 테)
     if !d.busy && !d.cfm { pen.hit(rr, A::DraftTag); }
@@ -498,7 +512,7 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
         for (k, v, c) in [("tp", t.tp, good), ("sl", t.sl, bad)] {
             let off = s.off_arrow(v);
             if off.is_empty() { hline(p, l, rp, fr.cy(v), 1.5, c, true); }
-            let rs = s.reach_span(v);
+            let rs = reach_long(&s.reach_span(v));
             let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
             let rr = pen.atag(pos2(cx, fr.cy(v)), &format!("{off}{}", s.tag_amt(v)), &ms, c, false); // 876 .lt-tag.lt-mini
             pen.hit(rr, A::LtTag(k));
@@ -507,9 +521,11 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     hline(p, x0, rp, yp, 1.0, acc.gamma_multiply(if stp { 1.0 } else { 0.8 }), stp);
     if lim { hline(p, x0, rp, ynow, 1.0, mu.gamma_multiply(0.7), true); }
     // 진입 꼬리표(대기면 가운데 · PEG·TAKER·상자·✕ 칸)
-    let base = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim && t.placed { format!(" {}", line_fmt(rf)) } else { String::new() });
+    let base = format!("{}{}{}{}", if side == "SHORT" { "SHORT" } else { "LONG" }, if t.add { " 추가" } else { "" }, if stp { " 감시" } else { "" }, if lim { format!(" {}", line_fmt(rf)) } else { String::new() }); // 12-06 지정가·감시면 걸기 전에도 가격
     let mut ex: Vec<(String, u8, Color32, bool)> = vec![];
     let mut acts: Vec<A> = vec![];
+    let rs = if lim && !t.trig { reach_long(&s.reach_span(rf)) } else { String::new() };
+    if !rs.is_empty() { ex.push((rs, 4, acc, false)); }
     if lim && t.placed && !t.trig {
         ex.push(("PEG".into(), if t.busy && t.tk_k == "peg" { 3 } else { 0 }, acc, false)); acts.push(A::Taker("peg"));
         let ma = s.taker_armed(now);
@@ -761,5 +777,25 @@ mod t {
         out.textures_delta.clear();
         for g in &got[1..] { assert_eq!((g.0.left(), g.0.width(), g.1.left()), (got[0].0.left(), got[0].0.width(), got[0].1.left()), "바쁨 전후 ✕ x"); }
         eprintln!("✕ x = {} (바쁨 전후 차이 0.0px)", got[0].1.left());
+    }
+    /// 닿을 확률 덧말(kind 4): 꼬리표는 그만큼 넓어지고, 누름 상자 수·순서는 그대로(✕ 가 마지막 상자)
+    #[test]
+    fn reach_note() {
+        let ctx = crate::new_ctx();
+        let mut got = vec![];
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let pen = Pen { p: ui.painter(), hits: vec![], top: None, top_hits: vec![] };
+            let c = Color32::WHITE;
+            let x = ("✕".to_string(), 2, c, false);
+            let a = pen.etag(100.0, false, 300.0, "LONG 3,010.00", &[x.clone()], c, true);
+            let b = pen.etag(100.0, false, 300.0, "LONG 3,010.00", &[("15분 37%".to_string(), 4, c, false), x], c, true);
+            let fm = mono(11.5, 600);
+            got.push((a, b, 3.0 + pen.w("·", &fm) + 3.0 + pen.w("15분 37%", &fm)));
+        });
+        out.textures_delta.clear();
+        let (a, b, w) = &got[0];
+        assert_eq!((a.1.len(), b.1.len()), (1, 1));
+        assert_eq!((reach_long("15분 37%"), reach_long("24h <1%"), reach_long("")), ("15 분 내 닿을 확률 37%".to_string(), "24 시간 내 닿을 확률 <1%".to_string(), String::new()));
+        assert!((b.0.width() - a.0.width() - w).abs() < 0.01 && (b.1[0].left() - a.1[0].left() - w).abs() < 0.01 && *w > 40.0, "{a:?} {b:?} {w}");
     }
 }
