@@ -52,11 +52,11 @@ use tokio::net::TcpListener;
 /// 원본 server.py:1282 -- 내용 해시 버스터·no-cache·압축을 받는 화면 파일
 pub const ASSET_FILES: [&str; 5] = ["app.js", "styles.css", "fp_daily.js", "liq_profile.js", "bubble_map.js"];
 /// orders.py:338 MARKET_SYMBOLS 의 열쇠(DASHBOARD_ASSETS 가 이 안에서만 고른다 · client-timing 의 sym 허용 목록)
-pub const MARKET_ASSETS: [&str; 9] = ["eth", "sol", "btc", "xrp", "hype", "sndk", "soxl", "skhynix", "mu"];
+pub const MARKET_ASSETS: [&str; 11] = ["eth", "sol", "btc", "xrp", "hype", "sndk", "soxl", "skhynix", "mu", "qqq", "spy"];
 /// dashboard/coin_flow.py FLOW_SPECS 열쇠 -- 흐름 엔진(체결·풋프린트)이 있는 코인. 켜지는 것 = eth + 이 중 DASHBOARD_ASSETS(server.py:1721)
-pub const FLOW_COINS: [&str; 8] = ["eth", "sol", "xrp", "btc", "sndk", "soxl", "skhynix", "mu"];
+pub const FLOW_COINS: [&str; 10] = ["eth", "sol", "xrp", "btc", "sndk", "soxl", "skhynix", "mu", "qqq", "spy"];
 /// scripts/coin_config.py COIN_CONFIG 열쇠(2026-11-21) -- `?asset=` 신뢰 경계 허용 목록
-pub const COIN_CONFIG: [&str; 9] = ["eth", "btc", "sol", "xrp", "hype", "sndk", "soxl", "skhynix", "mu"];
+pub const COIN_CONFIG: [&str; 11] = ["eth", "btc", "sol", "xrp", "hype", "sndk", "soxl", "skhynix", "mu", "qqq", "spy"];
 
 pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
@@ -139,10 +139,10 @@ impl Config {
     }
 }
 
-/// 원본 server.py:424 -- `DASHBOARD_ASSETS` env(기본 "eth,btc,sol,xrp,sndk,soxl,skhynix,mu") 중 아는 코인만 · 비면 ["eth"]
+/// 원본 server.py:424 -- `DASHBOARD_ASSETS` env 중 아는 코인만 · 비면 ["eth"] · 기본 = 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만»(예전 eth,btc,sol,xrp,sndk,soxl,skhynix,mu)
 pub fn parse_assets(env: Option<&str>) -> Vec<String> {
     let v: Vec<String> = env
-        .unwrap_or("eth,btc,sol,xrp,sndk,soxl,skhynix,mu")
+        .unwrap_or("eth,btc,soxl,qqq,spy")
         .split(',')
         .map(|a| a.trim().to_lowercase())
         .filter(|a| MARKET_ASSETS.contains(&a.as_str()))

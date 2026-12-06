@@ -131,7 +131,8 @@ pub async fn subscribe_owned(url: String, feed: Arc<Mutex<Feed>>, stop: Arc<Atom
 /// 물러나기는 **첫 메시지를 받은 뒤**에만 1초로 되돌린다(2026-11-22 · 허브가 구독을 Close(Policy)로 거절하면 전에는 1초마다 다시 붙었다).
 pub async fn subscribe(url: &str, feed: Arc<Mutex<Feed>>, stop: Arc<AtomicBool>) {
     use tokio_tungstenite::tungstenite::Message;
-    let symbols = ["ethusdc", "ethusdt", "solusdc", "solusdt", "xrpusdc", "xrpusdt", "btcusdc", "btcusdt", "soxlusdt", "sndkusdt"];
+    // 2026-12-07 사용자 «주문·손절 감시가 SOL·XRP·SNDK 가격을 허브에서 받는 것도 제거» -- 5종목(ETH·BTC·SOXL·QQQ·SPY) 중 주문이 열린 ETH·BTC·SOXL 만
+    let symbols = ["ethusdc", "ethusdt", "btcusdc", "btcusdt", "soxlusdt"];
     let mut wait = 1.0f64;
     let mut said: HashMap<String, f64> = HashMap::new(); // 사유 → 마지막으로 적은 시각
     while !stop.load(Ordering::SeqCst) {

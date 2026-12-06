@@ -64,7 +64,8 @@ HOT_TAPE_DB = ROOT / "data" / "hot" / "binance_tape.sqlite"
 # 가격빈. 자산마다 틱과 가격대가 달라 한 값을 못 쓴다 -- 대략 «가격의 0.4bp» 로 맞췄다.
 BUCKETS = {"ethusdt": 0.1, "btcusdt": 1.0, "solusdt": 0.01, "xrpusdt": 0.0001, "hypeusdt": 0.001,
            "zecusdt": 0.05, "sndkusdt": 0.05,   # 2026-11-01 ZEC·SNDK(TradFi 주식) -- 가격의 0.4bp 쯤
-           "soxlusdt": 0.01, "skhynixusdt": 0.1, "muusdt": 0.05}   # 2026-11-13 SKHYNIX $938 · MU $796 -- ~1bp(OKX 틱 SKHYNIX 0.1 과 맞춤)   # 2026-11-02 SOXL $80.8 -- 틱 0.01 이 이미 1.2bp 라 틱이 곧 칸
+           "soxlusdt": 0.01, "skhynixusdt": 0.1, "muusdt": 0.05,
+           "qqqusdt": 0.01, "spyusdt": 0.01}   # 2026-12-07 QQQ·SPY(rtcollect tape.rs 와 같은 값)   # 2026-11-13 SKHYNIX $938 · MU $796 -- ~1bp(OKX 틱 SKHYNIX 0.1 과 맞춤)   # 2026-11-02 SOXL $80.8 -- 틱 0.01 이 이미 1.2bp 라 틱이 곧 칸
 WS_URL = "wss://fstream.binance.com/public/ws/{symbol}@trade"
 KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
 AGG_TRADES_URL = "https://fapi.binance.com/fapi/v1/aggTrades"
@@ -151,7 +152,8 @@ SIZE_BANDS_USD = {"solusdt": (7_500.0, 55_000.0), "xrpusdt": (3_400.0, 23_000.0)
                   # 2026-11-13 SKHYNIX·MU: 같은 정의를 vision aggTrades 평일 4일(11-06·09·10·11)로 -- 4일 합 MU $721/$5,405 · SKHYNIX $696/$4,316
                   #   (날짜별 MU $606~957/$5.0k~6.8k · SKHYNIX $595~890/$3.5k~6.5k) · 양성 대조 ETH 09-22~25 = $10,000/$100,000 그대로 재현.
                   #   같은 날 처음 넣은 잠정값(짧은 표본 환산 1.8k/5.6k · 1.7k/6.7k)을 대체 -- size_bands_changed 가 시각을 남긴다.
-                  "skhynixusdt": (700.0, 4_300.0), "muusdt": (700.0, 5_400.0)}
+                  "skhynixusdt": (700.0, 4_300.0), "muusdt": (700.0, 5_400.0),
+                  "qqqusdt": (7_700.0, 51_000.0), "spyusdt": (3_800.0, 26_000.0)}   # 2026-12-07 aggTrades 12-01~04 · ETH 리테일·고래 몫과 같게
 
 
 def size_bands(symbol: str) -> tuple[float, float]:

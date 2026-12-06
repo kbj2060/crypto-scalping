@@ -49,7 +49,7 @@ fi
 # 기본 심볼 = 대시보드 흐름 엔진이 도는 코인: server.py:1722~1723 `FLOW_SPECS 중 DASHBOARD_ASSETS 에 든 것`
 #   (DASHBOARD_ASSETS 기본 server.py:425 eth,btc,sol,xrp,sndk,soxl,skhynix,mu · FLOW_SPECS coin_flow.py:269~279 같은 8개).
 #   서버가 DASHBOARD_ASSETS 를 바꿔 띄우면 여기도 같이 바꾼다.
-export RTCORE_SYMBOLS="${RTCORE_SYMBOLS:-ethusdt,btcusdt,solusdt,xrpusdt,sndkusdt,soxlusdt,skhynixusdt,muusdt}"
+export RTCORE_SYMBOLS="${RTCORE_SYMBOLS:-ethusdt,btcusdt,soxlusdt,qqqusdt,spyusdt}"   # 2026-12-07 사용자 «5종목만» · rtorder 도 sol·xrp·sndk 구독을 뺐다
 export RUST_BACKTRACE=1   # 패닉 자리가 로그에 남게(70 으로 끝나는 사유 줄과 같이 본다)
 
 exec "$ROOT/scripts/ops/_supervise.sh" \

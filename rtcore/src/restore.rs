@@ -68,6 +68,8 @@ const TAPE_BUCKETS: &[(&str, f64)] = &[
     ("soxlusdt", 0.01),
     ("skhynixusdt", 0.1),
     ("muusdt", 0.05),
+    ("qqqusdt", 0.01), // 2026-12-07 rtcollect tape.rs bucket
+    ("spyusdt", 0.01),
 ];
 
 pub fn tape_bucket(symbol: &str) -> Option<f64> {

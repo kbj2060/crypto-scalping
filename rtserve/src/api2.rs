@@ -520,10 +520,10 @@ fn macro_spikes(cfg: &Config, _: &Req) -> Resp {
 // ───────────────────────── 체결 버블 (server.py:1071 · 1107) ─────────────────────────
 
 /// scripts/live_trade_tape_collector_20260916.py BUCKETS · SIZE_BANDS_USD(고래 하한 · 없으면 ETH 10만)
-pub const TAPE_BUCKETS: [(&str, f64); 10] = [("ethusdt", 0.1), ("btcusdt", 1.0), ("solusdt", 0.01), ("xrpusdt", 0.0001), ("hypeusdt", 0.001),
-    ("zecusdt", 0.05), ("sndkusdt", 0.05), ("soxlusdt", 0.01), ("skhynixusdt", 0.1), ("muusdt", 0.05)];
-pub const WHALE_USD: [(&str, f64); 8] = [("solusdt", 55_000.0), ("xrpusdt", 23_000.0), ("btcusdt", 160_000.0), ("zecusdt", 6_000.0), ("sndkusdt", 6_700.0),
-    ("soxlusdt", 36_000.0), ("skhynixusdt", 4_300.0), ("muusdt", 5_400.0)];
+pub const TAPE_BUCKETS: [(&str, f64); 12] = [("ethusdt", 0.1), ("btcusdt", 1.0), ("solusdt", 0.01), ("xrpusdt", 0.0001), ("hypeusdt", 0.001),
+    ("zecusdt", 0.05), ("sndkusdt", 0.05), ("soxlusdt", 0.01), ("skhynixusdt", 0.1), ("muusdt", 0.05), ("qqqusdt", 0.01), ("spyusdt", 0.01)];
+pub const WHALE_USD: [(&str, f64); 10] = [("solusdt", 55_000.0), ("xrpusdt", 23_000.0), ("btcusdt", 160_000.0), ("zecusdt", 6_000.0), ("sndkusdt", 6_700.0),
+    ("soxlusdt", 36_000.0), ("skhynixusdt", 4_300.0), ("muusdt", 5_400.0), ("qqqusdt", 51_000.0), ("spyusdt", 26_000.0)];
 
 /// sqlite3 예외 이름(원본 503 본문 error 칸)
 fn sql_err_name(e: &rusqlite::Error) -> &'static str {
