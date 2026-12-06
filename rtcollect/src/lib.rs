@@ -22,6 +22,7 @@ pub mod cron;
 pub mod depth;
 pub mod net;
 pub mod news;
+pub mod news_judge;
 pub mod hl_ctx;
 pub mod html;
 pub mod iceberg;
