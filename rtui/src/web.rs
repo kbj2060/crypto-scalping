@@ -84,7 +84,7 @@ pub fn tick(hidden: bool) {
 /// at = 물은 카드 차례(한 화면 · 없으면 0)
 #[wasm_bindgen]
 pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>, url: Option<String>) {
-    if let Some(u) = url.as_deref() { if crate::inp::with(|s| s.stale(&format!("{}|{kind}|{u}", at.unwrap_or(0)))) { return; } } // 코인을 바꾸기 전에 나간 응답(inp.rs · 12-03 요청마다 세대)
+    if let Some(u) = url.as_deref() { if crate::inp::with(|s| s.stale(&format!("{}|{kind}|{u}", at.unwrap_or(0)))) { crate::book::on_stale(kind); if kind == "TickBars" { crate::tick::release(); } return; } } // 코인을 바꾸기 전에 나간 응답(inp.rs · 12-03 요청마다 세대)
     with_at(at.unwrap_or(0) as usize, |c| match kind {
         k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
         "OrdAll" => crate::ord::with(|s| s.on_all(body.as_deref())).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
