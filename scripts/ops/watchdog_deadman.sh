@@ -80,3 +80,21 @@ else
     rm -f "$MARKER"
   fi
 fi
+
+# 2026-12-07 뉴스 판정기 멈춤(10-27~12-06 40일 꺼져 있었는데 아무도 몰랐다 · docs/news_judge_fix_plan_20261207.md 1단계).
+# 판정 안 된 새 기사가 60분 넘게 기다리면 1회 알림 · 풀리면 1회 복구 알림. 파이썬 없이 Rust 실행 파일로 잰다(읽기만).
+NJ_BIN="${RTCOLLECT_BIN:-$ROOT/bin/rtcollect}"
+NJ_MARK="$ROOT/data/live/.news_judge_stall_alerted"
+if [[ -x "$NJ_BIN" ]]; then
+  nj_min="$(RTCOLLECT_KIND=news_judge RTCOLLECT_TAKEOVER=1 NEWS_RSS_DB="$ROOT/data/hot/news_rss.sqlite" timeout 20 "$NJ_BIN" --stall 2>/dev/null)"
+  if [[ "$nj_min" =~ ^[0-9]+$ ]]; then
+    if (( nj_min >= 60 )) && [[ ! -f "$NJ_MARK" ]]; then
+      echo "[$(date -Iseconds)] DEADMAN: news judge stalled ${nj_min}m"
+      send_telegram "⛔ [DEADMAN] 뉴스 판정 멈춤 ${nj_min}분 -- 판정 500 이면 ollaya 재시작이 먼저(supervisor_ollaya.sh), 그다음 supervisor_news_judge.sh"
+      date -Iseconds > "$NJ_MARK"
+    elif (( nj_min == 0 )) && [[ -f "$NJ_MARK" ]]; then
+      send_telegram "🟢 [DEADMAN] 뉴스 판정 다시 도는 중."
+      rm -f "$NJ_MARK"
+    fi
+  fi
+fi

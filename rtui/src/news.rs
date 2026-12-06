@@ -234,6 +234,9 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let items = p["items"].as_array().unwrap_or(&empty);
     let judged: Vec<&Value> = items.iter().filter(|it| truthy(&it["sentiment"])).collect();
     chips(&mut cx, &mut out, i, w, &coin);
+    // 12-07 판정 멈춤(10-27~12-06 판정기가 40일 꺼져 있었는데 화면엔 «대기»뿐이었다): 판정 안 된 새 기사가 30분 넘게 기다리면 칩 줄 왼쪽에 빨간 한 줄
+    let wait = items.iter().filter(|it| !truthy(&it["model"]) && !truthy(&it["backfill"]) && f(&it["seen_ms"]) < now - 30.0 * 60e3).map(|it| now - f(&it["seen_ms"])).fold(0.0, f64::max);
+    if wait > 0.0 { cx.t(0.0, 4.0 + (26.0 - 11.5) / 2.0, format!("판정 멈춤 {}분 · 새 기사에 호재·악재가 안 붙고 있음", (wait / 60e3) as i64), 11.5, 700, 0.0, Col::Bad, None); }
     summary(&mut cx, items, &judged, now, &coin, h);
     // ── 오른쪽(.nw-main): 12시간 축 svg · 목록 · ⑤ ──
     let (mx, mw) = (SW + 32.0, w - SW - 32.0);
@@ -663,6 +666,23 @@ mod t {
              rel_only: s["view"]["relevant"] == true, coin_only: s["view"]["coin"] == true, scroll: 0.0 }
     }
     fn kk(v: &Value) -> K { v.as_array().map(|_| r4(v)) }
+
+    /// 12-07 판정 멈춤 한 줄: 판정 없는 새 기사가 30분 넘게 기다리면 뜨고 · 판정되었거나 30분 안이거나 backfill 이면 안 뜬다
+    #[test]
+    fn stall_line() {
+        let now = 1_796_572_000_000.0;
+        let m = |s0: &str, z: f64, _: u16, _: bool| s0.chars().count() as f64 * z * 0.6;
+        let has = |it: Value| {
+            let news = serde_json::json!({"ok": true, "now_ms": now, "items": [it]});
+            let i = In { now, tz: -540, asset: "eth", news: Some(&news), mc: None, gex: None, events: None, rel_only: false, coin_only: false, scroll: 0.0 };
+            body(&i, 1800.0, 900.0, &m).items.iter().any(|x| matches!(x, It::T { s, .. } if s.starts_with("판정 멈춤")))
+        };
+        let it = |seen: f64, model: Value, bf: i64| serde_json::json!({"source": "s", "link": "l", "title": "Bitcoin falls", "ts_ms": seen, "seen_ms": seen, "backfill": bf, "model": model});
+        assert!(has(it(now - 45.0 * 60e3, Value::Null, 0)));
+        assert!(!has(it(now - 10.0 * 60e3, Value::Null, 0)));
+        assert!(!has(it(now - 45.0 * 60e3, "jevk5:4b".into(), 0)));
+        assert!(!has(it(now - 45.0 * 60e3, Value::Null, 1)));
+    }
     /// 비교 단위: 글(t: x · 위 · 글) · 칠(b) · 테(o) · svg(s: 상자 · viewBox) -- kk = 자르기 상자
     #[derive(Debug, Clone)]
     struct Q { k: char, r: [f64; 4], c: [f64; 4], s: String, z: f64, wt: u16, lw: f64, rad: f64, kk: K }

@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 
-const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|macro_daily|macro_bias|macro_smile";
+const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|news_judge|macro_daily|macro_bias|macro_smile";
 
 fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -104,6 +104,7 @@ fn main() {
             "liqmap_scorer" => run_liqmap(),
             "soxl_weekend" => run_soxl_weekend(),
             "news" => run_news(),
+            "news_judge" => run_news_judge(),
             "macro_daily" | "macro_bias" => run_macro(&kind),
             "macro_smile" => run_macro_smile(),
             k => die(2, &format!("RTCOLLECT_KIND={k} -- {KINDS}")),
@@ -765,6 +766,28 @@ fn run_soxl_weekend() -> ! {
             std::process::exit(0)
         }
         Err(e) => die(1, &e),
+    }
+}
+
+/// 뉴스 판정(live_news_judge_20261005 -- 상주). NEWS_RSS_DB(run_news 와 같은 규칙: 파이썬 파일 data/hot/news_rss.sqlite 는 RTCOLLECT_TAKEOVER=1 일 때만) ·
+/// OLLAYA_URL(기본 http://127.0.0.1:11435). 🔴파이썬 워커와 같은 DB 에 둘을 켜면 같은 기사를 두 번 판정한다 -- 전환 때 파이썬 감독을 먼저 끈다.
+fn run_news_judge() -> ! {
+    use rtcollect::news_judge as nj;
+    let db = db_path("NEWS_RSS_DB", "news_rss.sqlite");
+    let url = format!("{}/api/decide", env_s("OLLAYA_URL", "http://127.0.0.1:11435"));
+    let c = nj::connect(&db).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+    let agent = rtcollect::rest::agent(Duration::from_secs(120)); // urlopen(timeout=120)
+    let now = || (rtbase::wall_s() * 1000.0) as i64;
+    if std::env::args().any(|a| a == "--stall") {
+        println!("{}", nj::stall_min(&c, now()).unwrap_or_else(|e| die(1, &format!("DB: {e}"))));
+        std::process::exit(0);
+    }
+    println!("판정 {} via {url} → {}", nj::MODEL, db.display());
+    loop {
+        let batch = nj::pending(&c, now(), 20).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+        let ok = nj::judge_batch(&c, &batch, &mut |t| nj::decide(&agent, &url, t), &mut || now(), &mut |l| println!("{}", l.chars().take(200).collect::<String>()))
+            .unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+        std::thread::sleep(Duration::from_secs(if !ok { 30 } else if batch.len() == 20 { 1 } else { 5 }));
     }
 }
 
