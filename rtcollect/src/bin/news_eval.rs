@@ -58,6 +58,42 @@ fn post_h(agent: &ureq::Agent, url: &str, body: &Value, hdr: &[(&str, String)]) 
     serde_json::from_str(&txt).map_err(|e| AskErr::Other(e.to_string()))
 }
 
+/// OpenAI 호환 채팅 한 번 → JSON 답. rest = "<제공자>:<모델>"
+fn oai_chat(agent: &ureq::Agent, rest: &str, sys: &str, user: &str) -> Result<Value, AskErr> {
+    let (prov, model) = rest.split_once(':').ok_or_else(|| AskErr::Other(format!("팔 {rest}")))?;
+    let (url, kv) = match prov {
+        "groq" => ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
+        "gemini" => ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY"),
+        _ => return Err(AskErr::Other(format!("모르는 제공자 {prov}"))),
+    };
+    let key = std::env::var(kv).map_err(|_| AskErr::Other(format!("{kv} 없음")))?;
+    let body = json!({"model": model, "temperature": 0, "response_format": {"type": "json_object"},
+        "messages": [{"role": "system", "content": sys}, {"role": "user", "content": user}]});
+    let mut tries = 0;
+    let r = loop {
+        match post_h(agent, url, &body, &[("Authorization", format!("Bearer {key}"))]) {
+            Err(AskErr::Other(e)) if (e.starts_with("429") || e.starts_with("503")) && tries < 6 => { tries += 1; std::thread::sleep(Duration::from_secs(15 * tries)); }
+            r => break r?,
+        }
+    };
+    let t = r["choices"][0]["message"]["content"].as_str().unwrap_or("");
+    let t = t.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim(); // 코드 울타리 붙여 오는 모델
+    serde_json::from_str(t).map_err(|e| AskErr::Other(format!("JSON {e} {t}")))
+}
+
+/// 묶음(사전등록 docs/prereg/news_judge_batch_20261207.md): 기사 n건을 번호 붙여 한 번에 → 번호별 (btc, eth, kind 코드)
+fn ask_batch(agent: &ureq::Agent, rest: &str, texts: &[String]) -> Result<Vec<(String, String, String)>, AskErr> {
+    let sys = format!("{SYS}\nYou will get several numbered headlines. Judge each one on its own. \
+Return exactly {{\"items\": [{{\"n\": 1, \"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"}}, ...]}} with one entry per headline, in order.");
+    let user: String = texts.iter().enumerate().map(|(i, t)| format!("[{}] {}\n\n", i + 1, t)).collect();
+    let c = oai_chat(agent, rest, &sys, &user)?;
+    let items = c["items"].as_array().ok_or_else(|| AskErr::Other(format!("모양 {c}")))?;
+    (1..=texts.len()).map(|n| {
+        let v = items.iter().find(|v| v["n"].as_u64() == Some(n as u64)).ok_or_else(|| AskErr::Other(format!("{n}번 없음")))?;
+        (|| Some((sign(v["btc"].as_str()?).into(), sign(v["eth"].as_str()?).into(), kind_code(v["kind"].as_str()?).into())))().ok_or_else(|| AskErr::Other(format!("모양 {v}")))
+    }).collect()
+}
+
 /// 한 건 → (btc, eth, kind 코드)
 fn ask_one(agent: &ureq::Agent, arm: &str, text: &str) -> Result<(String, String, String), AskErr> {
     let pick = |v: &Value| -> Option<(String, String, String)> {
@@ -68,6 +104,12 @@ fn ask_one(agent: &ureq::Agent, arm: &str, text: &str) -> Result<(String, String
         let a = post(agent, &url, &json!({"model": "jevk5:4b", "state": text, "questions": new_questions(), "keep_alive": "30m"}))?;
         let ch = |k: &str| a["answers"][k]["choice"].clone();
         return pick(&json!({"btc": ch("btc"), "eth": ch("eth"), "kind": ch("kind")})).ok_or_else(|| AskErr::Other(format!("모양 {a}")));
+    }
+    if let Some(rest) = arm.strip_prefix("oai:") {
+        // OpenAI 호환 무료 API(보조 분석 · 사전등록 밖) -- oai:groq:<모델> (GROQ_API_KEY) | oai:gemini:<모델> (GEMINI_API_KEY). 같은 SYS + 답 모양 한 줄.
+        let sys = format!("{SYS}\nReturn exactly {{\"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"}}");
+        let c = oai_chat(agent, rest, &sys, text)?;
+        return pick(&c).ok_or_else(|| AskErr::Other(format!("모양 {c}")));
     }
     if let Some(model) = arm.strip_prefix("claude:") {
         // Anthropic API(보조 분석 · 사전등록 밖) -- ANTHROPIC_API_KEY. 같은 SYS·스키마 · 생각 낮게.
@@ -106,6 +148,24 @@ fn ask(arm: &str, gold: &str, out: &str) {
     let done: HashSet<String> = read_jsonl(out).iter().map(|v| s(&v["id"]).to_string()).collect();
     let agent = rtcollect::rest::agent(Duration::from_secs(180));
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("답 파일");
+    if let Some(rest) = arm.strip_prefix("oaib10:") {
+        let todo: Vec<Value> = read_jsonl(gold).into_iter().filter(|g| !done.contains(s(&g["id"]))).collect();
+        for ch in todo.chunks(10) {
+            let t0 = Instant::now();
+            let texts: Vec<String> = ch.iter().map(|g| text_of(s(&g["title"]), s(&g["summary"]))).collect();
+            let r = ask_batch(&agent, rest, &texts);
+            let ms = t0.elapsed().as_millis() as u64 / ch.len() as u64;
+            for (i, g) in ch.iter().enumerate() {
+                let line = match &r {
+                    Ok(v) => json!({"id": g["id"], "arm": arm, "btc": v[i].0, "eth": v[i].1, "kind": v[i].2, "ms": ms}),
+                    Err(e) => { eprintln!("{} 실패 {e:?}", s(&g["id"])); json!({"id": g["id"], "arm": arm, "err": format!("{e:?}"), "ms": ms}) }
+                };
+                writeln!(f, "{line}").unwrap();
+            }
+            if let Some(g) = std::env::var("NEWS_EVAL_GAP_MS").ok().and_then(|v| v.parse().ok()) { std::thread::sleep(Duration::from_millis(g)); }
+        }
+        return;
+    }
     for g in read_jsonl(gold).iter().filter(|g| !done.contains(s(&g["id"]))) {
         let t0 = Instant::now();
         let r = ask_one(&agent, arm, &text_of(s(&g["title"]), s(&g["summary"])));
@@ -115,6 +175,7 @@ fn ask(arm: &str, gold: &str, out: &str) {
             Err(e) => { eprintln!("{} 실패 {e:?}", s(&g["id"])); json!({"id": g["id"], "arm": arm, "err": format!("{e:?}"), "ms": ms}) }
         };
         writeln!(f, "{line}").unwrap();
+        if let Some(g) = std::env::var("NEWS_EVAL_GAP_MS").ok().and_then(|v| v.parse().ok()) { std::thread::sleep(Duration::from_millis(g)); } // 무료 등급 분당 한도
     }
 }
 
