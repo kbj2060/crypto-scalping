@@ -436,6 +436,7 @@ impl Chart {
             sc.insert_before("svg", "ob5m", v);
         }
         self.add_side_columns(&mut sc, k);
+        if let Some(a) = sc.gp.clone() { sc.mirror(&["liqcol"], a.c_tpo, a.c_tpo + a.dt_w + 6.0, &measure); } // 휴대폰 앱(12-07 사용자 «청산 프로파일은 좌우 반전»): 아래 칸 청산 = 오른쪽 끝이 바닥
         if let Some((x0, x1)) = sc.g.cols_left() { sc.mirror(&["profile", "liqcol"], x0, x1, &measure); } // 12-03 시안 B: 왼쪽 기둥 좌우 반전(맨 왼쪽 = 청산)
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
