@@ -12,7 +12,7 @@ const HIT: f32 = 44.0;
 const BAR_H: f32 = 88.0; // 세로 머리 = 두 줄(코인 · 보기/봉)
 pub const VIEWS: [&str; 3] = ["풋프린트", "청산", "틱"];
 const TOOL_H: f32 = 56.0;
-const NAV_H: f32 = 56.0;
+const NAV_H: f32 = 64.0;
 const PAD: f32 = 14.0;
 /// 볼 수 있는 코인(rtui::asset_cfg 차례 -- 웹 코인 탭과 같은 여덟)
 pub const ASSETS: [&str; 8] = ["eth", "btc", "sol", "xrp", "sndk", "soxl", "skhynix", "mu"];
@@ -50,6 +50,20 @@ fn full_icon(p: &Painter, b: Rect, on: bool) {
         let k = c + vec2(sx * o, sy * o);
         p.line_segment([k, pos2(c.x + sx * i, k.y)], st);
         p.line_segment([k, pos2(k.x, c.y + sy * i)], st);
+    }
+}
+
+/// 아래 탭 아이콘(22 상자 · 선 1.6): 캔들 · 지구 · 기사 · 스마일 곡선 · 지갑
+fn nav_icon(p: &Painter, c: Pos2, i: usize, col: Color32) {
+    let st = Stroke::new(1.6, col);
+    let l = |a: (f32, f32), b: (f32, f32)| p.line_segment([c + vec2(a.0, a.1), c + vec2(b.0, b.1)], st);
+    let bx = |x: f32, y: f32, w: f32, h: f32, rad: u8| p.rect_stroke(Rect::from_min_size(c + vec2(x, y), vec2(w, h)), CornerRadius::same(rad), st, StrokeKind::Middle);
+    match i {
+        0 => for (x, y0, y1, b0, b1) in [(-7.0, -6.0, 8.0, -2.0, 5.0), (0.0, -9.0, 6.0, -6.0, 1.0), (7.0, -7.0, 9.0, -3.0, 6.0)] { l((x, y0), (x, y1)); p.rect_filled(Rect::from_min_max(c + vec2(x - 2.5, b0), c + vec2(x + 2.5, b1)), 1.0, col); },
+        1 => { p.circle_stroke(c, 9.0, st); l((-9.0, 0.0), (9.0, 0.0)); p.add(egui::epaint::EllipseShape::stroke(c, vec2(4.0, 9.0), st)); }
+        2 => { bx(-9.0, -8.0, 18.0, 16.0, 3); l((-5.0, -3.5), (5.0, -3.5)); l((-5.0, 0.5), (5.0, 0.5)); l((-5.0, 4.5), (1.0, 4.5)); }
+        3 => { p.add(egui::Shape::line((0..=12).map(|k| { let x = k as f32 * 1.5 - 9.0; c + vec2(x, 6.0 - x * x * 0.16) }).collect(), st)); l((-9.0, 9.0), (9.0, 9.0)); l((0.0, 3.0), (0.0, 9.0)); }
+        _ => { bx(-9.0, -6.0, 18.0, 14.0, 3); l((-9.0, -1.5), (9.0, -1.5)); p.circle_filled(c + vec2(4.5, 3.5), 1.6, col); }
     }
 }
 
@@ -110,7 +124,9 @@ impl Phone {
         let full = ui.ctx().content_rect();
         let l = lay(full, top, bottom);
         ui.painter().rect_filled(full, 0.0, NIGHT);
-        if self.tab == 0 { self.flow(ui, l.chart); } else if self.tabs.is_some() { self.shrunk(ui, l.chart); } else { self.empty(ui, l.chart); }
+        // 도구 줄은 풋프린트 탭 것 -- 나머지 탭은 그 자리까지 내용
+        let body = Rect::from_min_max(l.chart.min, pos2(l.chart.max.x, l.nav.map_or(l.chart.max.y, |n| n.min.y)));
+        if self.tab == 0 { self.flow(ui, l.chart); } else if self.tabs.is_some() { self.shrunk(ui, body); } else { self.empty(ui, body); }
         self.bar(ui, &l, cpu_ms);
         if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0)), r.max.x - PAD); } }
         if let Some(r) = l.nav { self.nav(ui, r, bottom); }
@@ -203,9 +219,11 @@ impl Phone {
         p.rect_filled(Rect::from_min_max(pos2(r.min.x, r.min.y - 200.0), r.max), 0.0, NIGHT); // 상태 표시줄 밑까지 같은 바닥
         let y1 = if l.tools.is_none() { r.center().y } else { r.min.y + r.height() / 4.0 };
         let live = self.side.is_some();
-        let name = txt(&p, pos2(r.min.x + PAD, y1), Align2::LEFT_CENTER, &self.chart.cfg.unit.clone(), 20.0, DISPLAY, rgba(Col::Ink, 1.0));
+        // 풋프린트 탭 = 코인 이름이 제목 · 나머지 탭 = 탭 이름이 제목(코인은 오른쪽 칩)
+        let unit = self.chart.cfg.unit.clone();
+        let name = txt(&p, pos2(r.min.x + PAD, y1), Align2::LEFT_CENTER, if self.tab == 0 { &unit } else { TABS[self.tab] }, 20.0, DISPLAY, rgba(Col::Ink, 1.0));
         // 코인 바꾸기: 이름을 누르면 고르기 판(서버 연결일 때만 -- 합성 자료는 ETH 하나)
-        let name = if live { let c = pos2(name.max.x + 9.0, y1 + 1.0); p.add(egui::Shape::convex_polygon(vec![c + vec2(-4.5, -2.5), c + vec2(4.5, -2.5), c + vec2(0.0, 3.0)], rgba(Col::Muted, 1.0), Stroke::NONE));
+        let name = if live && self.tab == 0 { let c = pos2(name.max.x + 9.0, y1 + 1.0); p.add(egui::Shape::convex_polygon(vec![c + vec2(-4.5, -2.5), c + vec2(4.5, -2.5), c + vec2(0.0, 3.0)], rgba(Col::Muted, 1.0), Stroke::NONE));
             let hit = Rect::from_min_max(pos2(r.min.x, y1 - HIT / 2.0), pos2(c.x + 12.0, y1 + HIT / 2.0));
             if tap(ui, hit, "asset") { self.pick = !self.pick; }
             Rect::from_min_max(name.min, pos2(c.x + 6.0, name.max.y)) } else { name };
@@ -215,7 +233,18 @@ impl Phone {
         let mut x = if word.is_empty() { p.circle_filled(pos2(name.max.x + 13.0, y1 + 1.0), 3.5, rgba(col, 1.0)); name.max.x + 28.0 } else {
             let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
             txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0 };
-        if self.tab != 0 { return; }
+        if self.tab != 0 {
+            if live { // 코인 칩: 보이는 높이 32 · 누르는 자리 48
+                let w = p.layout_no_wrap(unit.clone(), fid(12.5, 700), Color32::WHITE).size().x + 34.0;
+                let b = Rect::from_min_max(pos2(r.max.x - PAD - w, y1 - 16.0), pos2(r.max.x - PAD, y1 + 16.0));
+                p.rect(b, CornerRadius::same(16), rgba(Col::Lift, 0.05), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+                txt(&p, pos2(b.min.x + 12.0, y1), Align2::LEFT_CENTER, &unit, 12.5, 700, rgba(Col::Text, 1.0));
+                let c = pos2(b.max.x - 14.0, y1 + 1.0);
+                p.add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)], rgba(Col::Muted, 1.0), Stroke::NONE));
+                if tap(ui, b.expand2(vec2(4.0, 8.0)), "asset") { self.pick = !self.pick; }
+            }
+            return;
+        }
         let land = l.tools.is_none();
         // 세로 = 둘째 줄(보기 왼쪽 · 봉/틱 크기 오른쪽) · 가로 = 같은 줄 오른쪽 끝부터 [봉][SHORT][LONG] … 왼쪽은 [보기][칩]
         let row = if land { r } else { Rect::from_min_max(pos2(r.min.x, r.center().y), r.max) };
@@ -320,7 +349,7 @@ impl Phone {
         if ui.input(|i| i.pointer.any_click()) && !ui.input(|i| i.pointer.interact_pos()).is_some_and(|q| panel.contains(q) || q.y < top) { self.pick = false; }
     }
 
-    /// 아래 탭 5(데스크톱 레일과 같은 차례) -- 고른 탭 = 밝은 글 + 위 3px 띠
+    /// 아래 탭 5(데스크톱 레일과 같은 차례) -- 그린 아이콘 + 이름 · 고른 탭 = 아이콘 뒤 알약 + 밝은 글(Material 탐색 줄)
     fn nav(&mut self, ui: &mut egui::Ui, r: Rect, bottom: f32) {
         let p = ui.painter().clone();
         p.rect_filled(r, 0.0, NIGHT);
@@ -328,9 +357,10 @@ impl Phone {
         let w = r.width() / TABS.len() as f32;
         for (i, s) in TABS.iter().enumerate() {
             let cell = Rect::from_min_size(pos2(r.min.x + w * i as f32, r.min.y), vec2(w, r.height() - bottom));
-            let on = self.tab == i;
-            if on { p.rect_filled(Rect::from_center_size(pos2(cell.center().x, r.min.y + 1.5), vec2(28.0, 3.0)), CornerRadius::same(2), rgba(Col::Accent, 1.0)); }
-            txt(&p, cell.center(), Align2::CENTER_CENTER, s, 12.5, if on { 800 } else { 600 }, rgba(if on { Col::Ink } else { Col::Muted }, 1.0));
+            let (on, c) = (self.tab == i, pos2(cell.center().x, r.min.y + 22.0));
+            if on { p.rect_filled(Rect::from_center_size(c, vec2(56.0, 28.0)), CornerRadius::same(14), rgba(Col::Accent, 0.18)); }
+            nav_icon(&p, c, i, rgba(if on { Col::Ink } else { Col::Muted }, 1.0));
+            txt(&p, pos2(c.x, r.min.y + 48.0), Align2::CENTER_CENTER, s, 11.0, if on { 800 } else { 600 }, rgba(if on { Col::Ink } else { Col::Muted }, 1.0));
             if tap(ui, cell, s) { self.tab = i; self.note = None; }
         }
     }
@@ -345,7 +375,7 @@ impl Phone {
         let r = Rect::from_min_max(r.min - vec2(0.0, 38.0), r.max); // 머리 둘째 줄(보기 전환)은 풋프린트 탭 것 -- 그 자리까지 쓴다
         let (i, now) = (self.tab - 1, self.now);
         let Some(ch) = self.tabs.as_mut().map(|t| &mut t[i]) else { return };
-        let (mut widths, mut slices) = tab_plan(i, ch, self.tab_h[i]);
+        let (mut widths, mut slices) = tab_plan(i, self.tab_h[i]);
         // 자리 재기용(개발): RTAPP_FULL=폭 → 카드 전체를 그 폭으로 한 구역(넓은 창에서 캡처해 구역 자리를 잰다)
         if let Some(w) = std::env::var("RTAPP_FULL").ok().and_then(|v| v.parse::<f32>().ok()) { (widths, slices) = (vec![w as f64], vec![(0, vec![[0.0, 0.0, w + 40.0, 1400.0]])]); }
         let ctx = ui.ctx().clone();
@@ -395,7 +425,9 @@ impl Phone {
         let mut taps = vec![];
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
-            egui::ScrollArea::vertical().id_salt(("tabflow", i)).auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            let mut sa = egui::ScrollArea::vertical().id_salt(("tabflow", i));
+            if self.tab_h[i] > 0.0 && let Some(y) = self.jump.take() { sa = sa.vertical_scroll_offset(y); }
+            sa.auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 let (area, _) = ui.allocate_exact_size(vec2(r.width(), total), Sense::hover());
                 let view = ui.clip_rect();
                 let mut y = area.min.y + 10.0;
@@ -449,20 +481,18 @@ const EDGE: f32 = 10.0;
 const GAP_Y: f32 = 18.0;
 const SEAM: f32 = 10.0;
 const SCALE_MAX: f32 = 1.12;
+/// 카드가 폰 배치로 그리는 폭(화면 392 → 배율 ≈ 1.05)
+const MT_W: f32 = 372.0;
 
 type Slice = (usize, Vec<[f32; 4]>);
 /// 탭 i 의 휴대폰 배치 = (카드를 그릴 폭들, 구역들[(몇째 그림, 카드 안 상자 x·y·폭·높이 …)]). h = 지난 장 카드 높이.
 /// 매크로: 폭 402 로 그리면 표 앞 네 칸(지표~위치)과 아래 상세가 폰 폭에 맞게 놓인다(mt.rs cols 최소 폭: 104·66·118·84 | 52×4 | 96 · 사이 10) -- 뒤쪽 칸(국면·편향·수신)은 이름 칸과 이어 붙여 한 구역 더.
 /// 뉴스: 왼쪽 요약 칸 380 | 오른쪽 목록 칸(폭 − 412). 옵션·계좌: 폭 1065 그림의 칸을 실측 자리로 자른다 --
 /// ponytail: 옵션·계좌 자리는 12-06 캡처에서 잰 고정값(내용 줄 수가 크게 바뀌면 어긋난다) -- rtui 가 칸 자리를 내주면 그 값으로
-fn tab_plan(i: usize, ch: &rtui::Chart, h: f32) -> (Vec<f64>, Vec<Slice>) {
+fn tab_plan(i: usize, h: f32) -> (Vec<f64>, Vec<Slice>) {
     let one = |j: usize, q: [f32; 4]| (j, vec![q]);
     match i {
-        0 => {
-            let h = h.max(300.0);
-            let tb = ch.feed.mt.as_ref().and_then(|m| m.rows.last().map(|q| q.1 as f32 + 4.0)).filter(|tb| *tb < h);
-            (vec![402.0], match tb { Some(tb) => vec![one(0, [0.0, 0.0, 402.0, tb]), (0, vec![[0.0, 0.0, 104.0, tb], [412.0, 0.0, 344.0, tb]]), one(0, [0.0, tb, 402.0, h - tb])], None => vec![one(0, [0.0, 0.0, 402.0, h])] })
-        }
+        0 => (vec![MT_W as f64], vec![one(0, [0.0, 0.0, MT_W, h.max(300.0)])]), // 매크로: 카드가 폰 배치로 그린다(rtui mt.rs body_ph) -- 한 구역
         1 => { let (w, h) = (932.0, h.max(300.0)); (vec![w as f64], vec![one(0, [0.0, 0.0, 380.0, h]), one(0, [412.0, 0.0, w - 412.0, h])]) }
         // 옵션: 머리 · 지금(예상 폭) · 행사가 사다리 · 블록 거래 · 심리 · 실현 감마 · 만기 · 순매수 흐름 -- 글 칸은 폭 1352 그림(칸이 넓어 글이 덜 겹친다) · 그림 칸은 폭 1065 그림(덜 줄어든다)
         2 => (vec![1065.0, 1352.0], vec![one(0, [16.0, 28.0, 380.0, 34.0]), one(1, [14.0, 64.0, 350.0, 390.0]), one(0, [300.0, 66.0, 436.0, 650.0]), one(1, [936.0, 64.0, 404.0, 380.0]), one(1, [936.0, 514.0, 404.0, 200.0]),

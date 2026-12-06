@@ -130,6 +130,8 @@ impl App {
         if let Some(path) = self.shot.clone() {
             self.frames += 1;
             let at = if self.live.is_some() { 150 } else { 3 }; // 첫 장은 글꼴 배치 -- 셋째 장을 찍는다(서버 연결이면 답이 올 때까지 150장)
+            // 캡처용: RTAPP_MT=지표 이름(매크로 탭에서 그 줄을 펼친 채)
+            if self.frames == 100 && let Ok(v) = std::env::var("RTAPP_MT") && let Some(m) = self.ph.tabs.as_mut().and_then(|t| t[0].feed.mt.as_mut()) { m.sel = Some(v); }
             // 캡처용: RTAPP_ACC=아래탭[:기간[:달 뒤로[:날짜]]] (예 cal:2:1:2026-11-12)
             if self.frames == 100 && let Ok(v) = std::env::var("RTAPP_ACC") { let q: Vec<&str> = v.split(':').collect(); rtui::acc::poke(|s| { s.tab = q[0].into(); if let Some(k) = q.get(1).and_then(|k| k.parse().ok()) { s.span = k; } if let Some(k) = q.get(2).and_then(|k| k.parse().ok()) { s.back = k; } s.sel = q.get(3).map(|d| d.to_string()); }); }
             if self.frames < at { ctx.request_repaint(); }
