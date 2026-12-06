@@ -236,6 +236,17 @@ impl Phone {
         else { seg_view(self, ui, r.min.x + PAD, row); }
     }
 
+    /// 폰 «뒤로» 한 번: 안쪽부터 하나만 닫는다. false = 닫을 것이 없다(앱이 뒤로 물러난다)
+    pub fn back(&mut self) -> bool {
+        match back_of(self.pick, self.full, self.tab == 0 && self.view == 0) {
+            Back::Pick => self.pick = false,
+            Back::Full => self.want_full = Some(false),
+            Back::Home => if self.tab != 0 { self.tab = 0; } else { self.set_view(0); },
+            Back::Leave => return false,
+        }
+        true
+    }
+
     /// 보기 바꾸기: rtui 의 «청산» 보기 자료 상태·틱 보기 켜기를 같이 맞춘다
     pub fn set_view(&mut self, v: usize) {
         self.view = v;
@@ -401,6 +412,13 @@ impl Phone {
     }
 }
 
+#[derive(PartialEq, Debug)]
+pub enum Back { Pick, Full, Home, Leave }
+/// «뒤로»가 닫는 차례: 코인 고르기 판 → 전체화면(가로) → 다른 탭·보기(풋프린트 첫 화면으로) → 앱 밖
+pub fn back_of(pick: bool, full: bool, home: bool) -> Back {
+    if pick { Back::Pick } else if full { Back::Full } else if !home { Back::Home } else { Back::Leave }
+}
+
 /// 줄여 보는 탭의 카드 폭(데스크톱 1단 배치의 본문 폭 -- page.rs Narrow · 창 1200) · 계좌 본문 높이(page.rs ACC_H 좁은 쪽 − 머리)
 const ACC_H: f64 = 959.0;
 /// 구역 쌓기: 화면 옆 여백 · 구역 사이 · 이어 붙인 상자 사이 · 키우는 한도
@@ -438,6 +456,13 @@ pub const BARS: f64 = 14.0;
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test]
+    fn back_closes_innermost_first() {
+        assert_eq!(back_of(true, true, false), Back::Pick);
+        assert_eq!(back_of(false, true, false), Back::Full);
+        assert_eq!(back_of(false, false, false), Back::Home);
+        assert_eq!(back_of(false, false, true), Back::Leave);
+    }
     #[test]
     fn rows_tile_without_gaps() {
         // 세로: 머리 → 차트 → 도구 → 탭이 빈틈·겹침 없이 화면을 채우고, 누르는 줄은 44pt 이상

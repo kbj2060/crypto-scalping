@@ -81,6 +81,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some(e) = ctx.multi_touch().filter(|_| self.ph.tab == 0).and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
+        // 폰 «뒤로»(winit 안드로이드 = BrowserBack) · PC 창 = Esc
+        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) && !self.ph.back() { leave(); }
         self.pump();
         self.ph.ui(ui, TOP, BOTTOM, frame.info().cpu_usage.map(|s| s * 1000.0));
         self.wants(&ctx);
@@ -188,6 +190,20 @@ fn orient(land: bool) {
         Ok(())
     });
 }
+
+/// 닫을 것이 없을 때의 «뒤로» = 앱을 뒤로 보낸다(Activity.moveTaskToBack -- 끝내지 않는다 · 다시 열면 그대로)
+#[cfg(target_os = "android")]
+fn leave() {
+    let Some(app) = APP.get() else { return };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let act = unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        env.call_method(&act, jni::jni_str!("moveTaskToBack"), jni::jni_sig!((jboolean) -> jboolean), &[jni::JValue::Bool(true)])?;
+        Ok(())
+    });
+}
+#[cfg(not(target_os = "android"))]
+fn leave() {}
 
 fn options() -> eframe::NativeOptions {
     eframe::NativeOptions {
