@@ -152,7 +152,8 @@ impl St {
     /// web.rs on_get: 코인을 바꾸기 전에 나간 응답이면 참(버린다)
     pub fn stale(&mut self, kind: &str) -> bool {
         // kind = «차례|종류|주소»(web.rs on_get) · 모르는 요청(기록 전 · 같은 주소 두 번 기다림의 둘째)은 지금 것으로 본다
-        self.sent_gen.remove(kind).is_some_and(|g| g != self.coin_gen)
+        // 12-07: 주소에 코인이 없는 답(계좌·매크로·뉴스 …)은 코인과 무관하니 버리지 않는다 -- 버리면 그 칸의 «답 기다림»이 안 풀려 멈췄다(매크로 xyz · 계좌 새로고침 단추)
+        self.sent_gen.remove(kind).is_some_and(|g| g != self.coin_gen) && (kind.contains("asset=") || kind.contains("symbol="))
     }
 
     // ── 테마 ──
@@ -913,6 +914,9 @@ mod t {
         assert!(!s.stale("0|History|/api/market-history?asset=sol"), "새 코인 답이 먼저 와도 받는다");
         assert!(s.stale("0|History|/api/market-history?asset=eth"), "옛 코인 답은 버린다");
         assert!(!s.stale("0|History|/api/unknown"), "모르는 요청은 받는다");
+        s.sent(["0|AccAcct|/api/binance-account".to_string()].into_iter());
+        assert!(s.pick("eth"));
+        assert!(!s.stale("0|AccAcct|/api/binance-account"), "코인 없는 주소는 코인을 바꿔도 받는다");
     }
 
     use super::*;
@@ -1160,7 +1164,7 @@ mod t {
     fn switch_requests() {
         let mut ch = crate::Chart::new(crate::feed::Feed::new("eth", "ETHUSDT", crate::feed::Source::Poll, crate::feed::Urls::default(), true), crate::default_cfg(36.0, 1751.0, 844.0, -540), eframe::egui::pos2(8.0, 52.0), eframe::egui::Color32::BLACK);
         ch.feed.tick(1e6, false, false);
-        let sent: Vec<String> = ch.feed.out.iter().filter_map(|r| match r { crate::feed::Req::Get { kind, .. } => Some(format!("{kind:?}")), _ => None }).collect();
+        let sent: Vec<String> = ch.feed.out.iter().filter_map(|r| match r { crate::feed::Req::Get { kind, url } => Some(format!("0|{kind:?}|{url}")), _ => None }).collect();
         assert!(!sent.is_empty());
         let mut s = St::new();
         s.sent(sent.clone().into_iter());
@@ -1174,8 +1178,8 @@ mod t {
         assert!(matches!(ch.feed.out[0], crate::feed::Req::WsClose), "{urls:?}");
         assert!(urls.iter().any(|u| u.contains("SOLUSDT") || u.contains("asset=sol") || u.contains("solusdt")) && !urls.iter().any(|u| u.contains("ETHUSDT") || u.contains("asset=eth") || u.contains("ethusdt")), "{urls:?}");
         // 바꾸기 전에 나간 응답(같은 종류 수만큼) 버림 · 그 뒤 것은 받음
-        for k in &sent { assert!(s.stale(k), "{k}"); }
-        assert!(!s.stale(&sent[0]));
+        for k in &sent { assert_eq!(s.stale(k), k.contains("asset=") || k.contains("symbol="), "{k} -- 코인 주소만 버림(12-07)"); }
+        assert!(sent.iter().any(|k| k.contains("asset=")) && !s.stale(&sent[0]));
         assert!(!s.pick("sol") && !s.pick("hype"));
     }
 
