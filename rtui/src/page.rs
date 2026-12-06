@@ -85,23 +85,24 @@ impl L {
     pub fn new(vw: f64, vh: f64) -> Self {
         let mode = Mode::of(vw, vh).unwrap_or(Mode::Fit);
         if mode == Mode::Fit {
-            let (w, card_h) = (vw - 135.0, vh - 72.0);
-            let chart = [113.0, 136.0, w - 34.0, card_h - 81.0];
+            // 12-06 펜 메모 «카드 테두리 제거 · 판 전체에 내용을 채워»: 판 = 레일 오른쪽 ~ 창 오른쪽 끝(원본 카드 = 96 · 창 − 135) · 차트 = 판 안쪽 12(원본 17)
+            let (x, w, card_h) = (RAIL_W, vw - RAIL_W, vh - 72.0);
+            let chart = [x + 12.0, 136.0, w - 24.0, card_h - 81.0];
             let sw = ((chart[2] - 20.0) * 0.25).round() + 35.0;
             let sx = chart[0] + chart[2] - sw;
             let s1 = [sx, 140.0, sw, chart[3] - 542.0];
             let mc = [sx + 1.0, s1[1] + s1[3] + 17.0, sw - 16.0];
             let lad = ((vh - APP_H - 10.0 - 130.0) * 4.0 / 6.0 - 70.0).round().clamp(300.0, 900.0);
-            return L { mode, mt_one: false, x: X, w, card_h, hs: [card_h; 5], bdy: BODY_DY, dy: 0.0, lock_y: LOCK_Y, chart, s1, mc, fc: [mc[0], mc[1] + 132.0, mc[2]], row: [vw - 39.0, 26.0], mth: [vw - 90.0, 88.0], ind: [sx - 29.0, 144.0], lad, fpw: None };
+            return L { mode, mt_one: false, x, w, card_h, hs: [card_h; 5], bdy: BODY_DY, dy: 0.0, lock_y: LOCK_Y, chart, s1, mc, fc: [mc[0], mc[1] + 132.0, mc[2]], row: [vw - 39.0, 26.0], mth: [vw - 90.0, 88.0], ind: [sx - 29.0, 144.0], lad, fpw: None };
         }
         let bdy = BODY_DY + 17.0;
         let (x, w, chart, s1, mc, ind, fp_h, mt_b) = if mode == Mode::Wide {
-            let w = vw - 135.0;
-            let chart = [X + 17.0, 168.0, w - 34.0, 872.0];
+            let w = vw - RAIL_W; // 12-06 카드 테 제거(fit1 과 같이)
+            let chart = [RAIL_W + 12.0, 168.0, w - 24.0, 872.0];
             let sw = ((chart[2] - 20.0) * 0.25).round() + 35.0;
             let sx = chart[0] + chart[2] - sw;
             let s1 = [sx, chart[1] + 4.0, sw, chart[3] - 542.0];
-            (X, w, chart, s1, [sx + 17.0, s1[1] + s1[3] + 17.0, sw - 16.0], [sx - 29.0, chart[1] + 8.0], chart[1] + chart[3] + 33.0 - FP_Y, MT_BODY2)
+            (RAIL_W, w, chart, s1, [sx + 17.0, s1[1] + s1[3] + 17.0, sw - 16.0], [sx - 29.0, chart[1] + 8.0], chart[1] + chart[3] + 33.0 - FP_Y, MT_BODY2)
         } else {
             let w = (vw - 135.0).min(1352.0);
             let x = X + ((vw - 135.0 - w) / 2.0).max(0.0);
@@ -110,10 +111,11 @@ impl L {
             let mc = [chart[0], s1[1] + s1[3] + 28.0, chart[2]];
             (x, w, chart, s1, mc, [chart[0] + chart[2] - 8.9, chart[1] + 16.0], 0.0, if vw > 1500.0 { MT_BODY2N } else { MT_BODY1 })
         };
+        let r_end = if mode == Mode::Wide { vw - 39.0 } else { x + w }; // 맨 위 줄 오른쪽 끝 = 원본 카드 오른쪽(2단은 판이 창 끝까지라 창 − 39 그대로)
         let fc = [mc[0], mc[1] + if mode == Mode::Wide { 132.0 } else { MC_WIDE_H }, mc[2]];
         let fp_h = if mode == Mode::Wide { fp_h } else { fc[1] + 378.9 + 17.0 - FP_Y }; // 1단 = ⑤ 바닥 + 17(⑤ 높이는 그린 뒤 Page 가 고친다)
         L { mode, mt_one: vw <= 1500.0, x, w, card_h: fp_h, hs: [fp_h, bdy + mt_b + 17.0, bdy + crate::news::natural(chart[2]).0 + 17.0, 0.0, ACC_H[(w < 1270.0) as usize]], bdy, dy: 10.0, lock_y: FP_Y, chart, s1, mc, fc,
-            row: [x + w, 26.0], mth: [x + w - 51.0, 98.0], ind, lad: 560.0, fpw: None }
+            row: [r_end, 26.0], mth: [r_end - 51.0, 98.0], ind, lad: 560.0, fpw: None }
     }
     pub fn fit(&self) -> bool { self.mode == Mode::Fit }
 }
@@ -338,7 +340,7 @@ impl Page {
         let bar_dy = if narrow { (LOCK_Y - y) as f32 } else { 0.0 };
         let top = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_page_top")));
         if !narrow && !wide {
-            let bar = Rect::from_min_size(pos2(X as f32, 0.0), vec2(l.w as f32, APP_H as f32));
+            let bar = Rect::from_min_size(pos2(l.x as f32, 0.0), vec2(l.w as f32, APP_H as f32));
             if lt { top.rect_filled(bar, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(&top.with_clip_rect(bar), sr); }
         }
         if !crate::ord::on() && !wide { self.order_link(ui, &top, pos2(l.row[0] as f32, bar_dy)); } // 맨 위 줄 위 빈 띠(원본 header.top 위 안쪽 10 -- 화면 0~15) · ?orders=1 이면 주문 칸이 차트 위에
@@ -405,7 +407,7 @@ impl Page {
         self.l = l;
         for c in &mut self.cards { size(c.k, &mut c.ch, &l); c.ch.feed.dirty = true; }
         self.opt_at = f64::NEG_INFINITY; // Option 높이 다시 재기
-        crate::head::set_top(l.x, l.w, l.mode == Mode::Narrow);
+        if l.mode == Mode::Narrow { crate::head::set_top(l.x, l.w, true); } else { crate::head::set_top(l.x + 12.0, l.row[0] - l.x - 12.0, false); } // 2단 = 판 안쪽 12(차트와 같은 왼쪽 -- 레일 선에 붙지 않게) ~ 맨 위 줄 오른쪽 끝(알림 단추)
         crate::news::set_natural(!l.fit());
         crate::fc::set_wide(l.mode == Mode::Narrow);
         crate::ordui::set_one(l.mode == Mode::Narrow);
@@ -416,7 +418,9 @@ impl Page {
         let off = |x: f64, yy: f64| pos2(x as f32, (yy - y) as f32);
         if lt { p.rect_filled(sr, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(p, sr); }
         if wide { p.rect_filled(sr, 0.0, crate::draw::rgba(crate::fp::Col::ChartBg, 1.0)); return; } // 카드 = 창 전체(테·둥근 모서리·그림자 없음 · 바탕 --chart-bg)
+        // 12-06 펜 메모 «실제 카드처럼 테두리를 두는 걸 제거»(2단 -- fit1 · 높이 < 900): 카드 면·테·그림자 없이 판 하나 -- 구역 사이는 가는 선 하나(카드 사이 틈 가운데) · 1단은 원본 카드 그대로
         for (k, top) in t.iter().enumerate() {
+            if l.mode != Mode::Narrow { if k > 0 { p.line_segment([off(l.x, top - GAP / 2.0), off(l.x + l.w, top - GAP / 2.0)], Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0))); } continue; }
             let r = Rect::from_min_size(off(l.x, *top), vec2(l.w as f32, (if k == 3 { self.opt_h } else { l.hs[k] }) as f32));
             if lt { p.rect(r, 18.0, Color32::from_rgba_unmultiplied(255, 255, 255, 107), Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside); } else { panel_dark(p, r); }
         }
@@ -875,11 +879,12 @@ mod t {
 
     fn fx() -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/page_js.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     /// 어긋난 상자 목록(±1px) -- 원본 실측(js) 에 없는 이름은 실패
+    /// 12-06 카드 테 제거(2단 = 판이 레일 ~ 창 끝): 가로(x·w)는 원본과 일부러 다르다 → 세로(y·h)만 맞댄다
     fn diff(rt: &[(&str, [f64; 4])], js: &Value) -> Vec<String> {
         rt.iter().filter_map(|(n, r)| {
             let Some(e) = js["boxes"][*n].as_array() else { return Some(format!("{n}: 원본 상자 없음")) };
             let e: Vec<f64> = e.iter().map(|v| v.as_f64().unwrap()).collect();
-            (r.iter().zip(&e).any(|(a, b)| (a - b).abs() > 1.0)).then(|| format!("{n}: rtui {r:?} vs 원본 {e:?}"))
+            ([1, 3].iter().any(|&i| (r[i] - e[i]).abs() > 1.0)).then(|| format!("{n}: rtui {r:?} vs 원본 {e:?}"))
         }).collect()
     }
 
@@ -894,8 +899,10 @@ mod t {
         // 문서 높이 = 마지막 카드 바닥 + 아래 여백
         assert!((tops(&L::new(1920.0, 1080.0), js["boxes"]["optCard"][3].as_f64().unwrap())[4] + 1008.0 + FOOT - js["doc_h"].as_f64().unwrap()).abs() <= 1.0, "문서 높이");
         // 양성 대조 둘: 카드 하나 자리를 밀면 · 높이를 바꾸면 잡는다
-        let mut a = rt.clone(); a.iter_mut().find(|b| b.0 == "s1").unwrap().1[0] += 2.0;
+        let mut a = rt.clone(); a.iter_mut().find(|b| b.0 == "s1").unwrap().1[1] += 2.0;
         assert_eq!(diff(&a, &js).len(), 1, "s1 을 2px 밀면 한 줄");
+        let f = &rt.iter().find(|b| b.0 == "fpCard").unwrap().1;
+        assert_eq!((f[0], f[2]), (RAIL_W, 1920.0 - RAIL_W), "판 = 레일 오른쪽 ~ 창 끝");
         let mut b = rt.clone(); b.iter_mut().find(|b| b.0 == "newsCard").unwrap().1[3] -= 16.0;
         assert_eq!(diff(&b, &js).len(), 1, "News 카드 높이를 바꾸면 한 줄");
         eprintln!("page layout: 상자 {} 개 ±1px", rt.len());
@@ -911,16 +918,18 @@ mod t {
             let (vw, vh) = name.split_once('x').map(|(a, b)| (a.parse::<f64>().unwrap(), b.parse::<f64>().unwrap())).unwrap();
             let e = |k: &str| -> Vec<f64> { js[k].as_array().map_or(vec![], |a| a.iter().map(|v| v.as_f64().unwrap()).collect()) }; // 없는 상자(1단 머리 Macro 요약) = 안 맞댐
             let rt: std::collections::HashMap<&str, [f64; 4]> = boxes_at(vw, vh).into_iter().collect();
+            // 12-06 2단 = 카드 테 제거로 가로가 원본과 다르다 -- 가로 값은 1단만 맞댄다(세로는 전부)
+            let hz = Mode::of(vw, vh) == Some(Mode::Narrow);
             let mut cmp = |k: &str, got: Vec<f64>, want: Vec<f64>| if got.iter().zip(&want).any(|(a, b)| (a - b).abs() > 1.0) { bad.push(format!("{name} {k}: rtui {got:?} vs 원본 {want:?}")); };
             let has = |k: &str| js[k].is_array();
-            for k in ["fpCard", "mtCard", "newsCard", "acctCard"] { let (r, j) = (rt[k], e(k)); cmp(k, vec![r[0], r[2], r[3]], vec![j[0], j[2], j[3]]); }
-            for k in ["chart", "s1", "mc", "mtBody", "newsBody"] { let r = rt[k]; cmp(k, r.to_vec(), e(k)); }
-            let r = rt["fc"]; cmp("fc", r[..3].to_vec(), e("fc"));
-            for k in ["mth", "ind"].into_iter().filter(|k| has(k)) { let (r, j) = (rt[k], e(k)); cmp(k, vec![r[0], r[1]], vec![j[0] + j[2], j[1]]); }
+            for k in ["fpCard", "mtCard", "newsCard", "acctCard"] { let (r, j) = (rt[k], e(k)); if hz { cmp(k, vec![r[0], r[2], r[3]], vec![j[0], j[2], j[3]]); } else { cmp(k, vec![r[3]], vec![j[3]]); } }
+            for k in ["chart", "s1", "mc", "mtBody", "newsBody"] { let (r, j) = (rt[k], e(k)); if hz { cmp(k, r.to_vec(), j); } else { cmp(k, vec![r[1], r[3]], vec![j[1], j[3]]); } }
+            let (r, j) = (rt["fc"], e("fc")); if hz { cmp("fc", r[..3].to_vec(), j); } else { cmp("fc", vec![r[1]], vec![j[1]]); }
+            for k in ["mth", "ind"].into_iter().filter(|k| has(k)) { let (r, j) = (rt[k], e(k)); if hz || k == "mth" { cmp(k, vec![r[0], r[1]], vec![j[0] + j[2], j[1]]); } else { cmp(k, vec![r[1]], vec![j[1]]); } }
             if !has("mth") { assert_eq!(Mode::of(vw, vh), Some(Mode::Narrow), "{name}: 머리 Macro 요약 없음 = 1단만"); n1 += 1; }
             let (r, j) = (rt["bell"], e("bell")); cmp("bell", vec![r[0]], vec![j[0] + j[2]]); // 위 = 앱바(sticky · 흐름 따라 1~10 흔들림 -- 오른쪽 끝만)
             // 잠금·보기 단추 = fit1 만(상수 = 힌팅 full 글 폭 -- fit1 밖 크기는 힌팅 없음으로 재서 글 폭이 다르다 · 그 자리는 살아 있는 대조 PAGE_VIEW 가 본다)
-            if Mode::of(vw, vh) == Some(Mode::Fit) { for k in ["lock", "tabView"] { let (r, j) = (rt[k], e(k)); cmp(k, vec![r[0], r[1]], vec![j[0], j[1]]); } }
+            if Mode::of(vw, vh) == Some(Mode::Fit) { for k in ["lock", "tabView"] { let (r, j) = (rt[k], e(k)); cmp(k, vec![r[0] + X - RAIL_W, r[1]], vec![j[0], j[1]]); } } // 판이 24 왼쪽으로
         }
         assert!(bad.is_empty(), "{} 어긋남:\n{}", bad.len(), bad.join("\n"));
         assert!(n1 >= 8, "1단 크기 {n1}");
