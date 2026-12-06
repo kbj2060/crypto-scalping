@@ -110,7 +110,7 @@ pub fn qi_now() -> Option<f64> { fresh(|t| t.qi).flatten().filter(|q| q.abs() >=
 pub fn draw_now(g: &Geo) -> (Vec<Prim>, Option<Info>) { draw_now_in(g, span(g)) }
 /// 받은 띠의 (지난 창 중간가 최저, 최고, 호가 칸) -- 틱 보기 «호가» 기둥이 제 세로 범위로 쓴다(12-01 · 없으면 None)
 pub fn mid_range() -> Option<(f64, f64, f64)> { ST.with(|t| t.borrow().ras.as_ref().and_then(|(r, _)| mid_of(r))) }
-/// 긴 띠의 같은 값(틱 보기 바닥 띠 세로 범위) -- fine = 촘촘한 띠 · (k, skip) = 오른쪽 끝에서 skip 열 앞까지 k 열만(휠 확대·끌기 · tail)
+/// 긴 띠의 같은 값(틱 보기 호가 띠 세로 범위) -- fine = 촘촘한 띠 · (k, skip) = 오른쪽 끝에서 skip 열 앞까지 k 열만(휠 확대·끌기 · tail)
 pub fn long_range(fine: bool, k: usize, skip: usize) -> Option<(f64, f64, f64)> { ST.with(|t| long_of(&t.borrow(), fine).and_then(|(r, _)| mid_of(&tail(r, k, skip)))) }
 /// 긴 띠 (첫 열 시각, 열 초, 열 수) -- 틱 보기 띠 끌기가 시각으로 창을 붙든다 · 촘촘한 띠를 쓸지 고른다
 pub fn long_meta(fine: bool) -> Option<(f64, f64, usize)> { ST.with(|t| long_of(&t.borrow(), fine).map(|(r, _)| (r.t0, r.dt, r.cols))) }
@@ -192,7 +192,7 @@ pub fn draw(g: &Geo, r: &Ras, scale: f64) -> (Vec<Prim>, Info) { draw_in(g, r, s
 fn draw_in(g: &Geo, r: &Ras, scale: f64, (x0, x1): (f64, f64), stretch: bool) -> (Vec<Prim>, Info) {
     let (top, bot) = (g.mt, g.plot_bottom);
     let wf = (x1 - x0).floor().max(1.0) as usize;
-    let (w, sx) = if stretch && wf > r.cols { (r.cols, (x1 - x0) / r.cols as f64) } else { (wf, 1.0) }; // 틱 보기 바닥 띠(~1800px · 900열) -- 빈 1px 줄무늬 대신 열을 늘림
+    let (w, sx) = if stretch && wf > r.cols { (r.cols, (x1 - x0) / r.cols as f64) } else { (wf, 1.0) }; // 틱 보기 호가 띠(열보다 넓은 플롯) -- 빈 1px 줄무늬 대신 열을 늘림
     let bs = r.bs.max(g.row_size);
     let k_of = |i: usize| (((r.blo + i as f64) * r.bs + r.bs / 2.0 + g.off + 1e-9) / bs).floor() as i64;
     let k_lo = k_of(0);

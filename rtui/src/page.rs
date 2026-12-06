@@ -421,10 +421,13 @@ impl Page {
         if lt { p.rect_filled(sr, 0.0, Color32::from_rgb(0xdf, 0xe4, 0xee)); } else { page_bg(p, sr); }
         if wide { p.rect_filled(sr, 0.0, crate::draw::rgba(crate::fp::Col::ChartBg, 1.0)); return; } // 카드 = 창 전체(테·둥근 모서리·그림자 없음 · 바탕 --chart-bg)
         // 12-06 펜 메모 «실제 카드처럼 테두리를 두는 걸 제거»(2단 -- fit1 · 높이 < 900): 카드 면·테·그림자 없이 판 하나 -- 구역 사이는 가는 선 하나(카드 사이 틈 가운데) · 1단은 원본 카드 그대로
-        for (k, top) in t.iter().enumerate() {
-            if l.mode != Mode::Narrow { if k > 0 { p.line_segment([off(l.x, top - GAP / 2.0), off(l.x + l.w, top - GAP / 2.0)], Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0))); } continue; }
-            let r = Rect::from_min_size(off(l.x, *top), vec2(l.w as f32, (if k == 3 { self.opt_h } else { l.hs[k] }) as f32));
-            if lt { p.rect(r, 18.0, Color32::from_rgba_unmultiplied(255, 255, 255, 107), Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside); } else { panel_dark(p, r); }
+        if l.mode != Mode::Narrow {
+            for top in &t[1..] { p.line_segment([off(l.x, top - GAP / 2.0), off(l.x + l.w, top - GAP / 2.0)], Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0))); }
+        } else {
+            for (k, top) in t.iter().enumerate() {
+                let r = Rect::from_min_size(off(l.x, *top), vec2(l.w as f32, (if k == 3 { self.opt_h } else { l.hs[k] }) as f32));
+                if lt { p.rect(r, 18.0, Color32::from_rgba_unmultiplied(255, 255, 255, 107), Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside); } else { panel_dark(p, r); }
+            }
         }
         use crate::fp::Col::{Muted, Text};
         let text = |x: f64, yy: f64, s: &str, z: f32, c: crate::fp::Col, wt: u16| { p.text(off(x, yy), egui::Align2::LEFT_TOP, s, crate::draw::fid(z, wt), crate::draw::rgba(c, 1.0)); };
@@ -582,7 +585,7 @@ impl Page {
     fn scroll(&mut self, ui: &egui::Ui, view_h: f64) {
         let y = self.y;
         let at = |q: Pos2, r: [f64; 4]| { let (x, yy) = (q.x as f64, q.y as f64 + y); x >= r[0] && x < r[0] + r[2] && yy >= r[1] && yy < r[1] + r[3] };
-        let side = if crate::tick::on() { self.l.chart[2] } else { self.cards[0].ch.geo.map_or(self.l.chart[2], |g| g.side_x) }; // 틱 보기 = 상자 전체(칸·바닥 띠 휠 확대 -- tick.rs)
+        let side = if crate::tick::on() { self.l.chart[2] } else { self.cards[0].ch.geo.map_or(self.l.chart[2], |g| g.side_x) }; // 틱 보기 = 상자 전체(칸·호가 띠 휠 확대 -- tick.rs)
         let news = crate::news::list_rect().map(|r| [self.l.chart[0] + r[0], tops(&self.l, self.opt_h)[2] + self.l.bdy + r[1], r[2], r[3]]);
         let acc = crate::acc::list_rect().map(|r| [self.l.x + r[0], tops(&self.l, self.opt_h)[4] + self.l.bdy + r[1], r[2], r[3]]); // 12-03 고른 날 거래 목록(acc.rs)
         let Some(q) = ui.input(|i| i.pointer.hover_pos()) else { return };
