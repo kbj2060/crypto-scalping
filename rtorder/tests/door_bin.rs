@@ -182,10 +182,14 @@ fn binary_door_serves_route_fixture_bytes_logs_and_stops() {
             let same = st as u64 == c["status"].as_u64().unwrap() && hdr(&h, "content-type").as_deref() == c["content_type"].as_str()
                 && hdr(&h, "cache-control").as_deref() == c["cache_control"].as_str() && hdr(&h, "allow").as_deref() == c["allow"].as_str()
                 && ms0(&body) == ms0(c["body"].as_str().unwrap());
-            if !same {
+            if name == "sub_removed_rule_sol" { // 2026-12-07 5종목: SOL 주문은 bad_asset 으로 거절(원본 removed_option) -- route_fixture 와 같은 예외
+                assert!(st == 400 && body.contains("\"bad_asset\""), "{name}: {st} {body}");
+            } else if !same {
                 bad.push(format!("{name}: {st} {body:.200} / py {} {:.200}", c["status"], c["body"].as_str().unwrap()));
             }
             for row in c["log"].as_array().unwrap() {
+                let mut row = row.clone();
+                if name == "sub_removed_rule_sol" { row["error"] = json!("bad_asset"); }
                 let ip = match i % 3 { 0 => "198.51.100.7", 1 => "203.0.113.9", _ => "127.0.0.1" };
                 let ua = if i % 3 == 2 { "" } else { "rtorder-test/1" };
                 want_log.push(json!({"row": row, "ua": ua, "ip": ip}));

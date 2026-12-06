@@ -91,7 +91,7 @@ impl Cfg {
                 .map(|s| s.trim().to_lowercase())
                 .filter(|s| !s.is_empty())
                 .collect(),
-            quote_symbols: env("RTCORE_QUOTE_SYMBOLS", "ethusdc,solusdc,xrpusdc,btcusdc")
+            quote_symbols: env("RTCORE_QUOTE_SYMBOLS", "ethusdc,btcusdc") /* 2026-12-07 5종목 -- sol·xrp 주문 닫음 */
                 .split(',')
                 .map(|s| s.trim().to_lowercase())
                 .filter(|s| !s.is_empty())
