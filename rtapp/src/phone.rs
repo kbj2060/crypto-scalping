@@ -1,7 +1,7 @@
 //! 휴대폰 배치(docs/android_app_design_20261206.md §3) -- rtui 카드를 폰 화면에 놓는다. rtui 는 차트만 그리고(fp::Cfg::phone), 단추·탭은 여기서.
 //! 세로: 머리 줄(코인 · 봉) → 차트 → 도구 줄(구간·청산맵 · LONG/SHORT) → 아래 탭 5. 가로: 머리 줄 하나에 도구까지 넣고 나머지는 전부 차트.
 //! 서버 연결(A1) 전이라 보이는 것은 합성 자료다 -- 연결이 있어야 하는 것(보기 전환·주문·다른 탭)은 잠근 모양으로만 두고 가짜 숫자는 그리지 않는다.
-use eframe::egui::{self, Align2, Color32, CornerRadius, Painter, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, UiBuilder, Vec2, pos2, vec2};
 use rtui::{draw::{fid, rgba, DISPLAY}, fp::Col};
 
 /// 페이지 바닥(DESIGN night-desk) · 차트 바탕(rtui 가 칠한다)
@@ -33,7 +33,8 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 }
 
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
-pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
+pub struct Phone { /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭별 보기(확대 배율 · 밀린 자리) · 내용 높이 */ pub zoom: [(f32, Vec2); 4], pub tab_h: [f32; 4],
+    pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
     pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
@@ -90,7 +91,7 @@ impl Phone {
         let full = ui.ctx().content_rect();
         let l = lay(full, top, bottom);
         ui.painter().rect_filled(full, 0.0, NIGHT);
-        if self.tab == 0 { self.flow(ui, l.chart); } else { self.empty(ui, l.chart); }
+        if self.tab == 0 { self.flow(ui, l.chart); } else if self.tabs.is_some() { self.shrunk(ui, l.chart); } else { self.empty(ui, l.chart); }
         self.bar(ui, &l, cpu_ms);
         if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0)), r.max.x - PAD); } }
         if let Some(r) = l.nav { self.nav(ui, r, bottom); }
@@ -251,6 +252,51 @@ impl Phone {
         }
     }
 
+    /// 나머지 탭 = 데스크톱 카드를 그대로 그려 폰 폭에 맞춰 줄여 보인다(설계 §3 «줄여 보기» · 글자·칸 = 데스크톱과 같은 코드).
+    /// 끌기 = 옮김 · 두 손가락(PC: Ctrl+휠) = 확대 · 두 번 두드리기 = 폭 맞춤 ↔ 제 크기. 카드는 화면 밖 자리(FAR)에 그리고 층째로 옮겨 보인다 --
+    /// ponytail: 그래서 카드 안 누르기(칩·기사 열기·계좌 탭)는 안 된다(rtui 카드는 화면 좌표의 누르기만 안다) -- 탭별 휴대폰 배치를 쓸 때 같이
+    fn shrunk(&mut self, ui: &mut egui::Ui, r: Rect) {
+        const FAR: Pos2 = pos2(0.0, 30000.0);
+        let r = Rect::from_min_max(r.min - vec2(0.0, 38.0), r.max); // 머리 둘째 줄(보기 전환)은 풋프린트 탭 것 -- 그 자리까지 쓴다
+        let (i, now) = (self.tab - 1, self.now);
+        let Some(ch) = self.tabs.as_mut().map(|t| &mut t[i]) else { return };
+        let tw = TAB_W[i];
+        let w = tw as f32 + 2.0 * PAD;
+        let fit = r.width() / w;
+        let (z, pan) = &mut self.zoom[i];
+        let read = (READ / fit).max(1.0); // 처음 = 글이 읽히는 크기(옆으로 밀어 본다) · 두 번 두드리면 폭 맞춤(한눈에)
+        if *z == 0.0 { *z = read; }
+        // 손짓(이 칸 안에서만)
+        let resp = ui.interact(r, ui.id().with(("tab", i)), egui::Sense::click_and_drag());
+        let (zd, wheel, at) = ui.input(|n| (n.zoom_delta(), n.smooth_scroll_delta, n.pointer.hover_pos().filter(|q| r.contains(*q))));
+        let old = *z;
+        if resp.double_clicked() { *z = if *z > 1.0 { 1.0 } else { read }; } else if at.is_some() { *z = (*z * zd).clamp(1.0, 1.5 / fit); }
+        if let Some(q) = at.or(resp.interact_pointer_pos()).filter(|_| *z != old) { let c = q - r.min; *pan = c - (c - *pan) * (*z / old); } // 손가락 아래 점이 그 자리에
+        *pan += resp.drag_delta() + if at.is_some() { wheel } else { Vec2::ZERO };
+        let s = fit * *z;
+        let h = self.tab_h[i].max(200.0);
+        pan.x = pan.x.clamp((r.width() - w * s).min(0.0), 0.0);
+        pan.y = pan.y.clamp((r.height() - h * s - 24.0).min(0.0), 0.0);
+        // 카드 = 제 층에 제 크기로 → 층을 줄이고 옮긴다
+        let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with(("tabcard", i)));
+        let tf = egui::emath::TSTransform::new((r.min + *pan) + vec2(PAD * s, 0.0) - FAR.to_vec2() * s - Pos2::ZERO, s);
+        let clip = tf.inverse() * r;
+        ch.origin = FAR;
+        ch.cfg.w_all = tw;
+        rtui::help::origin(FAR);
+        let got = ui.scope_builder(egui::UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
+            ui.set_clip_rect(clip);
+            match i {
+                0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
+                1 => { let h = rtui::news::natural(tw).0; ch.cfg.h_all = h; rtui::news::ui(ch, ui, now); h }
+                2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui) }
+                _ => { ch.cfg.h_all = ACC_H; rtui::acc::ui(ch, ui, now); ACC_H }
+            }
+        }).inner;
+        if got > 0.0 { self.tab_h[i] = got as f32; }
+        ui.ctx().set_transform_layer(layer, tf);
+    }
+
     /// 아직 서버가 없어 못 그리는 탭 -- 가짜 숫자 대신 무엇이 올 자리인지와 언제 보이는지만
     fn empty(&self, ui: &mut egui::Ui, r: Rect) {
         let p = ui.painter();
@@ -260,6 +306,12 @@ impl Phone {
         txt(p, w.left_bottom() + vec2(0.0, 8.0), Align2::LEFT_TOP, "서버에 연결되면 여기에 표시됩니다.", 12.5, 400, rgba(Col::Muted, 1.0));
     }
 }
+
+/// 줄여 보는 탭의 카드 폭(데스크톱 1단 배치의 본문 폭 -- page.rs Narrow · 창 1200) · 계좌 본문 높이(page.rs ACC_H 좁은 쪽 − 머리)
+const TAB_W: [f64; 4] = [1031.0, 1031.0, 1065.0, 1065.0];
+const ACC_H: f64 = 959.0;
+/// 처음 배율(데스크톱 12px 글 → 7.4pt)
+const READ: f32 = 0.62;
 
 /// 세로 화면 기본 창(봉 수) -- 폰 폭에서 칸 막대가 보이는 넓이(봉 폭 ≥ 14)
 pub const BARS: f64 = 14.0;

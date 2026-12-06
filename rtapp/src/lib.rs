@@ -27,14 +27,14 @@ fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX
 impl App {
     /// 온 답을 카드에 나눠 주고(rtui::route) 500ms 마다 카드들이 물을 것을 낸다 -- 카드 차례: 0 풋프린트(제 체결 소켓) · 1 1초 수급(허브 소켓 주인) · 2 시장 맥락 · 3 예측(허브 «모든 종목» 가격도 받음) = page.rs 와 같은 규칙
     fn pump(&mut self) {
-        let (Some(l), Some(side)) = (self.live.as_mut(), self.ph.side.as_mut()) else { return };
+        let (Some(l), Some(side), Some(tabs)) = (self.live.as_mut(), self.ph.side.as_mut(), self.ph.tabs.as_mut()) else { return };
         let (now, main) = (now_ms(), &mut self.ph.chart);
         self.ph.now = now;
         for ev in l.glue.poll() {
             match ev {
-                glue::Ev::Get { at, kind, body } => rtui::route(if at == 0 { &mut *main } else { &mut side[(at - 1).min(2)] }, &kind, body.as_deref(), now),
+                glue::Ev::Get { at, kind, body } => rtui::route(match at { 0 => &mut *main, 1..=3 => &mut side[at - 1], _ => &mut tabs[(at - 4).min(3)] }, &kind, body.as_deref(), now),
                 glue::Ev::Ws { at: 0, text } => main.feed.on_ws(&text, now),
-                glue::Ev::Ws { text, .. } => { side[0].feed.on_ws(&text, now); if text.starts_with("{\"s\":\"*\"") { side[2].feed.on_ws(&text, now); } }
+                glue::Ev::Ws { text, .. } => { side[0].feed.on_ws(&text, now); if text.starts_with("{\"s\":\"*\"") { side[2].feed.on_ws(&text, now); tabs[2].feed.on_ws(&text, now); } }
                 glue::Ev::WsClose { at: 0 } => main.feed.on_ws_close(),
                 glue::Ev::WsClose { .. } => { side[0].feed.on_ws_close(); side[2].feed.on_ws_close(); }
             }
@@ -45,14 +45,18 @@ impl App {
             main.feed.tick(now, false, w);
             let bar_s = if rtui::fp1m::on() { 60.0 } else { 300.0 * main.view.tf_k as f64 }; // 1단 호가 기둥(page.rs tick 과 같은 줄)
             rtui::bookcol::tick(now, false, &main.feed.asset, &main.feed.urls.api, rtui::bookcol::agg(main.view.bars, bar_s), &mut main.feed.out);
+            rtui::set_cur(rtui::slot::NONE);
             for s in side.iter_mut() { s.feed.tick(now, false, false); }
+            // 나머지 탭 = 보고 있는 것만 묻는다(page.rs tick 의 자리 깃발 -- 뉴스·계좌는 제 깃발일 때만 제 주소를 묻는다)
+            if let Some(i) = self.ph.tab.checked_sub(1) { rtui::set_cur(TAB_SLOT[i]); tabs[i].feed.tick(now, false, false); rtui::set_cur(rtui::slot::MAIN); }
         }
         let (word, col) = match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("연결됨", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) };
         self.ph.tag = Some((if l.glue.link == glue::Link::Ok || l.glue.why.is_empty() { word.to_string() } else { format!("{word} · {}", l.glue.why) }, col));
     }
     /// 이번 장에 쌓인 할 일을 접착으로
     fn flush(&mut self) {
-        let (Some(l), Some(side)) = (self.live.as_mut(), self.ph.side.as_mut()) else { return };
+        let (Some(l), Some(side), Some(tabs)) = (self.live.as_mut(), self.ph.side.as_mut(), self.ph.tabs.as_mut()) else { return };
+        for (i, t) in tabs.iter_mut().enumerate() { l.glue.exec(i + 4, std::mem::take(&mut t.feed.out), false); }
         l.glue.exec(0, std::mem::take(&mut self.ph.chart.feed.out), true);
         for (i, s) in side.iter_mut().enumerate() { l.glue.exec(i + 1, std::mem::take(&mut s.feed.out), i == 0); }
         rtui::tick::take_out(); // 틱 주문 칸 기억(Store) -- ponytail: 앱 저장은 아직 없다
@@ -62,7 +66,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Some(e) = ctx.multi_touch().and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
+        if let Some(e) = ctx.multi_touch().filter(|_| self.ph.tab == 0).and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
         self.pump();
         self.ph.ui(ui, TOP, BOTTOM, frame.info().cpu_usage.map(|s| s * 1000.0));
         self.flush();
@@ -89,7 +93,9 @@ fn save_png(_: &str, _: &egui::ColorImage) {}
 fn get_of(v: &serde_json::Value, k: &str) -> Option<serde_json::Value> { Some(v[k].clone()).filter(|v| !v.is_null()) }
 
 /// 서버 연결 카드 넷(page.rs card 와 같은 깃발): 풋프린트 = 묻기(Poll · 1주일 늘) · 나머지 = 허브·제 주소
-fn live_cards(l: &Live, cfg: rtui::fp::Cfg) -> (rtui::Chart, [rtui::Chart; 3]) {
+const TAB_SLOT: [u8; 4] = [rtui::slot::NONE, rtui::slot::NEWS, rtui::slot::NONE, rtui::slot::ACC];
+
+fn live_cards(l: &Live, cfg: rtui::fp::Cfg) -> (rtui::Chart, [rtui::Chart; 3], [rtui::Chart; 4]) {
     use rtui::feed::{Feed, Source, Urls};
     let (asset, (sym, dp, unit)) = ("eth", rtui::asset_cfg("eth").unwrap()); // ponytail: 코인 고정 -- 코인 바꾸기는 머리 줄 작업 때
     let urls = || { let d = Urls::default(); Urls { api: l.glue.api().to_string(), trade_ws: l.glue.trade_ws().map_or(d.trade_ws, str::to_string), hub: d.hub } };
@@ -97,7 +103,13 @@ fn live_cards(l: &Live, cfg: rtui::fp::Cfg) -> (rtui::Chart, [rtui::Chart; 3]) {
     let (mut main, mut s1, mut mc, mut fc) = (mk(Source::Poll, true), mk(Source::Push, false), mk(Source::Push, false), mk(Source::Push, false));
     main.view.bars = phone::BARS;
     (s1.feed.s1_only, mc.feed.mc_only, fc.feed.dirs_only) = (true, true, true);
-    (main, [s1, mc, fc])
+    // 나머지 탭(page.rs card 의 Mt·News·Opt·Acc 깃발)
+    let (mut mt, news, mut opt, acc) = (mk(Source::Push, false), mk(Source::Push, false), mk(Source::Push, false), mk(Source::Push, false));
+    mt.feed.mt = Some(Box::default());
+    (opt.feed.opt.on, opt.feed.opt.ck) = (true, 1.0);
+    rtui::news::start(); rtui::news::set_natural(true); rtui::acc::start();
+    rtui::set_cur(rtui::slot::MAIN);
+    (main, [s1, mc, fc], [mt, news, opt, acc])
 }
 
 /// 합성 자료(서버 주소가 없을 때): rtui 시험 입력을 그대로 싣는다 -- (차트, 카드 자료가 지어진 시각, 청산 아랫줄 자료)
@@ -133,10 +145,10 @@ fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> Ap
     let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
     (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
     let live = glue::Cfg::load().map(|c| Live { glue: glue::Glue::new(c, cc.egui_ctx.clone()), at: 0.0 });
-    let (chart, side, demo_now, x) = match &live { Some(l) => { let (m, s) = live_cards(l, cfg); (m, Some(s), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, t, Some(x)) } };
+    let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     rtui::liqv::set_phone(true);
-    let mut ph = phone::Phone { chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { tabs, zoom: [(0.0, eframe::egui::Vec2::ZERO); 4], tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     App { ph, live, shot, frames: 0 }
 }
