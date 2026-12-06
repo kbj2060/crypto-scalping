@@ -118,4 +118,4 @@ Macro Trend(11-29): ⬜ 20 → 18 · ✅ 12줄. `?card=mt` = mt.rs(renderMacroTr
 - 확인 결과(12-07):
   - `/api/dir-signals` -- 원본도 받기만 하고 안 그린다(fcRowHtml 의 `ds` 는 10-28 «4~13주 칸 뺌» 뒤 쓰는 곳 없음) → 안 옮김.
   - `/api/chart-markers` -- 응답의 `events` 가 늘 빈 배열(rtserve signals.rs · 원본 그대로)이라 원본도 삼각형·툴팁 줄을 안 그린다 → 안 옮김.
-  - `/api/vol-forecast` -- 살아 있는 쓰임은 «4h 예측» 줄 툴팁의 변동성 글 하나(차트 띠·가격 경로는 `BOX_ON_CHART=false` 로 죽음) → **옮김**: Feed Kind::Vol4h(5분 · eth·xrp·btc·sol) · `fc::vol_tip` · 그 줄에 올리면 툴팁 네 줄(시험 `fc::t::vol_tip_lines`). 원본 그 줄 title 의 나머지 글(방향 예측 설명)은 안 옮김.
+  - `/api/vol-forecast` -- 남은 쓰임은 «4h 예측» 줄 툴팁의 변동성 글 하나였다. 한 번 옮겼다가(PR 255) 같은 날 뺌: 4시간 변동성은 사용자 지시로 뺀 칸이고, 서버 모델 폴더에도 qx4.json·svm_*.json 이 없어 늘 `artifact_missing` → **안 옮김**.

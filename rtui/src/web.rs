@@ -106,7 +106,6 @@ pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>, url: Option<Str
         "PredRec" => c.feed.on_pred(body.as_deref()),
         "Trend" => c.feed.on_fc(feed::Kind::Trend, body.as_deref()),
         "Tex" => c.feed.on_fc(feed::Kind::Tex, body.as_deref()),
-        "Vol4h" => c.feed.on_fc(feed::Kind::Vol4h, body.as_deref()),
         "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body.as_deref()),
         "Band" => c.feed.on_fc(feed::Kind::Band, body.as_deref()),
         "Radar" => c.feed.on_fc(feed::Kind::Radar, body.as_deref()),
