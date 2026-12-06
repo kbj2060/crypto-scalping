@@ -18,3 +18,6 @@
 
 ## 시행 기록
 이 정답지 위 클라우드 보조 비교 4번째 팔(gpt-oss-120b · qwen3.8-27b · gemini 2.5 flash 뒤).
+
+## 덧붙임 2 (계산 전): gemini-2.5-flash 묶음
+- 팔 `oaib10:gemini:gemini-2.5-flash`, 같은 설계·같은 판정: 건당(`oai:gemini:gemini-2.5-flash`, .642) 대비 짝 부트스트랩 10번째 백분위 > −0.03 이면 «묶어도 같다». 사용자 «gemini-2.5-flash 도 묶음으로 테스트하면 정확도가 얼마나 떨어지지?».
