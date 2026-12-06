@@ -57,6 +57,8 @@ const SIZE_BANDS_USD: &[(&str, f64, f64)] = &[
     ("soxlusdt", 3_900.0, 36_000.0),
     ("skhynixusdt", 700.0, 4_300.0),
     ("muusdt", 700.0, 5_400.0),
+    ("qqqusdt", 7_700.0, 51_000.0), // 2026-12-07 rtcollect tape.rs size_bands 와 같은 값
+    ("spyusdt", 3_800.0, 26_000.0),
 ];
 
 /// server.py liq_events_by · coin_flow.py okx_liq_events 의 deque(maxlen=5000).
@@ -79,7 +81,7 @@ pub const OKX_CT_VALS: &[(&str, f64)] = &[
     ("MU-USDT-SWAP", 1.0),
 ];
 /// 현물이 없는 종목(TradFi 선물) -- coin_flow.py FLOW_SPECS 의 spot=False. 정답지가 대조한다.
-pub const NO_SPOT: &[&str] = &["sndkusdt", "soxlusdt", "skhynixusdt", "muusdt"];
+pub const NO_SPOT: &[&str] = &["sndkusdt", "soxlusdt", "skhynixusdt", "muusdt", "qqqusdt", "spyusdt"];
 /// Bybit 청산을 받는 종목 -- 수집기(live_bybit_liquidation_collector_20261003.py) SYMBOLS 기본값 사본. 파이썬 bybitLiq 는
 /// 이 수집기가 쓴 표만 읽으므로 여기 없는 종목은 파이썬도 늘 빈 목록이다. 정답지가 대조한다.
 // ponytail: 서버가 BYBIT_LIQ_SYMBOLS 환경변수로 수집기 목록을 바꿨다면 어긋난다 -- 그때 이 표를 맞춘다.

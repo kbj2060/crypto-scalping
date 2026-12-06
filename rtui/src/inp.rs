@@ -37,8 +37,9 @@ pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 20] = [
 
 // ── 코인 ──
 /// 흐름 코인(app.js SNAPSHOT_ASSET_KEYS 중 rtui 가 그리는 것 -- HYPE 는 흐름 코인이 아니라 뺌 = 서버가 hidden 으로 내보낸 것과 같다)
-pub const ASSETS: [&str; 8] = ["eth", "btc", "sol", "xrp", "sndk", "soxl", "skhynix", "mu"];
-const STOCK: [&str; 4] = ["sndk", "soxl", "skhynix", "mu"];
+/// 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만»(예전 eth·btc·sol·xrp·sndk·soxl·skhynix·mu)
+pub const ASSETS: [&str; 5] = ["eth", "btc", "soxl", "qqq", "spy"];
+const STOCK: [&str; 3] = ["soxl", "qqq", "spy"];
 
 /// 누르기 자리
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +85,7 @@ pub struct St {
 
 impl St {
     pub fn new() -> Self {
-        Self { line: line_default(), active: "eth".into(), pins: ["eth", "sol", "xrp", "sndk"].map(String::from).to_vec(), nc_at: f64::NEG_INFINITY, ..Default::default() }
+        Self { line: line_default(), active: "eth".into(), pins: ["eth", "btc", "soxl", "qqq", "spy"].map(String::from).to_vec(), nc_at: f64::NEG_INFINITY, ..Default::default() }
     }
     fn get(&mut self, kind: &str, url: String) { self.out.push(json!({"Get": {"kind": kind, "url": url}})); }
     fn post(&mut self, kind: &str, url: &str, body: Option<Value>) { self.out.push(json!({"Post": {"kind": kind, "url": url, "body": body.map(|b| b.to_string())}})); }
@@ -909,9 +910,9 @@ mod t {
         let mut s = St::new();
         s.active = "eth".into();
         s.sent(["0|History|/api/market-history?asset=eth".to_string()].into_iter());
-        assert!(s.pick("sol"));
-        s.sent(["0|History|/api/market-history?asset=sol".to_string()].into_iter());
-        assert!(!s.stale("0|History|/api/market-history?asset=sol"), "새 코인 답이 먼저 와도 받는다");
+        assert!(s.pick("btc"));
+        s.sent(["0|History|/api/market-history?asset=btc".to_string()].into_iter());
+        assert!(!s.stale("0|History|/api/market-history?asset=btc"), "새 코인 답이 먼저 와도 받는다");
         assert!(s.stale("0|History|/api/market-history?asset=eth"), "옛 코인 답은 버린다");
         assert!(!s.stale("0|History|/api/unknown"), "모르는 요청은 받는다");
         s.sent(["0|AccAcct|/api/binance-account".to_string()].into_iter());
@@ -1169,18 +1170,18 @@ mod t {
         let mut s = St::new();
         s.sent(sent.clone().into_iter());
         ch.feed.out.clear();
-        assert!(s.pick("sol"));
-        switch(&mut ch, "sol");
-        assert_eq!(ch.feed.asset, "sol");
-        assert_eq!(ch.cfg.dp, 2);
+        assert!(s.pick("btc"));
+        switch(&mut ch, "btc");
+        assert_eq!(ch.feed.asset, "btc");
+        assert_eq!(ch.cfg.dp, 0);
         ch.feed.tick(1e6 + 1.0, false, false);
         let urls: Vec<String> = ch.feed.out.iter().map(|r| format!("{r:?}")).collect();
         assert!(matches!(ch.feed.out[0], crate::feed::Req::WsClose), "{urls:?}");
-        assert!(urls.iter().any(|u| u.contains("SOLUSDT") || u.contains("asset=sol") || u.contains("solusdt")) && !urls.iter().any(|u| u.contains("ETHUSDT") || u.contains("asset=eth") || u.contains("ethusdt")), "{urls:?}");
+        assert!(urls.iter().any(|u| u.contains("BTCUSDT") || u.contains("asset=btc") || u.contains("btcusdt")) && !urls.iter().any(|u| u.contains("ETHUSDT") || u.contains("asset=eth") || u.contains("ethusdt")), "{urls:?}");
         // 바꾸기 전에 나간 응답(같은 종류 수만큼) 버림 · 그 뒤 것은 받음
         for k in &sent { assert_eq!(s.stale(k), k.contains("asset=") || k.contains("symbol="), "{k} -- 코인 주소만 버림(12-07)"); }
         assert!(sent.iter().any(|k| k.contains("asset=")) && !s.stale(&sent[0]));
-        assert!(!s.pick("sol") && !s.pick("hype"));
+        assert!(!s.pick("btc") && !s.pick("hype"));
     }
 
     /// 팝업·단추 자리: 칩 21개 · 코인 목록 8칸(★ 따로) · 팝업 상자 = 화면 안 · 줄 단추는 오른쪽 끝 붙임
@@ -1191,7 +1192,7 @@ mod t {
         (s.ind, s.pop) = (true, true);
         let o = build(&s, 1912.0, 8.0, 1920.0, 0.0, -540.0, &m);
         assert_eq!(o.hits.iter().filter(|h| matches!(h.1, Hit::Chip(_))).count(), CHIPS.len());
-        assert_eq!(o.hits.iter().filter(|h| matches!(h.1, Hit::Pick(_))).count(), 12); // 고정 4 + 코인 4 + 주식 4
+        assert_eq!(o.hits.iter().filter(|h| matches!(h.1, Hit::Pick(_))).count(), 10); // 고정 5 + 코인 2 + 주식 3 (12-07 5종목)
         let bell = o.hits.iter().find(|h| h.1 == Hit::Bell).unwrap().0;
         assert!((bell[0] + bell[2] - 1912.0).abs() < 1e-9);
         for b in &o.boxes { assert!(b[0] >= 0.0 && b[0] + b[2] <= 1920.0 + 1e-9, "{b:?}"); }

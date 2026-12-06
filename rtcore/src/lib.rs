@@ -112,7 +112,7 @@ impl Cfg {
             okx_ctx_db: env("RTCORE_OKX_CTX_DB", "data/hot/okx_ctx.sqlite"),
             bn_ctx_db: env("RTCORE_BN_CTX_DB", "data/hot/binance_ctx.sqlite"),
             bybit_liq_db: env("RTCORE_BYBIT_LIQ_DB", "data/hot/bybit_liq.sqlite"),
-            tilt_symbols: env("RTCORE_TILT_SYMBOLS", "ethusdt,btcusdt,solusdt,xrpusdt,sndkusdt,soxlusdt,skhynixusdt,muusdt").split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
+            tilt_symbols: env("RTCORE_TILT_SYMBOLS", "ethusdt,btcusdt,soxlusdt,qqqusdt,spyusdt").split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
             depth_rest: env("RTCORE_DEPTH_URL", "https://fapi.binance.com/fapi/v1/depth?symbol={SYM}&limit=1000"),
             ban_file: env("RTCOLLECT_BAN_FILE", "data/live/binance_ban_until"),
         }

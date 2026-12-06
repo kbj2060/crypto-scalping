@@ -62,9 +62,8 @@ const out = { now: NOW, ind: [], coin: [], theme: [], push: [], note: [] };
   const code = [line("const SNAPSHOT_ASSET_KEYS = "), line("let activeSnapshotAsset = "), line("let enabledAssets = "), line("const STOCK_ASSETS = "), fn("assetPins"), fn("assetPinToggle"), fn("assetPopClose"), fn("renderAssetPop"),
     fn("setupAssetPop"), fn("renderSnapshotAssetTabs"), fn("setActiveSnapshotAsset"), fn("escapeHtml")].join("\n");
   const tabs = [...html.slice(html.indexOf('<div id="snapshotAssetTabs"'), html.indexOf("</div>", html.indexOf('<div id="snapshotAssetTabs"'))).matchAll(/data-asset="(\w+)">(\w+)</g)].map((m) => [m[1], m[2]]);
-  if (!html.includes('data-asset="hype"')) throw "hype";
   const stores = [null, '["btc","eth"]', '["mu","soxl","xrp"]', "[]", "{깨짐"];
-  const steps = [["more"], ["pin", "btc"], ["pin", "eth"], ["pick", "soxl"], ["tab", "soxl"], ["more"], ["pin", "soxl"], ["out"], ["tab", "xrp"], ["more"], ["esc"], ["more"], ["more"], ["more"], ["pick", "btc"], ["tab", "btc"], ["more"], ["pin", "mu"], ["pick", "eth"]];
+  const steps = [["more"], ["pin", "btc"], ["pin", "eth"], ["pick", "soxl"], ["tab", "soxl"], ["more"], ["pin", "soxl"], ["out"], ["tab", "qqq"], ["more"], ["esc"], ["more"], ["more"], ["more"], ["pick", "btc"], ["tab", "btc"], ["more"], ["pin", "spy"], ["pick", "eth"]];
   for (const st of stores) {
     const ls = mkStore({ snapPins: st }), doc = evt();
     const mkBtn = ([a, t]) => { const cls = new Set(); return { dataset: { asset: a }, textContent: t, hidden: a === "hype", classList: { toggle(k, on) { if (on) cls.add(k); else cls.delete(k); }, contains: (k) => cls.has(k) }, cls }; };

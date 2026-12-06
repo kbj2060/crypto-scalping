@@ -566,7 +566,7 @@ const MC_POLL_MS: f64 = 1000.0;
 const GEX_POLL_MS: f64 = 60_000.0;
 const CAL_POLL_MS: f64 = 6.0 * 3600e3;
 /// 56 FLOW_ASSETS(시장 맥락이 있는 코인)
-const FLOW: [&str; 8] = ["eth", "btc", "sol", "xrp", "sndk", "soxl", "skhynix", "mu"];
+const FLOW: [&str; 5] = ["eth", "btc", "soxl", "qqq", "spy"]; // 2026-12-07 5종목
 impl Store {
     /// app.js tick(숨으면 아무것도 안 함): refreshMacroCalendar · refreshNews · refreshGex · refreshMarketCtx(흐름 코인만)
     pub fn tick(&mut self, now: f64, hidden: bool, api: &str, asset: &str, out: &mut Vec<Req>) {

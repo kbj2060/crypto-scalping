@@ -372,8 +372,8 @@ type V = Value;
 
 /// 코인별 (리테일 상한, 고래 하한) -- scripts/live_trade_tape_collector size_bands(SIZE_BANDS_USD · 없으면 ETH 1만/10만)
 pub(crate) fn band(symbol: &str) -> (f64, f64) {
-    const B: [(&str, f64, f64); 8] = [("solusdt", 7_500.0, 55_000.0), ("xrpusdt", 3_400.0, 23_000.0), ("btcusdt", 13_000.0, 160_000.0), ("zecusdt", 1_000.0, 6_000.0),
-        ("sndkusdt", 1_000.0, 6_700.0), ("soxlusdt", 3_900.0, 36_000.0), ("skhynixusdt", 700.0, 4_300.0), ("muusdt", 700.0, 5_400.0)];
+    const B: [(&str, f64, f64); 10] = [("solusdt", 7_500.0, 55_000.0), ("xrpusdt", 3_400.0, 23_000.0), ("btcusdt", 13_000.0, 160_000.0), ("zecusdt", 1_000.0, 6_000.0),
+        ("sndkusdt", 1_000.0, 6_700.0), ("soxlusdt", 3_900.0, 36_000.0), ("skhynixusdt", 700.0, 4_300.0), ("muusdt", 700.0, 5_400.0), ("qqqusdt", 7_700.0, 51_000.0), ("spyusdt", 3_800.0, 26_000.0)];
     B.iter().find(|x| x.0 == symbol).map_or((10_000.0, 100_000.0), |x| (x.1, x.2))
 }
 
@@ -518,6 +518,7 @@ pub(crate) fn fp_bucket(sym: &str) -> f64 {
         "xrpusdt" => 0.0003,
         "btcusdt" => 15.0,
         "sndkusdt" | "skhynixusdt" | "muusdt" => 0.2,
+        "qqqusdt" | "spyusdt" => 0.05, // 2026-12-07 rtcore footprint SPECS
         _ => 0.5,
     }
 }
@@ -693,7 +694,7 @@ impl Events {
 }
 
 /// orders.py:338 MARKET_SYMBOLS 값(MARKET_ASSETS 와 같은 순서)
-pub const MARKET_SYMBOL: [&str; 9] = ["ETHUSDT", "SOLUSDT", "BTCUSDT", "XRPUSDT", "HYPEUSDT", "SNDKUSDT", "SOXLUSDT", "SKHYNIXUSDT", "MUUSDT"];
+pub const MARKET_SYMBOL: [&str; 11] = ["ETHUSDT", "SOLUSDT", "BTCUSDT", "XRPUSDT", "HYPEUSDT", "SNDKUSDT", "SOXLUSDT", "SKHYNIXUSDT", "MUUSDT", "QQQUSDT", "SPYUSDT"];
 
 // ───────────────────────── /api/oi-5m (server.py:4363~4411 · oi_5m_buckets 983~1019) ─────────────────────────
 

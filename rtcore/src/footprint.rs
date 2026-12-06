@@ -74,6 +74,8 @@ const SPECS: &[(&str, f64, usize)] = &[
     ("soxlusdt", 0.01, 2),
     ("skhynixusdt", 0.1, 2),
     ("muusdt", 0.05, 2),
+    ("qqqusdt", 0.05, 2), // 2026-12-07 5종목 -- 테이프 칸 0.01 의 5배(≈0.8bp)
+    ("spyusdt", 0.05, 2),
 ];
 
 pub fn spec(symbol: &str) -> Option<(f64, usize)> {

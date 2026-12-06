@@ -596,6 +596,7 @@ pub fn asset_cfg(a: &str) -> Option<(&'static str, usize, &'static str)> {
     Some(match a {
         "eth" => ("ETHUSDT", 1, "ETH"), "sol" => ("SOLUSDT", 2, "SOL"), "btc" => ("BTCUSDT", 0, "BTC"), "xrp" => ("XRPUSDT", 4, "XRP"),
         "sndk" => ("SNDKUSDT", 2, "SNDK"), "soxl" => ("SOXLUSDT", 2, "SOXL"), "skhynix" => ("SKHYNIXUSDT", 2, "SKHYNIX"), "mu" => ("MUUSDT", 2, "MU"),
+        "qqq" => ("QQQUSDT", 2, "QQQ"), "spy" => ("SPYUSDT", 2, "SPY"), // 2026-12-07
         _ => return None,
     })
 }

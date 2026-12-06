@@ -15,6 +15,7 @@ pub fn bucket(symbol: &str) -> f64 {
         "soxlusdt" => 0.01,
         "skhynixusdt" => 0.1,
         "muusdt" => 0.05,
+        "qqqusdt" | "spyusdt" => 0.01, // 2026-12-07 (틱 0.01 ≈ 0.15bp)
         _ => 0.01, // collect(): BUCKETS.get(symbol, 0.01)
     }
 }
@@ -32,6 +33,9 @@ pub fn size_bands(symbol: &str) -> (f64, f64) {
         "soxlusdt" => (3_900.0, 36_000.0),
         "skhynixusdt" => (700.0, 4_300.0),
         "muusdt" => (700.0, 5_400.0),
+        // 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만» -- QQQ·SPY 경계 = 공개 aggTrades 12-01~04 에서 리테일·고래 거래대금 몫이 ETH(19.4%·27.3%)와 같아지는 금액
+        "qqqusdt" => (7_700.0, 51_000.0),
+        "spyusdt" => (3_800.0, 26_000.0),
         _ => (10_000.0, 100_000.0),
     }
 }
