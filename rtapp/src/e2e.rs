@@ -335,7 +335,7 @@ fn account_spans_tabs_and_calendar() {
     let top = r.lay().bar.max.y;
     r.below(top, 10.0, 4, |t: &String| t == "cal", |_| rtui::acc::peek(|s| s.shown.clone()).unwrap());
     assert_eq!(rtui::acc::peek(|s| s.shown.clone()).unwrap(), "cal");
-    let from = r.at.y + 40.0; // 탭 줄 높이(≈30)보다 넉넉히
+    let from = r.at.y + 64.0; // 탭 줄 높이(≈30) + 넓힌 누르는 자리(위아래 ≈17)보다 넉넉히
     let cal = r.below(from, 8.0, 2, |_| false, |_| rtui::acc::peek(|s| (s.shown.clone(), s.back > 0, s.sel.is_some())).unwrap());
     assert!(cal.iter().all(|c| c.0 == "cal"), "달력 안 누르기가 탭을 바꾸면 안 됨: {cal:?}");
     assert!(cal.iter().any(|c| c.1), "달력 «이전 달»: {cal:?}");

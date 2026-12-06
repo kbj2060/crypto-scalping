@@ -375,12 +375,14 @@ impl Phone {
         let r = Rect::from_min_max(r.min - vec2(0.0, 38.0), r.max); // 머리 둘째 줄(보기 전환)은 풋프린트 탭 것 -- 그 자리까지 쓴다
         let (i, now) = (self.tab - 1, self.now);
         let Some(ch) = self.tabs.as_mut().map(|t| &mut t[i]) else { return };
+        let ready = self.tab_h[i] > 300.0; // 캡처용 밀기(jump)는 카드 높이를 안 다음 장부터
         let (mut widths, mut slices) = tab_plan(i, self.tab_h[i]);
         // 자리 재기용(개발): RTAPP_FULL=폭 → 카드 전체를 그 폭으로 한 구역(넓은 창에서 캡처해 구역 자리를 잰다)
         if let Some(w) = std::env::var("RTAPP_FULL").ok().and_then(|v| v.parse::<f32>().ok()) { (widths, slices) = (vec![w as f64], vec![(0, vec![[0.0, 0.0, w + 40.0, 1400.0]])]); }
         let ctx = ui.ctx().clone();
         let tap = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }).filter(|q| r.contains(*q) && !self.pick)
-            .and_then(|q| self.taps.iter().find(|t| t.0.contains(q)).map(|t| (t.2, t.1.inverse() * q)));
+            // 구역 사이 틈(위아래 9)을 누른 것도 가까운 구역 것으로 본다 -- 낮은 칩의 누르는 자리가 구역 밖으로 넓어진다
+            .and_then(|q| self.taps.iter().find(|t| t.0.contains(q)).or_else(|| self.taps.iter().find(|t| t.0.expand2(vec2(0.0, 9.0)).contains(q))).map(|t| (t.2, t.1.inverse() * q)));
         // 카드 그리기(폭마다 한 번) → 그 그림을 걷어 둔다
         let mut shots: Vec<Vec<(Rect, Rect, egui::Shape)>> = vec![]; // (카드가 건 자르기 상자 · 그림 테두리 · 그림)
         for (j, &w) in widths.iter().enumerate() {
@@ -399,7 +401,7 @@ impl Phone {
                 ui.set_clip_rect(clip);
                 match i {
                     0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
-                    1 => { let h = rtui::news::natural(w).0; ch.cfg.h_all = h; rtui::news::ui(ch, ui, now); h }
+                    1 => { ch.cfg.h_all = 9000.0; rtui::news::ui(ch, ui, now); rtui::news::peek(|s| s.list[1] + s.list[3] + 16.0).unwrap_or(0.0) } // 폰 배치: 카드 높이 = 목록 바닥
                     2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui) }
                     _ => { ch.cfg.h_all = acc_h(); rtui::acc::ui(ch, ui, now); ACC_H }
                 }
@@ -426,7 +428,7 @@ impl Phone {
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
             let mut sa = egui::ScrollArea::vertical().id_salt(("tabflow", i));
-            if self.tab_h[i] > 0.0 && let Some(y) = self.jump.take() { sa = sa.vertical_scroll_offset(y); }
+            if ready && let Some(y) = self.jump.take() { sa = sa.vertical_scroll_offset(y); }
             sa.auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
                 let (area, _) = ui.allocate_exact_size(vec2(r.width(), total), Sense::hover());
                 let view = ui.clip_rect();
@@ -483,6 +485,7 @@ const SEAM: f32 = 10.0;
 const SCALE_MAX: f32 = 1.12;
 /// 카드가 폰 배치로 그리는 폭(화면 392 → 배율 ≈ 1.05)
 const MT_W: f32 = 372.0;
+const OPT_W: f32 = 376.0;
 
 type Slice = (usize, Vec<[f32; 4]>);
 /// 탭 i 의 휴대폰 배치 = (카드를 그릴 폭들, 구역들[(몇째 그림, 카드 안 상자 x·y·폭·높이 …)]). h = 지난 장 카드 높이.
@@ -493,8 +496,10 @@ fn tab_plan(i: usize, h: f32) -> (Vec<f64>, Vec<Slice>) {
     let one = |j: usize, q: [f32; 4]| (j, vec![q]);
     match i {
         0 => (vec![MT_W as f64], vec![one(0, [0.0, 0.0, MT_W, h.max(300.0)])]), // 매크로: 카드가 폰 배치로 그린다(rtui mt.rs body_ph) -- 한 구역
-        1 => { let (w, h) = (932.0, h.max(300.0)); (vec![w as f64], vec![one(0, [0.0, 0.0, 380.0, h]), one(0, [412.0, 0.0, w - 412.0, h])]) }
+        1 => (vec![380.0], vec![one(0, [-4.0, 30.0, 388.0, (h - 30.0).max(300.0)])]), // 뉴스: 카드가 폰 배치로 그린다(rtui news.rs body 의 plain 갈래 · 폭 = 요약 폭 380)
         // 옵션: 머리 · 지금(예상 폭) · 행사가 사다리 · 블록 거래 · 심리 · 실현 감마 · 만기 · 순매수 흐름 -- 글 칸은 폭 1352 그림(칸이 넓어 글이 덜 겹친다) · 그림 칸은 폭 1065 그림(덜 줄어든다)
+        // 코인 = 카드가 폰 배치로 그린다(rtui opt.rs card 의 ph 갈래) -- 한 구역 · 주식(CBOE) 판은 아직 잘라 붙이기
+        2 if !rtui::opt::is_eq() => (vec![OPT_W as f64], vec![one(0, [9.0, 26.0, OPT_W - 18.0, (h - 26.0).max(300.0)])]),
         2 => (vec![1065.0, 1352.0], vec![one(0, [16.0, 28.0, 380.0, 34.0]), one(1, [14.0, 64.0, 350.0, 390.0]), one(0, [300.0, 66.0, 436.0, 650.0]), one(1, [936.0, 64.0, 404.0, 380.0]), one(1, [936.0, 514.0, 404.0, 200.0]),
             one(1, [14.0, 514.0, 350.0, 70.0]), one(0, [12.0, 724.0, 512.0, 232.0]), one(0, [542.0, 724.0, 566.0, 232.0])]),
         // 계좌: 순자산 요약 · 손익 곡선(폭 1065) · 아래 탭·순환 머리(폭 500 -- 폰 폭에 맞게 놓인다) · 순환 숫자 여섯 칸(폭 1352 를 둘씩) · 순환 차트·체결 줄(폭 500)

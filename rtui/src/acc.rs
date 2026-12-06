@@ -1132,7 +1132,9 @@ impl Store {
     }
     /// 누르기(2486 · 2591 · 2899) → 보기가 바뀌었나
     pub fn click(&mut self, x: f64, y: f64, now: f64) -> bool {
-        let Some(h) = self.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|q| q.1.clone()) else { return false };
+        // 앱(폰): 낮은 단추(칩 24 · 달 넘기기 21)는 누르는 자리를 위아래로 40 까지 넓혀 본다(보이는 모양은 그대로 · 정확히 맞은 자리가 먼저)
+        let hit = |grow: bool| self.hits.iter().find(|(r, _)| { let p = if grow && r[3] < 40.0 { (40.0 - r[3]) / 2.0 } else { 0.0 }; x >= r[0] && x < r[0] + r[2] && y >= r[1] - p && y < r[1] + r[3] + p }).map(|q| q.1.clone());
+        let Some(h) = hit(false).or_else(|| if crate::plain() { hit(true) } else { None }) else { return false };
         match h {
             Hit::Span(k) => self.span = k,
             Hit::Month(d) => self.back = (self.back + d).max(0),

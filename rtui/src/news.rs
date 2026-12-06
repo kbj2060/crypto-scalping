@@ -233,13 +233,24 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let empty = vec![];
     let items = p["items"].as_array().unwrap_or(&empty);
     let judged: Vec<&Value> = items.iter().filter(|it| truthy(&it["sentiment"])).collect();
-    chips(&mut cx, &mut out, i, w, &coin);
+    let when = i.mc.is_some_and(|d| truthy(&d["available"]) && d["asset"] == i.asset) && matches!(i.asset, "eth" | "xrp" | "btc" | "sol");
+    if crate::plain() { // 앱(폰): 요약 → 12시간 축 → ⑤ → 칩 → 기사 목록(제 높이 -- 페이지가 민다). 카드 높이 = 목록 바닥(out.list)
+        let mut y = summary(&mut cx, items, &judged, now, &coin, 9000.0) + 18.0;
+        y += lane(&mut cx, p, &judged, now, &coin, 0.0, w, y) + 8.0;
+        if when { when_box(&mut cx, i, 0.0, w, y); y += 46.7 + 48.0 * w / (w - 8.0).round().max(320.0) + 6.0; }
+        cx.b(0.0, y, w, 1.0, Col::Line, 1.0, 0.0, None);
+        cx.t(0.0, y + 18.0, "기사", 11.0, 800, 0.88, Col::Muted, None);
+        chips(&mut cx, &mut out, i, w, &coin, y + 10.0);
+        list_ph(&mut cx, &mut out, i, items, &coin, y + 48.0, w);
+        out.items = cx.v;
+        return out;
+    }
+    chips(&mut cx, &mut out, i, w, &coin, 4.0);
     summary(&mut cx, items, &judged, now, &coin, h);
     // ── 오른쪽(.nw-main): 12시간 축 svg · 목록 · ⑤ ──
     let (mx, mw) = (SW + 32.0, w - SW - 32.0);
-    let lane_h = lane(&mut cx, p, &judged, now, &coin, mx, mw);
+    let lane_h = lane(&mut cx, p, &judged, now, &coin, mx, mw, TOP0);
     // ⑤ 가 있으면(지금 코인 응답이 available · ETH·XRP·BTC·SOL -- styles.css body.not-eth:not([data-coin=xrp]):not([data-coin=btc]):not([data-coin=sol]) #mcWhen 숨김) 목록 바닥이 그만큼 올라간다
-    let when = i.mc.is_some_and(|d| truthy(&d["available"]) && d["asset"] == i.asset) && matches!(i.asset, "eth" | "xrp" | "btc" | "sol");
     let ly0 = TOP0 + lane_h + 6.0;
     let wy = h - when_h;
     let lhh = if when { wy - 10.0 - ly0 } else { h - ly0 };
@@ -250,17 +261,17 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     out
 }
 /// 머리 칩(.nw-head: 오른쪽 붙임 · gap 6 · 칩 높이 26 · 글 11.5/1 굵기 600)
-fn chips(cx: &mut Cx, out: &mut Out, i: &In, w: f64, coin: &str) {
+fn chips(cx: &mut Cx, out: &mut Out, i: &In, w: f64, coin: &str, y: f64) {
     let labs = ["관련만".to_string(), format!("{coin}+매크로")];
     let cw: Vec<f64> = labs.iter().map(|l| cx.w(l, 11.5, 700, 0.0) + 22.0).collect();
     let xs = [w - cw[1] - 6.0 - cw[0], w - cw[1]];
     for k in 0..2 {
         let on = if k == 0 { i.rel_only } else { i.coin_only };
         let (x, cwk) = (xs[k], cw[k]);
-        if on { cx.b(x, 4.0, cwk, 26.0, OPT, 0.12, 999.0, None); }
-        cx.v.push(It::O { x, y: 4.0, w: cwk, h: 26.0, lw: 1.0, c: if on { OPT } else { Col::SoftLine }, a: if on { 0.6 } else { 1.0 }, rad: 999.0, k: None });
-        cx.t(x + 11.0, 4.0 + (26.0 - 11.5) / 2.0 + ((11.5 - cont(11.5, false)) / 2.0).floor(), labs[k].clone(), 11.5, 700, 0.0, if on { OPT } else { Col::Muted }, None);
-        out.chips.push([x, 4.0, cwk, 26.0]);
+        if on { cx.b(x, y, cwk, 26.0, OPT, 0.12, 999.0, None); }
+        cx.v.push(It::O { x, y, w: cwk, h: 26.0, lw: 1.0, c: if on { OPT } else { Col::SoftLine }, a: if on { 0.6 } else { 1.0 }, rad: 999.0, k: None });
+        cx.t(x + 11.0, y + (26.0 - 11.5) / 2.0 + ((11.5 - cont(11.5, false)) / 2.0).floor(), labs[k].clone(), 11.5, 700, 0.0, if on { OPT } else { Col::Muted }, None);
+        out.chips.push(if crate::plain() { [x - 3.0, y - 9.0, cwk + 6.0, 44.0] } else { [x, y, cwk, 26.0] });
     }
 }
 
@@ -269,7 +280,7 @@ const SW: f64 = 380.0;
 const TOP0: f64 = 38.0;
 const LH: f64 = 16.796875; // line-height 1.4 × 12(LayoutUnit)
 fn sech(cx: &mut Cx, y: f64, s0: &str, ks: K) { cx.t(0.0, y, s0, 11.0, 800, 0.88, Col::Muted, ks); }
-fn summary(cx: &mut Cx, items: &[Value], judged: &[&Value], now: f64, coin: &str, h: f64) {
+fn summary(cx: &mut Cx, items: &[Value], judged: &[&Value], now: f64, coin: &str, h: f64) -> f64 {
     let ks: K = Some([0.0, TOP0, SW, h - TOP0]);
     // 고영향 상위 6
     let mut top: Vec<&Value> = judged.iter().copied().filter(|it| rel(it)).collect();
@@ -294,7 +305,7 @@ fn summary(cx: &mut Cx, items: &[Value], judged: &[&Value], now: f64, coin: &str
     let srcs_h = lines as f64 * 14.0 + (lines - 1) as f64 * 4.0;
     let nat = [15.0 + 97.0, 115.0, if top.is_empty() { 0.0 } else { 15.0 + tops.iter().map(|t| t.1).sum::<f64>() }];
     let ngrow = if top.is_empty() { 2 } else { 3 };
-    let mut rem = (h - TOP0 - nat.iter().sum::<f64>() - srcs_h - ngrow as f64 * 10.0).max(0.0);
+    let mut rem = if crate::plain() { 0.0 } else { (h - TOP0 - nat.iter().sum::<f64>() - srcs_h - ngrow as f64 * 10.0).max(0.0) }; // 앱: 제 높이
     let mut ex = [0.0; 3];
     for (k, e) in ex.iter_mut().enumerate().take(ngrow) { *e = round64(rem / (ngrow - k) as f64); rem -= *e; }
     let mut y = TOP0;
@@ -312,6 +323,7 @@ fn summary(cx: &mut Cx, items: &[Value], judged: &[&Value], now: f64, coin: &str
         cx.t(*x, ly, a.clone(), 11.5, 400, 0.0, Col::Muted, ks);
         cx.t(x + w0, ly, b.clone(), 11.5, 700, 0.0, Col::Text, ks);
     }
+    y + srcs_h
 }
 /// ① 기울기 1·6·12시간(위 y · 남는 높이 ex)
 fn tilt_sec(cx: &mut Cx, judged: &[&Value], now: f64, y: f64, ex: f64, ks: K) {
@@ -415,7 +427,7 @@ fn top_sec(cx: &mut Cx, top: &[&Value], tops: &[(Vec<String>, f64)], now: f64, y
     }
 }
 /// 12시간 축 svg(영향 0~3 · 점 = 판정 기사) → 그린 높이
-fn lane(cx: &mut Cx, p: &Value, judged: &[&Value], now: f64, coin: &str, mx: f64, mw: f64) -> f64 {
+fn lane(cx: &mut Cx, p: &Value, judged: &[&Value], now: f64, coin: &str, mx: f64, mw: f64, top: f64) -> f64 {
     let lw = mw.round().max(320.0);
     let (lh_, l, r_, t_, b_) = (150.0, 30.0, 8.0, 10.0, 18.0);
     let t0 = now - (if truthy(&p["window_h"]) { f(&p["window_h"]) } else { 12.0 }) * 3600e3;
@@ -432,18 +444,67 @@ fn lane(cx: &mut Cx, p: &Value, judged: &[&Value], now: f64, coin: &str, mx: f64
         els.push(El::Circle { x: fx(xx(f(&it["ts_ms"])), 1), y: fx(yy(n0(&it["impact"])), 1), r: fx(2.2 + 3.6 * nz(&it["relevant"]), 1), c: sen_col(s(&it["sentiment"])), a, ring: nz(&it["incident"]) >= 0.8 });
     }
     let lane_h = lh_ * mw / lw;
-    cx.v.push(It::S { x: mx, y: TOP0, w: mw, h: lane_h, vb: [lw, lh_], k: None, els });
+    cx.v.push(It::S { x: mx, y: top, w: mw, h: lane_h, vb: [lw, lh_], k: None, els });
     lane_h
 }
-/// 목록(상자 out.list): 해킹·장애 고정(최대 5) + 최신부터 60건(관련만 · 이 코인+매크로 칩) -- 링크 자리는 out.links
-fn list(cx: &mut Cx, out: &mut Out, i: &In, items: &[Value], coin: &str) {
-    let [mx, ly0, mw, _] = out.list;
-    let kl: K = Some(out.list);
+/// 목록에 올릴 기사 번호: (해킹·장애 고정 최대 5, 고정 + 최신부터 60건 -- 관련만 · 이 코인+매크로 칩)
+fn picks(i: &In, items: &[Value], coin: &str) -> (Vec<usize>, Vec<usize>) {
     let pins: Vec<usize> = items.iter().enumerate().filter(|(_, it)| truthy(&it["sentiment"]) && nz(&it["incident"]) >= 0.8).map(|q| q.0).take(5).collect();
     let mut list: Vec<usize> = pins.clone();
     list.extend(items.iter().enumerate().filter(|(k, it)| !pins.contains(k)
         && (!i.rel_only || if truthy(&it["sentiment"]) { rel(it) } else { !truthy(&it["model"]) })
         && (!i.coin_only || it["asset"] == coin || it["asset"] == "macro")).map(|q| q.0).take(60));
+    (pins, list)
+}
+/// 판정 글·색·굵기 · 확률(%)
+fn verdict(it: &Value) -> (&str, Col, u16, Option<f64>) {
+    let (jud, st) = (truthy(&it["sentiment"]), s(&it["sentiment"]));
+    let (sl, sc, swt) = if jud { match st { "bullish" => ("호재", Col::Good, 800), "bearish" => ("악재", Col::Bad, 800), "neutral" => ("중립", Col::Muted, 700), o => (o, Col::Muted, 700) } } else { (if truthy(&it["model"]) { "본문 없음" } else { "대기" }, Col::Muted, 700) };
+    (sl, sc, swt, jud.then(|| jround(100.0 * n0(&it[match st { "bullish" => "p_bull", "bearish" => "p_bear", "neutral" => "p_neu", _ => "" }]))))
+}
+/// 제목(태그 빼고 빈칸 하나로)
+fn title_of(it: &Value) -> String {
+    let mut title = String::new();
+    { let mut inside = false; for ch in s(&it["title"]).chars() { if ch == '<' && !inside { inside = true; } else if ch == '>' && inside { inside = false; title.push(' '); } else if !inside { title.push(ch); } } }
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// 앱(폰) 목록(위 y0 · 폭 w): 한 기사 = 두 줄짜리 줄(윗줄 시각·출처·판정·코인·영향 / 아랫줄 제목 최대 2줄) · 줄 전체가 누르는 자리 · 안쪽 스크롤 없음
+fn list_ph(cx: &mut Cx, out: &mut Out, i: &In, items: &[Value], coin: &str, y0: f64, w: f64) {
+    let (pins, list) = picks(i, items, coin);
+    let mut y = y0;
+    for &k in &list {
+        let (it, pin) = (&items[k], pins.contains(&k));
+        let (sl, sc, swt, prob) = verdict(it);
+        let dim = !pin && truthy(&it["sentiment"]) && !rel(it);
+        let mut ls = cx.wrap(&title_of(it), 13.0, 400, w - 8.0);
+        if ls.len() > 2 { let (v, _) = cx.cut(&ls[1], 13.0, 400, w - 8.0, true); ls[1] = format!("{v}…"); ls.truncate(2); }
+        let rh = 10.0 + 16.0 + 5.0 + 18.0 * ls.len().max(1) as f64 + 11.0;
+        if pin { cx.b(-4.0, y, w + 8.0, rh, Col::Amber, 0.09, 6.0, None); }
+        cx.b(0.0, y, w, 1.0, Col::SoftLine, 1.0, 0.0, None);
+        let c = y + 11.0;
+        cx.t(4.0, c, hm(f(&it["ts_ms"]) / 1000.0, i.tz), 12.0, 400, 0.0, Col::Muted, None);
+        let ss = srcs(it);
+        let (src, _) = cx.cut(&ss.iter().map(|q| src_short(q)).collect::<Vec<_>>().join("·"), 11.0, 700, 86.0, false);
+        cx.t(48.0, c + 1.0, src, 11.0, 700, 0.0, if ss.len() > 1 { OPT } else { Col::Muted }, None);
+        cx.t(144.0, c, format!("{sl}{}", prob.map_or(String::new(), |q| format!(" {q}%"))), 12.0, swt, 0.0, sc, None);
+        let asn = news_asset(s(&it["asset"]));
+        if !asn.is_empty() { cx.t(226.0, c, asn, 12.0, 700, 0.0, if it["asset"] == coin { OPT } else { Col::Text }, None); }
+        if nz(&it["incident"]) >= 0.8 { cx.t(278.0, c + 1.0, "해킹·장애", 10.5, 800, 0.0, Col::Amber, None); }
+        let imp = n0(&it["impact"]);
+        for q in 0..3 { cx.b(w - 26.0 + 8.0 * q as f64, c + 2.0, 6.0, 10.0, if imp >= q as f64 + 0.5 { Col::Text } else { Col::SoftLine }, 1.0, 1.5, None); }
+        for (n, l) in ls.iter().enumerate() { cx.t(4.0, y + 31.0 + 18.0 * n as f64, l.clone(), 13.0, 400, 0.0, if dim { Col::Muted } else { Col::Text }, None); }
+        let href = s(&it["link"]);
+        if href.starts_with("http:") || href.starts_with("https:") { out.links.push(([0.0, y, w, rh], href.to_string())); }
+        y += rh;
+    }
+    if list.is_empty() { cx.t(4.0, y + 10.0, "조건에 맞는 기사가 없다.", 12.0, 400, 0.0, Col::Muted, None); y += 40.0; }
+    (out.list, out.list_h) = ([0.0, y0, w, y - y0], y - y0);
+}
+/// 목록(상자 out.list): 해킹·장애 고정(최대 5) + 최신부터 60건(관련만 · 이 코인+매크로 칩) -- 링크 자리는 out.links
+fn list(cx: &mut Cx, out: &mut Out, i: &In, items: &[Value], coin: &str) {
+    let [mx, ly0, mw, _] = out.list;
+    let kl: K = Some(out.list);
+    let (pins, list) = picks(i, items, coin);
     out.list_h = list.len() as f64 * 25.0;
     for (j, &k) in list.iter().enumerate() {
         let pin = pins.contains(&k);
