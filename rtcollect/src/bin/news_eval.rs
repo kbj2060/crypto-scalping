@@ -1,5 +1,5 @@
 //! 뉴스 판정 모델 교체 비교(docs/prereg/news_judge_model_swap_20261207.md).
-//!   news_eval ask <팔> <정답지.jsonl> <답.jsonl>   -- 팔 = jevk5new(ollaya /api/decide · OLLAYA_URL) | ollama:<모델>(OLLAMA_URL 기본 127.0.0.1:11436)
+//!   news_eval ask <팔> <정답지.jsonl> <답.jsonl>   -- 팔 = jevk5new(ollaya /api/decide · OLLAYA_URL) | ollama:<모델>(OLLAMA_URL 기본 127.0.0.1:11436) | claude:<모델>(ANTHROPIC_API_KEY)
 //!                                                     이미 답한 id 는 건너뛴다(끊겨도 이어서).
 //!   news_eval score <정답지.jsonl> <답.jsonl>...    -- 팔마다 macro-F1(BTC·ETH 600칸 · + − 0) · 지금 판정(base) 대비 짝 부트스트랩 10번째 백분위 · 종류 정확도 · 시간
 use rtcollect::news_judge::{text_of, AskErr};
@@ -24,6 +24,12 @@ kind: cause = a new event, decision or announcement that could move markets; pri
 promo = a coin project or company promoting its own product, roadmap, listing or partnership; opinion = commentary, analysis or interview; \
 macro = macroeconomy, central banks, rates, inflation, geopolitics; other = unrelated to crypto or financial markets.\n\
 Answer only with JSON.";
+/// 간접 악재 지시(덧붙임 사전등록 docs/prereg/news_judge_indirect_20261207.md) -- 팔 이름 ollama_ind:<모델>
+const IND: &str = "\nIndirect effects count. News does not have to mention Bitcoin or Ether to move them: \
+war, military attacks, threats to oil supply or shipping, sanctions, surprise interest-rate or inflation news, \
+threats to the security of blockchains or cryptography, and large holders or companies likely to sell \
+all move crypto prices. When such news makes risk clearly higher, answer bearish for BTC and ETH; when it makes risk clearly lower, answer bullish. \
+Use neutral only when there is no reasonable path to a price effect.";
 
 fn asset_q(name: &str, sym: &str) -> Value {
     json!({"type": "choice", "instructions": format!("What is the likely short-term effect of this news on the price of {name} ({sym})? News about other coins, tokens or projects usually has no effect on {name}."),
@@ -40,9 +46,12 @@ fn schema() -> Value {
 fn sign(s: &str) -> &'static str { match s { "bullish" => "+", "bearish" => "-", _ => "0" } }
 fn kind_code(s: &str) -> &'static str { KINDS.iter().find(|k| k.0 == s).map_or("N", |k| k.1) }
 
-fn post(agent: &ureq::Agent, url: &str, body: &Value) -> Result<Value, AskErr> {
+fn post(agent: &ureq::Agent, url: &str, body: &Value) -> Result<Value, AskErr> { post_h(agent, url, body, &[]) }
+fn post_h(agent: &ureq::Agent, url: &str, body: &Value, hdr: &[(&str, String)]) -> Result<Value, AskErr> {
     let to = |e: ureq::Error| match e { ureq::Error::Timeout(_) => AskErr::Timeout, e => AskErr::Other(e.to_string()) };
-    let mut r = agent.post(url).header("Content-Type", "application/json").send(body.to_string()).map_err(to)?;
+    let mut q = agent.post(url).header("Content-Type", "application/json");
+    for (k, v) in hdr { q = q.header(*k, v); }
+    let mut r = q.send(body.to_string()).map_err(to)?;
     let st = r.status().as_u16();
     let txt = r.body_mut().read_to_string().map_err(to)?;
     if st != 200 { return Err(AskErr::Other(format!("{st} {}", txt.chars().take(200).collect::<String>()))); }
@@ -60,11 +69,26 @@ fn ask_one(agent: &ureq::Agent, arm: &str, text: &str) -> Result<(String, String
         let ch = |k: &str| a["answers"][k]["choice"].clone();
         return pick(&json!({"btc": ch("btc"), "eth": ch("eth"), "kind": ch("kind")})).ok_or_else(|| AskErr::Other(format!("모양 {a}")));
     }
-    let model = arm.strip_prefix("ollama:").ok_or_else(|| AskErr::Other(format!("모르는 팔 {arm}")))?;
+    if let Some(model) = arm.strip_prefix("claude:") {
+        // Anthropic API(보조 분석 · 사전등록 밖) -- ANTHROPIC_API_KEY. 같은 SYS·스키마 · 생각 낮게.
+        let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| AskErr::Other("ANTHROPIC_API_KEY 없음".into()))?;
+        let mut sc = schema(); sc["additionalProperties"] = json!(false);
+        let body = json!({"model": model, "max_tokens": 2048, "system": SYS, "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": sc}},
+            "messages": [{"role": "user", "content": text}]});
+        let r = post_h(agent, "https://api.anthropic.com/v1/messages", &body, &[("x-api-key", key), ("anthropic-version", "2026-10-21".into())])?;
+        if r["stop_reason"] == "refusal" { return Err(AskErr::Other(format!("거절 {}", r["stop_details"]))); }
+        let t = r["content"].as_array().into_iter().flatten().find(|b| b["type"] == "text").and_then(|b| b["text"].as_str()).unwrap_or("");
+        let c: Value = serde_json::from_str(t).map_err(|e| AskErr::Other(format!("JSON {e}")))?;
+        return pick(&c).ok_or_else(|| AskErr::Other(format!("모양 {c}")));
+    }
+    let (model, sys) = match arm.strip_prefix("ollama_ind:") {
+        Some(m) => (m, format!("{SYS}{IND}")),
+        None => (arm.strip_prefix("ollama:").ok_or_else(|| AskErr::Other(format!("모르는 팔 {arm}")))?, SYS.to_string()),
+    };
     let url = format!("{}/api/chat", std::env::var("OLLAMA_URL").unwrap_or("http://127.0.0.1:11436".into()));
     let mut body = json!({"model": model, "stream": false, "format": schema(), "think": false, "keep_alive": "30m",
         "options": {"temperature": 0, "num_thread": 2, "num_ctx": 4096},
-        "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": text}]});
+        "messages": [{"role": "system", "content": sys}, {"role": "user", "content": text}]});
     let r = match post(agent, &url, &body) {
         Err(AskErr::Other(e)) if e.contains("think") => { body.as_object_mut().unwrap().remove("think"); post(agent, &url, &body)? } // 생각 모드 없는 모델(gemma3)
         r => r?,
