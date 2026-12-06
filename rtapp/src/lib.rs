@@ -18,7 +18,7 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
     })
 }
 
-struct App { ph: phone::Phone, shot: Option<String>, frames: u32, tab0: usize }
+struct App { ph: phone::Phone, shot: Option<String>, frames: u32 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -43,14 +43,14 @@ fn save_png(path: &str, img: &egui::ColorImage) {
 #[cfg(target_os = "android")]
 fn save_png(_: &str, _: &egui::ColorImage) {}
 
-fn app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
+fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
     cc.egui_ctx.set_fonts(rtui::draw::fonts());
     rtui::draw::canvas_like(&cc.egui_ctx);
     let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
     (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
     let mut chart = rtui::Chart::from_json(include_str!("../../rtui/compare/fixture/footprint.json"), include_str!("../../rtui/compare/fixture/market-history.json"), cfg, pos2(0.0, 0.0), phone::CHART_BG);
     chart.view.bars = phone::BARS;
-    App { ph: phone::Phone { chart, tab, note: None }, shot, frames: 0, tab0: tab }
+    App { ph: phone::Phone { chart, tab, note: None }, shot, frames: 0 }
 }
 
 fn options() -> eframe::NativeOptions {
@@ -68,7 +68,7 @@ fn options() -> eframe::NativeOptions {
 pub fn run(shot: Option<String>, size: [f32; 2], tab: usize) -> eframe::Result {
     let mut o = options();
     o.viewport = o.viewport.with_inner_size(size);
-    eframe::run_native("트레이딩룸", o, Box::new(move |cc| Ok(Box::new(app(cc, shot, tab)))))
+    eframe::run_native("트레이딩룸", o, Box::new(move |cc| Ok(Box::new(new_app(cc, shot, tab)))))
 }
 
 #[cfg(target_os = "android")]
@@ -76,7 +76,7 @@ pub fn run(shot: Option<String>, size: [f32; 2], tab: usize) -> eframe::Result {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let mut o = options();
     o.android_app = Some(app);
-    eframe::run_native("트레이딩룸", o, Box::new(|cc| Ok(Box::new(app(cc, None, 0))))).unwrap();
+    eframe::run_native("트레이딩룸", o, Box::new(|cc| Ok(Box::new(new_app(cc, None, 0))))).unwrap();
 }
 
 #[cfg(test)]
