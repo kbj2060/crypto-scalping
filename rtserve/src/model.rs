@@ -1,10 +1,10 @@
-//! 넷째 조각(2026-11-22): 요청 때 계산하는 모델 핸들러 5개 -- 계산은 rtmodel::handlers(원본과 비트 대조는 rtmodel 시험), 여기는 원본 핸들러의 껍데기만:
+//! 넷째 조각(2026-11-22): 요청 때 계산하는 모델 핸들러 4개 -- 계산은 rtmodel::handlers(원본과 비트 대조는 rtmodel 시험), 여기는 원본 핸들러의 껍데기만:
 //! 신뢰경계(코인 표) · swr(원본과 같은 ttl·max_stale) · 모델 다시 읽기(JSON mtime) · «모델 낡음»(rtmodel::model_stale → 오류, 원본과 다른 값을 안 냄) ·
 //! 밴 가드(data/live/binance_ban_until · 보내지 않음) · 예외 → {"ok": false, "reason"}.
-//! 원본: api_dir4h·dir4h_cached(server.py:2916~2945) · api_dir_short·dir_short_cached(2947~2975) · qx4_payload·api_vol_forecast(3049~3126) ·
+//! 원본: api_dir4h·dir4h_cached(server.py:2916~2945) · api_dir_short·dir_short_cached(2947~2975) ·
 //!       api_open_rev(3128~3140) · api_dir_signals(2796~2802) · fetch_binance_json(1372~1392) -- 전부 Read 로 읽은 줄.
 //! 모델 JSON(rtmodel/tools/export_*.py)은 RTSERVE_MODELS(기본 data/live/rtmodel = rt_dirpred 전환 때 RT_DIR_MODELS 와 같은 곳):
-//!   dir4h_<코인>.json · ds_<코인>.json + oos_<코인>.json · svm_<코인>.json · qx4.json. «낡음» 판정의 원본 joblib 자리 = data/live.
+//!   dir4h_<코인>.json · ds_<코인>.json + oos_<코인>.json. «낡음» 판정의 원본 joblib 자리 = data/live.
 //! 적중 기록(원본 pred_record_safe)은 안 쓴다 -- rt_dirpred 가 5분마다 쓴다(같은 줄을 두 프로세스가 쓰지 않게 · 문서 §5).
 
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use rtmodel::dirrest::Rest;
-use rtmodel::{dir4h, dirshort, qx4, signals::Svm};
+use rtmodel::{dir4h, dirshort};
 use serde_json::{json, Value};
 
 use crate::py::{PyErr, R, V};
@@ -23,7 +23,6 @@ pub fn routes(p: &str) -> Vec<(&'static str, Handler)> {
     let h: Handler = match p {
         "/api/dir4h" => api_dir4h,
         "/api/dir-short" => api_dir_short,
-        "/api/vol-forecast" => api_vol_forecast,
         "/api/open-rev" => api_open_rev,
         "/api/dir-signals" => api_dir_signals,
         _ => return Vec::new(),
@@ -33,18 +32,13 @@ pub fn routes(p: &str) -> Vec<(&'static str, Handler)> {
 
 type Oos = Vec<(&'static str, Vec<f64>)>;
 
-/// 프로세스 안 상태(원본 dir4h_art·dirshort_art·vol4h_art·qx4_state 와 d4·ds 모듈의 _CACHE 둘)
+/// 프로세스 안 상태(원본 dir4h_art·dirshort_art 와 d4·ds 모듈의 _CACHE 둘)
 #[derive(Default)]
 pub struct State {
     r4: Mutex<Rest>,
     rs: Mutex<Rest>,
     a4: Mutex<HashMap<String, (Vec<SystemTime>, Arc<(dir4h::Art, V)>)>>,
     ads: Mutex<HashMap<String, (Vec<SystemTime>, Arc<(dirshort::Art, Oos, V)>)>>,
-    svm: Mutex<HashMap<String, (Vec<SystemTime>, Arc<(Svm, V)>)>>,
-    qx4: Mutex<Option<(Vec<SystemTime>, Arc<(qx4::Art, V)>)>>,
-    qrows: Mutex<HashMap<String, Vec<Value>>>,
-    /// QX4I: 코인별 Deribit ATM IV 시간 칸 기억(원본 qx4_state["iv"][coin])
-    qiv: Mutex<HashMap<String, std::collections::BTreeMap<i64, Option<f64>>>>,
     /// 바이낸스 선물 REST 한 문(binance_get)의 공유 상태: 마지막으로 보낸 벽시계 · 가중치 문턱으로 안 보내는 끝 시각
     gate: Mutex<(f64, f64)>,
     /// 11-29 계량: (분, 경로·limit 별 보낸 수, 그 분 IP 가중치 최고) -- 분이 바뀌면 한 줄 로그(이 서버가 IP 한도를 얼마나 쓰는지)
@@ -330,62 +324,6 @@ fn api_dir_short(cfg: &Config, req: &Req) -> Resp {
     let c = cfg.clone();
     let k = coin.clone();
     wrap(cfg.swr.get(&format!("dir_short:{}", coin.to_lowercase()), 300.0, 1800.0, Arc::new(move || dir_short_produce(&c, &k))), Some(200))
-}
-
-// ───────────────────────── /api/vol-forecast ─────────────────────────
-
-const VOL: [&str; 4] = ["eth", "xrp", "btc", "sol"]; // VOL4H_ARTIFACTS
-
-/// 원본 qx4_payload: 파일 없음·읽기 실패·이어 받기 실패·ok 아님 = None(HGB 로) · 🔴QX4I(Deribit 옵션 IV 칸)는 안 옮김(원본도 iv_now 가 실패하면 칸만 빠진다)
-fn qx4_try(cfg: &Config, asset: &str) -> R<Option<V>> {
-    let p = models(cfg).join("qx4.json");
-    let mut slot = cfg.models_state.qx4.lock().unwrap();
-    let Some(mt) = mtimes(std::slice::from_ref(&p)) else { return Ok(None) };
-    if slot.as_ref().is_none_or(|(m, _)| *m != mt) {
-        let Ok(v) = rtmodel::read_json::<Value>(&p) else { return Ok(None) };
-        *slot = Some((mt, Arc::new((qx4::Art::from_json(&v), sources(&v)))));
-    }
-    let art = slot.as_ref().unwrap().1.clone();
-    drop(slot);
-    if let Some(why) = rtmodel::model_stale(&p, &art.1, &cfg.live_dir()) {
-        return Err(e("ModelStale", why));
-    }
-    let base = format!("{}/fapi/v1/klines", cfg.rest);
-    let mut fetch = |q: &[(&'static str, String)]| -> Vec<Value> {
-        fetch_binance(cfg, &format!("{base}?{}", query(q)), None).ok().flatten().and_then(|v| v.as_array().cloned()).unwrap_or_default()
-    };
-    let mut rows = cfg.models_state.qrows.lock().unwrap();
-    let mut ivs = cfg.models_state.qiv.lock().unwrap();
-    let st = ivs.entry(asset.to_uppercase()).or_default();
-    let mut get = |u: &str| ext_get(cfg, u).ok(); // 원본 iv_now 의 Deribit 받기 -- 실패 = 그 칸만 빠짐
-    Ok(rtmodel::handlers::vol_forecast_qx4i(&mut fetch, &mut rows, &art.0, (cfg.now)() * 1000.0, asset, Some((st, &mut get))))
-}
-
-fn vol_produce(cfg: &Config, asset: &str) -> R<V> {
-    match qx4_try(cfg, asset) {
-        Ok(Some(v)) => return Ok(v),
-        Ok(None) => {}
-        Err(PyErr(m)) if m.starts_with("ModelStale") => return Err(PyErr(m)),
-        Err(PyErr(m)) => (cfg.log)(&format!("vol4h qx4 error → HGB 대체: {m}")),
-    }
-    let p = models(cfg).join(format!("svm_{asset}.json"));
-    let Some(art) = cached(&cfg.models_state.svm, asset, &[p.clone()], &cfg.live_dir(), || {
-        let v: Value = rtmodel::read_json(&p)?;
-        Ok((Svm::from_json(&v)?, sources(&v)))
-    }, |a| &a.1)? else { return Ok(json!({"ok": false, "reason": "artifact_missing"})) };
-    let sym = crate::hub::MARKET_SYMBOL[crate::MARKET_ASSETS.iter().position(|a| *a == asset).unwrap()];
-    let mut fetch = |u: &str| fetch_binance(cfg, u, Some("vol_upstream_error")).map(|v| v.unwrap_or(Value::Null));
-    parse(&rtmodel::handlers::vol_forecast_hgb(&mut fetch, &cfg.rest, sym, asset, &art.0, (cfg.now)() * 1000.0).map_err(PyErr)?)
-}
-
-fn api_vol_forecast(cfg: &Config, req: &Req) -> Resp {
-    let asset = req.q("asset").filter(|a| !a.is_empty()).unwrap_or("eth").to_lowercase();
-    if !VOL.contains(&asset.as_str()) {
-        return Resp::json(&json!({"ok": false, "reason": "unsupported_asset"}));
-    }
-    let c = cfg.clone();
-    let k = asset.clone();
-    wrap(cfg.swr.get(&format!("vol4h:{asset}"), 300.0, 1800.0, Arc::new(move || vol_produce(&c, &k))), None)
 }
 
 // ───────────────────────── /api/open-rev · /api/dir-signals ─────────────────────────

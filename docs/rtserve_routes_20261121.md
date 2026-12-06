@@ -582,6 +582,7 @@ requests 경로(macro_trend)는 server.py:171 의 binance_ban_guard 가 Session.
 ## 11. 전환 끝(2026-12-07 서버 실측)
 
 - 서버 상태: 127.0.0.1:8787(파이썬 대시보드) 안 들음 · crontab 의 `supervise_server.sh` 줄은 주석(`#rtserve-cutover#`) · rtserve 가 8790 에서 전환 모드(`supervisor_rtserve_live.sh` · @reboot 등록) · 표식 `data/live/rtserve_live.on` 있음 → 배포 감시·주문 되돌리기·알림 워커는 8790 을 본다.
+- 🔴`/api/vol-forecast` 뺌(12-07 사용자 지시): 4시간 변동성은 화면에서 뺀 칸 · 서버 모델 폴더에 qx4.json·svm_*.json 이 올라간 적이 없어 늘 `artifact_missing` 이었다. rtserve 주소·rtmodel `qx4` 모듈·`signals::Svm`·`vol4h`·내보내기 도구(export_qx4·export_svm)·그 시험을 지움 → 위 절들의 vol-forecast·QX4 줄은 지난 기록. 박스 유지의 QX4I 등조(`qx4i_iso.json` · box_hold)는 다른 것이라 그대로. 휴대폰 JS 는 아직 이 주소를 묻지만 404 면 그 줄을 안 그린다.
 - 주소: 원본 등록부 84 중 rtserve 에 없는 것 = `/api/sr-watch` 하나. 화면(JS·rtui)이 부르지 않아 **옮기지 않는다(버림)**.
 - 🔴원본 서버 파일(dashboard 의 server 모듈)은 서버로는 안 돌지만 **지우지 않는다**:
   - 라이브 워커가 라이브러리로 가져다 쓴다(지지·저항 알림 · 매크로 스마일 · 매크로 일간 수집 · LLM 브리핑).
