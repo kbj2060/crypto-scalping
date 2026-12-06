@@ -48,9 +48,19 @@ fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> Ap
     rtui::draw::canvas_like(&cc.egui_ctx);
     let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
     (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
-    let mut chart = rtui::Chart::from_json(include_str!("../../rtui/compare/fixture/footprint.json"), include_str!("../../rtui/compare/fixture/market-history.json"), cfg, pos2(0.0, 0.0), phone::CHART_BG);
+    let mut chart = rtui::Chart::from_json(include_str!("../../rtui/compare/fixture/footprint.json"), include_str!("../../rtui/compare/fixture/market-history.json"), cfg, pos2(0.0, 0.0), eframe::egui::Color32::TRANSPARENT);
     chart.view.bars = phone::BARS;
-    App { ph: phone::Phone { chart, tab, note: None }, shot, frames: 0 }
+    // 아래 카드의 합성 자료 = rtui 시험 입력(지어낸 값 · 서버 연결 A1 전까지 -- 머리 줄 «합성 자료» 꼬리표가 알린다)
+    let fx = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    let f = &mut chart.feed;
+    for m in fx(include_str!("../../rtui/compare/fixture/s1_in.json")).as_array().unwrap() { f.s1.apply(m); }
+    f.mc = Some(fx(include_str!("../../rtui/compare/fixture/mc_in.json"))[0].clone());
+    let d = fx(include_str!("../../rtui/compare/fixture/fc_in.json"))[0].clone();
+    let get = |k: &str| Some(d[k].clone()).filter(|v| !v.is_null());
+    (f.fc, f.dirs, f.pred) = ([get("trend"), get("dir4h"), get("rb"), get("rr"), None], get("dirShort"), get("pred"));
+    if let Some(px) = d["price"].as_f64() { f.prices.insert(f.asset.clone(), px); }
+    let demo_now = d["now"].as_f64().unwrap_or(0.0);
+    App { ph: phone::Phone { chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, jump: std::env::var("RTAPP_SCROLL").ok().and_then(|s| s.parse().ok()) }, shot, frames: 0 }
 }
 
 fn options() -> eframe::NativeOptions {

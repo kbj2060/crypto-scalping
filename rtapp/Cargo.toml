@@ -10,6 +10,7 @@ crate-type = ["lib", "cdylib"]
 
 [dependencies]
 rtui = { path = "../rtui" }
+serde_json = "1" # 합성 카드 자료 읽기(rtui 가 이미 쓴다)
 eframe = { version = "0.37", default-features = false, features = ["default_fonts"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

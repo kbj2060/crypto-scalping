@@ -31,10 +31,11 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
     Lay { bar, chart: Rect::from_min_max(bar.left_bottom(), tools.right_top()), tools: Some(tools), nav: Some(nav) }
 }
 
-pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str> }
+/// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
+pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
 fn txt(p: &Painter, at: egui::Pos2, a: Align2, s: &str, size: f32, wt: u16, c: Color32) -> Rect { p.text(at, a, s, fid(size, wt), c) }
-fn tap(ui: &egui::Ui, r: Rect, id: &str) -> bool { ui.interact(r, ui.id().with(id), Sense::click()).clicked() }
+fn tap(ui: &egui::Ui, r: Rect, id: &str) -> bool { ui.interact(r, ui.scope_id().with(id), Sense::click()).clicked() }
 
 /// 칩(DESIGN chip · chip-on): 보이는 높이 30 · 누르는 자리는 줄 높이 전체. 반환 = (눌림, 오른쪽 끝)
 fn chip(ui: &egui::Ui, x: f32, row: Rect, label: &str, on: bool, id: &str) -> (bool, f32) {
@@ -62,16 +63,46 @@ impl Phone {
         let full = ui.ctx().content_rect();
         let l = lay(full, top, bottom);
         ui.painter().rect_filled(full, 0.0, NIGHT);
-        if self.tab == 0 { self.chart_ui(ui, l.chart); } else { self.empty(ui, l.chart); }
+        if self.tab == 0 { self.flow(ui, l.chart); } else { self.empty(ui, l.chart); }
         self.bar(ui, &l, cpu_ms);
         if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0)), r.max.x - PAD); } }
         if let Some(r) = l.nav { self.nav(ui, r, bottom); }
     }
 
-    fn chart_ui(&mut self, ui: &mut egui::Ui, r: Rect) {
-        let c = &mut self.chart;
-        (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, r.width() as f64, r.height() as f64);
-        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| { ui.set_clip_rect(r); c.ui(ui, 0.0); });
+    /// 풋프린트 탭 = 모바일 대시보드와 같은 세로 흐름: 차트 → 아래 프로파일 칸(rtui fp::PROF_PANEL) → 1초 수급 → 시장 맥락 → 예측.
+    /// 세로는 첫 화면에 차트+프로파일이 다 들어오고, 가로는 차트가 첫 화면을 채우고 프로파일부터 밀어 본다.
+    /// ponytail: 차트는 화면 좌표의 누르기를 직접 읽는다 -- 차트가 도구 줄·탭 밑으로 밀려 들어간 채 그 줄을 누르면 차트도 같이 받는다(툴팁이 뜰 수 있음). 거슬리면 rtui Chart 에 입력 상자를 넘긴다
+    fn flow(&mut self, ui: &mut egui::Ui, view: Rect) {
+        let land = view.width() > view.height();
+        let chart_h = view.height() + if land { rtui::fp::PROF_PANEL as f32 } else { 0.0 };
+        let in_plot = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos())).is_some_and(|q| self.plot.contains(q));
+        let src = egui::scroll_area::ScrollSource { scroll_bar: false, drag: if in_plot { egui::scroll_area::DragScroll::Never } else { egui::scroll_area::DragScroll::Always }, mouse_wheel: !in_plot };
+        ui.scope_builder(UiBuilder::new().max_rect(view), |ui| {
+            ui.set_clip_rect(view);
+            ui.painter().rect_filled(view, 0.0, CHART_BG); // 바탕은 여기서 한 번(카드마다 rtui 가 칠하면 앞 카드를 덮는다 -- Chart::bg 는 투명)
+            let mut sa = egui::ScrollArea::vertical();
+            if let Some(y) = self.jump.take() { sa = sa.vertical_scroll_offset(y); }
+            sa.auto_shrink(false).scroll_source(src).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                let w = ui.available_width();
+                let r = ui.allocate_exact_size(vec2(w, chart_h), Sense::hover()).0;
+                self.plot = Rect::from_min_max(r.min, r.max - vec2(0.0, rtui::fp::PROF_PANEL as f32)).intersect(view);
+                let (now, c) = (self.demo_now, &mut self.chart);
+                (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, w as f64, chart_h as f64);
+                ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, 0.0); });
+                // 아래 카드: rtui 카드를 폰 폭으로 그대로(1초 수급 · 시장 맥락 ①② · ⑤ 예측 줄 -- 데스크톱 오른쪽 칸과 같은 것)
+                let mut card = |ui: &mut egui::Ui, title: &str, h: Option<f32>, draw: &mut dyn FnMut(&mut rtui::Chart, &mut egui::Ui) -> f32| {
+                    let at = ui.cursor().min + vec2(PAD, 22.0);
+                    txt(ui.painter(), at, Align2::LEFT_BOTTOM, title, 11.0, 700, rgba(Col::Muted, 1.0));
+                    (c.origin, c.cfg.w_all) = (at + vec2(0.0, 8.0), (w - 2.0 * PAD) as f64);
+                    if let Some(h) = h { c.cfg.h_all = h as f64; }
+                    let h = draw(c, ui);
+                    ui.allocate_space(vec2(w, 30.0 + h + 10.0));
+                };
+                card(ui, "1초 수급", Some(300.0), &mut |c, ui| { c.ui_s1(ui); 300.0 });
+                card(ui, "시장 맥락", None, &mut |c, ui| { c.ui_mc(ui); rtui::mc::H as f32 });
+                card(ui, "예측", None, &mut |c, ui| c.ui_dirs(ui, now) as f32);
+            });
+        });
     }
 
     /// 머리 줄: 코인 이름 · 자료 꼬리표 | (가로면 도구) | 봉 [5m][30m][1h]

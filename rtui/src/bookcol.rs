@@ -137,7 +137,7 @@ pub fn draw(g: &Geo, h: &Hm) -> (Vec<Prim>, Option<Info>) {
     let rect = |x: f64, y: f64, w: f64, hh: f64, c: Col, a: f64, rx: f64| Prim::Rect { x, y, w, h: hh, c, a, rx, clip: n };
     let text = |x: f64, y: f64, s: String, c: Col| Prim::Text { x, y, s, size: 9.0, wt: 400, c, a: 1.0, anchor: Anchor::Start, halo: false, clip: n };
     let mut v = vec![];
-    if let Some(sm) = &h.sm {
+    if let Some(sm) = h.sm.as_ref().filter(|_| g.trade_x0 > g.ml) { // 휴대폰 앱 아래 칸(플롯 폭 0)엔 위 막대 계기 없음(원본 statsGeo 도 휴대폰 제외)
         let s = stats_geo(g);
         let bw = s.slot - 10.0;
         for (i, k) in KEYS.iter().enumerate() {

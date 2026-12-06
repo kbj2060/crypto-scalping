@@ -3126,6 +3126,7 @@ dependencies = [
  "eframe",
  "png",
  "rtui",
+ "serde_json",
  "winit",
 ]
 
