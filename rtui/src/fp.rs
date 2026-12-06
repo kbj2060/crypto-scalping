@@ -119,6 +119,8 @@ pub struct Scene {
     pub g: Geo,
     /// 휴대폰 앱: 옆 기둥(호가 띠·체결·델타·청산·호가)을 그리는 아래 칸 기하 -- 같은 가격 범위 · 세로 자리와 기둥 가로 자리만 다르다(원본 휴대폰 PROF 8613)
     pub gp: Option<Geo>,
+    /// 휴대폰 앱 아래 칸 둘째 줄(체결·델타) -- 첫 줄(gp) = 호가 띠·청산·호가 기둥
+    pub gp2: Option<Geo>,
     /// 보이는 봉 · 봉별 화면 행(행 → [매수, 매도]) · 봉별 POC 행 -- 호버가 읽는다
     pub candles: Vec<Candle>,
     pub bar_rows: Vec<BTreeMap<i64, [f64; 2]>>,
@@ -266,15 +268,24 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
-    let gp = cfg.phone.then(|| prof_geo(&g, cfg.h_all));
-    let mut sc = Scene { prims: vec![], groups: vec![], g, gp, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
+    let (gp, gp2) = if cfg.phone { let (a, b) = prof_geo(&g, cfg.h_all); (Some(a), Some(b)) } else { (None, None) };
+    let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
     sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });
     sc.add("lane", lane_fg);
     sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
     sc.add("svg", svg);
-    sc.add("profile", dt.as_ref().map_or(vec![], |d| { let mut v = crate::profile::draw(sc.cg(), d); if let Some(p) = &sc.gp { v.extend(prof_spine(p, cfg.dp)); } v }));
+    sc.add("profile", dt.as_ref().map_or(vec![], |d| match (&sc.gp, &sc.gp2) {
+        (Some(a), Some(b)) => { // 휴대폰 앱: 기둥 머리는 줄마다 prof_spine 이 쓴다(profile.rs 의 한 줄짜리 머리는 뺀다)
+            let mut v = crate::profile::draw(b, d);
+            v.retain(|p| !matches!(p, Prim::Text { size, wt: 700, c: Col::Muted, .. } if *size == 9.0));
+            v.extend(prof_spine(a, cfg.dp, &[(a.trade_x0 + 4.0, "호가 흐름"), (a.c_tpo, "청산"), (crate::bookcol::col(a).0, "호가 잔량")]));
+            v.extend(prof_spine(b, cfg.dp, &[(crate::profile::cols(b).0, "체결"), (crate::profile::cols(b).1 + 4.0, "델타")]));
+            v
+        }
+        _ => crate::profile::draw(&sc.g, d),
+    }));
     sc.add("lane_text", lane_svg);
     sc.add("pill", pill);
     sc.liq = candles.iter().map(|c| inp.liq.get(&c.time).cloned()).collect();
@@ -344,22 +355,35 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
           t_anc: e_col - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 } // 8829 cBook = w − mr − BOOK_W + 6 · 10601
 }
 
-/// 휴대폰 앱 아래 프로파일 칸(원본 PROF_H 260 + SUB_GAP 8 · 머리 36)
-pub const PROF_PANEL: f64 = 268.0;
-/// 아래 칸 기하: 가격 범위·행 격자는 플롯 그대로 · 세로 = 칸 · 가로 = [호가 띠 | 체결·델타 | 청산 | 호가 기둥]이 폭을 다 쓴다(플롯 폭 0 -- trade_x0 = ml)
-fn prof_geo(g: &Geo, h_all: f64) -> Geo {
-    let (top, bot) = (g.h + 8.0 + 36.0, h_all - 6.0);
-    let (trade_w, dt_w, book_w, dt_g) = (80.0, 64.0, 70.0, 6.0);
-    let e_col = g.w - g.mr - book_w + 6.0;
-    Geo { mt: top, ch: bot - top, plot_bottom: bot, quad_y: bot + 6.0, lane_top: bot, row_px: g.row_size * (bot - top) / g.y_span, trade_x0: g.ml, trade_w, dt_w,
-          c_tpo: e_col - dt_g - dt_w, c_del: e_col - 2.0 * (dt_g + dt_w), t_anc: e_col - 3.0 * dt_g - 2.0 * dt_w, ..g.clone() }
+/// 휴대폰 앱 아래 프로파일 칸 = 두 줄(12-07 사용자: 첫 줄 호가·청산 · 둘째 줄 체결·델타 · 두 줄 모두 현재가 선): 위 틈 8 + (머리 PROF_HEAD + 몸 PROF_ROW) × 2 + 바닥 6
+pub const PROF_HEAD: f64 = 36.0;
+pub const PROF_ROW: f64 = 156.0;
+pub const PROF_PANEL: f64 = 8.0 + 2.0 * (PROF_HEAD + PROF_ROW) + 6.0;
+/// 아래 칸 기하 둘: 가격 범위·행 격자는 플롯 그대로 · 세로 = 줄 · 가로 = 폭 전부(플롯 폭 0 -- trade_x0 = ml).
+///   첫 줄 = [호가 띠 | 청산 | 호가 기둥](체결 칸 폭 0) · 둘째 줄 = [체결 | 델타](오른쪽 46 = 가격 눈금 자리)
+fn prof_geo(g: &Geo, h_all: f64) -> (Geo, Geo) {
+    let dt_g = 6.0;
+    let row = |k: f64| { let top = g.h + 8.0 + PROF_HEAD + k * (PROF_HEAD + PROF_ROW); (top, top + PROF_ROW) };
+    debug_assert!((row(1.0).1 - (h_all - 6.0)).abs() < 1.0, "h_all = 플롯 + PROF_PANEL");
+    let base = |(top, bot): (f64, f64)| Geo { mt: top, ch: bot - top, plot_bottom: bot, quad_y: bot + 6.0, lane_top: bot, row_px: g.row_size * (bot - top) / g.y_span, trade_x0: g.ml, ..g.clone() };
+    let inner = g.w - g.ml - g.mr;
+    let col_w = (inner * 0.27).round(); // 청산 · 호가 기둥 폭(나머지 = 호가 띠)
+    let c_tpo = g.w - g.mr - 4.0 - col_w - dt_g - col_w; // bookcol::col: 기둥 왼쪽 = c_tpo + 6 + dt_w · 폭 = w − mr − 4 − 왼쪽
+    let a = Geo { trade_w: 0.0, dt_w: col_w, c_tpo, c_del: c_tpo - dt_g - col_w, t_anc: c_tpo - dt_g, ..base(row(0.0)) };
+    let half = ((inner - 6.0 - 46.0) / 2.0).round();
+    let b = Geo { trade_w: half, dt_w: half, t_anc: g.ml + 6.0 + half, c_del: g.ml + 6.0 + half, c_tpo: g.ml + 6.0 + 2.0 * half + dt_g, ..base(row(1.0)) };
+    (a, b)
 }
-/// 아래 칸 눈금: 위·아래 끝 가격 + 현재가 점선(차트와 같은 범위라 높이로 맞대 읽는다 -- 원본 9521 등뼈)
-fn prof_spine(p: &Geo, dp: usize) -> Vec<Prim> {
-    let t = |y: f64, v: f64| Prim::Mono { x: p.w - p.mr, y, s: crate::data::to_fixed(v, dp), size: 9.0, wt: 600, c: Col::Muted, a: 1.0, anchor: Anchor::End, halo: true, clip: Clip::No };
-    let mut v = vec![Prim::Rect { x: p.ml, y: p.mt - 30.5, w: p.w - p.mr - p.ml, h: 1.0, c: Col::Line, a: 1.0, rx: 0.0, clip: Clip::No }, t(p.mt + 9.0, p.y_max), t(p.plot_bottom - 2.0, p.y_min)];
+/// 줄 하나의 머리 글·눈금(위·아래 끝 가격)·현재가 선(실선 + 값 -- 가격이 움직이면 같이 움직인다 · 차트와 같은 범위라 높이로 맞대 읽는다)
+fn prof_spine(p: &Geo, dp: usize, heads: &[(f64, &str)]) -> Vec<Prim> {
+    let t = |y: f64, v: f64, c: Col| Prim::Mono { x: p.w - p.mr - 2.0, y, s: crate::data::to_fixed(v, dp), size: 9.0, wt: 600, c, a: 1.0, anchor: Anchor::End, halo: true, clip: Clip::No };
+    let mut v = vec![Prim::Rect { x: p.ml, y: p.mt - 30.5, w: p.w - p.mr - p.ml, h: 1.0, c: Col::Line, a: 1.0, rx: 0.0, clip: Clip::No }, t(p.mt + 9.0, p.y_max, Col::Muted), t(p.plot_bottom - 2.0, p.y_min, Col::Muted)];
+    for (x, s) in heads { v.push(Prim::Text { x: *x, y: p.mt - 8.0, s: (*s).into(), size: 10.5, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }); }
     let y = p.y_at(p.current);
-    if p.current > 0.0 && y > p.mt && y < p.plot_bottom { v.push(Prim::Line { pts: vec![[p.ml, y], [p.w - p.mr, y]], c: Col::Ink, a: 0.55, lw: 1.0, dash: Some(4.0), clip: Clip::No }); }
+    if p.current > 0.0 && y > p.mt && y < p.plot_bottom {
+        v.push(Prim::Line { pts: vec![[p.ml, y], [p.w - p.mr, y]], c: Col::Ink, a: 0.85, lw: 1.0, dash: None, clip: Clip::No });
+        if y > p.mt + 22.0 && y < p.plot_bottom - 14.0 { v.push(t(y - 3.0, p.current, Col::Ink)); }
+    }
     v
 }
 

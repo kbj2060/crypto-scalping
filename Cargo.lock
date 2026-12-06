@@ -3124,6 +3124,7 @@ name = "rtapp"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "jni",
  "png",
  "rtui",
  "rustls",

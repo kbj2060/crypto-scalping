@@ -52,6 +52,23 @@ impl App {
         let (word, col) = match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("연결됨", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) };
         self.ph.tag = Some((if l.glue.link == glue::Link::Ok || l.glue.why.is_empty() { word.to_string() } else { format!("{word} · {}", l.glue.why) }, col));
     }
+    /// 화면이 바란 것: 전체화면(안드로이드 = 화면 방향 · PC 창 = 폭·높이 맞바꿈) · 코인 바꾸기(카드를 새 코인으로 다시 짓고 옛 물음·소켓은 버린다)
+    fn wants(&mut self, ctx: &egui::Context) {
+        if let Some(on) = self.ph.want_full.take() {
+            self.ph.full = on;
+            #[cfg(target_os = "android")]
+            orient(on);
+            #[cfg(not(target_os = "android"))]
+            { let s = ctx.content_rect().size(); if (s.x > s.y) != on { ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(s.y, s.x))); } }
+        }
+        let _ = ctx;
+        if let (Some(a), Some(l)) = (self.ph.want_asset.take(), self.live.as_mut()) {
+            l.glue.reset();
+            let (m, s, t) = live_cards(l, phone_cfg(), a);
+            (self.ph.chart, self.ph.side, self.ph.tabs, self.ph.liqx, l.at) = (m, Some(s), Some(t), None, 0.0);
+            self.ph.set_view(self.ph.view);
+        }
+    }
     /// 이번 장에 쌓인 할 일을 접착으로
     fn flush(&mut self) {
         let (Some(l), Some(side), Some(tabs)) = (self.live.as_mut(), self.ph.side.as_mut(), self.ph.tabs.as_mut()) else { return };
@@ -68,6 +85,7 @@ impl eframe::App for App {
         if let Some(e) = ctx.multi_touch().filter(|_| self.ph.tab == 0).and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
         self.pump();
         self.ph.ui(ui, TOP, BOTTOM, frame.info().cpu_usage.map(|s| s * 1000.0));
+        self.wants(&ctx);
         self.flush();
         if self.live.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
         if let Some(path) = self.shot.clone() {
@@ -94,9 +112,9 @@ fn get_of(v: &serde_json::Value, k: &str) -> Option<serde_json::Value> { Some(v[
 /// 서버 연결 카드 넷(page.rs card 와 같은 깃발): 풋프린트 = 묻기(Poll · 1주일 늘) · 나머지 = 허브·제 주소
 const TAB_SLOT: [u8; 4] = [rtui::slot::NONE, rtui::slot::NEWS, rtui::slot::NONE, rtui::slot::ACC];
 
-fn live_cards(l: &Live, cfg: rtui::fp::Cfg) -> (rtui::Chart, [rtui::Chart; 3], [rtui::Chart; 4]) {
+fn live_cards(l: &Live, cfg: rtui::fp::Cfg, asset: &str) -> (rtui::Chart, [rtui::Chart; 3], [rtui::Chart; 4]) {
     use rtui::feed::{Feed, Source, Urls};
-    let (asset, (sym, dp, unit)) = ("eth", rtui::asset_cfg("eth").unwrap()); // ponytail: 코인 고정 -- 코인 바꾸기는 머리 줄 작업 때
+    let (sym, dp, unit) = rtui::asset_cfg(asset).or(rtui::asset_cfg("eth")).unwrap();
     let urls = || { let d = Urls::default(); Urls { api: l.glue.api().to_string(), trade_ws: l.glue.trade_ws().map_or(d.trade_ws, str::to_string), hub: d.hub } };
     let mk = |src: Source, main: bool| { let mut c = rtui::default_cfg(phone::BARS, 412.0, 700.0, cfg.tz_off_min); (c.split, c.phone, c.dp, c.unit) = (cfg.split, cfg.phone, dp, unit.into()); rtui::Chart::new(Feed::new(asset, sym, src, urls(), main), c, pos2(0.0, 0.0), egui::Color32::TRANSPARENT) };
     let (mut main, mut s1, mut mc, mut fc) = (mk(Source::Poll, true), mk(Source::Push, false), mk(Source::Push, false), mk(Source::Push, false));
@@ -141,15 +159,36 @@ fn demo_chart(cfg: rtui::fp::Cfg) -> (rtui::Chart, f64, rtui::liqx::State) {
 fn new_app(cc: &eframe::CreationContext, shot: Option<String>, tab: usize) -> App {
     cc.egui_ctx.set_fonts(rtui::draw::fonts());
     rtui::draw::canvas_like(&cc.egui_ctx);
-    let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
-    (cfg.split, cfg.phone) = (0.0, true); // 1단 · 휴대폰 기하(옆 기둥 좁힘 · 호가 띠 없음)
+    let cfg = phone_cfg();
     let live = glue::Cfg::load().map(|c| Live { glue: glue::Glue::new(c, cc.egui_ctx.clone()), at: 0.0 });
-    let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
-    let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
+    let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg, "eth"); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
     rtui::liqv::set_phone(true);
-    let mut ph = phone::Phone { tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
+    // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
+    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, pick: env("RTAPP_PICK").is_some(), tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     App { ph, live, shot, frames: 0 }
+}
+
+/// 1단 · 휴대폰 기하(옆 기둥은 아래 칸 · 좌우 여백 0)
+fn phone_cfg() -> rtui::fp::Cfg {
+    let mut cfg = rtui::default_cfg(phone::BARS, 412.0, 700.0, -540);
+    (cfg.split, cfg.phone) = (0.0, true);
+    cfg
+}
+
+/// 전체화면 = 화면을 가로로(Activity.setRequestedOrientation · 6 = 가로(센서 따라 좌우) · −1 = 기기 설정대로). 실패는 조용히 넘긴다(화면은 그대로 세로 -- 단추만 켜진 채)
+#[cfg(target_os = "android")]
+static APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+#[cfg(target_os = "android")]
+fn orient(land: bool) {
+    let Some(app) = APP.get() else { return };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let act = unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        env.call_method(&act, jni::jni_str!("setRequestedOrientation"), jni::jni_sig!((jint) -> void), &[jni::JValue::Int(if land { 6 } else { -1 })])?;
+        Ok(())
+    });
 }
 
 fn options() -> eframe::NativeOptions {
@@ -173,6 +212,7 @@ pub fn run(shot: Option<String>, size: [f32; 2], tab: usize) -> eframe::Result {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let _ = APP.set(app.clone());
     let mut o = options();
     o.android_app = Some(app);
     eframe::run_native("트레이딩룸", o, Box::new(|cc| Ok(Box::new(new_app(cc, None, 0))))).unwrap();

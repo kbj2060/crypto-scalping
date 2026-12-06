@@ -62,6 +62,8 @@ impl Glue {
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().new_agent();
         Glue { cfg, agent, tx, rx, ctx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new() }
     }
+    /// 코인을 바꿀 때: 오는 중인 답은 버리고(기다리는 카드가 없으면 안 나눠 준다) 소켓은 닫는다(보내는 쪽이 사라지면 스레드가 닫는다)
+    pub fn reset(&mut self) { self.waiting.clear(); self.ws.clear(); }
     pub fn api(&self) -> &str { &self.cfg.api }
     pub fn trade_ws(&self) -> Option<&str> { self.cfg.trade_ws.as_deref() }
 
