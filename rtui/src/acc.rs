@@ -593,11 +593,12 @@ fn stats(cx: &mut Cx, a: &[&Trip], x0: f64, y0: f64, w: f64, h: f64) {
 /// 달력 하루: 손익 · 왕복 수 · 지갑 기록(인컴 · 있으면 손익 = 그 값)
 struct Dd<'a> { pnl: f64, n: usize, inc: Option<&'a Value> }
 /// 날(키)별 합: 닫힌 왕복 → inc_from 부터는 지갑 기록(없던 날도 |손익| ≥ 0.005 면 더함)
-fn cal_days<'a>(tr: &[Trip], inc: Option<&'a serde_json::Map<String, Value>>, inc_from: &str) -> Vec<(String, Dd<'a>)> {
+/// 12-07 펜 메모 «포지션 정리되면 달력도 바로»: 지갑 기록은 서버가 60초마다 따라잡는다(synced = 마지막으로 따라잡은 ms) → 그 뒤에 닫힌 왕복은 기록이 올 때까지 왕복 손익을 더해 둔다
+fn cal_days<'a>(tr: &[Trip], inc: Option<&'a serde_json::Map<String, Value>>, inc_from: &str, synced: f64) -> Vec<(String, Dd<'a>)> {
     let mut days: Vec<(String, Dd)> = vec![];
     for t in tr { let k = key(t.exit); match days.iter_mut().find(|q| q.0 == k) { Some(q) => { q.1.pnl += t.pnl; q.1.n += 1; } None => days.push((k, Dd { pnl: t.pnl, n: 1, inc: None })) } }
     if let Some(m) = inc {
-        for (k, o) in days.iter_mut() { if k.as_str() >= inc_from { o.inc = Some(m.get(k.as_str()).unwrap_or(&Value::Null)); o.pnl = o.inc.map_or(0.0, |v| n0(&v["pnl"])); } }
+        for (k, o) in days.iter_mut() { if k.as_str() >= inc_from { o.inc = Some(m.get(k.as_str()).unwrap_or(&Value::Null)); o.pnl = o.inc.map_or(0.0, |v| n0(&v["pnl"])) + tr.iter().filter(|t| t.exit > synced && key(t.exit) == *k).map(|t| t.pnl).sum::<f64>(); } }
         for (k, o) in m { if k.as_str() >= inc_from && !days.iter().any(|q| &q.0 == k) && n0(&o["pnl"]).abs() >= 0.005 { days.push((k.clone(), Dd { pnl: n0(&o["pnl"]), n: 0, inc: Some(o) })); } }
     }
     days
@@ -649,7 +650,7 @@ fn cal_val(cx: &mut Cx, right: f64, top: f64, rh: f64, b: &str, e: &str, c: Col,
 #[allow(clippy::too_many_arguments)]
 fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &str, sel: Option<&str>, wallet_at: &dyn Fn(f64, Option<f64>) -> f64,
             inc: Option<&serde_json::Map<String, Value>>, inc_from: &str, inc_cut: f64, x0: f64, y0: f64, w: f64, h: f64) {
-    let days = cal_days(tr, inc, inc_from);
+    let days = cal_days(tr, inc, inc_from, a["income_synced_at"].as_f64().unwrap_or(f64::INFINITY));
     let get = |k: &str| days.iter().find(|q| q.0 == k).map(|q| &q.1);
     let (ty, tm, _) = ymd(today);
     let mi = ty * 12 + tm - 1 - i.back;
@@ -1266,6 +1267,18 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
 mod t {
     use super::*;
     use crate::mt::t::{col, lookup, pmc, r4, rad, wb};
+
+    #[test]
+    fn cal_days_adds_trips_after_sync() {
+        // 12-07: 지갑 기록이 따라잡은 뒤(synced 이후) 닫힌 왕복은 그날 칸에 바로 더한다 · 앞의 것은 지갑 기록에 이미 들어 있다
+        let k = key(day0("2026-12-07") + 3_600_000.0);
+        let (v1, v2) = (serde_json::json!({"symbol": "ETHUSDT", "exit_time": day0("2026-12-07") + 3_600_000.0, "net_pnl": 5.0}), serde_json::json!({"symbol": "ETHUSDT", "exit_time": day0("2026-12-07") + 7_200_000.0, "net_pnl": 2.0}));
+        let tr = [trip(&v1), trip(&v2)];
+        let inc: serde_json::Map<String, Value> = serde_json::from_value(serde_json::json!({ k.clone(): {"pnl": 4.5} })).unwrap();
+        let d = cal_days(&tr, Some(&inc), "2026-12-01", day0("2026-12-07") + 5_000_000.0);
+        assert_eq!((d[0].0.as_str(), d[0].1.pnl, d[0].1.n), (k.as_str(), 6.5, 2));
+        assert_eq!(cal_days(&tr, Some(&inc), "2026-12-01", f64::INFINITY)[0].1.pnl, 4.5);
+    }
 
     fn fx_(name: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     fn kk(v: &Value) -> K { v.as_array().map(|_| r4(v)) }
