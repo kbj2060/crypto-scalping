@@ -199,7 +199,11 @@ fn f1_rows(rows: &[Row], idx: &[usize]) -> f64 {
 fn score(gold: &str, outs: &[String]) {
     let g = read_jsonl(gold);
     let n = g.len();
-    let base: Vec<Row> = g.iter().map(|x| (s(&x["btc"]), s(&x["eth"]), s(&x["base_btc"]), s(&x["base_eth"]))).collect();
+    // NEWS_EVAL_BASE=<답.jsonl> 이면 그 팔을 기준으로(묶음 vs 건당 비열등 등)
+    let alt: HashMap<String, Value> = std::env::var("NEWS_EVAL_BASE").map(|p| read_jsonl(&p).into_iter().map(|v| (s(&v["id"]).to_string(), v)).collect()).unwrap_or_default();
+    let bk = |x: &Value, k: &str| -> String { if alt.is_empty() { s(&x[format!("base_{k}")]).to_string() } else { alt.get(s(&x["id"])).and_then(|v| v[k].as_str()).unwrap_or("0").to_string() } };
+    let bs: Vec<(String, String)> = g.iter().map(|x| (bk(x, "btc"), bk(x, "eth"))).collect();
+    let base: Vec<Row> = g.iter().zip(&bs).map(|(x, b)| (s(&x["btc"]), s(&x["eth"]), b.0.as_str(), b.1.as_str())).collect();
     let all: Vec<usize> = (0..n).collect();
     let mut rng = 20261207u64;
     let mut next = || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; rng };
