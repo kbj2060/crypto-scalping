@@ -364,9 +364,9 @@ fn line_row(pen: &mut Pen, s: &St, g: crate::LastGeo, fr: &Fr) {
     if s.pop.is_some() { pen.over(|q| pop(q, s, rr, price)); }
 }
 
-/// 꼬리표(진입·손절·익절·초안)에 그리는 풀어 쓴 덧말: «15분 37%» → «15 분 내 닿을 확률 37%»(24h 도 같은 꼴) -- 정답지와 맞대는 ord.rs reach_span 글은 짧은 그대로
+/// 꼬리표(진입·손절·익절·지정가·초안)에 그리는 덧말: «15분 37%» → «15m touch 37%»(24h 도 같은 꼴 -- 12-06 펜 메모 «15분 내 닿을 확률 → 15m touch») -- 정답지와 맞대는 ord.rs reach_span 글은 짧은 그대로
 fn reach_long(rs: &str) -> String {
-    rs.replacen("15분 ", "15 분 내 닿을 확률 ", 1).replacen("24h ", "24 시간 내 닿을 확률 ", 1)
+    rs.replacen("15분 ", "15m touch ", 1).replacen("24h ", "24h touch ", 1)
 }
 
 /// 세워 둔 추가 진입 대기
@@ -795,7 +795,7 @@ mod t {
         out.textures_delta.clear();
         let (a, b, w) = &got[0];
         assert_eq!((a.1.len(), b.1.len()), (1, 1));
-        assert_eq!((reach_long("15분 37%"), reach_long("24h <1%"), reach_long("")), ("15 분 내 닿을 확률 37%".to_string(), "24 시간 내 닿을 확률 <1%".to_string(), String::new()));
+        assert_eq!((reach_long("15분 37%"), reach_long("24h <1%"), reach_long("")), ("15m touch 37%".to_string(), "24h touch <1%".to_string(), String::new()));
         assert!((b.0.width() - a.0.width() - w).abs() < 0.01 && (b.1[0].left() - a.1[0].left() - w).abs() < 0.01 && *w > 40.0, "{a:?} {b:?} {w}");
     }
 }
