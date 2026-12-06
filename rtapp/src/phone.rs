@@ -106,6 +106,11 @@ impl Phone {
         if hit { rtui::rng::set(!rtui::rng::on()); if !rtui::rng::on() { self.chart.rng.clear(); } }
         let (hit, x) = chip(ui, x + 8.0, row, "청산맵", rtui::liqcol::shown(), "liqmap");
         if hit { rtui::liqcol::set_shown(!rtui::liqcol::shown()); }
+        if !rtui::liqcol::shown() { return x; }
+        // 기간(1·7·30일): 칩 하나를 누를 때마다 다음 기간 -- rtui 의 높이 15 단추 셋 대신
+        let (w, days) = (rtui::liqcol::win(), rtui::liqcol::DAYS);
+        let (hit, x) = chip(ui, x + 8.0, row, &format!("{w}d"), false, "liqwin");
+        if hit { rtui::liqcol::set_win(days[(days.iter().position(|&d| d == w).unwrap_or(0) + 1) % days.len()]); }
         x
     }
     fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {

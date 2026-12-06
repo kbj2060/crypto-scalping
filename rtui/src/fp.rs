@@ -285,7 +285,7 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let w = if one { w_all } else { w_all - 20.0 - sub_w }; // 8670
     let h = if one && !ph { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
     let sub_total = if ph { 10.0 } else if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
-    let ml = if ph { 6.0 } else { (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 } }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
+    let ml = if ph { 14.0 } else { (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 } }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
     let mr = 34.0 - 26.0; // 8742
     let mt = if one { 12.0 + sub_total } else { 4.0 + sub_total + 6.0 }; // 8743 mtTop(1단 12 · 2단 4) + SUB_TOTAL + FP_TOP_ALIGN(6561 · 2단만)
     let mb = if one { 28.0 } else { 4.0 }; // 8743 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
