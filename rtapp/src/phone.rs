@@ -352,6 +352,7 @@ impl Phone {
             (ch.origin, ch.cfg.w_all) = (FAR, w);
             rtui::help::origin(FAR);
             rtui::set_tap(tap.filter(|t| t.0 == j).map(|t| t.1));
+            rtui::set_plain(true);
             let h = ui.scope_builder(UiBuilder::new().layer_id(layer).max_rect(clip), |ui| {
                 ui.set_clip_rect(clip);
                 match i {
@@ -362,6 +363,7 @@ impl Phone {
                 }
             }).inner;
             rtui::set_tap(None);
+            rtui::set_plain(false);
             if j == 0 && h > 0.0 { self.tab_h[i] = h as f32; }
             let list = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
             shots.push(list.all_entries().map(|c| (c.clip_rect, c.shape.visual_bounding_rect(), c.shape.clone())).collect());

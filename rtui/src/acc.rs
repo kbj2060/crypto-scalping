@@ -1258,7 +1258,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         let day = st.sel.clone().filter(|k| *k < key(now)).unwrap_or_else(|| key(now));
         Some((has, out.note, out.wr, day))
     });
-    if let Some((has, note, wr, day)) = inp { crate::inp::acc_ui(ui, o, has, note, wr, &day, now, &api); } // 메모·오답노트 입력(inp.rs)
+    if let Some((has, note, wr, day)) = inp.filter(|_| !crate::plain()) { crate::inp::acc_ui(ui, o, has, note, wr, &day, now, &api); } // 메모·오답노트 입력(inp.rs)
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
 }
 

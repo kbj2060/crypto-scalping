@@ -62,6 +62,10 @@ pub(crate) fn quiet() -> bool { QUIET.with(|c| c.get()) }
 thread_local! { static TAP: Cell<Option<eframe::egui::Pos2>> = const { Cell::new(None) }; }
 /// 앱(rtapp): 카드를 화면 밖 자리에 그리는 동안, 그 자리 좌표로 옮긴 누르기 한 번(그린 뒤 None 으로) -- 카드는 `click_at` 으로 읽는다
 pub fn set_tap(p: Option<eframe::egui::Pos2>) { TAP.with(|c| c.set(p)); }
+thread_local! { static PLAIN: Cell<bool> = const { Cell::new(false) }; }
+/// 앱(rtapp): 카드를 화면 밖 자리에 여러 폭으로 그릴 때 egui 입력 위젯(계좌 메모·오답노트 칸)은 안 만든다 -- 같은 위젯을 한 장에 두 번 만들면 egui 가 죽고, 화면 밖 위젯은 어차피 못 누른다
+pub fn set_plain(on: bool) { PLAIN.with(|c| c.set(on)); }
+pub(crate) fn plain() -> bool { PLAIN.with(|c| c.get()) }
 /// 이번 장의 누르기 자리(화면 좌표) -- 앱이 넘긴 것이 있으면 그것
 pub(crate) fn click_at(ui: &eframe::egui::Ui) -> Option<eframe::egui::Pos2> { TAP.with(|c| c.get()).or_else(|| ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None })) }
 
