@@ -47,7 +47,8 @@ impl App {
             rtui::bookcol::tick(now, false, &main.feed.asset, &main.feed.urls.api, rtui::bookcol::agg(main.view.bars, bar_s), &mut main.feed.out);
             for s in side.iter_mut() { s.feed.tick(now, false, false); }
         }
-        self.ph.tag = Some(match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("연결됨", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) });
+        let (word, col) = match l.glue.link { glue::Link::Wait => ("연결 중", rtui::fp::Col::Muted), glue::Link::Ok => ("연결됨", rtui::fp::Col::Good), glue::Link::Down => ("끊김", rtui::fp::Col::Amber), glue::Link::Auth => ("인증 실패", rtui::fp::Col::Bad) };
+        self.ph.tag = Some((if l.glue.link == glue::Link::Ok || l.glue.why.is_empty() { word.to_string() } else { format!("{word} · {}", l.glue.why) }, col));
     }
     /// 이번 장에 쌓인 할 일을 접착으로
     fn flush(&mut self) {

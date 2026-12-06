@@ -35,7 +35,7 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
 pub struct Phone { pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
-    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(&'static str, Col)>, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
+    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
 fn txt(p: &Painter, at: egui::Pos2, a: Align2, s: &str, size: f32, wt: u16, c: Color32) -> Rect { p.text(at, a, s, fid(size, wt), c) }
 fn tap(ui: &egui::Ui, r: Rect, id: &str) -> bool { ui.interact(r, ui.scope_id().with(id), Sense::click()).clicked() }
@@ -169,7 +169,7 @@ impl Phone {
         let y1 = if l.tools.is_none() { r.center().y } else { r.min.y + r.height() / 4.0 };
         let name = txt(&p, pos2(r.min.x + PAD, y1), Align2::LEFT_CENTER, &self.chart.cfg.unit.clone(), 20.0, DISPLAY, rgba(Col::Ink, 1.0));
         // 거짓 없는 꼬리표: 서버 연결 상태(glue::Link) · 연결이 없으면 «합성 자료» -- 프레임 시간은 A0 통과 기준이라 같이 적는다
-        let (word, col) = self.tag.unwrap_or(("합성 자료", Col::Amber));
+        let (word, col) = self.tag.clone().unwrap_or(("합성 자료".into(), Col::Amber));
         let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
         let mut x = txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0;
         if self.tab != 0 { return; }

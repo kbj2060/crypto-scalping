@@ -28,13 +28,15 @@ pub enum Ev { Get { at: usize, kind: String, body: Option<String> }, Ws { at: us
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Link { Wait, Ok, Down, Auth }
 
-enum Msg { Done { url: String, status: Option<u16>, text: String }, Ws { at: usize, id: u64, text: String }, WsClose { at: usize, id: u64 } }
+enum Msg { Done { url: String, status: Option<u16>, text: String, why: String }, Ws { at: usize, id: u64, text: String }, WsClose { at: usize, id: u64 } }
 
 pub struct Glue {
     cfg: Cfg, agent: ureq::Agent, tx: Sender<Msg>, rx: Receiver<Msg>, ctx: egui::Context,
     waiting: HashMap<String, Vec<(usize, String)>>,
     ws: HashMap<usize, (u64, Sender<String>)>, ws_id: u64,
     pub link: Link,
+    /// 마지막으로 잘 안 된 답의 까닭(«HTTP 404» · 오류 글) -- 머리 줄 꼬리표 옆에 보인다(폰에는 로그 창이 없다)
+    pub why: String,
 }
 
 /// 응답 → 카드에 줄 글(웹 접착의 read 와 같은 규칙)
@@ -58,7 +60,7 @@ impl Glue {
     pub fn new(cfg: Cfg, ctx: egui::Context) -> Self {
         let (tx, rx) = channel();
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().new_agent();
-        Glue { cfg, agent, tx, rx, ctx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait }
+        Glue { cfg, agent, tx, rx, ctx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new() }
     }
     pub fn api(&self) -> &str { &self.cfg.api }
     pub fn trade_ws(&self) -> Option<&str> { self.cfg.trade_ws.as_deref() }
@@ -75,8 +77,13 @@ impl Glue {
                     std::thread::spawn(move || {
                         let mut q = agent.get(&url);
                         for (k, v) in &hs { q = q.header(k, v); }
-                        let (status, text) = match q.call() { Ok(mut r) => (Some(r.status().as_u16()), r.body_mut().read_to_string().unwrap_or_default()), Err(_) => (None, String::new()) };
-                        let _ = tx.send(Msg::Done { url, status, text });
+                        // 스레드가 죽어도 답은 간다(안 가면 그 주소는 영영 «오는 중»)
+                        let (status, text, why) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| q.call())) {
+                            Ok(Ok(mut r)) => { let s = r.status().as_u16(); (Some(s), r.body_mut().read_to_string().unwrap_or_default(), format!("HTTP {s}")) }
+                            Ok(Err(e)) => (None, String::new(), e.to_string()),
+                            Err(_) => (None, String::new(), "요청 스레드 죽음".into()),
+                        };
+                        let _ = tx.send(Msg::Done { url, status, text, why });
                         ctx.request_repaint();
                     });
                 }
@@ -101,8 +108,10 @@ impl Glue {
         let mut out = vec![];
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Done { url, status, text } => {
-                    if let Some(l) = link_for(status, &text) { self.link = l; }
+                Msg::Done { url, status, text, why } => {
+                    let l = link_for(status, &text);
+                    if l != Some(Link::Ok) { self.why = why.chars().take(60).collect(); }
+                    if let Some(l) = l { self.link = l; }
                     for (at, kind) in self.waiting.remove(&url).unwrap_or_default() { let body = body_for(&kind, status, &text); out.push(Ev::Get { at, kind, body }); }
                 }
                 Msg::Ws { at, id, text } => if self.ws.get(&at).is_some_and(|w| w.0 == id) { out.push(Ev::Ws { at, text }); },
@@ -180,6 +189,6 @@ mod t {
         let mut g = Glue::new(Cfg { api: String::new(), trade_ws: None, headers: vec![] }, egui::Context::default());
         g.exec(0, get(), false);
         assert!(matches!(&wait(&mut g, 1)[..], [Ev::Get { body: None, .. }]));
-        assert_eq!(g.link, Link::Auth);
+        assert_eq!((g.link, g.why.as_str()), (Link::Auth, "HTTP 403"));
     }
 }
