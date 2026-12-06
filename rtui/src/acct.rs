@@ -53,9 +53,9 @@ pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
     }).collect()
 }
 
-/// 2636 높이 · 2638 칸 폭 · 3914 칸 셋
-pub const H: f64 = 42.0;
-const CW: f64 = 132.0;
+/// 칸 높이·폭 -- 12-07 펜 메모 «ETH 롱 수익금 상하 배치 → 좌우 배치로 높이를 줄여»: 이름·손익 한 줄(원본 두 줄 42 × 132 → 28 × 172)
+pub const H: f64 = 28.0;
+pub const CW: f64 = 172.0;
 const PAD: f64 = 16.0;
 
 /// 줄 자리: (보이는 상자 왼쪽, 폭, 첫 칸 왼쪽) -- 칸 셋까지 · 덜 차면 가운데
@@ -80,16 +80,17 @@ pub fn paint(p: &eframe::egui::Painter, cs: &[Chip], x0: f32, y0: f32, w: f64, t
     if cs.is_empty() { return false; }
     let (bx, bw, sx) = row(cs.len(), x0 as f64, w);
     let pb = p.with_clip_rect(Rect::from_min_size(pos2(bx as f32, y0), vec2(bw as f32, H as f32)).intersect(p.clip_rect()));
-    // grid align-content center: 이름 줄 14.3 + 손익 줄 20.7 = 35 → 위 3.5
-    let (ly, vy) = (y0 as f64 + 3.5 + 14.3 / 2.0, y0 as f64 + 3.5 + 14.3 + 20.7 / 2.0);
+    let cy = y0 as f64 + H / 2.0; // 한 줄 가운데
+    let pm_w = |lw: f64| CW - 2.0 * PAD - lw - 8.0;
     for (i, c) in cs.iter().enumerate() {
         let x = sx + i as f64 * CW;
         if i > 0 { pb.line_segment([pos2(x as f32 + 0.5, y0), pos2(x as f32 + 0.5, y0 + H as f32)], Stroke::new(1.0, rgba(Col::Line, 1.0))); }
-        pb.text(pos2((x + PAD) as f32, ly as f32), Align2::LEFT_CENTER, &c.label, fid(11.0, 600), rgba(Col::Muted, 1.0));
-        // 12-03 펜 메모 «움직이지 말고 고정»: 손익 숫자 한 벌을 칸 왼쪽에 고정(원본은 6초에 한 벌씩 흐름) · 칸(100)보다 길면 끝을 자른다
+        let lw = pb.text(pos2((x + PAD) as f32, cy as f32), Align2::LEFT_CENTER, &c.label, fid(11.0, 600), rgba(Col::Muted, 1.0)).width() as f64;
+        // 12-03 펜 메모 «움직이지 말고 고정»: 손익 숫자 한 벌 고정 · 이름 오른쪽 8 · 칸보다 길면 끝을 자른다
         let g = p.layout_no_wrap(c.val.clone(), mono(18.0, 700), rgba(c.c, 1.0));
-        let pm = pb.with_clip_rect(Rect::from_min_size(pos2((x + PAD) as f32, y0), vec2((CW - 2.0 * PAD) as f32, H as f32)).intersect(pb.clip_rect()));
-        pm.galley(pos2((x + PAD) as f32, (vy - g.size().y as f64 / 2.0) as f32), g, rgba(c.c, 1.0));
+        let vx = x + PAD + lw + 8.0;
+        let pm = pb.with_clip_rect(Rect::from_min_size(pos2(vx as f32, y0), vec2(pm_w(lw) as f32, H as f32)).intersect(pb.clip_rect()));
+        pm.galley(pos2(vx as f32, (cy - g.size().y as f64 / 2.0) as f32), g, rgba(c.c, 1.0));
     }
     let _ = t;
     false
@@ -124,9 +125,10 @@ mod t {
     /// 칸 누르기 자리: 두 칸(264)은 폭 396 가운데 · 넷이면 셋만 보인다 · 칸 사이·밖 = None
     #[test]
     fn hit() {
-        assert_eq!([0.0, 65.0, 66.0, 197.0, 198.0, 329.0, 330.0, 395.0].map(|x| at(2, 0.0, 396.0, x)), [None, None, Some(0), Some(0), Some(1), Some(1), None, None]);
-        assert_eq!([0.0, 131.0, 132.0, 395.0, 396.0].map(|x| at(4, 0.0, 396.0, x)), [Some(0), Some(0), Some(1), Some(2), None]);
-        assert_eq!(at(0, 0.0, 396.0, 200.0), None);
+        // 폭 516(칸 셋) · 둘이면 가운데(86 부터)
+        assert_eq!([0.0, 85.0, 86.0, 257.0, 258.0, 429.0, 430.0, 515.0].map(|x| at(2, 0.0, 516.0, x)), [None, None, Some(0), Some(0), Some(1), Some(1), None, None]);
+        assert_eq!([0.0, 171.0, 172.0, 515.0, 516.0].map(|x| at(4, 0.0, 516.0, x)), [Some(0), Some(0), Some(1), Some(2), None]);
+        assert_eq!(at(0, 0.0, 516.0, 200.0), None);
     }
 
     /// 10초마다 계좌 · 허브는 구독 없이 붙어 «모든 종목» 가격만 · Prices 번호가 비면 다시 붙는다(심볼 번호와 따로)

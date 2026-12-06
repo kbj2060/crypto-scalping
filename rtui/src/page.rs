@@ -36,12 +36,14 @@ const LOCK_Y: f64 = 10.0;
 /// 마지막 카드 아래 여백(문서 높이 − 마지막 카드 바닥)
 const FOOT: f64 = 45.7;
 /// 보유 종목 전광판(#pnlTicker 틈 왼쪽 · 폭 = 칸 셋 -- 세션 전 자리) · 머리 보기 단추 줄 왼쪽 위(#fpViewTabs)
-pub const TICKER: [f64; 3] = [331.0, 21.0, 396.0];
+pub const TICKER: [f64; 3] = [331.0, 18.0, 3.0 * crate::acct::CW]; // 12-07 앱바 44: 한 줄 칩(높이 acct::H 28)의 위 = 화면 8 → 가운데 22
 pub const TABS: [f64; 2] = [239.3, 91.0]; // 11-30: Space Grotesk 제목(766a654c) 뒤 힌팅 full 폭 다시 잼(fixture/page_js_sizes.json 과 같은 잣대) -- 그리기는 글 폭으로(Page::ui tabs_x)
 /// 카드 본문 = 카드 위 + 이것(머리 아래 -- #mtBody·#newsBody 는 안쪽 17 · Account 는 카드 폭 그대로)
 const BODY_DY: f64 = 72.0;
 /// 고정 앱바(header.top sticky · 화면 0~62 · 왼쪽 96 폭 1785) · 왼쪽 레일 폭(.card-rail 72 · 오른쪽 테 1) · 카드 이동 끝 = 카드 위가 앱바 아래(scroll-margin-top 62)
-const APP_H: f64 = 62.0;
+/// 12-07 펜 메모 «높이를 최소한으로»: 앱바 62 → 44(한 줄 · 내용 가운데 22) -- 줄인 18 만큼 판 전체가 위로(처음 흐름 +18 · 판 높이 +18 · 바 안 자리 −10)
+const APP_H: f64 = 44.0;
+const BAR_CUT: f64 = 18.0;
 const RAIL_W: f64 = 72.0;
 /// 레일 단추(화면 px · 원본 실측): 왼쪽 6.5 · 첫 위 18 · 간격 63 · 58×57 · 아이콘 22(위 +10) · 글 11px 600(위 +37)
 const RAIL: [(&str, usize); 5] = [("풋프린트", 0), ("매크로", 1), ("뉴스", 2), ("옵션", 3), ("계좌", 4)];
@@ -86,14 +88,14 @@ impl L {
         let mode = Mode::of(vw, vh).unwrap_or(Mode::Fit);
         if mode == Mode::Fit {
             // 12-06 펜 메모 «카드 테두리 제거 · 판 전체에 내용을 채워»: 판 = 레일 오른쪽 ~ 창 오른쪽 끝(원본 카드 = 96 · 창 − 135) · 차트 = 판 안쪽 12(원본 17)
-            let (x, w, card_h) = (RAIL_W, vw - RAIL_W, vh - 72.0);
+            let (x, w, card_h) = (RAIL_W, vw - RAIL_W, vh - 72.0 + BAR_CUT);
             let chart = [x + 12.0, 136.0, w - 24.0, card_h - 81.0];
             let sw = ((chart[2] - 20.0) * 0.25).round() + 35.0;
             let sx = chart[0] + chart[2] - sw;
             let s1 = [sx, 140.0, sw, chart[3] - 542.0];
             let mc = [sx + 1.0, s1[1] + s1[3] + 17.0, sw - 16.0];
             let lad = ((vh - APP_H - 10.0 - 130.0) * 4.0 / 6.0 - 70.0).round().clamp(300.0, 900.0);
-            return L { mode, mt_one: false, x, w, card_h, hs: [card_h; 5], bdy: BODY_DY, dy: 0.0, lock_y: LOCK_Y, chart, s1, mc, fc: [mc[0], mc[1] + 132.0, mc[2]], row: [vw - 39.0, 26.0], mth: [vw - 90.0, 88.0], ind: [sx - 29.0, 144.0], lad, fpw: None };
+            return L { mode, mt_one: false, x, w, card_h, hs: [card_h; 5], bdy: BODY_DY, dy: 0.0, lock_y: LOCK_Y + BAR_CUT, chart, s1, mc, fc: [mc[0], mc[1] + 132.0, mc[2]], row: [vw - 39.0, 16.0], mth: [vw - 90.0, 88.0], ind: [sx - 29.0, 144.0], lad, fpw: None };
         }
         let bdy = BODY_DY + 17.0;
         let (x, w, chart, s1, mc, ind, fp_h, mt_b) = if mode == Mode::Wide {
@@ -115,7 +117,7 @@ impl L {
         let fc = [mc[0], mc[1] + if mode == Mode::Wide { 132.0 } else { MC_WIDE_H }, mc[2]];
         let fp_h = if mode == Mode::Wide { fp_h } else { fc[1] + 378.9 + 17.0 - FP_Y }; // 1단 = ⑤ 바닥 + 17(⑤ 높이는 그린 뒤 Page 가 고친다)
         L { mode, mt_one: vw <= 1500.0, x, w, card_h: fp_h, hs: [fp_h, bdy + mt_b + 17.0, bdy + crate::news::natural(chart[2]).0 + 17.0, 0.0, ACC_H[(w < 1270.0) as usize]], bdy, dy: 10.0, lock_y: FP_Y, chart, s1, mc, fc,
-            row: [r_end, 26.0], mth: [r_end - 51.0, 98.0], ind, lad: 560.0, fpw: None }
+            row: [r_end, if mode == Mode::Wide { 16.0 } else { 26.0 }], mth: [r_end - 51.0, 98.0], ind, lad: 560.0, fpw: None }
     }
     pub fn fit(&self) -> bool { self.mode == Mode::Fit }
 }
@@ -222,7 +224,6 @@ fn shot_ms(k: K) -> f64 { match k { K::Mt => f64::INFINITY, K::News => 1709.0, K
 /// 흐름 최대(문서 높이 − 창)
 fn y_max(l: &L, opt_h: f64, view_h: f64) -> f64 { (tops(l, opt_h)[4] + l.hs[4] + FOOT - view_h).max(0.0) }
 /// 카드 제목 뒤 글 왼쪽(.opt-card-head gap 12 · 제목 자간 −.005em(17px = −0.085/글자))
-fn sub_x(p: &Painter, l: &L, s: &str) -> f64 { l.x + TITLE_X - X + crate::draw::measure(p, s, 17.0, crate::draw::DISPLAY) - 0.085 * s.chars().count() as f64 + 12.0 }
 /// 한 장 흐름 값(배치 · 카드 위 · 흐름 · 창 · 갈래) -- 카드 그리기가 같이 쓴다
 struct Fx { l: L, t: [f64; 5], y: f64, sr: Rect, wide: bool, narrow: bool, tick: bool, remeasure: bool, bar_dy: f32, now: f64, /** 주문 선 오른쪽 끝(열린 서랍 왼쪽 -- 12-03 선이 서랍 위로 안 올라오게) */ cut: f32 }
 impl Fx {
@@ -249,7 +250,7 @@ impl Page {
         crate::head::start(); head_top(&l); crate::news::start(); crate::acc::start();
         crate::tabs::place((TABS[0] - l.chart[0]) as f32, (TABS[1] - l.chart[1]) as f32);
         crate::inp::enable(asset, now, &u.api);
-        Some(Self { cards, y: LOCK_Y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, side: None, cache: vec![], l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
+        Some(Self { cards, y: l.lock_y, opt_h: l.card_h, asset: asset.into(), drawn: vec![], opt_at: f64::NEG_INFINITY, lock: true, goal: None, wide: None, side: None, cache: vec![], l, fc_h: None, mc_h: None, mt_h: None, nat_at: f64::NEG_INFINITY })
     }
     pub fn main(&mut self) -> &mut Chart { &mut self.cards[0].ch }
     /// 시험(page_boxes): fit1 밖 내용 높이 [Macro 본문, ①②④, ⑤](아직 못 잰 것 = null)
@@ -432,12 +433,9 @@ impl Page {
         use crate::fp::Col::{Muted, Text};
         let text = |x: f64, yy: f64, s: &str, z: f32, c: crate::fp::Col, wt: u16| { p.text(off(x, yy), egui::Align2::LEFT_TOP, s, crate::draw::fid(z, wt), crate::draw::rgba(c, 1.0)); };
         let (tx, hd) = (l.x + TITLE_X - X, l.dy - if l.fit() { 0.0 } else { 1.5 }); // 카드 머리 72(fit1 55) 가운데 = +8.5 · 풋프린트 머리는 +10
-        text(tx, t[0] + 36.5 + l.dy, "Footprint", 17.0, Text, crate::draw::DISPLAY);
-        text(tx, t[1] + 35.5 + hd, "Macro Trend", 17.0, Text, crate::draw::DISPLAY);
-        text(sub_x(p, l, "Macro Trend"), t[1] + 35.5 + hd, "ETF 이후 기준 · 13주 · 표본내 연구, 신호 아님", 12.0, Muted, 400);
-        text(tx, t[2] + 35.5 + hd, "News", 17.0, Text, crate::draw::DISPLAY);
-        text(sub_x(p, l, "News"), t[2] + 35.5 + hd, "jevk5:4b 판정 · 참고, 신호 아님", 12.0, Muted, 400);
-        text(tx, t[4] + 35.45 + hd, "Account", 17.0, Text, crate::draw::DISPLAY); // Option 제목은 opt.rs 가 그린다
+        // 12-07 펜 메모 «5개 카드에서 제목 모두 제거»: Footprint·Macro Trend·News·Option·Account 이름 글을 빼고 덧말·단추가 그 자리(tx)부터 -- 어느 카드인지는 왼쪽 레일이 말한다
+        text(tx, t[1] + 35.5 + hd + 2.5, "ETF 이후 기준 · 13주 · 표본내 연구, 신호 아님", 12.0, Muted, 400);
+        text(tx, t[2] + 35.5 + hd + 2.5, "jevk5:4b 판정 · 참고, 신호 아님", 12.0, Muted, 400);
     }
     /// 머리 줄 = 원본 flex: 제목(.card-title 500 17px · 자간 −.005em · 오른쪽 14) → 사이 18 → 보기·봉 단추 줄 → 사이 18 → 잠금 · 전체화면(+58) -- 글 폭이 정한다(상수였을 때 리눅스 힌팅 폭에 맞춰 3px 어긋남)
     ///   코인 탭 줄 자리도 여기서(inp) · 반환 = 잠금 단추 왼쪽
@@ -445,7 +443,7 @@ impl Page {
     fn head_row(&mut self, ui: &egui::Ui, p: &Painter, l: &L, y: f64, sr: Rect, wide: bool, side: bool) -> f64 {
         let off = |x: f64, yy: f64| pos2(x as f32, (yy - y) as f32);
         let narrow = l.mode == Mode::Narrow;
-        let tabs_x = l.x + TITLE_X - X + crate::draw::measure(p, "Footprint", 17.0, crate::draw::DISPLAY) - 9.0 * 0.085 + 14.0 + 18.0;
+        let tabs_x = l.x + TITLE_X - X - 8.0; // 12-07 제목 뺌 = 보기 단추 줄이 제목 자리(단추 안쪽 여백 8 만큼 앞으로 -- 글이 덧말과 같은 줄에 선다)
         let lock_x = if wide { // 전체화면 머리 = 화면 왼쪽 위 떠 있는 도구 줄(.ops-health-head top 6 · left 18 · 안쪽 6 · 높이 34 · 바닥 실선): 보기·봉 단추 줄 → 사이 16 → 잠금 · 전체화면(+44 · 납작 36×34)
             // 시안 B(11-20): 맨 앞 코인 이름(#fpCoinBtn 24 · 폭 41 + 글 · 오른쪽 4 + 사이 8) → «보기 ▾»·«봉 ▾»(tabs.rs) → 사이 8 + 잠금 왼쪽 8 · 머리 오른쪽 끝 = 전체화면 단추 + 22(실측 433.2)
             let sym = crate::inp::with(|s| { s.coin_at = Some([24.0, 6.0]); s.active.to_uppercase() });
@@ -564,7 +562,7 @@ impl Page {
                 }
                 K::Acc => { ch.origin = off(l.x, acc_top + l.bdy); if vis(acc_top, l.hs[4]) { crate::acc::ui(ch, ui, now); }
                     // 머리 순자산 줄·요약·읽기·강제 조회(acc::head_ui · 화면 밖이어도 자리는 낸다 -- 대조용) -- 왼쪽 = 제목 + 오른쪽 14 + 사이 12 · 오른쪽 끝 = 카드 − 35 · 가운데 = 머리(55 · fit1 밖 72) 실측
-                    if let Some(bx) = crate::acc::head_ui(ui, p, off(l.x, acc_top), sub_x(p, &l, "Account") + 14.0 - l.x, l.w - 35.0, if l.fit() { 44.0 } else { 52.5 }, &ch.feed.asset, now) {
+                    if let Some(bx) = crate::acc::head_ui(ui, p, off(l.x, acc_top), TITLE_X - X, l.w - 35.0, if l.fit() { 44.0 } else { 52.5 }, &ch.feed.asset, now) {
                         for (n, r) in ["acctBal", "acctSum", "acctRo", "acctRef"].into_iter().zip(bx) { drawn.push((n, [l.x + r[0], acc_top + r[1], r[2], r[3]])); }
                     }
                     drawn.push(("accBody", [l.x, acc_top + l.bdy, l.w, l.hs[4] - l.bdy])); }
@@ -882,13 +880,20 @@ mod t {
     use super::*;
     use serde_json::Value;
 
+    /// 12-07 앱바 62 → 44(BAR_CUT): Fit 판은 원본보다 18 씩 높다 → 원본 상자에 (위 +, 높이 +) 를 더해 맞댄다
+    fn cut(n: &str) -> (f64, f64) {
+        let c = BAR_CUT;
+        match n { "fpCard" | "chart" | "s1" => (0.0, c), "mc" | "fc" => (c, 0.0), "mtCard" | "mtBody" => (c, c), "newsCard" | "newsBody" => (2.0 * c, c),
+                  "optCard" => (3.0 * c, 0.0), "acctCard" | "accBody" => (3.0 * c, c), _ => (0.0, 0.0) }
+    }
     fn fx() -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/page_js.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     /// 어긋난 상자 목록(±1px) -- 원본 실측(js) 에 없는 이름은 실패
     /// 12-06 카드 테 제거(2단 = 판이 레일 ~ 창 끝): 가로(x·w)는 원본과 일부러 다르다 → 세로(y·h)만 맞댄다
     fn diff(rt: &[(&str, [f64; 4])], js: &Value) -> Vec<String> {
         rt.iter().filter_map(|(n, r)| {
             let Some(e) = js["boxes"][*n].as_array() else { return Some(format!("{n}: 원본 상자 없음")) };
-            let e: Vec<f64> = e.iter().map(|v| v.as_f64().unwrap()).collect();
+            let mut e: Vec<f64> = e.iter().map(|v| v.as_f64().unwrap()).collect();
+            let (dy, dh) = cut(n); e[1] += dy; e[3] += dh;
             ([1, 3].iter().any(|&i| (r[i] - e[i]).abs() > 1.0)).then(|| format!("{n}: rtui {r:?} vs 원본 {e:?}"))
         }).collect()
     }
@@ -902,7 +907,7 @@ mod t {
         let d = diff(&rt, &js);
         assert!(d.is_empty(), "{d:#?}");
         // 문서 높이 = 마지막 카드 바닥 + 아래 여백
-        assert!((tops(&L::new(1920.0, 1080.0), js["boxes"]["optCard"][3].as_f64().unwrap())[4] + 1008.0 + FOOT - js["doc_h"].as_f64().unwrap()).abs() <= 1.0, "문서 높이");
+        assert!((tops(&L::new(1920.0, 1080.0), js["boxes"]["optCard"][3].as_f64().unwrap())[4] + 1008.0 + BAR_CUT + FOOT - js["doc_h"].as_f64().unwrap() - 4.0 * BAR_CUT).abs() <= 1.0, "문서 높이");
         // 양성 대조 둘: 카드 하나 자리를 밀면 · 높이를 바꾸면 잡는다
         let mut a = rt.clone(); a.iter_mut().find(|b| b.0 == "s1").unwrap().1[1] += 2.0;
         assert_eq!(diff(&a, &js).len(), 1, "s1 을 2px 밀면 한 줄");
@@ -921,7 +926,9 @@ mod t {
         let (mut bad, mut n1) = (vec![], 0);
         for (name, js) in fx.as_object().unwrap().iter().filter(|(k, _)| *k != "_") {
             let (vw, vh) = name.split_once('x').map(|(a, b)| (a.parse::<f64>().unwrap(), b.parse::<f64>().unwrap())).unwrap();
-            let e = |k: &str| -> Vec<f64> { js[k].as_array().map_or(vec![], |a| a.iter().map(|v| v.as_f64().unwrap()).collect()) }; // 없는 상자(1단 머리 Macro 요약) = 안 맞댐
+            let fit = Mode::of(vw, vh) == Some(Mode::Fit);
+            let e = |k: &str| -> Vec<f64> { let mut v: Vec<f64> = js[k].as_array().map_or(vec![], |a| a.iter().map(|v| v.as_f64().unwrap()).collect());
+                if fit && v.len() >= 2 { let (dy, dh) = cut(k); v[1] += dy; if v.len() == 4 { v[3] += dh; } } v }; // 없는 상자(1단 머리 Macro 요약) = 안 맞댐
             let rt: std::collections::HashMap<&str, [f64; 4]> = boxes_at(vw, vh).into_iter().collect();
             // 12-06 2단 = 카드 테 제거로 가로가 원본과 다르다 -- 가로 값은 1단만 맞댄다(세로는 전부)
             let hz = Mode::of(vw, vh) == Some(Mode::Narrow);

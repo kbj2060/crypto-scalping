@@ -709,8 +709,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let (x1, y0) = (17.0, 72.0 + i.hd);
     // 머리(.ops-health-head 55 · 아래 선) · 제목 «Option» 17px · 옆 한 줄 = 수집 시각(5103 optHead · 5096 optAsOf)
     b.v.push(rc(17.0, 71.0 + i.hd, cw, 1.0, Col::SoftLine, 1.0, 0.0));
-    let tw = b.t(35.0, 43.5 + i.hd / 2.0, "Option", 17.0, crate::draw::DISPLAY, Col::Text, 1.0);
-    let hx = 35.0 + tw + 26.0;
+    let hx = 35.0; // 12-07 펜 메모 «카드 제목 제거» -- 덧말(수집 시각)이 제목 자리
     let gex = i.gex;
     let cur = cur(i.asset, gex);
     let g = cur.as_ref().and_then(|c| gex.filter(|g| crate::srl::truthy(&g["available"])).map(|g| &g["currencies"][c.as_str()]));
@@ -982,7 +981,10 @@ mod t {
     }
     /// 한 장 맞대기 → (남은 rtui, 못 찾은 원본, svg 남은 rtui, svg 못 찾은 원본, 높이)
     pub(crate) fn check(s: &Value, d: &Value, top: &Value) -> (Vec<It>, Vec<It>, Vec<El>, Vec<El>, f64) {
-        let (exp, widths) = expected(d);
+        let (mut exp, widths) = expected(d);
+        // 12-07 펜 메모 «카드 제목 제거»: 원본 제목 «Option» 을 빼고 그 줄 덧말을 제목 자리(35)로 -- 제목 폭 + 틈 = 79.5
+        exp.retain(|q| !(q.s == "Option" && q.size == 17.0));
+        for q in exp.iter_mut().filter(|q| (q.r[1] - 35.5).abs() < 0.01 && q.r[0] >= 114.0) { q.r[0] -= 79.5; }
         let lk = lookup(&widths);
         // « · » 는 줄 끝(끝 빈칸 빠진 폭)·줄 가운데 둘이 잰 표에 있다 -- 가운데 쪽(넓은 것) · « »(공백만 마디)는 표에 없다: 잰 자리 차 3
         let wmax = |s: &str, z: f64, wt: u16| widths.iter().filter(|q| q.0 == s && q.1 == z && q.2 == wt).map(|q| q.4).fold(f64::NAN, f64::max);

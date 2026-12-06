@@ -19,7 +19,7 @@ pub const H: f64 = 136.0;
 /// 페이지 자리(1920×1080 · 잰 값): 맨 위 줄 왼쪽·폭·가운데 높이 · 카드 머리 가운데 = 맨 위 줄 가운데
 const TOP_L: f64 = 96.0;
 const TOP_W: f64 = 1800.0;
-const TOP_CY: f64 = 32.0;
+const TOP_CY: f64 = 22.0; // 12-07 앱바 62 → 44(page.rs APP_H)
 const HEAD_CY: f64 = 107.0;
 thread_local! { static TW: std::cell::Cell<(f64, f64, bool)> = const { std::cell::Cell::new((TOP_L, TOP_W, false)) }; }
 /// 한 화면(page.rs): 맨 위 줄·카드 왼쪽·폭 = 창 − 135(카드 고정 html.fp-lock 의 scrollbar-gutter 15 포함 · 1920 → 1785) -- 가운데 덩이(코인 이름 · 머리 포지션)가 그 가운데 ·
@@ -318,7 +318,7 @@ pub fn ticker_x(asset: &str, m: Measure) -> Option<(f64, f64)> {
     let (_, sw, _) = session(sess, m);
     let (_, cw, _) = coin(asset, m);
     let (l, r) = (sw + 28.0, (top_w() - 40.0 - cw) / 2.0 + 20.0 - 28.0); // 맨 위 줄 왼쪽(96) 기준
-    let w = (r - l).min(3.0 * 132.0);
+    let w = (r - l).min(3.0 * crate::acct::CW);
     Some((top_l() + ((l + r - w) / 2.0).round(), w))
 }
 
@@ -360,7 +360,8 @@ mod t {
                 let (exp, _) = expected(dd);
                 let (extra, miss, _) = pair(&act, &exp);
                 assert!(extra.is_empty() && miss.is_empty(), "입력 {k} {nm}\n남은 rtui {}\n{}\n못 찾은 원본 {}\n{}", extra.len(), show(&extra), miss.len(), show(&miss));
-                let pg = r4(&d["page"][nm]);
+                let mut pg = r4(&d["page"][nm]);
+                if nm != "pos" { pg[1] += TOP_CY - 32.0; } // 12-07 앱바 62 → 44: 윗줄(가운데 32)은 원본보다 10 위 · pos 는 아랫줄이라 그대로
                 assert!((0..4).all(|q| (r[q] - pg[q]).abs() < TOL), "입력 {k} {nm} 자리 {r:?} vs {pg:?}");
                 n += exp.len();
             }
