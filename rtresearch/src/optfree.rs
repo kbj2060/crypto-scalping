@@ -15,7 +15,7 @@ fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
     let d1 = rtbase::days_from_civil(y, m, 1);
     d1 + (7 - (d1 + 4).rem_euclid(7)) % 7 + 7 * (n - 1)
 }
-fn et_ms(day: i64, h: i64, mi: i64) -> i64 {
+pub(crate) fn et_ms(day: i64, h: i64, mi: i64) -> i64 {
     let (y, _, _) = rtbase::civil_from_days(day);
     let local = day * 86_400 + h * 3600 + mi * 60;
     let (a, b) = (nth_sunday(y, 3, 2) * 86_400 + 3 * 3600, nth_sunday(y, 11, 1) * 86_400 + 2 * 3600);
@@ -26,7 +26,7 @@ fn day_of(s: &str) -> Option<i64> {
     if s.as_bytes().get(2) == Some(&b'/') { Some(rtbase::days_from_civil(n(6, 10)?, n(0, 2)?, n(3, 5)?)) } // MM/DD/YYYY
     else { Some(rtbase::days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?)) }
 }
-fn ymd(d: i64) -> String { let (y, m, dd) = rtbase::civil_from_days(d); format!("{y:04}-{m:02}-{dd:02}") }
+pub(crate) fn ymd(d: i64) -> String { let (y, m, dd) = rtbase::civil_from_days(d); format!("{y:04}-{m:02}-{dd:02}") }
 
 /// 일별 CSV → 날 → 마지막 열(종가) 또는 지정 열.
 fn daily(path: &str, col: Option<usize>) -> BTreeMap<i64, f64> {
@@ -66,13 +66,13 @@ impl Px {
 }
 
 // ── 통계 ──────────────────────────────────────────────────────────────────────
-fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len().max(1) as f64 }
+pub(crate) fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len().max(1) as f64 }
 fn slope(x: &[f64], y: &[f64]) -> f64 {
     let (mx, my) = (mean(x), mean(y));
     let (sxy, sxx) = x.iter().zip(y).fold((0.0, 0.0), |a, (a1, b1)| (a.0 + (a1 - mx) * (b1 - my), a.1 + (a1 - mx) * (a1 - mx)));
     if sxx > 0.0 { sxy / sxx } else { f64::NAN }
 }
-fn ranks(v: &[f64]) -> Vec<f64> {
+pub(crate) fn ranks(v: &[f64]) -> Vec<f64> {
     let mut ix: Vec<usize> = (0..v.len()).collect();
     ix.sort_by(|&a, &b| v[a].partial_cmp(&v[b]).unwrap());
     let mut r = vec![0.0; v.len()];
@@ -85,19 +85,19 @@ fn ranks(v: &[f64]) -> Vec<f64> {
     }
     r
 }
-fn pearson(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn pearson(x: &[f64], y: &[f64]) -> f64 {
     let (mx, my) = (mean(x), mean(y));
     let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
     for (p, q) in x.iter().zip(y) { a += (p - mx) * (q - my); b += (p - mx).powi(2); c += (q - my).powi(2) }
     a / (b * c).sqrt()
 }
 fn spear(x: &[f64], y: &[f64]) -> f64 { pearson(&ranks(x), &ranks(y)) }
-fn qt(v: &mut [f64], p: f64) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * p).round() as usize] }
+pub(crate) fn qt(v: &mut [f64], p: f64) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * p).round() as usize] }
 
 // 이동 블록 붓스트랩: 행 번호 표본(길이 n, 블록 L) → 통계 함수. 반환 (점추정, 분위 5·10·2.5·97.5·95).
 // ponytail: 마지막 붓스트랩의 «0 이하 비율»을 put 이 읽는다(판정 p 값) — 호출 순서에 기댐, 병렬로 돌리면 깨짐
-thread_local!(static LAST: std::cell::Cell<f64> = std::cell::Cell::new(f64::NAN));
-fn boot(n: usize, l: usize, seed: u64, f: &dyn Fn(&[usize]) -> f64) -> (f64, [f64; 5]) {
+thread_local!(pub(crate) static LAST: std::cell::Cell<f64> = std::cell::Cell::new(f64::NAN));
+pub(crate) fn boot(n: usize, l: usize, seed: u64, f: &dyn Fn(&[usize]) -> f64) -> (f64, [f64; 5]) {
     let all: Vec<usize> = (0..n).collect();
     let mut rng = Rng(seed);
     let mut s: Vec<f64> = (0..NB).map(|_| {
