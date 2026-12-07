@@ -41,19 +41,23 @@ fn or0(v: &Value) -> String { if truthy(v) { js(v) } else { "0".into() } }
 // ── 시각 ──
 /// 브라우저 지역 시각 hh:mm(tz = getTimezoneOffset 분)
 pub(crate) fn hm(t: f64, tz: i64) -> String { let m = ((t * 1000.0).floor() as i64 - tz * 60_000).div_euclid(60_000); format!("{:02}:{:02}", m.div_euclid(60).rem_euclid(24), m.rem_euclid(60)) }
-fn days_civil(y: i64, m: i64, d: i64) -> i64 { let y = if m <= 2 { y - 1 } else { y }; let era = y.div_euclid(400); let yoe = y - era * 400; let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1; era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 }
+pub(crate) fn days_civil(y: i64, m: i64, d: i64) -> i64 { let y = if m <= 2 { y - 1 } else { y }; let era = y.div_euclid(400); let yoe = y - era * 400; let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1; era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 }
 fn year_of(days: i64) -> i64 { let mut y = 1970 + days.div_euclid(366); while days_civil(y + 1, 1, 1) <= days { y += 1; } y }
 /// 0 = 일요일
 fn weekday(days: i64) -> i64 { (days + 4).rem_euclid(7) }
 /// 미국 일광 절약 시간(3월 둘째 일요일 02:00 지역 표준 ~ 11월 첫 일요일 02:00 지역 일광) -- std = 표준시 UTC 차(시)
 pub(crate) fn us_local(t: f64, std: i64) -> (i64, i64) {
+    let l = us_local_s(t, std);
+    (weekday(l.div_euclid(86400)), l.rem_euclid(86400) / 60)
+}
+/// us_local 의 지역 시각(초 -- 지역 1970-01-01 부터)
+pub(crate) fn us_local_s(t: f64, std: i64) -> i64 {
     let s = t.floor() as i64;
     let y = year_of((s + std * 3600).div_euclid(86400));
     let sun = |m: i64, k: i64| { let d1 = days_civil(y, m, 1); d1 + (7 - weekday(d1)) % 7 + 7 * (k - 1) };
     let on = sun(3, 2) * 86400 + 2 * 3600 - std * 3600;
     let off = sun(11, 1) * 86400 + 2 * 3600 - (std + 1) * 3600;
-    let l = s + (std + if s >= on && s < off { 1 } else { 0 }) * 3600;
-    (weekday(l.div_euclid(86400)), l.rem_euclid(86400) / 60)
+    s + (std + if s >= on && s < off { 1 } else { 0 }) * 3600
 }
 /// 3480 cmeOpen(시카고 일 17:00 ~ 금 16:00 · 매일 16~17시 정비)
 fn cme_open(t: f64) -> bool { let (w, m) = us_local(t, -6); let h = m / 60; match w { 6 => false, 0 => h >= 17, 5 => h < 16, _ => h != 16 } }

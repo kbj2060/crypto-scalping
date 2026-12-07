@@ -85,6 +85,32 @@ pub fn session(on: [bool; 3], m: Measure) -> (Vec<It>, f64, f64) {
     (v, x, h)
 }
 
+/// 12-07 주식·ETF 탭 ① 세션 시계(«아시아·유럽·미국» 자리): ● 국면 · 개장/마감까지 H:MM · 본장 밖이면 «본장 닫힘 · 예상 갭 ±x%»(전일 본장 종가 대비 -- eqs.rs)
+pub fn eq_clock(now_s: f64, px: Option<f64>, m: Measure) -> (Vec<It>, f64, f64) {
+    let (p, at, open) = crate::eqs::next(now_s as i64);
+    let left = (at - now_s as i64).max(0) / 60;
+    let till = format!("{}까지 {}:{:02}", if open { "개장" } else { "마감" }, left / 60, left % 60);
+    let ih = cont(13.0, false);
+    let h = ih.max(cont(16.0, false));
+    let iy = (h - ih) / 2.0;
+    let mut v = vec![];
+    b(&mut v, 0.0, iy + (ih - 10.0) / 2.0, 10.0, 10.0, p.col(), 1.0, 5.0);
+    t(&mut v, 16.0, iy, p.name(), 13.0, 800, false, 0.0, Col::Text, 1.0);
+    let mut x = 16.0 + tw(m, p.name(), 13.0, 800, false, 0.0) + 8.0;
+    t(&mut v, x, iy + (ih - cont(11.0, true)) / 2.0, &till, 11.0, 700, true, 0.0, Col::Muted, 1.0);
+    x += tw(m, &till, 11.0, 700, true, 0.0);
+    if p != crate::eqs::Ph::Rth {
+        let gap = crate::eqs::rth_close().zip(px).filter(|(c, _)| *c > 0.0).map(|(c, q)| (q / c - 1.0) * 100.0);
+        let s = gap.map_or("본장 닫힘".into(), |g| format!("본장 닫힘 · 예상 갭 {}{}%", sg(g), to_fixed(g.abs(), 1)));
+        let (cw, ch) = (tw(m, &s, 10.5, 700, false, 0.0) + 12.0, cont(10.5, false) + 6.0);
+        x += 10.0;
+        b(&mut v, x, (h - ch) / 2.0, cw, ch, Col::Amber, 0.16, 4.0);
+        t(&mut v, x + 6.0, (h - ch) / 2.0 + 3.0, &s, 10.5, 700, false, 0.0, Col::Amber, 1.0);
+        x += cw;
+    }
+    (v, x, h)
+}
+
 // ── 코인 이름 ──
 /// 1831 #fpCoinSym = 코인 대문자 · .fp-coin-name 800 30px/1 · 자간 .06em
 pub fn coin(asset: &str, m: Measure) -> (Vec<It>, f64, f64) {
@@ -241,7 +267,8 @@ pub struct In<'a> { pub asset: &'a str, pub now: f64, pub sess: Option<[bool; 3]
 /// 덩이 넷을 페이지 자리에 -- (세션 · 코인 · 경보 · 포지션) 각 (그림, [x, y, 폭, 높이])
 pub type Block = (Vec<It>, [f64; 4]);
 pub fn blocks(i: &In, rm: Option<Room>, pulse: f64, m: Measure) -> [Option<Block>; 4] {
-    let s = i.sess.map(|on| { let (v, w, h) = session(on, m); (v, [top_l(), TOP_CY - h / 2.0, w, h]) });
+    let s = if crate::eqs::on(i.asset) { let (v, w, h) = eq_clock(i.now / 1000.0, i.prices.get(i.asset).copied(), m); Some((v, [top_l(), TOP_CY - h / 2.0, w, h])) }
+            else { i.sess.map(|on| { let (v, w, h) = session(on, m); (v, [top_l(), TOP_CY - h / 2.0, w, h]) }) };
     let (cv, cw, ch) = coin(i.asset, m);
     let c = (cv, [top_l() + (top_w() - 40.0 - cw) / 2.0 + 20.0, TOP_CY - ch / 2.0, cw, ch]);
     let chips = spike_chips(i.spk, i.now / 1000.0 + i.skew);
@@ -314,8 +341,7 @@ pub fn ui_at(ch: &mut crate::Chart, ui: &eframe::egui::Ui, now: f64, top: (&efra
 }
 /// 전광판 왼쪽(app.js renderPnlTicker 3910-3914: 세션 칸 오른쪽 + 28 ~ 코인 이름 왼쪽 − 28 틈 가운데 · 폭 = min(틈, 칸 셋 396)) -- 세션을 아직 못 받았으면 None
 pub fn ticker_x(asset: &str, m: Measure) -> Option<(f64, f64)> {
-    let sess = ST.with(|s| s.borrow().as_ref().and_then(|st| st.sess))?;
-    let (_, sw, _) = session(sess, m);
+    let sw = if crate::eqs::on(asset) { eq_clock((crate::mt::days_civil(2026, 12, 7) * 86400 + 36000) as f64, None, m).1 + 110.0 } else { let sess = ST.with(|s| s.borrow().as_ref().and_then(|st| st.sess))?; session(sess, m).1 }; // 주식: 월 프리장 «본장 닫힘» 폭 + 갭 글 여유 110(국면마다 폭이 달라 전광판이 흔들리지 않게 고정)
     let (_, cw, _) = coin(asset, m);
     let (l, r) = (sw + 28.0, (top_w() - 40.0 - cw) / 2.0 + 20.0 - 28.0); // 맨 위 줄 왼쪽(96) 기준
     let w = (r - l).min(3.0 * crate::acct::CW);

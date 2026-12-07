@@ -51,8 +51,8 @@ const ASSET_CONFIG = {
   soxl: { label: "SOXL", symbol: "SOXLUSDT", dp: 2 },   // 2026-11-02 Binance TradFi ETF 선물(주문 불가)
   skhynix: { label: "SKHYNIX", symbol: "SKHYNIXUSDT", dp: 2 },   // 2026-11-13 주식 선물(SK하이닉스 · 주문 불가)
   mu: { label: "MU", symbol: "MUUSDT", dp: 2 },                  // 2026-11-13 주식 선물(마이크론 · 주문 불가)
-  qqq: { label: "QQQ", symbol: "QQQUSDT", dp: 2 },               // 2026-12-07 나스닥100 ETF 선물(주문 불가)
-  spy: { label: "SPY", symbol: "SPYUSDT", dp: 2 },               // 2026-12-07 S&P500 ETF 선물(주문 불가)
+  qqq: { label: "QQQ", symbol: "QQQUSDT", dp: 2 },               // 2026-12-07 나스닥100 ETF 선물(주문 12-07 열림 -- exec_symbols)
+  spy: { label: "SPY", symbol: "SPYUSDT", dp: 2 },               // 2026-12-07 S&P500 ETF 선물(주문 12-07 열림)
 };
 // 풋프린트·1초 수급·OI·호가 히트맵을 서버가 실시간으로 만드는 코인(server.py FLOW_SPECS 와 같은 목록).
 const FLOW_ASSETS = new Set(["eth", "btc", "soxl", "qqq", "spy"]);   // 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만»   // 2026-10-31 BTC 추가(주문은 11-04 부터 열림 -- 서버 MANUAL_EXEC_SYMBOLS btc→BTCUSDC)

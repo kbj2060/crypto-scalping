@@ -24,6 +24,8 @@ pub const ASSETS: &[(&str, &str, f64, f64, usize)] = &[
     ("soxl", "SOXLUSDT", 0.01, 0.03, 2),
     ("skhynix", "SKHYNIXUSDT", 0.1, 0.4, 2),
     ("mu", "MUUSDT", 0.05, 0.3, 2),
+    ("qqq", "QQQUSDT", 0.01, 0.25, 2), // 2026-12-07 $652 → 칸 $0.25(≈3.8bp)
+    ("spy", "SPYUSDT", 0.01, 0.3, 2),  // $726 → $0.3(≈4.1bp)
 ];
 pub const MAX_CELL_DAYS: usize = 400;
 pub const TODAY_TTL: f64 = 30.0;

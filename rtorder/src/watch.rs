@@ -25,10 +25,10 @@ pub const RETRY_SEC: f64 = 30.0; // 정리 실패·조회 실패·청산 실패 
 pub const TP_CANCEL_RETRY_SEC: f64 = 10.0; // 선 발동 전 익절 지정가 취소 실패 -- 계좌 조회(무게 ~50)를 2초마다 반복하지 않게
 pub const LIMIT_REC_MAX_AGE: f64 = 6.0 * 3600.0; // 대기 최대 4시간 + 여유 -- 이보다 오래된 파일은 지금 포지션의 것이 아니다(검증 #3)
 pub const WAIT_SLOTS_MAX: i64 = 10; // ponytail(원본): 대기마다 집행 루프가 3초마다 주문 조회 -- 10개 ≈ 분당 200회. 더 필요하면 올린다
-const MARKET_SYMBOLS: [(&str, &str); 9] = [("eth", "ETHUSDT"), ("sol", "SOLUSDT"), ("btc", "BTCUSDT"), ("xrp", "XRPUSDT"), ("hype", "HYPEUSDT"),
-    ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("skhynix", "SKHYNIXUSDT"), ("mu", "MUUSDT")];
+const MARKET_SYMBOLS: [(&str, &str); 11] = [("eth", "ETHUSDT"), ("sol", "SOLUSDT"), ("btc", "BTCUSDT"), ("xrp", "XRPUSDT"), ("hype", "HYPEUSDT"),
+    ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("skhynix", "SKHYNIXUSDT"), ("mu", "MUUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")];
 /// 코인 → 주문 심볼(eth 는 환경 `DASHBOARD_MANUAL_EXEC_SYMBOL` -- `Watcher::eth_symbol`). 순서 = 원본 dict 순서(exec_asset_of 가 앞에서부터 찾는다).
-const EXEC_REST: [(&str, &str); 5] = [("sol", "SOLUSDC"), ("xrp", "XRPUSDC"), ("btc", "BTCUSDC"), ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT")];
+const EXEC_REST: [(&str, &str); 7] = [("sol", "SOLUSDC"), ("xrp", "XRPUSDC"), ("btc", "BTCUSDC"), ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")];
 
 /// 감시가 바깥에 닿는 곳 전부. 오류(Err)는 파이썬에서 «예외»였던 것 -- 문자열은 `"<예외 형>: <문구>"`.
 /// ponytail: 계좌·청산 계획 조립(`assemble_exit_plan`)·5분봉은 다음 조각(조립·계좌)이 실제 구현을 붙인다 -- 지금 구현은 시험의 가짜뿐.
