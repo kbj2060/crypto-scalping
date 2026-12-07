@@ -215,7 +215,12 @@ pub fn fp_pos(a: Option<&Value>, prices: &HashMap<String, f64>, asset: &str) -> 
     if !(qty > 0.0 && en > 0.0 && cur > 0.0) { return None; }
     let sgn = if up(pos) == "SHORT" { -1.0 } else { 1.0 };
     let (pct, pnl) = ((cur - en) / en * 100.0 * sgn, (cur - en) * qty * sgn);
-    // posMarginShare
+    let mp = margin_share(a, pos);
+    Some(Pos { short: sgn < 0.0, pnl: format!("{}${}", sg(pnl), line_fmt(pnl.abs())), pct: format!("{}{}%", sg(pct), to_fixed(pct.abs(), 2)), entry: format!("진입 {}", line_fmt(en)),
+               margin: mp.map(pct_s), good: pnl >= 0.0 })
+}
+/// posMarginShare -- 진입 비율 = 증거금(명목 ÷ 레버리지) ÷ 그 결제 자산 잔고(%) · 앱바 전광판(acct.rs)도 같은 값
+pub fn margin_share(a: &Value, pos: &Value) -> Option<f64> {
     let q: String = { let s: Vec<char> = pos["symbol"].as_str().unwrap_or("").chars().collect(); s[s.len().saturating_sub(4)..].iter().collect() };
     let bal = if a["multi_assets_margin"].as_bool().unwrap_or(false) || a["multi_assets_margin"].as_f64().is_some_and(|x| x != 0.0) { a["balance"].clone() } else {
         Some(&a["balances"][q.as_str()]).filter(|v| v.is_object()).cloned().or_else(|| a["assets"].as_array().and_then(|v| v.iter().find(|x| x["asset"].as_str() == Some(q.as_str())).cloned())).unwrap_or(Value::Null)
@@ -223,10 +228,9 @@ pub fn fp_pos(a: Option<&Value>, prices: &HashMap<String, f64>, asset: &str) -> 
     let eq = { let m = num(&bal["margin"]); if m != 0.0 && !m.is_nan() { m } else { or0(num(&bal["wallet"])) + or0(num(&bal["unrealized"])) } };
     let lev = num(&pos["leverage"]);
     let im = if lev > 0.0 { or0(num(&pos["notional"])).abs() / lev } else { 0.0 };
-    let mp = (eq > 0.0 && im > 0.0).then(|| im / eq * 100.0);
-    Some(Pos { short: sgn < 0.0, pnl: format!("{}${}", sg(pnl), line_fmt(pnl.abs())), pct: format!("{}{}%", sg(pct), to_fixed(pct.abs(), 2)), entry: format!("진입 {}", line_fmt(en)),
-               margin: mp.map(|p| format!("{}%", to_fixed(p, if p >= 10.0 { 0 } else { 1 }))), good: pnl >= 0.0 })
+    (eq > 0.0 && im > 0.0).then(|| im / eq * 100.0)
 }
+pub fn pct_s(p: f64) -> String { format!("{}%", to_fixed(p, if p >= 10.0 { 0 } else { 1 })) }
 /// .fp-pos(세로 flex 간격 4 · 줄 = 가로 flex 바닥선 맞춤 간격 8 -- `.fp-pos > div` 가 .fp-pnl-row·.fp-sub 의 10 을 이긴다) → (그림, 폭, 높이)
 pub fn pos(p: &Pos, m: Measure) -> (Vec<It>, f64, f64) {
     let c = if p.good { Col::Good } else { Col::Bad };
