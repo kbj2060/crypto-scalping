@@ -704,6 +704,7 @@ fn eq_rest(mut b: Html, o: &Value, i: &In, err: Option<&str>, (cw, xa, xb, xd, c
 
 /// 한 장(w = 카드 폭) -- 원본 renderOptions
 pub fn card(i: &In, w: f64, m: Measure) -> Out {
+    if crate::eqs::on(i.asset) { return crate::eqopt::card(i, w, m); } // 12-07 주식·ETF = 시안 B2(예시 자료) -- 코인은 아래 그대로
     let mut b = Html { v: vec![], m };
     let cw = w - 34.0;
     let (x1, y0) = (17.0, 72.0 + i.hd);
@@ -1012,6 +1013,7 @@ mod t {
         let (inp, js) = (fx_("opt_in.json"), std::env::var("OPT_JS").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx_("opt_js.json")));
         let mut n = 0;
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js["cases"].as_array().unwrap()).enumerate() {
+            if crate::eqs::on(s["asset"].as_str().unwrap_or("")) { continue; } // 12-07 SOXL·QQQ·SPY = eqopt 예시 카드(원본 JS 판 없음 -- eqopt::t)
             let (extra, miss, sa, sb, h) = check(s, d, &js);
             let ln = |v: &[It]| v.iter().map(|q| format!("{} {:?} {:?} {:?} {} {}{}", q.k, q.s, q.r.map(|x| (x * 1000.0).round() / 1000.0), q.c, q.size, q.wt, if q.mono { " M" } else { "" })).collect::<Vec<_>>().join("\n");
             let ls = |v: &[El]| v.iter().map(|q| format!("{q:?}")).collect::<Vec<_>>().join("\n");
