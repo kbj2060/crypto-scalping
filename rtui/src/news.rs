@@ -16,7 +16,7 @@ use std::cell::RefCell;
 
 /// --option(청록)
 const OPT: Col = Col::Rgb(0x8f, 0xd0, 0xc8);
-const NEWS_ASSETS: [&str; 6] = ["ETH", "BTC", "SOL", "XRP", "HYPE", "macro"];
+const NEWS_ASSETS: [&str; 3] = ["ETH", "BTC", "macro"]; // 12-07 «5개만» -- 판정기 자산 칸(BTC·ETH·SOL·XRP·HYPE·macro·other)에 주식이 없어 SOXL·QQQ·SPY 뉴스는 매크로·기타로 묶인다
 fn src_short(s: &str) -> &str { match s { "theblock" => "Block", "cointelegraph" => "CT", "coindesk" => "CD", "tree" => "Tree", "bwenews" => "BWE", "financialjuice" => "FJ", "trumpstruth" => "Truth", "fed" => "Fed", "sec" => "SEC", _ => s } }
 fn news_asset(a: &str) -> &str { match a { "macro" => "매크로", "other" => "기타", _ => a } }
 
@@ -295,7 +295,7 @@ fn summary(cx: &mut Cx, items: &[Value], judged: &[&Value], now: f64, coin: &str
     let mut place = vec![];
     { let mut x = 0.0; for (a, b) in &spans { let w0 = cx.w(a, 11.5, 400, 0.0); let ww = w0 + cx.w(b, 11.5, 700, 0.0); if x > 0.0 && x + ww > SW { x = 0.0; lines += 1; } place.push((x, lines - 1, w0)); x += ww + 10.0; } }
     let srcs_h = lines as f64 * 14.0 + (lines - 1) as f64 * 4.0;
-    let nat = [15.0 + 97.0, 115.0, if top.is_empty() { 0.0 } else { 15.0 + tops.iter().map(|t| t.1).sum::<f64>() }];
+    let nat = [15.0 + 97.0, 13.0 + 17.0 * NEWS_ASSETS.len() as f64, if top.is_empty() { 0.0 } else { 15.0 + tops.iter().map(|t| t.1).sum::<f64>() }];
     let ngrow = if top.is_empty() { 2 } else { 3 };
     let mut rem = (h - TOP0 - nat.iter().sum::<f64>() - srcs_h - ngrow as f64 * 10.0).max(0.0);
     let mut ex = [0.0; 3];
@@ -364,7 +364,7 @@ fn coin_sec(cx: &mut Cx, judged: &[&Value], coin: &str, y: f64, ex: f64, ks: K) 
     let c4 = ms.iter().map(|m| cx.w(m, 12.0, 700, 0.0)).fold(cx.w("최대 영향", 10.5, 700, lsh), f64::max);
     let c2 = sw - c1 - c3 - c4 - 30.0;
     let (x2, x3, x4) = (sx + c1 + 10.0, sx + c1 + c2 + 20.0, sx + sw - c4);
-    let slot = floor64(ex / 8.0);
+    let slot = floor64(ex / (NEWS_ASSETS.len() + 2) as f64);
     let hy = y + slot;
     cx.t(sx, hy, "코인", 10.5, 400, lsh, Col::Muted, ks);
     cx.t(x2, hy, "호재 · 악재", 10.5, 400, lsh, Col::Muted, ks);
@@ -393,9 +393,10 @@ fn coin_sec(cx: &mut Cx, judged: &[&Value], coin: &str, y: f64, ex: f64, ks: K) 
 fn top_sec(cx: &mut Cx, top: &[&Value], tops: &[(Vec<String>, f64)], now: f64, y: f64, ex: f64, ks: K) {
     let (sx, sw) = (0.0, SW);
     sech(cx, y, "고영향 상위 · 12시간", ks);
-    let slot = floor64(ex / (top.len() + 1) as f64);
-    let mut ry = y + 15.0 + slot;
-    for (it, (ls, rh)) in top.iter().zip(tops) {
+    let gaps = (top.len() + 1) as f64;
+    let mut ry0 = y + 15.0; // space-evenly 틈 = 쌓인 몫을 1/64 로 자름(틈마다 자르면 6줄째가 5/64 px 위)
+    for (j, (it, (ls, rh))) in top.iter().zip(tops).enumerate() {
+        let ry = ry0 + floor64(ex * (j + 1) as f64 / gaps);
         cx.b(sx, ry, sw, 1.0, Col::SoftLine, 1.0, 0.0, ks);
         let c = ry + 6.0;
         let st = s(&it["sentiment"]);
@@ -414,7 +415,7 @@ fn top_sec(cx: &mut Cx, top: &[&Value], tops: &[(Vec<String>, f64)], now: f64, y
             } else { cx.t(sx + 72.0, ly, l.clone(), 12.0, 400, 0.0, Col::Text, kt); }
         }
         cx.t(sx + 72.0, c + r1 + 1.0, format!("{} 전 · {}", ago(f(&it["ts_ms"]), now), news_asset(s(&it["asset"]))), 11.0, 400, 0.0, Col::Muted, ks);
-        ry += rh + slot;
+        ry0 += rh;
     }
 }
 /// 12시간 축 svg(영향 0~3 · 점 = 판정 기사) → 그린 높이

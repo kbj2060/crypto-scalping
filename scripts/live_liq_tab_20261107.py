@@ -26,9 +26,10 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.coin_config import COIN_CONFIG  # noqa: E402
 from scripts.live_liquidation_map_20260824 import LEVERAGE_TIERS, MAINTENANCE_MARGIN_RATE, compute_tier_profile  # noqa: E402
 
+# 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만» -- 예전 = coin_config 전부 중 lake 청산 폴더 있는 것
+COINS = {"eth": "ETHUSDT", "btc": "BTCUSDT", "soxl": "SOXLUSDT", "qqq": "QQQUSDT", "spy": "SPYUSDT"}
 LAKE, LIVE, HOT = ROOT / "data" / "lake", ROOT / "data" / "live", ROOT / "data" / "hot"
 WINDOWS = ((7, 90), (30, 90), (60, 90), (90, 90), (180, 180), (365, 365))   # 2026-11-13 펜 메모 «매물 일봉별에 7일 지평도» · 11-17 사용자 «1년치도»   # (입력 일수, 표시 일수) -- 90일까지는 표시 창을 고정해 탭을 눌러도 축이 안 움직인다
 KEEP_DAYS = 735                                        # 365일 표시의 왼쪽 칸도 입력 365일을 다 채우려면 730일이 필요하다(합성 735일 positions 2.4초)
@@ -290,7 +291,7 @@ def elasticity(e: pd.DataFrame, k: pd.DataFrame, now_ms: int) -> dict | None:
 
 
 def build(coin: str, now_ms: int) -> dict | None:
-    symbol = COIN_CONFIG[coin]["binance_symbol"]
+    symbol = COINS[coin]
     k = fetch_k1h(symbol, LIVE / f"liq_tab_k1h_{coin}.parquet", now_ms)
     if len(k) < 24 * 8:
         print(f"{coin}: 1시간봉 {len(k)}개 -- 건너뜀", flush=True)
@@ -406,7 +407,7 @@ def main() -> int:
     if a.selftest:
         selftest()
         return 0
-    coins = [a.coin] if a.coin else [c for c in COIN_CONFIG if (LAKE / f"binance/liquidations/coin={c.upper()}").exists()]
+    coins = [a.coin] if a.coin else list(COINS)
     now_ms, pains = int(time.time() * 1000), {}
     for coin in coins:
         t0 = time.time()
@@ -431,7 +432,7 @@ def main() -> int:
         except (OSError, ValueError):
             old = {}
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"ok": True, "coins": {**old, **pains}}, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+        tmp.write_text(json.dumps({"ok": True, "coins": {**{k: v for k, v in old.items() if k in COINS}, **pains}}, separators=(",", ":"), allow_nan=False), encoding="utf-8")
         tmp.replace(p)
     return 0
 
