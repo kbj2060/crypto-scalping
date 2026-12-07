@@ -7,7 +7,12 @@ cd "$(dirname "$0")"
 : "${RTAPP_API:?}" "${RTAPP_HDR:?}"
 # APK 안에 접속 Secret 이 있다 -- 인증 없이 열리는 자리면 올리지 않는다
 code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$RTAPP_API/rtweb/VERSION" || true)
-if [[ "$code" == 200 ]]; then echo "인증 없이 $RTAPP_API/rtweb/ 이 열립니다 -- 올리지 않습니다" >&2; exit 1; fi
+# ponytail: 집 IP 는 접근 제어를 그냥 지나므로 집 안에서는 늘 200 -- 바깥(폰 모바일 데이터)에서 로그인 화면을 눈으로 확인한 뒤 RTAPP_OPEN_OK=1. 바깥에서 찔러 볼 자리가 생기면 자동으로.
+if [[ "$code" == 200 && "${RTAPP_OPEN_OK:-}" != 1 ]]; then
+  echo "인증 없이 $RTAPP_API/rtweb/ 이 열립니다 -- 올리지 않습니다" >&2
+  echo "집 인터넷이라 열리는 것이면: 폰 모바일 데이터로 로그인 화면이 뜨는지 확인한 뒤 RTAPP_OPEN_OK=1 을 붙여 다시 실행" >&2
+  exit 1
+fi
 ./build.sh
 # handoff.sh 는 메인 체크아웃 기준 경로로 보낸다
 MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"

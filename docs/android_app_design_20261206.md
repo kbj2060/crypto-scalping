@@ -311,7 +311,7 @@ rtapp/           (새로) 작업공간 구성원
 - 한 명령 `bash rtapp/android/ship.sh` = 빌드 → 서버 `rtui/dist/app/`에 `rtapp.apk`·`rtapp.ver` 올림. rtserve 가 이미 `/rtweb/` 으로 그 폴더를 내주므로 서버 코드는 안 바뀐다.
 - 판 번호 = 빌드 시각(분). `build.sh` 가 `RTAPP_VER` 로 Rust(`glue.rs`)와 gradle(`versionCode`)에 같은 값을 넣는다.
 - 앱: 시작할 때와 10분마다 `rtapp.ver` 를 읽어 제 번호보다 크면 머리 줄에 «새 판 설치» 칩 → 누르면 받아서(`glue.rs` `upd_get`) 시스템 설치 화면에 넘긴다(`lib.rs` `install` · FileProvider). «설치»를 누르는 것은 사용자(안드로이드가 조용한 설치를 막는다).
-- 올리기 전에 스크립트가 인증 없이 `/rtweb/` 이 열리는지 보고, 열리면 멈춘다(APK 안에 접속 Secret).
+- 올리기 전에 스크립트가 인증 없이 `/rtweb/` 이 열리는지 보고, 열리면 멈춘다(APK 안에 접속 Secret). 집 인터넷은 접근 제어를 그냥 지나서 집 안에서는 늘 열려 보인다 -- 바깥(폰 모바일 데이터)에서 로그인 화면이 뜨는 것을 확인했으면 `RTAPP_OPEN_OK=1 bash rtapp/android/ship.sh`(12-07 사용자 확인: 바깥에서는 이메일 인증 화면).
 - 확인: `glue::t::upd_roundtrip`(가짜 서버 · 같은 판·새 판·받기·APK 아님) · rtapp 24 통과 · arm64 check · gradle 매니페스트 합치기 · PC 창 캡처(칩). 폰에서 설치 화면이 뜨는지는 실기 확인 전.
 - 안 한 것: main 머지 때 저절로 빌드(이 브랜치가 main 에 들어가고, Secret 을 사람 없이 읽을 자리가 정해진 뒤) · 받은 파일 해시 확인 · 이어 받기.
 - 처음 한 번은 이 판을 예전처럼 손으로 깔아야 한다(그 전 판에는 칩이 없다). 처음 누를 때 «이 출처 허용»을 한 번 묻는다.
