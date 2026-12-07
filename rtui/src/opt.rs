@@ -719,24 +719,16 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let err = gex.and_then(|g| g.get("error")).filter(|e| !e.is_null()).map(|e| e.as_str().map_or_else(|| crate::srl::js(e), String::from));
     let note_row = |b: &mut Html, s: &str, c: Col| { b.t(17.0, y0 + 3.0 + 7.695, s, 11.0, 400, c, 0.85); };
     let Some(o) = o else {
-        b.tn(hx, 42.5 + i.hd / 2.0, "Deribit · 참고, 신호 아님", 12.0, 400, Col::Muted, 1.0);
         let s = if cur.is_none() { "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC·SOL·XRP · CBOE 미국 상장 주식만)".to_string() } else if let Some(e) = &err { format!("옵션 수집 지연 ({e})") } else { "옵션 불러오는 중…".into() };
         note_row(&mut b, &s, Col::Muted);
         return Out { html: b.v, svgs: vec![], h: y0 + 3.0 + NOTE + 10.0 + 17.0 };
     };
     let now = i.now;
-    let src = o["src"].as_str().unwrap_or("Deribit");
-    let rec = o["recorded_at_utc"].as_str().and_then(crate::data::iso_ms);
-    match rec {
-        Some(t) => {
-            let age = (now - t) / 60e3;
-            let hm = { let s = ((t - i.tz * 60e3) / 1000.0).floor() as i64; format!("{:02}:{:02}", s.rem_euclid(86400) / 3600, s.rem_euclid(3600) / 60) };
-            if age > 25.0 {
-                let x = hx + b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님 · "), 12.0, 400, Col::Muted, 1.0);
-                b.tn(x, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0);
-            } else { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님 · {hm} 기준"), 12.0, 400, Col::Muted, 1.0); }
-        }
-        None => { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님"), 12.0, 400, Col::Muted, 1.0); }
+    // 12-07 펜 메모 «머리 덧말 제거»(«Deribit · 참고, 신호 아님 · 07:20 기준»): 늘 뜨던 글은 빼고, 25분 넘게 묵은 값일 때만 경고(호박색)
+    if let Some(t) = o["recorded_at_utc"].as_str().and_then(crate::data::iso_ms) {
+        let age = (now - t) / 60e3;
+        let hm = { let s = ((t - i.tz * 60e3) / 1000.0).floor() as i64; format!("{:02}:{:02}", s.rem_euclid(86400) / 3600, s.rem_euclid(3600) / 60) };
+        if age > 25.0 { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0); }
     }
     let eq = o["src"].is_string(); // 주식(CBOE) 판 -- 5388
     let cur = cur.unwrap();
@@ -987,6 +979,9 @@ mod t {
         // 12-07 펜 메모 «카드 제목 제거»: 원본 제목 «Option» 을 빼고 그 줄 덧말을 제목 자리(35)로 -- 제목 폭 + 틈 = 79.5
         exp.retain(|q| !(q.s == "Option" && q.size == 17.0));
         for q in exp.iter_mut().filter(|q| (q.r[1] - 35.5).abs() < 0.01 && q.r[0] >= 114.0) { q.r[0] -= 79.5; }
+        // 같은 날 둘째 «머리 덧말 제거»: 그 줄의 회색 덧말은 빼고 묵은 값 경고(호박색)만 덧말 자리(35)에
+        exp.retain(|q| !((q.r[1] - 35.5).abs() < 0.01 && q.r[0] >= 34.0 && !q.s.contains("전 값)")));
+        for q in exp.iter_mut().filter(|q| (q.r[1] - 35.5).abs() < 0.01 && q.s.contains("전 값)")) { q.r[0] = 35.0; }
         let lk = lookup(&widths);
         // « · » 는 줄 끝(끝 빈칸 빠진 폭)·줄 가운데 둘이 잰 표에 있다 -- 가운데 쪽(넓은 것) · « »(공백만 마디)는 표에 없다: 잰 자리 차 3
         let wmax = |s: &str, z: f64, wt: u16| widths.iter().filter(|q| q.0 == s && q.1 == z && q.2 == wt).map(|q| q.4).fold(f64::NAN, f64::max);

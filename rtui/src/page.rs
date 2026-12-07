@@ -430,12 +430,7 @@ impl Page {
                 if lt { p.rect(r, 18.0, Color32::from_rgba_unmultiplied(255, 255, 255, 107), Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::Line, 1.0)), egui::StrokeKind::Inside); } else { panel_dark(p, r); }
             }
         }
-        use crate::fp::Col::{Muted, Text};
-        let text = |x: f64, yy: f64, s: &str, z: f32, c: crate::fp::Col, wt: u16| { p.text(off(x, yy), egui::Align2::LEFT_TOP, s, crate::draw::fid(z, wt), crate::draw::rgba(c, 1.0)); };
-        let (tx, hd) = (l.x + TITLE_X - X, l.dy - if l.fit() { 0.0 } else { 1.5 }); // 카드 머리 72(fit1 55) 가운데 = +8.5 · 풋프린트 머리는 +10
-        // 12-07 펜 메모 «5개 카드에서 제목 모두 제거»: Footprint·Macro Trend·News·Option·Account 이름 글을 빼고 덧말·단추가 그 자리(tx)부터 -- 어느 카드인지는 왼쪽 레일이 말한다
-        text(tx, t[1] + 35.5 + hd + 2.5, "ETF 이후 기준 · 13주 · 표본내 연구, 신호 아님", 12.0, Muted, 400);
-        text(tx, t[2] + 35.5 + hd + 2.5, "jevk5:4b 판정 · 참고, 신호 아님", 12.0, Muted, 400);
+        // 12-07 펜 메모 «5개 카드에서 제목 모두 제거» · 같은 날 둘째 «남은 덧말도 제거»: Macro·News 머리 덧말(«…신호 아님») 글도 뺐다 -- 어느 카드인지는 왼쪽 레일이 말한다
     }
     /// 머리 줄 = 원본 flex: 제목(.card-title 500 17px · 자간 −.005em · 오른쪽 14) → 사이 18 → 보기·봉 단추 줄 → 사이 18 → 잠금 · 전체화면(+58) -- 글 폭이 정한다(상수였을 때 리눅스 힌팅 폭에 맞춰 3px 어긋남)
     ///   코인 탭 줄 자리도 여기서(inp) · 반환 = 잠금 단추 왼쪽
