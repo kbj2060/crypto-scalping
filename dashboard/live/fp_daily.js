@@ -11,19 +11,20 @@
   "use strict";
 
   var HEAT_CLIP_PCT = 0.98;    // 양수 밀도의 98분위 = 가장 진한 색(진한 곳만 떠오르게)
-  // 코인별 행 크기 단계($)·테두리 순위 칸·가격 자릿수 -- XRP = ETH 단계 × 서버 칸(footprint_daily.ASSETS CELL 0.0005 / $1)
+  // 코인별 행 크기 단계($)·테두리 순위 칸·가격 자릿수 -- 코인 = ETH 단계 × 서버 칸(footprint_daily.ASSETS CELL / $1)
   //   box = 2026-10-10 위·아래 2칸 순위는 늘 같은 칸(ETH $25)으로 고른다(사용자 A) -- 화면 칸 크기로 고르면 확대/축소마다 이웃 칸이 합쳐져 1·2등이 바뀌었다
   var ASSET_CFG = {
     eth: { coin: "ETH", rows: [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500], box: 25, dp: 2 },
-    xrp: { coin: "XRP", rows: [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.0125, 0.025, 0.05, 0.1, 0.125, 0.25], box: 0.0125, dp: 4 },
     btc: { coin: "BTC", rows: [30, 60, 150, 300, 600, 750, 1500, 3000, 6000, 7500, 15000], box: 750, dp: 0 },   // 2026-10-31 ETH 단계 × 서버 칸 $30
-    sol: { coin: "SOL", rows: [0.03, 0.06, 0.15, 0.3, 0.6, 0.75, 1.5, 3, 6, 7.5, 15], box: 0.75, dp: 2 },   // 2026-12-01 ETH 단계 × 서버 칸 $0.03
-    // 2026-11-03 주식 선물 = ETH 단계 × 서버 칸(SNDK $0.5 · SOXL $0.03)
+    soxl: { coin: "SOXL", rows: [0.03, 0.06, 0.15, 0.3, 0.6, 0.75, 1.5, 3, 6, 7.5, 15], box: 0.75, dp: 2 },   // 2026-11-03 ETH 단계 × 서버 칸 $0.03
+    xrp: { coin: "XRP", rows: [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.0125, 0.025, 0.05, 0.1, 0.125, 0.25], box: 0.0125, dp: 4 },   // 12-07 빠진 코인 -- rtui fpd.rs acfg 정답지가 쓴다(탭이 없어 안 켜짐)
+    sol: { coin: "SOL", rows: [0.03, 0.06, 0.15, 0.3, 0.6, 0.75, 1.5, 3, 6, 7.5, 15], box: 0.75, dp: 2 },
     sndk: { coin: "SNDK", rows: [0.5, 1, 2.5, 5, 10, 12.5, 25, 50, 100, 125, 250], box: 12.5, dp: 2 },
-    soxl: { coin: "SOXL", rows: [0.03, 0.06, 0.15, 0.3, 0.6, 0.75, 1.5, 3, 6, 7.5, 15], box: 0.75, dp: 2 },
-    // 2026-11-13 ETH 단계 × 서버 칸(SKHYNIX $0.4 · MU $0.3)
     skhynix: { coin: "SKHYNIX", rows: [0.4, 0.8, 2, 4, 8, 10, 20, 40, 80, 100, 200], box: 10, dp: 2 },
-    mu: { coin: "MU", rows: [0.3, 0.6, 1.5, 3, 6, 7.5, 15, 30, 60, 75, 150], box: 7.5, dp: 2 }
+    mu: { coin: "MU", rows: [0.3, 0.6, 1.5, 3, 6, 7.5, 15, 30, 60, 75, 150], box: 7.5, dp: 2 },
+    // 2026-12-07 5종목 -- rtui fpd.rs acfg 와 같은 값(서버 칸 QQQ $0.25 · SPY $0.3)
+    qqq: { coin: "QQQ", rows: [0.25, 0.5, 1.25, 2.5, 5, 6.25, 12.5, 25, 50, 62.5, 125], box: 6.25, dp: 2 },
+    spy: { coin: "SPY", rows: [0.3, 0.6, 1.5, 3, 6, 7.5, 15, 30, 60, 75, 150], box: 7.5, dp: 2 }
   };
   var HEAT_BOX_MIN_PX = 10;    // 봉 폭이 이보다 좁으면 테두리를 그리지 않는다(금액 글자는 칸 안에 들어갈 때만)
   var DEFAULT_SPAN = 30, ROW_PX = 11;
@@ -1179,12 +1180,12 @@
     bindCanvas(cv);
     new ResizeObserver(redraw).observe(cv);
     setInterval(function () { if (S.on) placeOverlay($("fpDaily")); }, 500);   // 5분 차트 배치가 바뀌면(창 탭·폭) 따라간다
-    // ETH·XRP -- 다른 코인이면 끄고 버튼을 잠근다 · ETH ↔ XRP 면 같은 봉 길이로 새 코인을 다시 받는다(app.js 의 activeSnapshotAsset 을 1초마다 본다)
+    // ASSET_CFG 밖이면 끄고 버튼을 잠근다 · 코인이 바뀌면 같은 봉 길이로 새 코인을 다시 받는다(app.js 의 activeSnapshotAsset 을 1초마다 본다)
     setInterval(function () {
       var ok = assetOn();
       btn.disabled = !ok;
-      btn.title = ok ? btn.dataset.title : "일봉 풋프린트는 ETH·BTC·XRP 만 있습니다";
-      if (b4) { b4.disabled = !ok; b4.title = ok ? b4.dataset.title : "4시간봉 풋프린트는 ETH·BTC·XRP 만 있습니다"; }
+      btn.title = ok ? btn.dataset.title : "일봉 풋프린트는 ETH·BTC·SOXL·QQQ·SPY 만 있습니다";
+      if (b4) { b4.disabled = !ok; b4.title = ok ? b4.dataset.title : "4시간봉 풋프린트는 ETH·BTC·SOXL·QQQ·SPY 만 있습니다"; }
       if (S.on && (!ok || curAsset() !== S.asset)) setOn(ok, S.period);
     }, 1000);
     var saved = null;

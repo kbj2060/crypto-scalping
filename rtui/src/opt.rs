@@ -28,8 +28,9 @@ impl crate::feed::Feed {
     pub fn on_gex(&mut self, body: Option<&str>, now: f64) {
         match body.and_then(|b| serde_json::from_str::<Value>(b).ok()) {
             Some(v) => {
+                crate::eqopt::set_gex(&v); // 주식 풋프린트 카드(⑥⑦⑧)가 읽는다
                 self.opt.gex = Some(v);
-                if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC", "XRP", "SOL"].contains(&c.as_str())) {
+                if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC"].contains(&c.as_str())) {
                     self.out.push(crate::feed::Req::Get { kind: crate::feed::Kind::Smile, url: format!("{}/api/opt-smile?asset={}", self.urls.api, cur.to_lowercase()) });
                 }
             }
@@ -97,11 +98,9 @@ fn sigma(o: &Value, px: f64, sec: f64) -> Option<f64> { iv(o).filter(|v| *v != 0
 fn front<'a>(o: &'a Value, now: f64) -> Option<&'a Value> { o["expiries"].as_array()?.iter().find(|e| f(&e["exp_ms"]) > now) }
 
 /// 4992~5007 RG_REF · RG_BY(분위 표 · 경계 · 배수 · 설명 키)
-const RG: [(&str, [f64; 13], [f64; 2], [&str; 3], &str); 4] = [
+const RG: [(&str, [f64; 13], [f64; 2], [&str; 3], &str); 2] = [
     ("ETH", [-0.2952, -0.2068, -0.1671, -0.1185, -0.0866, -0.0587, -0.0321, -0.0061, 0.022, 0.0558, 0.1017, 0.1419, 0.2252], [-0.0769, 0.0124], ["0.94", "0.99", "1.02"], "rg"),
-    ("XRP", [-0.2948, -0.2159, -0.1785, -0.1309, -0.0977, -0.0703, -0.0445, -0.0189, 0.0100, 0.0437, 0.0925, 0.1359, 0.2321], [-0.0881, 0.0000], ["0.91", "0.98", "1.02"], "rg_xrp"),
-    ("BTC", [-0.2927, -0.2152, -0.1742, -0.1287, -0.0960, -0.0698, -0.0455, -0.0198, 0.0091, 0.0441, 0.0906, 0.1313, 0.2096], [-0.0870, -0.0010], ["0.90", "1.01", "1.01"], "rg_btc"),
-    ("SOL", [-0.2643, -0.1876, -0.1519, -0.1083, -0.0774, -0.0520, -0.0283, -0.0046, 0.0210, 0.0502, 0.0940, 0.1356, 0.2168], [-0.0687, 0.0121], ["0.89", "0.93", "0.96"], "rg_sol")];
+    ("BTC", [-0.2927, -0.2152, -0.1742, -0.1287, -0.0960, -0.0698, -0.0455, -0.0198, 0.0091, 0.0441, 0.0906, 0.1313, 0.2096], [-0.0870, -0.0010], ["0.90", "1.01", "1.01"], "rg_btc")];
 const RG_Q: [f64; 13] = [1.0, 5.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 95.0, 99.0];
 /// 5009 optRealizedGamma → (값, 분위, 쪽 0 되돌림 · 1 보통 · 2 추세)
 fn rgamma(c: &[(i64, f64)], now_s: f64, refq: &[f64; 13], cut: [f64; 2]) -> Option<(f64, f64, usize)> {
@@ -740,14 +739,14 @@ fn eq_rest(mut b: Html, o: &Value, i: &In, err: Option<&str>, (cw, xa, xb, xd, c
 
 /// 한 장(w = 카드 폭) -- 원본 renderOptions
 pub fn card(i: &In, w: f64, m: Measure) -> Out {
+    if crate::eqs::on(i.asset) { return crate::eqopt::card(i, w, m); } // 12-07 주식·ETF = 시안 B2(예시 자료) -- 코인은 아래 그대로
     let mut b = Html { v: vec![], m };
     let cw = w - 34.0;
     let (x1, y0) = (17.0, 72.0 + i.hd);
     // 머리(.ops-health-head 55 · 아래 선) · 제목 «Option» 17px · 옆 한 줄 = 수집 시각(5103 optHead · 5096 optAsOf)
     b.v.push(rc(17.0, 71.0 + i.hd, cw, 1.0, Col::SoftLine, 1.0, 0.0));
-    // 앱(폰 폭): 제목은 앱 머리 줄에 있다 -- 수집 시각 줄만
-    let ph = crate::plain() && w <= 420.0;
-    let hx = if ph { 17.0 } else { 35.0 + b.t(35.0, 43.5 + i.hd / 2.0, "Option", 17.0, crate::draw::DISPLAY, Col::Text, 1.0) + 26.0 };
+    let ph = crate::plain() && w <= 420.0; // 앱(폰 폭)
+    let hx = if ph { 17.0 } else { 35.0 }; // 12-07 펜 메모 «카드 제목 제거» -- 덧말(수집 시각)이 제목 자리
     let gex = i.gex;
     let cur = cur(i.asset, gex);
     let g = cur.as_ref().and_then(|c| gex.filter(|g| crate::srl::truthy(&g["available"])).map(|g| &g["currencies"][c.as_str()]));
@@ -755,24 +754,16 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let err = gex.and_then(|g| g.get("error")).filter(|e| !e.is_null()).map(|e| e.as_str().map_or_else(|| crate::srl::js(e), String::from));
     let note_row = |b: &mut Html, s: &str, c: Col| { b.t(17.0, y0 + 3.0 + 7.695, s, 11.0, 400, c, 0.85); };
     let Some(o) = o else {
-        b.tn(hx, 42.5 + i.hd / 2.0, "Deribit · 참고, 신호 아님", 12.0, 400, Col::Muted, 1.0);
-        let s = if cur.is_none() { "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC·SOL·XRP · CBOE 미국 상장 주식만)".to_string() } else if let Some(e) = &err { format!("옵션 수집 지연 ({e})") } else { "옵션 불러오는 중…".into() };
+        let s = if cur.is_none() { "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC · Alpaca SOXL·QQQ·SPY)".to_string() } else if let Some(e) = &err { format!("옵션 수집 지연 ({e})") } else { "옵션 불러오는 중…".into() };
         note_row(&mut b, &s, Col::Muted);
         return Out { html: b.v, svgs: vec![], h: y0 + 3.0 + NOTE + 10.0 + 17.0 };
     };
     let now = i.now;
-    let src = o["src"].as_str().unwrap_or("Deribit");
-    let rec = o["recorded_at_utc"].as_str().and_then(crate::data::iso_ms);
-    match rec {
-        Some(t) => {
-            let age = (now - t) / 60e3;
-            let hm = { let s = ((t - i.tz * 60e3) / 1000.0).floor() as i64; format!("{:02}:{:02}", s.rem_euclid(86400) / 3600, s.rem_euclid(3600) / 60) };
-            if age > 25.0 {
-                let x = hx + b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님 · "), 12.0, 400, Col::Muted, 1.0);
-                b.tn(x, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0);
-            } else { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님 · {hm} 기준"), 12.0, 400, Col::Muted, 1.0); }
-        }
-        None => { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{src} · 참고, 신호 아님"), 12.0, 400, Col::Muted, 1.0); }
+    // 12-07 펜 메모 «머리 덧말 제거»(«Deribit · 참고, 신호 아님 · 07:20 기준»): 늘 뜨던 글은 빼고, 25분 넘게 묵은 값일 때만 경고(호박색)
+    if let Some(t) = o["recorded_at_utc"].as_str().and_then(crate::data::iso_ms) {
+        let age = (now - t) / 60e3;
+        let hm = { let s = ((t - i.tz * 60e3) / 1000.0).floor() as i64; format!("{:02}:{:02}", s.rem_euclid(86400) / 3600, s.rem_euclid(3600) / 60) };
+        if age > 25.0 { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0); }
     }
     let eq = o["src"].is_string(); // 주식(CBOE) 판 -- 5388
     EQ.with(|c| c.set(eq));
@@ -800,7 +791,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let rgc = RG.iter().find(|r| r.0 == cur);
     let rg = rgc.and_then(|r| rgamma(i.candles, now / 1000.0, &r.1, r.2));
     let (gtip, gitems) = match (rgc, rg) {
-        (None, _) => ("rg", vec![Kv::Note("ETH·XRP·BTC·SOL 만 검증 — 이 코인은 표시 안 함".into(), Col::Muted)]),
+        (None, _) => ("rg", vec![Kv::Note("ETH·BTC 만 검증 — 이 코인은 표시 안 함".into(), Col::Muted)]),
         (Some(r), None) => (r.4, vec![Kv::Note("5분봉 12시간치 대기".into(), Col::Muted)]),
         (Some(r), Some((v, p, side))) => (r.4, vec![
             kv("12시간 자기상관", format!("{}{} · 2021~24 중 {}%", if v >= 0.0 { "+" } else { "−" }, fx(v.abs(), 3), if p < 50.0 { format!("하위 {}", jr(p).max(1.0)) } else { format!("상위 {}", jr(100.0 - p).max(1.0)) })),
@@ -1050,7 +1041,13 @@ mod t {
     }
     /// 한 장 맞대기 → (남은 rtui, 못 찾은 원본, svg 남은 rtui, svg 못 찾은 원본, 높이)
     pub(crate) fn check(s: &Value, d: &Value, top: &Value) -> (Vec<It>, Vec<It>, Vec<El>, Vec<El>, f64) {
-        let (exp, widths) = expected(d);
+        let (mut exp, widths) = expected(d);
+        // 12-07 펜 메모 «카드 제목 제거»: 원본 제목 «Option» 을 빼고 그 줄 덧말을 제목 자리(35)로 -- 제목 폭 + 틈 = 79.5
+        exp.retain(|q| !(q.s == "Option" && q.size == 17.0));
+        for q in exp.iter_mut().filter(|q| (q.r[1] - 35.5).abs() < 0.01 && q.r[0] >= 114.0) { q.r[0] -= 79.5; }
+        // 같은 날 둘째 «머리 덧말 제거»: 그 줄의 회색 덧말은 빼고 묵은 값 경고(호박색)만 덧말 자리(35)에
+        exp.retain(|q| !((q.r[1] - 35.5).abs() < 0.01 && q.r[0] >= 34.0 && !q.s.contains("전 값)")));
+        for q in exp.iter_mut().filter(|q| (q.r[1] - 35.5).abs() < 0.01 && q.s.contains("전 값)")) { q.r[0] = 35.0; }
         let lk = lookup(&widths);
         // « · » 는 줄 끝(끝 빈칸 빠진 폭)·줄 가운데 둘이 잰 표에 있다 -- 가운데 쪽(넓은 것) · « »(공백만 마디)는 표에 없다: 잰 자리 차 3
         let wmax = |s: &str, z: f64, wt: u16| widths.iter().filter(|q| q.0 == s && q.1 == z && q.2 == wt).map(|q| q.4).fold(f64::NAN, f64::max);
@@ -1078,6 +1075,7 @@ mod t {
         let (inp, js) = (fx_("opt_in.json"), std::env::var("OPT_JS").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx_("opt_js.json")));
         let mut n = 0;
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(js["cases"].as_array().unwrap()).enumerate() {
+            if crate::eqs::on(s["asset"].as_str().unwrap_or("")) { continue; } // 12-07 SOXL·QQQ·SPY = eqopt 예시 카드(원본 JS 판 없음 -- eqopt::t)
             let (extra, miss, sa, sb, h) = check(s, d, &js);
             let ln = |v: &[It]| v.iter().map(|q| format!("{} {:?} {:?} {:?} {} {}{}", q.k, q.s, q.r.map(|x| (x * 1000.0).round() / 1000.0), q.c, q.size, q.wt, if q.mono { " M" } else { "" })).collect::<Vec<_>>().join("\n");
             let ls = |v: &[El]| v.iter().map(|q| format!("{q:?}")).collect::<Vec<_>>().join("\n");
@@ -1155,7 +1153,7 @@ mod t {
         assert!(f.opt.smile.is_empty());
         let mut s = Feed::new("sol", "SOLUSDT", Source::Push, Urls::default(), false);
         s.on_gex(Some(r#"{"available":true,"currencies":{"SOL":{}}}"#), 1.0);
-        assert_eq!(gets(&mut s), vec![(Kind::Smile, "/api/opt-smile?asset=sol".into())], "2026-12-01 SOL 스마일(USDC 선형)");
+        assert!(gets(&mut s).is_empty(), "12-07 5종목: SOL 스마일 끔");
         let mut h = Feed::new("hype", "HYPEUSDT", Source::Push, Urls::default(), false);
         h.on_gex(Some(r#"{"available":true,"currencies":{"HYPE":{}}}"#), 1.0);
         assert!(gets(&mut h).is_empty(), "HYPE 는 스마일 없음");

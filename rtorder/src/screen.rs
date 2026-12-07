@@ -29,7 +29,7 @@ pub const TREND_TTL: f64 = 3600.0;
 pub const TREND_MAX_STALE: f64 = 86_400.0;
 const KST: f64 = 9.0 * 3600.0;
 const LOOKBACKS: [usize; 5] = [7, 14, 28, 56, 90];
-const MARKET_COINS: [&str; 7] = ["eth", "sol", "btc", "xrp", "hype", "sndk", "soxl"];
+const MARKET_COINS: [&str; 5] = ["eth", "btc", "soxl", "qqq", "spy"]; // 2026-12-07 5종목
 const TRANSFER_TYPES: [&str; 7] = ["TRANSFER", "INTERNAL_TRANSFER", "CROSS_COLLATERAL_TRANSFER", "COIN_SWAP_DEPOSIT", "COIN_SWAP_WITHDRAW", "AUTO_EXCHANGE",
                                    "STRATEGY_UMFUTURES_TRANSFER"];
 

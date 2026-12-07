@@ -35,7 +35,7 @@ pub const EV_COLS: [&str; 18] = ["eat_n_b", "eat_usd_b", "eat_jump_b", "eat_n_a"
 /// 코인별(:43-52): (틱 1/$, 벽 몫, 사건 추적 문턱 KS, idx 상한)
 pub fn coin(sym: &str) -> Option<(f64, f64, [f64; 3], usize)> {
     Some(match sym {
-        "ETHUSDT" | "SNDKUSDT" | "SOXLUSDT" | "SKHYNIXUSDT" | "MUUSDT" => (100.0, 0.05, [20.0, 50.0, 100.0], 1_000_000),
+        "ETHUSDT" | "SNDKUSDT" | "SOXLUSDT" | "SKHYNIXUSDT" | "MUUSDT" | "QQQUSDT" | "SPYUSDT" => (100.0, 0.05, [20.0, 50.0, 100.0], 1_000_000),
         "BTCUSDT" => (10.0, 0.05, [20.0, 50.0, 100.0], 3_000_000),
         "XRPUSDT" => (10_000.0, 0.097, [8.0, 20.0, 40.0], 1_000_000),
         "SOLUSDT" => (100.0, 0.098, [5.0, 12.0, 25.0], 1_000_000),

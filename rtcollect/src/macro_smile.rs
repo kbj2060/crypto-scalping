@@ -16,7 +16,7 @@ pub const DERIBIT_BOOK_URL: &str = "https://www.deribit.com/api/v2/public/get_bo
 pub const FAPI_HOST: &str = "https://fapi.binance.com";
 pub const KLINES_URL: &str = "https://fapi.binance.com/fapi/v1/klines";
 /// (파일 이름 조각, Deribit 목록, 종목 접두어) -- 원본 SMILE_CURS 차례 · DERIBIT_SPECS[:2].
-pub const SMILE: [(&str, &str, &str); 4] = [("eth", "ETH", "ETH-"), ("btc", "BTC", "BTC-"), ("xrp", "USDC", "XRP_USDC-"), ("sol", "USDC", "SOL_USDC-")];
+pub const SMILE: [(&str, &str, &str); 2] = [("eth", "ETH", "ETH-"), ("btc", "BTC", "BTC-")];
 const XLIM: f64 = 0.08;
 const MON: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const NAN: f64 = f64::NAN;

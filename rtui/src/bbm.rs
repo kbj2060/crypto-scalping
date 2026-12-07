@@ -458,6 +458,18 @@ mod t {
         assert!(n > 3000, "{n}");
         eprintln!("bbm js_parity: 명령 {n}");
     }
+    /// 12-07: 버린 옛 코인 답 = on_get(None) -- 테이프·래스터 기다림이 풀려 다시 묻는다
+    #[test]
+    fn stale_reply_releases() {
+        let mut st = St::default();
+        st.set_on(true);
+        let mut o = vec![];
+        st.poll(10_000.0, false, "eth", "", &mut o);
+        o.clear();
+        for k in [Kind::BbmTape, Kind::BbmHeatF] { st.on_get(k, None); }
+        st.poll(13_000.0, false, "eth", "", &mut o);
+        assert_eq!(o.len(), 2, "테이프·1초판 다시");
+    }
     /// 받기: 테이프 30분 → since(마지막 − 15초) 덧붙임 · 래스터 1초판 2초 / 2초판 10초 · 400 = 안 모음(다시 안 묻는다) · 코인이 바뀌면 비움 · base64 래스터
     #[test]
     fn fetch_flow() {

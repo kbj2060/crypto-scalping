@@ -21,8 +21,8 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
 }
 
 /// 서버 연결: 접착 + 마지막 500ms 박자(웹 접착의 setInterval(tick, 500))
-struct Live { glue: glue::Glue, at: f64 }
-struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32, /** 글 칸을 쓰는 동안 화면 키보드가 가진 글(지난 장) */ #[allow(dead_code)] ime: Option<String> }
+struct Live { glue: glue::Glue, at: f64, /** 주문 층용 계좌를 마지막으로 물은 시각 */ acct_at: f64 }
+struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32, /** 지문을 기다리는 주문 방향 · 누른 시각 */ ask: Option<(&'static str, f64)>, /** PC 창·시험: 지문 대신(RTAPP_ORD 를 주고 띄웠을 때만 주문 층이 열린다) */ pc_ord: bool, /** 글 칸을 쓰는 동안 화면 키보드가 가진 글(지난 장) */ #[allow(dead_code)] ime: Option<String> }
 
 /// 화면 키보드의 글이 prev → cur 로 바뀌었을 때 글 칸에 줄 것: (지울 글자 수, 넣을 글). 한글 조합(ㅎ → 하 → 한)은 끝 글자가 바뀌므로 지우고 다시 넣는다
 #[allow(dead_code)]
@@ -34,10 +34,22 @@ fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX
 
 impl App {
     /// 온 답을 카드에 나눠 주고(rtui::route) 500ms 마다 카드들이 물을 것을 낸다 -- 카드 차례: 0 풋프린트(제 체결 소켓) · 1 1초 수급(허브 소켓 주인) · 2 시장 맥락 · 3 예측(허브 «모든 종목» 가격도 받음) = page.rs 와 같은 규칙
-    fn pump(&mut self) {
+    fn pump(&mut self, focused: bool) {
         let (Some(l), Some(side), Some(tabs)) = (self.live.as_mut(), self.ph.side.as_mut(), self.ph.tabs.as_mut()) else { return };
         let (now, main) = (now_ms(), &mut self.ph.chart);
         self.ph.now = now;
+        // 주문 잠금(설계 §4): LONG·SHORT → 지문·화면 잠금 확인(MainActivity.unlock) → 통과해야 주문 층(rtui ord)이 켜지고 그 방향 선이 열린다. 켜지기 전에는 주문 요청이 하나도 없다.
+        // 앱이 뒤로 가면(초점 잃음) 다시 잠근다 -- 걸어 둔 손절·익절은 서버(rtorder)가 지킨다
+        let focused = focused || self.pc_ord; // PC 창(캡처)은 초점이 없을 수 있다
+        if !focused && rtui::ord::on() { guard("lock"); rtui::ord::disable(); }
+        if let Some(sd) = self.ph.want_side.take() { if rtui::ord::on() { rtui::ord::with(|s| s.toggle(sd, now)); } else { guard("ask"); self.ask = Some((sd, now)); } }
+        // 주문 층은 계좌(주문 심볼·포지션·걸린 손절)를 봐야 열린다 -- 웹은 머리 칸이 10초마다 묻는다(feed.rs ACCT_POLL_MS) · 앱 풋프린트 탭엔 그 칸이 없어 켜진 동안 여기서
+        if rtui::ord::on() && now - l.acct_at >= 10_000.0 { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); }
+        if let Some((sd, t0)) = self.ask {
+            if now - t0 > 60_000.0 { self.ask = None; }
+            else if !rtui::ord::on() { if focused && (self.pc_ord || guard("get")) { rtui::ord::enable(&main.feed.asset, l.glue.api(), now, &serde_json::Value::Null); l.acct_at = 0.0; } }
+            else if rtui::ord::with(|s| s.geo.is_some_and(|g| g.ok()) && s.price > 0.0 && !s.acct.is_null()) == Some(true) { rtui::ord::with(|s| s.toggle(sd, now)); self.ask = None; } // 자리·지금가는 첫 그림 뒤 · 계좌는 답이 온 뒤에 생긴다
+        }
         l.glue.inp(now);
         // 새 판(설계 §5): 있으면 머리 줄 칩 → 누르면 받기 → 다 받으면 시스템 설치 화면(취소하면 칩이 남아 다시 누를 수 있다)
         l.glue.upd_check(now);
@@ -59,6 +71,7 @@ impl App {
             main.feed.tick(now, false, w);
             rtui::set_cur(rtui::slot::NONE);
             for s in side.iter_mut() { s.feed.tick(now, false, false); }
+            if let Some(r) = side[2].feed.fc[3].clone() { rtui::ord::with(|s| s.radar = r); } // 주문 꼬리표 «15분 닿을 확률»(page.rs tick 과 같은 값)
             // 나머지 탭 = 보고 있는 것만 묻는다(page.rs tick 의 자리 깃발 -- 뉴스·계좌는 제 깃발일 때만 제 주소를 묻는다)
             if let Some(i) = self.ph.tab.checked_sub(1) { rtui::set_cur(TAB_SLOT[i]); tabs[i].feed.tick(now, false, false); rtui::set_cur(rtui::slot::MAIN); }
         }
@@ -77,6 +90,7 @@ impl App {
         let _ = ctx;
         if let (Some(a), Some(l)) = (self.ph.want_asset.take(), self.live.as_mut()) {
             l.glue.reset();
+            rtui::ord::with(|s| s.switch(a, now_ms()));
             let (m, s, t) = live_cards(l, phone_cfg(), a);
             (self.ph.chart, self.ph.side, self.ph.tabs, self.ph.liqx, l.at) = (m, Some(s), Some(t), None, 0.0);
             self.ph.set_view(self.ph.view);
@@ -88,6 +102,7 @@ impl App {
         for (i, t) in tabs.iter_mut().enumerate() { l.glue.exec(i + 4, std::mem::take(&mut t.feed.out), false); }
         l.glue.exec(0, std::mem::take(&mut self.ph.chart.feed.out), true);
         for (i, s) in side.iter_mut().enumerate() { l.glue.exec(i + 1, std::mem::take(&mut s.feed.out), i == 0); }
+        l.glue.ord(rtui::ord::take_out()); // 주문 층(켜져 있을 때만 할 일이 있다)
         rtui::tick::take_out(); // 틱 주문 칸 기억(Store) -- ponytail: 앱 저장은 아직 없다
     }
 }
@@ -127,7 +142,7 @@ impl App {
         if let Some(e) = ctx.multi_touch().filter(|_| self.ph.tab == 0).and_then(|m| pinch_wheel(m.zoom_delta)) { ctx.input_mut(|i| i.events.push(e)); }
         // 폰 «뒤로»(winit 안드로이드 = BrowserBack) · PC 창 = Esc
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack) || i.key_pressed(egui::Key::Escape)) && !self.ph.back() { leave(); }
-        self.pump();
+        self.pump(ctx.input(|i| i.focused));
         self.ph.ui(ui, TOP, BOTTOM, cpu_ms);
         self.wants(&ctx);
         self.flush();
@@ -136,6 +151,7 @@ impl App {
             self.frames += 1;
             let at = if self.live.is_some() { 150 } else { 3 }; // 첫 장은 글꼴 배치 -- 셋째 장을 찍는다(서버 연결이면 답이 올 때까지 150장)
             // 캡처용: RTAPP_MT=지표 이름(매크로 탭에서 그 줄을 펼친 채)
+            if self.frames == 5 && let Ok(v) = std::env::var("RTAPP_ORD") { self.ph.want_side = Some(if v == "SHORT" { "SHORT" } else { "LONG" }); } // 캡처용: 주문 선을 연 채(가짜 서버로만)
             if self.frames == 100 && let Ok(v) = std::env::var("RTAPP_MT") && let Some(m) = self.ph.tabs.as_mut().and_then(|t| t[0].feed.mt.as_mut()) { m.sel = Some(v); }
             // 캡처용: RTAPP_ACC=아래탭[:기간[:달 뒤로[:날짜]]] (예 cal:2:1:2026-11-12)
             if self.frames == 100 && let Ok(v) = std::env::var("RTAPP_ACC") { let q: Vec<&str> = v.split(':').collect(); rtui::acc::poke(|s| { s.tab = q[0].into(); if let Some(k) = q.get(1).and_then(|k| k.parse().ok()) { s.span = k; } if let Some(k) = q.get(2).and_then(|k| k.parse().ok()) { s.back = k; } s.sel = q.get(3).map(|d| d.to_string()); }); }
@@ -210,14 +226,16 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     ctx.set_fonts(rtui::draw::fonts());
     rtui::draw::canvas_like(ctx);
     let cfg = phone_cfg();
-    let live = server.map(|c| Live { glue: glue::Glue::new(c, ctx.clone()), at: 0.0 });
+    let live = server.map(|c| Live { glue: glue::Glue::new(c, ctx.clone()), at: 0.0, acct_at: 0.0 });
     let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg, "eth"); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
-    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, want_side: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
-    App { ph, live, shot, frames: 0, ime: None }
+    rtui::ord::disable(); // 새 앱 = 잠긴 채(주문 층은 스레드 전역)
+    rtui::ordui::set_pt(if cfg!(target_os = "android") { "touch" } else { "mouse" }); // 터치 규칙: 진입 두 번 확인 · 실주문 선은 0.25초 누른 뒤 끌기
+    App { ph, live, shot, frames: 0, ime: None, ask: None, pc_ord: cfg!(not(target_os = "android")) && std::env::var_os("RTAPP_ORD").is_some() }
 }
 
 /// 1단 · 휴대폰 기하(옆 기둥은 아래 칸 · 좌우 여백 0)
@@ -254,6 +272,25 @@ fn leave() {
 }
 #[cfg(not(target_os = "android"))]
 fn leave() {}
+
+/// 주문 잠금(MainActivity.java): "ask" = 지문·화면 잠금 확인 창 띄우기 · "lock" = 다시 잠그기 · "get" = 풀렸는가. 실패(옛 안드로이드·화면 잠금 없음·예외)는 잠긴 채
+#[cfg(target_os = "android")]
+fn guard(op: &str) -> bool {
+    let Some(app) = APP.get() else { return false };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        let act = unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let r = match op {
+            "ask" => env.call_method(&act, jni::jni_str!("unlock"), jni::jni_sig!(() -> void), &[]).map(|_| false),
+            "lock" => env.call_method(&act, jni::jni_str!("lock"), jni::jni_sig!(() -> void), &[]).map(|_| false),
+            _ => env.call_method(&act, jni::jni_str!("isUnlocked"), jni::jni_sig!(() -> jboolean), &[]).and_then(|v| v.z()),
+        };
+        if r.is_err() { env.exception_clear(); }
+        Ok(r.unwrap_or(false))
+    }).unwrap_or(false)
+}
+#[cfg(not(target_os = "android"))]
+fn guard(_: &str) -> bool { false }
 
 /// 받은 APK 를 두는 곳(안드로이드 = 앱 files 폴더 -- manifest 의 FileProvider 가 내주는 자리)
 fn data_dir() -> std::path::PathBuf {

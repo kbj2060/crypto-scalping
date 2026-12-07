@@ -52,6 +52,10 @@ fn every_route_matches_python_bytes_status_headers_and_log() {
         assert_eq!(Some(r.content_type), c["content_type"].as_str(), "{name}");
         assert_eq!(h("Cache-Control").as_deref(), c["cache_control"].as_str(), "{name}: Cache-Control");
         assert_eq!(h("Allow").as_deref(), c["allow"].as_str(), "{name}: Allow");
+        if name == "sub_removed_rule_sol" { // 2026-12-07 5종목: SOL 은 «지운 방식»보다 먼저 «주문할 수 없는 코인»으로 거절된다(원본 removed_option)
+            assert!(r.body.contains("\"bad_asset\""), "{name}: {}", r.body);
+            continue;
+        }
         if ms0(&r.body) != ms0(c["body"].as_str().unwrap()) {
             bad.push(format!("{name}: {}", glyph_diff(&r.body, c["body"].as_str().unwrap())));
             continue;

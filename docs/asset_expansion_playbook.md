@@ -84,6 +84,8 @@
 - **SKHYNIX·MU 2차(11-13 «전부 채우기», 13abfa10 등)**: 일봉 풋프린트 소급(MU 219일 2026-04-07~ · SKHYNIX 163일 06-02~ · 칸 $0.3·$0.4 · 일봉 대조 중앙오차 1e-13, 최대 10-27 하루 2~9% = 아카이브 쪽) → `handoff.sh push` md5 일치 · 🔴**빌더 기본 작업 폴더가 공용(`tmp/fp_daily_build` = ETH 조각)이라 새 종목이 ETH 조각을 «끝난 기간»으로 건너뛰어 ETH 를 내보냈다**(대조 assert 가 잡음) → 이제 종목별 폴더가 기본 · 고래·리테일 경계는 vision aggTrades 평일 4일로(MU $700/$5,400 · SKHYNIX $700/$4,300, ETH 09-22~25 대조 $10k/$100k 재현) · 계좌 체결·미체결 조회에서 시세 전용 종목 제외(`orders.MARKET_ONLY_ASSETS`) · ob5m 표·감독 허용·`DEPTH_TRADFI` 는 코드만 — 🔴서버 기동(깊은 호가 2·ob5m 2·crontab 4줄)과 테이프 묶음 재기동(경계 반영)은 권한 분류기가 막아 사용자 실행 대기: 서버 `/tmp/add_stocks_server2.sh`.
 - **주식 옵션은 자동(11-13, 사용자 «주식류는 이런식으로»)**: 새 주식 코인은 `scripts/coin_config.py` 에 `"equity": True` 만 넣으면 CBOE 수집기(cron 인자와 무관하게 equity 코인 전부)가 체인을 모으고 요약기가 옵션 카드(오늘 체결 · 거래량·평소 대비 · 풋/콜 비중 · 감마 노출 주요 레벨)를 채운다. app.js `optData` 는 표 없이 서버 묶음에 그 코인이 있으면 보인다. 평소 대비는 스냅샷이 2거래일 넘게 쌓인 뒤부터.
 
+- **⭐12-07 진행 종목 5개로 축소(사용자 «ETH·BTC·SOXL·나스닥·S&P 5개만 · 바이낸스로 · 나머지 다 멈춤»)**: 나스닥·S&P = 바이낸스 TradFi 무기한 **QQQUSDT·SPYUSDT**(체결 칸 0.01 · 풋프린트 칸 0.05 · 고래/리테일 QQQ $7.7k/$51k · SPY $3.8k/$26k = 공개 aggTrades 12-01~04 에서 ETH 리테일 19.4%·고래 27.3% 몫과 같아지는 금액). 서버 수집기는 crontab 을 `#5sym-20261207 ` 주석으로 끄고(백업 `data/live/backup/crontab_before_5sym_20261207_042306.txt`) SOL·XRP·HYPE·ZEC·SNDK·MU·SKHYNIX 수집을 멈췄다(자료는 지우지 않음). 코드: 화면 목록(rtserve `DASHBOARD_ASSETS` 기본 · rtui `inp::ASSETS` · app.js `FLOW_ASSETS`·탭)은 5개로 좁히고, 허용·사양 표(`MARKET_ASSETS`·`COIN_CONFIG`·칸·경계)는 옛 종목을 남긴 채 QQQ·SPY 를 더했다(옛 자료 읽기 유지). 주문 표(`MANUAL_EXEC_SYMBOLS`·rtorder)는 안 건드림 = QQQ·SPY 주문 막힘.
+
 ### 5-1. 주식·ETF 옵션 (11-01 조사, 사용자 «주식 옵션 데이터를 다른 소스로»)
 
 Binance 옵션은 BNB·BTC·DOGE·ETH·SOL·XRP·XAU·XAG 뿐이고 Deribit 은 ETH·BTC 뿐이라 **주식·ETF 옵션은 미국 거래소(OPRA)** 에서 받는다. ETH 의 Deribit 수집(체결 전체 + 체인 10분 + 요약)과 비교한 현황:

@@ -34,7 +34,7 @@ pub enum Upd { No, New, Loading, Ready(std::path::PathBuf), Fail }
 /// 인증 실패(HTML)·없는 파일·같은 판 = 새 판 아님
 pub fn newer(status: u16, body: &str, mine: u64) -> bool { status == 200 && body.trim().parse::<u64>().is_ok_and(|v| v > mine) }
 
-enum Msg { Done { url: String, status: Option<u16>, text: String, why: String }, Ws { at: usize, id: u64, text: String }, WsClose { at: usize, id: u64 } }
+enum Msg { Done { url: String, status: Option<u16>, text: String, why: String }, Ord { kind: String, body: Option<String> }, Ws { at: usize, id: u64, text: String }, WsClose { at: usize, id: u64 } }
 
 pub struct Glue {
     cfg: Cfg, agent: ureq::Agent, tx: Sender<Msg>, rx: Receiver<Msg>, ctx: egui::Context,
@@ -139,6 +139,29 @@ impl Glue {
         }
     }
 
+    /// 주문 문(설계 §2-1 Ord): rtui 주문 층(ord.rs)의 할 일을 보낸다 -- 주문이 서버로 나가는 길은 여기 한 곳. 주문 층은 지문으로 연 뒤에만 켜진다(lib.rs · 꺼져 있으면 할 일이 없다)
+    /// 답(차례 0 카드로): Ord = {"s":상태,"b":글}(웹 접착과 같은 모양) · Get = 글 · 끊김 = None. 우리 서버 주소·GET/POST 만 보낸다
+    /// ponytail: 읽기와 같은 토큰으로 나간다 -- 주문 전용 토큰(Cloudflare 에서 주문 경로 분리 · 설계 §4)은 사용자 쪽 설정 뒤에 · Store(주문 칸 기억)는 앱 저장이 생기면
+    pub fn ord(&mut self, reqs: Vec<serde_json::Value>) {
+        for r in reqs {
+            let (wrap, q) = match (r.get("Ord"), r.get("Get")) { (Some(q), _) => (true, q), (_, Some(q)) => (false, q), _ => continue };
+            let (Some(kind), Some(url)) = (q["kind"].as_str().map(String::from), q["url"].as_str().map(String::from)) else { continue };
+            let post = match q["method"].as_str().unwrap_or("GET") { "GET" => false, "POST" => true, _ => continue };
+            if !url.starts_with(&format!("{}/", self.cfg.api)) { continue; }
+            let (agent, tx, ctx, hs) = (self.agent.clone(), self.tx.clone(), self.ctx.clone(), self.cfg.headers.clone());
+            std::thread::spawn(move || {
+                let call = || {
+                    let mut r = if post { let mut q = agent.post(&url); for (k, v) in &hs { q = q.header(k, v); } q.send_empty().ok()? }
+                                else { let mut q = agent.get(&url); for (k, v) in &hs { q = q.header(k, v); } q.call().ok()? };
+                    Some((r.status().as_u16(), r.body_mut().read_to_string().unwrap_or_default()))
+                };
+                let body = call().and_then(|(s, b)| if wrap { Some(serde_json::json!({"s": s, "b": b}).to_string()) } else { (200..300).contains(&s).then_some(b) });
+                let _ = tx.send(Msg::Ord { kind, body });
+                ctx.request_repaint();
+            });
+        }
+    }
+
     /// 카드 at 의 할 일 -- ws = 이 카드가 소켓 주인인가(아니면 소켓 할 일은 버린다 · page.rs owns_ws)
     pub fn exec(&mut self, at: usize, reqs: Vec<Req>, ws: bool) {
         for r in reqs {
@@ -188,6 +211,7 @@ impl Glue {
                     if let Some(l) = l { self.link = l; }
                     for (at, kind) in self.waiting.remove(&url).unwrap_or_default() { let body = body_for(&kind, status, &text); out.push(Ev::Get { at, kind, body }); }
                 }
+                Msg::Ord { kind, body } => out.push(Ev::Get { at: 0, kind, body }),
                 Msg::Ws { at, id, text } => if self.ws.get(&at).is_some_and(|w| w.0 == id) { out.push(Ev::Ws { at, text }); },
                 Msg::WsClose { at, id } => if self.ws.get(&at).is_some_and(|w| w.0 == id) { self.ws.remove(&at); out.push(Ev::WsClose { at }); },
             }

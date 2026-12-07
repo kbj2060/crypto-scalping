@@ -1,7 +1,7 @@
 //! rtserve 실행 파일. 설정은 환경변수:
 //!   RTSERVE_ROOT  저장소 뿌리(필수 · data/live·data/hot·dashboard/live 를 여기서 읽는다)
 //!   RTSERVE_ADDR  묶을 주소(기본 127.0.0.1:8790 · 루프백만 · 8787 은 파이썬 서버 몫)
-//!   DASHBOARD_ASSETS  원본과 같은 뜻(기본 eth,btc,sol,xrp,sndk,soxl,skhynix,mu)
+//!   DASHBOARD_ASSETS  원본과 같은 뜻(기본 eth,btc,soxl,qqq,spy -- 2026-12-07 5종목)
 //!   RTSERVE_RTORDER  rtorder 문(기본 127.0.0.1:8791 · 루프백만 · 주문·계좌 14개를 넘긴다)
 //!   RTSERVE_HUB   rtcore 허브 주소(예 ws://127.0.0.1:8788/rt · 없으면 메모리 상태 엔드포인트는 빈 모양)
 //!   VAPID_PUBLIC_KEY · VAPID_PRIVATE_KEY  알림 설정(/api/push/config · 원본과 같은 이름)

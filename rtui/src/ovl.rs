@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16) -> f64;
 const BG: Col = Col::Rgb(0x16, 0x1a, 0x22); // --bg
-pub const OB_ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
+pub const OB_ASSETS: [&str; 2] = ["eth", "btc"];
 
 // ── dirCalc (DIRCALC-BEGIN ~ END 그대로) ──
 /// 사건 하나 -- 없는 칸 = NaN(뉴욕 범위가 72봉 안에 안 뚫리면 d 0 · tk NaN)

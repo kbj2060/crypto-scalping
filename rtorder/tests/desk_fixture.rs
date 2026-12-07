@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 /// M10(비상 스탑) 제거로 원본과 일부러 달라지는 접수 사례(손절 해제의 스탑 취소 · 손절 다시 켜기의 스탑 걸기).
 
+/// 2026-12-07 사용자 «5종목만 · 주문 감시의 SOL·XRP·SNDK 도 제거»: 원본(파이썬)과 일부러 달라지는 사례 = SOL·XRP·SNDK 주문은 이제 거절된다.
+const CLOSED_5SYM: [&str; 3] = ["sol_long", "exit_sol_usdt_position", "sub_removed_rule_sol"];
+
 fn fixture() -> Value {
     serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/desk_fixture.json")).unwrap()).unwrap()
 }
@@ -110,6 +113,19 @@ fn plans_and_intake_match_python() {
     for c in fx["desk"].as_array().unwrap() {
         let name = c["name"].as_str().unwrap();
         let (o, calls) = run_case(c, false);
+        if name == "other_symbol_orders_and_waits" {
+            // 2026-12-07 5종목: SOL·XRP 미체결 주문은 더는 심볼별로 묻지 않는다(openOrders · IP 한도) -- 그 주문 몫이 기존 노출에서 빠져
+            //   ETH 수량이 원본(3.108)보다 조금 크다. 포지션은 positionRisk 전체라 그대로 센다.
+            assert_eq!(o["plan"]["symbol"], json!("ETHUSDC"), "{name}");
+            assert!(o["plan"]["quantity"].as_f64().unwrap() >= c["plan"]["quantity"].as_f64().unwrap(), "{name}");
+            n_plan += 1;
+            continue;
+        }
+        if CLOSED_5SYM.contains(&name) {
+            assert!(o["plan"].is_null(), "{name}: 닫은 코인은 계획이 없어야 한다 {}", o["plan"]);
+            if c.get("status").is_some() { n_api += 1 } else { n_plan += 1 }
+            continue;
+        }
         for k in ["plan", "cap", "err", "status", "body", "started"] {
             if c.get(k).is_some() {
                 assert_same(&o[k], &c[k], &format!("{name}: {k}"));
@@ -315,7 +331,7 @@ fn account_cache_rules_and_last_good() {
     r2.t = r1.t + 1800.0;
     let bad2 = block_on(book.produce(&mut r2)).unwrap();
     assert!(bad2.get("last_good").is_none(), "30분 지나면 안 붙는다");
-    assert_eq!(book.symbols().len(), 11, "시세 심볼(시세만 코인 뺌) + 주문 심볼, 중복 없이");
+    assert_eq!(book.symbols().len(), 7, "시세 심볼 + 주문 심볼, 중복 없이(2026-12-07 5종목: ETHUSDT·BTCUSDT·SOXLUSDT·QQQUSDT·SPYUSDT·ETHUSDC·BTCUSDC -- 원본 11)");
 }
 
 /// 2026-11-30 userTrades 심볼별 기억(fills_ttl): 수명 안 두 번째 읽기 = userTrades 안 물음 · 결과(원장·entry_at)는 같다 · force(체결 뒤) = 다시 물음 · 수명 지나면 다시
@@ -328,7 +344,7 @@ fn trades_cache_skips_user_trades_within_ttl() {
     let mut book = AccountBook { eth_symbol: "ETHUSDC".into(), last_good: None, trades: true, fills: Default::default(), fills_ttl: 60.0, force_trades: false };
     let mut r1 = FakeRest::new(ok_in);
     let a = block_on(book.produce(&mut r1)).unwrap();
-    assert_eq!(ut(&r1), 11, "처음 = 심볼마다");
+    assert_eq!(ut(&r1), 7, "처음 = 심볼마다(2026-12-07 5종목 -- 원본 11)");
     let mut r2 = FakeRest::new(ok_in); r2.t = r1.t + 10.0;
     let b = block_on(book.produce(&mut r2)).unwrap();
     assert_eq!(ut(&r2), 0, "수명 안 = 안 물음");
@@ -336,8 +352,8 @@ fn trades_cache_skips_user_trades_within_ttl() {
     book.force_trades = true;
     let mut r3 = FakeRest::new(ok_in); r3.t = r1.t + 20.0;
     block_on(book.produce(&mut r3)).unwrap();
-    assert_eq!(ut(&r3), 11, "체결 뒤(force) = 다시");
+    assert_eq!(ut(&r3), 7, "체결 뒤(force) = 다시(2026-12-07 5종목 -- 원본 11)");
     let mut r4 = FakeRest::new(ok_in); r4.t = r1.t + 81.0;
     block_on(book.produce(&mut r4)).unwrap();
-    assert_eq!(ut(&r4), 11, "수명(60초) 지나면 다시");
+    assert_eq!(ut(&r4), 7, "수명(60초) 지나면 다시");
 }

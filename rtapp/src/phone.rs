@@ -15,7 +15,7 @@ const TOOL_H: f32 = 56.0;
 const NAV_H: f32 = 64.0;
 const PAD: f32 = 14.0;
 /// 볼 수 있는 코인(rtui::asset_cfg 차례 -- 웹 코인 탭과 같은 여덟)
-pub const ASSETS: [&str; 8] = ["eth", "btc", "sol", "xrp", "sndk", "soxl", "skhynix", "mu"];
+pub use rtui::inp::ASSETS; // 12-07 5종목(웹과 같은 목록)
 pub const TABS: [&str; 5] = ["풋프린트", "매크로", "뉴스", "옵션", "계좌"];
 const TFS: [(&str, i64); 3] = [("5m", 1), ("30m", 6), ("1h", 12)];
 
@@ -37,7 +37,7 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
 pub struct Phone { /** 전체화면(가로로 돌려 차트만) · 앱에 바라는 것: 전체화면 켜고 끄기 · 코인 바꾸기(lib.rs 가 하고 비운다) · 코인 고르기 판 열림 */ pub full: bool, pub want_full: Option<bool>, pub want_asset: Option<&'static str>, pub pick: bool,
     /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4], /** 지난 장에 쌓은 구역들(화면 상자 · 카드 자리 → 화면 변환 · 몇째 그림) -- 누르기를 카드 자리로 되돌린다 */ pub taps: Vec<(Rect, egui::emath::TSTransform, usize)>,
-    pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64, /** 새 판 알림 글(lib.rs 가 채운다) · 눌렀다(lib.rs 가 받아서 설치 화면으로 넘기고 비운다) */ pub upd: Option<&'static str>, pub want_upd: bool,
+    pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, /** 누른 주문 방향(lib.rs 가 지문 확인 뒤 주문 층에 넘기고 비운다) */ pub want_side: Option<&'static str>, pub plot: Rect, pub demo_now: f64, /** 새 판 알림 글(lib.rs 가 채운다) · 눌렀다(lib.rs 가 받아서 설치 화면으로 넘기고 비운다) */ pub upd: Option<&'static str>, pub want_upd: bool,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
     pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 차트를 길게 눌러 캔들 정보를 보는 중 */ pub peek: bool, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
@@ -152,7 +152,7 @@ impl Phone {
         let in_plot = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos())).is_some_and(|q| self.plot.contains(q));
         // 캔들 정보·«지표 방향» 판 = 차트를 길게 누르는 동안만(0.35초 · 그 전에 10px 넘게 움직이면 끌기) -- 누른 채 움직이면 차트는 서고 십자선만 따라간다
         let (down, from, at, held) = ui.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.press_start_time().map_or(0.0, |t| i.time - t)));
-        self.peek = down && ui.ctx().multi_touch().is_none() && from.zip(at).is_some_and(|(a, b)| self.plot.contains(a) && (self.peek || (held > 0.35 && a.distance(b) < 10.0)));
+        self.peek = down && ui.ctx().multi_touch().is_none() && from.zip(at).is_some_and(|(a, b)| self.plot.contains(a) && !rtui::ordui::grabs(a) && (self.peek || (held > 0.35 && a.distance(b) < 10.0)));
         if self.peek { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_)))); } else if down && in_plot { ui.ctx().request_repaint(); }
         rtui::set_quiet(!self.peek);
         let src = egui::scroll_area::ScrollSource { scroll_bar: false, drag: egui::scroll_area::DragScroll::Always, mouse_wheel: !in_plot };
@@ -172,7 +172,9 @@ impl Phone {
                 grab(ui, self.plot);
                 let (now, t, c) = (if self.side.is_some() { self.now } else { self.demo_now }, self.now, &mut self.chart);
                 (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, w as f64, chart_h as f64);
+                rtui::ordui::input(ui, t); // 주문 층(켜져 있을 때만) -- 그 단추·꼬리표 위 누르기는 차트가 안 받는다(page.rs 와 같은 순서)
                 ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
+                rtui::ordui::paint(ui, c.origin, c.geo, w, r.intersect(view), t);
                 if full { return; }
                 let mut side = self.side.as_mut();
                 // 아래 카드: rtui 카드를 폰 폭으로 그대로(1초 수급 · 시장 맥락 ①② · ⑤ 예측 줄 -- 데스크톱 오른쪽 칸과 같은 것)
@@ -308,9 +310,14 @@ impl Phone {
         x
     }
     fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
-        let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, true, "short");
-        let (b, _) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, true, "long");
-        if a || b { self.note = Some("주문은 아직 준비 중입니다"); }
+        let off = self.side.is_none(); // 서버 연결 전 = 흐리게
+        let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, off, "short");
+        let (b, _) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, off, "long");
+        if !(a || b) { return; }
+        // 주문 = rtui 주문 층(차트 위 선 -- 웹과 같은 것). 잠겨 있으면 지문부터(lib.rs pump)
+        if self.side.is_none() { self.note = Some("서버에 연결돼야 주문할 수 있습니다"); return; }
+        if self.view != 0 { self.note = Some("주문 선은 풋프린트 보기에서 엽니다"); return; }
+        self.want_side = Some(if a { "SHORT" } else { "LONG" });
     }
 
     /// 도구 줄(엄지 자리): 왼쪽 = 켜고 끄는 칩 · 오른쪽 = LONG·SHORT · 잠긴 단추를 누르면 줄 위에 이유 한 줄
@@ -333,11 +340,11 @@ impl Phone {
         let full = ui.ctx().content_rect();
         let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("asset-pick")));
         p.rect_filled(full, 0.0, Color32::from_black_alpha(120));
-        let (cols, gap) = (4, 8.0);
+        let (cols, gap) = (ASSETS.len(), 8.0); // 한 줄
         let w = full.width().min(480.0) - 2.0 * PAD;
         let cw = (w - gap * (cols - 1) as f32) / cols as f32;
         let top = l.bar.min.y + 46.0;
-        let panel = Rect::from_min_size(pos2(full.min.x + PAD - 8.0, top), vec2(w + 16.0, 2.0 * HIT + gap + 16.0));
+        let panel = Rect::from_min_size(pos2(full.min.x + PAD - 8.0, top), vec2(w + 16.0, HIT + 16.0));
         p.rect(panel, CornerRadius::same(12), Color32::from_rgb(0x23, 0x28, 0x31), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
         let cur = self.chart.feed.asset.clone();
         for (i, a) in ASSETS.iter().enumerate() {
@@ -404,7 +411,7 @@ impl Phone {
                 match i {
                     0 => { ch.cfg.h_all = 0.0; if let Some(m) = ch.feed.mt.as_mut() { m.one = true; } ch.ui_mt(ui, now); ch.feed.mt.as_ref().map_or(0.0, |m| m.h) }
                     1 => { ch.cfg.h_all = 9000.0; rtui::news::ui(ch, ui, now); rtui::news::peek(|s| s.list[1] + s.list[3] + 16.0).unwrap_or(0.0) } // 폰 배치: 카드 높이 = 목록 바닥
-                    2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui) }
+                    2 => { ch.cfg.h_all = 560.0; ch.ui_opt(ui, now) }
                     _ => { ch.cfg.h_all = 9000.0; rtui::acc::ui(ch, ui, now); rtui::acc::peek(|s| s.ph_h).unwrap_or(0.0) } // 폰 배치: 카드가 알려 주는 높이
                 }
             }).inner;

@@ -1,13 +1,11 @@
-//! 방향 전진 기록기 · 개장 되돌림 · 4h 변동성 HGB(지평 사다리 · QX4 실패 때 대체) · 7일/4~13주 신호 (2026-11-21 · R5).
+//! 방향 전진 기록기 · 개장 되돌림 · 7일/4~13주 신호 (2026-11-21 · R5).
 //! 원본: scripts/live_eth_direction_forward_recorder_20261010.py `decide`·`fund_resid`·`record` (전진 판정 dir4h_p2 2027-03-14 · dir3asset 2027-04-08 이 읽는 줄) ·
-//! dashboard/dir_signals.py `open_rev_from_klines`·`vol4h_from_klines`·`dir_signals_payload`(`_coinbase_btc`·`_binance_btc`·`_fred`·`asof`·`liq_score`·`cb_premium_z`·`_sig`) ·
-//! scripts/live_eth_sizing_vol_model_20260912.py `build_features`(= qx4::svm_features)·`predict_vol` · 서버 api_vol_forecast 의 HGB 쪽 klines 10쪽.
+//! dashboard/dir_signals.py `open_rev_from_klines`·`dir_signals_payload`(`_coinbase_btc`·`_binance_btc`·`_fred`·`asof`·`liq_score`·`cb_premium_z`·`_sig`) ·
 //! HTTP 는 모른다: 부르는 쪽이 `fetch(전체 URL)` 을 넘긴다(URL 글자 = 원본이 만드는 글자).
 //! 순서 규칙: np.std(ddof=1) = 짝 합 평균 → (x−평균)² 짝 합 ÷ (n−1) · np.mean(시드, axis=0) = 시드 차례 합 ÷ 8 · Python sum = 차례 합(3.11).
 use crate::box_hold::{npsum, py_round};
 use crate::risk_radar::iso;
 use crate::sr_lean::{jf, roll_std};
-use crate::{predict_proba, Model};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,8 +14,6 @@ const NAN: f64 = f64::NAN;
 const DAY: i64 = 86_400_000;
 const SYMS: [&str; 3] = ["ETHUSDT", "BTCUSDT", "SOLUSDT"];
 const FLOW: [(&str, f64, f64); 3] = [("ETHUSDT", 2.547, 264.279), ("BTCUSDT", 1.627, 175.668), ("SOLUSDT", 5.711, 411.739)];
-const WARMUP: usize = 400;
-const VOL_P: (f64, f64) = (-1.4950, 5.1671);
 
 pub type Fetch<'a> = dyn FnMut(&str) -> Result<Value, String> + 'a;
 
@@ -195,83 +191,6 @@ pub fn open_rev(daily: &[Value], m5: &[Value], now_ms: f64, float_clock: bool) -
     let d = decide(&dc, &mc, now_ms, float_clock, "ETHUSDT", 0)?;
     Ok(format!("{{\"ok\": true, \"pending\": false, \"date\": \"{}\", \"f30_bp\": {}, \"sigma30_bp\": {}, \"open_pos\": {}, \"entry_px\": {}, \"exit_due_ms\": {}, \"entry_ms\": {entry}}}",
                d.date, jf(py_round(d.f30, 2)), jf(py_round(d.sig30, 2)), d.open_pos, jf(d.p30), d.exit_s()))
-}
-
-// ── 4h 변동성 HGB(배포 22열 · 8시드)
-pub struct Svm {
-    features: Vec<String>,
-    models: Vec<Model>,
-    train_end: Option<String>,
-    expand_logit: Option<(f64, f64)>,
-}
-impl Svm {
-    pub fn from_json(v: &Value) -> Result<Self, String> {
-        let e = |x: serde_json::Error| x.to_string();
-        let el: Option<Vec<f64>> = serde_json::from_value(v["expand_logit"].clone()).map_err(e)?;
-        Ok(Svm {
-            features: serde_json::from_value(v["features"].clone()).map_err(e)?,
-            models: serde_json::from_value(v["models"].clone()).map_err(e)?,
-            train_end: v["train_end"].as_str().map(str::to_string),
-            expand_logit: el.filter(|x| x.len() == 2).map(|x| (x[0], x[1])), // `art.get("expand_logit") or VOL_P`
-        })
-    }
-    pub fn with_expand(mut self, e: Option<(f64, f64)>) -> Self {
-        self.expand_logit = e;
-        self
-    }
-}
-
-/// vol4h_from_klines(rows, art, now_ms) → JSON 글자.
-pub fn vol4h(rows: &[Value], art: &Svm, now_ms: f64) -> String {
-    let rows: Vec<&Value> = rows.iter().filter(|r| (int(&r[6]) as f64) < now_ms).collect();
-    if rows.len() < WARMUP + 288 {
-        return format!("{{\"ok\": false, \"reason\": {}}}", jstr_ascii(&format!("봉 부족({})", rows.len())));
-    }
-    let col = |i: usize| rows.iter().map(|r| num(&r[i])).collect::<Vec<f64>>();
-    let ts: Vec<i64> = rows.iter().map(|r| int(&r[0])).collect();
-    let c = col(4);
-    let f = crate::qx4::svm_features(&ts, &col(2), &col(3), &c, &col(7), &col(8));
-    let cols: Vec<&Vec<f64>> = art.features.iter().map(|k| &f[k.as_str()]).collect();
-    let keep: Vec<usize> = (WARMUP..c.len()).filter(|&i| cols.iter().all(|v| v[i].is_finite())).collect();
-    let keep = &keep[keep.len().saturating_sub(30 * 288)..];
-    let p: Vec<f64> = keep.iter().map(|&i| {
-        let x: Vec<f64> = cols.iter().map(|v| v[i]).collect();
-        let mut s = 0.0;
-        for (k, m) in art.models.iter().enumerate() {
-            let y = predict_proba(m, &x).unwrap();
-            s = if k == 0 { y } else { s + y };
-        }
-        (s / art.models.len() as f64).exp()
-    }).collect();
-    let mut srt = p.clone();
-    srt.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let m = srt.len() / 2;
-    let refv = if srt.len() % 2 == 1 { srt[m] } else { (srt[m - 1] + srt[m]) / 2.0 };
-    let last = *keep.last().unwrap();
-    let (pred, rv48) = (*p.last().unwrap(), f["rv48"][last].exp());
-    let s4 = pred * 48f64.sqrt();
-    let (a0, a1) = art.expand_logit.unwrap_or(VOL_P);
-    let px = *c.last().unwrap();
-    format!("{{\"ok\": true, \"asof_ms\": {}, \"px\": {}, \"sig4h_pct\": {}, \"sig4h_usd\": {}, \"lvl\": {}, \"x_now\": {}, \"p_expand\": {}, \"ref_days\": {}, \"model_train_end\": {}}}",
-            int(&rows.last().unwrap()[6]) + 1, jf(px), jf(py_round(100.0 * s4, 3)), jf(py_round(px * s4, if px >= 10.0 { 2 } else { 4 })),
-            jf(py_round(pred / refv, 3)), jf(py_round(pred / rv48, 3)), jf(py_round(1.0 / (1.0 + (-(a0 + a1 * (pred / rv48).ln())).exp()), 3)),
-            jf(py_round(p.len() as f64 / 288.0, 1)), art.train_end.as_deref().map_or("null".into(), jstr_ascii))
-}
-
-/// 서버 api_vol_forecast 의 HGB 쪽: 5분봉 1000 × 최대 10쪽(endTime 으로 거슬러 · 빈 쪽이면 멈춤).
-/// 서버 원문(2026-11-21 코디네이터 확인): 쿼리 symbol·interval·limit=1000·(endTime) · 첫 쪽 endTime 없음 · 빈 쪽이면 멈춤 · rows = got + rows.
-pub fn vol4h_rows(fetch: &mut Fetch, base: &str, sym: &str) -> Result<Vec<Value>, String> {
-    let mut rows: Vec<Value> = vec![];
-    let mut end: Option<i64> = None;
-    for _ in 0..10 {
-        let got = arr(fetch(&(klines_url(base, sym, "5m", 1000) + &end.map_or(String::new(), |e| format!("&endTime={e}"))))?)?;
-        if got.is_empty() {
-            break;
-        }
-        end = Some(int(&got[0][0]) - 1);
-        rows = got.into_iter().chain(rows).collect();
-    }
-    Ok(rows)
 }
 
 // ── 7일 코인베이스 프리미엄 · 4~13주 유동성

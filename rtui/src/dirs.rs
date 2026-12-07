@@ -7,7 +7,7 @@ use crate::fp::Col;
 use serde_json::Value;
 
 /// 5708 DIRSHORT_ASSETS
-pub const ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
+pub const ASSETS: [&str; 2] = ["eth", "btc"];
 
 /// 0~100 자르기 → toFixed(1) 의 수
 pub(crate) fn x1f(x: f64) -> f64 { to_fixed(x.clamp(0.0, 100.0), 1).parse().unwrap() }
@@ -99,27 +99,27 @@ mod t {
         assert_eq!(x1(&Value::Null), 0.0);
     }
 
-    /// ETH·BTC·SOL·XRP 만 1분마다 dir-short · pred-record 는 코인과 상관없이 1분 · 숨으면 안 묻는다 · 실패·못 읽음 = 받아 둔 값 그대로
+    /// ETH·BTC 만 1분마다 dir-short · pred-record 는 코인과 상관없이 1분 · 숨으면 안 묻는다 · 실패·못 읽음 = 받아 둔 값 그대로
     #[test]
     fn poll() {
         use crate::feed::{Feed, Kind, Req, Source, Urls};
-        let mut f = Feed::new("sol", "SOLUSDT", Source::Poll, Urls::default(), false);
+        let mut f = Feed::new("btc", "BTCUSDT", Source::Poll, Urls::default(), false);
         f.dirs_only = true;
         for (t, hid) in [(60_000.0, false), (61_000.0, false), (125_000.0, true), (126_000.0, false), (150_000.0, false)] { f.tick(t, hid, false); }
         // ⑤ 줄의 다른 칸 묻기·허브는 fc::t::poll
         let got: Vec<_> = f.out.iter().filter_map(|r| match r { Req::Get { kind: k @ (Kind::DirShort | Kind::PredRec), url } => Some((*k, url.as_str())), _ => None }).collect();
-        assert_eq!(got, vec![(Kind::DirShort, "/api/dir-short?asset=sol"), (Kind::PredRec, "/api/pred-record"), (Kind::DirShort, "/api/dir-short?asset=sol"), (Kind::PredRec, "/api/pred-record")]);
-        f.on_dirs(Some(r#"{"ok":true,"asset":"sol","decided_at_ms":1000,"pred":{"15m":{"pct":90,"signal":1}},"hist":[]}"#));
-        f.on_pred(Some(r#"{"ok":true,"coins":{"sol":{"15m":{"n":2,"hit":1,"recent":[[0,1],[0,0]]}}}}"#));
+        assert_eq!(got, vec![(Kind::DirShort, "/api/dir-short?asset=btc"), (Kind::PredRec, "/api/pred-record"), (Kind::DirShort, "/api/dir-short?asset=btc"), (Kind::PredRec, "/api/pred-record")]);
+        f.on_dirs(Some(r#"{"ok":true,"asset":"btc","decided_at_ms":1000,"pred":{"15m":{"pct":90,"signal":1}},"hist":[]}"#));
+        f.on_pred(Some(r#"{"ok":true,"coins":{"btc":{"15m":{"n":2,"hit":1,"recent":[[0,1],[0,0]]}}}}"#));
         f.on_dirs(None);
         f.on_dirs(Some("<html>"));
         f.on_pred(None);
-        let c = cell(f.dirs.as_ref(), f.pred.as_ref(), "sol", 2000.0, "15m");
+        let c = cell(f.dirs.as_ref(), f.pred.as_ref(), "btc", 2000.0, "15m");
         assert_eq!((c.main.as_str(), c.gauge), ("▲ 상승", Some(90.0)));
         assert!(matches!(c.right, Right::Rec { ref bars, pct: Some(_) } if bars.len() == 2));
         let mut h = Feed::new("hype", "HYPEUSDT", Source::Poll, Urls::default(), false);
         h.dirs_only = true;
         h.tick(60_000.0, false, false);
-        assert!(!h.out.iter().any(|r| matches!(r, Req::Get { kind: Kind::DirShort, .. })), "dir-short 는 네 코인만");
+        assert!(!h.out.iter().any(|r| matches!(r, Req::Get { kind: Kind::DirShort, .. })), "dir-short 는 ETH·BTC 만");
     }
 }

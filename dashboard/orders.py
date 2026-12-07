@@ -338,7 +338,7 @@ POSITION_SIZING_STATE_PATH = REPO_ROOT / "data" / "live" / "eth_position_sizing_
 POSITION_SIZING_MAX_AGE_MIN = 30.0         # 워커 주기 300초 x 6
 
 MARKET_SYMBOLS = {"eth": "ETHUSDT", "sol": "SOLUSDT", "btc": "BTCUSDT", "xrp": "XRPUSDT", "hype": "HYPEUSDT", "sndk": "SNDKUSDT", "soxl": "SOXLUSDT",
-                  "skhynix": "SKHYNIXUSDT", "mu": "MUUSDT"}   # 2026-11-02 TradFi 주식 선물 -- USDC 시장이 없어 주문도 USDT · 11-13 SKHYNIX·MU 는 시세만(MANUAL_EXEC_SYMBOLS 에 없음 = 주문 막힘)
+                  "skhynix": "SKHYNIXUSDT", "mu": "MUUSDT", "qqq": "QQQUSDT", "spy": "SPYUSDT"}   # 2026-12-07 QQQ·SPY(시세만) · 2026-11-02 TradFi 주식 선물 -- USDC 시장이 없어 주문도 USDT · 11-13 SKHYNIX·MU 는 시세만(MANUAL_EXEC_SYMBOLS 에 없음 = 주문 막힘)
 MARKET_ONLY_ASSETS = {"skhynix", "mu"}   # 2026-11-13 시세만(주문 막힘) -- 계좌 체결·미체결 조회 대상에서 뺀다(api_binance_account)
 # 2026-09-19 수동 진입이 나갈 심볼. **차트·시세·청산맵과 분리한다** -- MARKET_SYMBOLS 는
 # 화면 전체가 공유하므로 그걸 뒤집으면 데이터 출처까지 통째로 바뀐다.
@@ -352,7 +352,8 @@ MANUAL_EXEC_SYMBOL = (os.getenv("DASHBOARD_MANUAL_EXEC_SYMBOL", "").strip().uppe
 #   메이커 0bp·테이커 4bp(ETHUSDC 와 같음, 09-26 commissionRate 조회). SOL·XRP 는 ETH 위험 모델을 안 쓰고
 #   상한은 증거금 50% 하나뿐이다(assemble_entry_plan 의 asset 분기).
 MANUAL_EXEC_SYMBOLS = {"eth": MANUAL_EXEC_SYMBOL, "sol": "SOLUSDC", "xrp": "XRPUSDC", "btc": "BTCUSDC",   # 2026-11-04 사용자 «BTC도 주문 열어줘» -- SOL·XRP 와 같은 단순 규칙(증거금 50% 상한 하나 · ETH 위험 모델 없음) · BTCUSDC 요율 ETHUSDC 와 같다(docs/usdc_maker_zero_fee_axis_revival_survey_20260916.md)
-                        "sndk": "SNDKUSDT", "soxl": "SOXLUSDT"}   # 2026-11-02 사용자 «둘 다 열어줘» -- 주식은 USDT 하나(basis 1)
+                        "sndk": "SNDKUSDT", "soxl": "SOXLUSDT",   # 2026-11-02 사용자 «둘 다 열어줘» -- 주식은 USDT 하나(basis 1)
+                        "qqq": "QQQUSDT", "spy": "SPYUSDT"}   # 2026-12-07 5종목 주문 열기(SOXL 과 같은 규칙)
 
 
 def exec_asset_of(symbol: str) -> str | None:

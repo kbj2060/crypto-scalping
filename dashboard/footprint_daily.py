@@ -33,7 +33,8 @@ ASSETS = {"eth": ("ETHUSDT", 0.1, 1.0, 4), "xrp": ("XRPUSDT", 0.0001, 0.0005, 6)
           "sol": ("SOLUSDT", 0.01, 0.03, 4),
           "sndk": ("SNDKUSDT", 0.05, 0.5, 2), "soxl": ("SOXLUSDT", 0.01, 0.03, 2),
           # 2026-11-13 SKHYNIX $938 → 칸 $0.4(≈4.3bp · 테이프 칸 0.1 의 4배) · MU $796 → 칸 $0.3(≈3.8bp · 테이프 칸 0.05 의 6배)
-          "skhynix": ("SKHYNIXUSDT", 0.1, 0.4, 2), "mu": ("MUUSDT", 0.05, 0.3, 2)}   # 2026-11-03 주식 선물 -- 칸 ≈ 4bp(SNDK $1,130 → $0.5 · SOXL $78 → $0.03)   # 2026-10-31 BTC $30 ≈ 3.9bp @ $77.5k(ETH $1 ≈ 4bp 와 같은 상대 폭) · 테이프 칸 1.0 의 30배
+          "skhynix": ("SKHYNIXUSDT", 0.1, 0.4, 2), "mu": ("MUUSDT", 0.05, 0.3, 2),
+          "qqq": ("QQQUSDT", 0.01, 0.25, 2), "spy": ("SPYUSDT", 0.01, 0.3, 2)}   # 2026-12-07 QQQ $652 → $0.25 · SPY $726 → $0.3 (≈4bp)   # 2026-11-03 주식 선물 -- 칸 ≈ 4bp(SNDK $1,130 → $0.5 · SOXL $78 → $0.03)   # 2026-10-31 BTC $30 ≈ 3.9bp @ $77.5k(ETH $1 ≈ 4bp 와 같은 상대 폭) · 테이프 칸 1.0 의 30배
 _ASSET = globals().get("_ASSET", "eth")      # for_asset 가 사본에 미리 심는다
 SYMBOL, TAPE_BUCKET, CELL, PRICE_DP = ASSETS[_ASSET]
 COIN, TAPE_PER_CELL = SYMBOL[:-4], round(CELL / TAPE_BUCKET)

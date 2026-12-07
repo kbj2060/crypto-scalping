@@ -8,14 +8,12 @@ const body = [fn("escapeHtml"), fn("renderIceChip")].join("\n");
 
 const NOW = 1795000000000;
 const ev = (n) => Array.from({ length: n }, (_, i) => ({ t_end: NOW / 1000 - 600 * i, px: 2.4512, side: i % 2 ? 1 : -1, vol: 1200, max: 400 }));
-// 갈래: 아직 없음 · ETH 검증 중(37/150 · 25%) · ETH 멈춤(나이 = age_s + 받은 뒤 흐른 초 > 120) · 받기 실패(멈춤 · 0/150 · 이유) · XRP 표시 전용(목표 없음 · 24h 건수) · XRP 멈춤 · ETH 목표 넘음(막대 100% 하한 · 212/150)
+// 갈래: 아직 없음 · ETH 검증 중(37/150 · 25%) · ETH 멈춤(나이 = age_s + 받은 뒤 흐른 초 > 120) · 받기 실패(멈춤 · 0/150 · 이유) · ETH 목표 넘음(막대 100% 하한 · 212/150)
 const inputs = [
   { g: null },
   { g: { ok: true, n: 37, target: 150, age_s: 12, events: ev(3), _at: NOW - 4000, _asset: "eth" } },
   { g: { ok: true, n: 41, target: 150, age_s: 100, events: [], _at: NOW - 25000, _asset: "eth" } },
   { g: { ok: false, reason: "fetch_failed", _at: NOW - 1000, _asset: "eth" } },
-  { g: { ok: true, n: 0, target: null, age_s: 3, events: ev(5), _at: NOW - 2000, _asset: "xrp" } },
-  { g: { ok: true, n: 0, target: null, age_s: 300, events: ev(12), _at: NOW, _asset: "xrp" } },
   { g: { ok: true, n: 212, target: 150, age_s: 0, events: ev(1), _at: NOW, _asset: "eth" } },
 ];
 for (const s of inputs) s.now = NOW;

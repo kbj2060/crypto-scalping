@@ -44,16 +44,13 @@ const CANDLE_HISTORY_POLL_MS = 300000;
 //   🔴데이터 심볼은 전부 USDT 시장이다(주문만 USDC -- 사용자 규칙).
 const ASSET_CONFIG = {
   eth: { label: "ETH", symbol: "ETHUSDT", dp: 1 },
-  sol: { label: "SOL", symbol: "SOLUSDT", dp: 2 },
   btc: { label: "BTC", symbol: "BTCUSDT", dp: 0 },
-  xrp: { label: "XRP", symbol: "XRPUSDT", dp: 4 },
-  sndk: { label: "SNDK", symbol: "SNDKUSDT", dp: 2 },   // 2026-11-01 Binance TradFi 주식 선물(주문 불가)
   soxl: { label: "SOXL", symbol: "SOXLUSDT", dp: 2 },   // 2026-11-02 Binance TradFi ETF 선물(주문 불가)
-  skhynix: { label: "SKHYNIX", symbol: "SKHYNIXUSDT", dp: 2 },   // 2026-11-13 주식 선물(SK하이닉스 · 주문 불가)
-  mu: { label: "MU", symbol: "MUUSDT", dp: 2 },                  // 2026-11-13 주식 선물(마이크론 · 주문 불가)
+  qqq: { label: "QQQ", symbol: "QQQUSDT", dp: 2 },               // 2026-12-07 나스닥100 ETF 선물(주문 12-07 열림 -- exec_symbols)
+  spy: { label: "SPY", symbol: "SPYUSDT", dp: 2 },               // 2026-12-07 S&P500 ETF 선물(주문 12-07 열림)
 };
 // 풋프린트·1초 수급·OI·호가 히트맵을 서버가 실시간으로 만드는 코인(server.py FLOW_SPECS 와 같은 목록).
-const FLOW_ASSETS = new Set(["eth", "btc", "sol", "xrp", "sndk", "soxl", "skhynix", "mu"]);   // 2026-10-31 BTC 추가(주문은 11-04 부터 열림 -- 서버 MANUAL_EXEC_SYMBOLS btc→BTCUSDC)
+const FLOW_ASSETS = new Set(["eth", "btc", "soxl", "qqq", "spy"]);   // 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만»   // 2026-10-31 BTC 추가(주문은 11-04 부터 열림 -- 서버 MANUAL_EXEC_SYMBOLS btc→BTCUSDC)
 const flowOn = () => FLOW_ASSETS.has(activeSnapshotAsset);
 const coinUnit = () => (ASSET_CONFIG[activeSnapshotAsset] || {}).label || String(activeSnapshotAsset).toUpperCase();
 const pxDp = () => { const d = (ASSET_CONFIG[activeSnapshotAsset] || {}).dp; return Number.isFinite(d) ? d : 1; };
@@ -1585,7 +1582,7 @@ let latestTrend = null;
 let trendLastFetchAt = 0;
 // 2026-12-03 «하락의 결»(사용자 시안 B): 하락 추세(4h·24h 둘 다 −)에서 지난 24h 변동성 / 직전 720 정시 중앙 -- > 1.25 요란(4~12h 되돌림 쪽) · < 0.8 조용(이어짐 쪽).
 //   서버 /api/trend-tex(rtserve · 5분봉 31일 · 10분 캐시) · 검정한 4코인만 · 근거 docs/experiments/trend_lowvol_deep_20261203.md · volatile_downtrend_bounce_20261203.md
-const API_TREND_TEX_URL = "/api/trend-tex", TEX_ASSETS = new Set(["eth", "btc", "sol", "xrp"]);
+const API_TREND_TEX_URL = "/api/trend-tex", TEX_ASSETS = new Set(["eth", "btc"]);
 let latestTrendTex = null, trendTexLastFetchAt = 0;
 // 2026-11-15 사용자 «5분 차트에서도 1시간과 30분 큰 스윙 선을 지표로 겹쳐» -- /api/swing-lines(dashboard/swing_lines.py · 서버 120초 캐시) · 켰을 때만 60초마다
 const API_SWING_URL = "/api/swing-lines";
@@ -1632,7 +1629,7 @@ let liquidationMapLastFetchAt = 0;
 // stay ETH-only regardless of this (see docs/eth_dashboard_multicoin_expansion_design_20260831.md
 // section 6.4 for why: those are trained-model or trading_bot.py-sourced, not a symbol swap away).
 let activeSnapshotAsset = "eth";
-const SNAPSHOT_ASSET_KEYS = ["eth", "btc", "sol", "xrp", "hype", "sndk", "soxl", "skhynix", "mu"];
+const SNAPSHOT_ASSET_KEYS = ["eth", "btc", "soxl", "qqq", "spy"];   // 2026-12-07 5종목
 let macroCalendarLastFetchAt = 0;
 // 2026-09-10 거래소 실계좌. ops 탭 패널과 스냅샷 탭 요약이 같은 payload 를 쓰므로 한 곳에 담는다.
 // 서버가 10초 캐시(BINANCE_ACCOUNT_CACHE_SECONDS)라 클라 주기도 같게 맞춘다.
@@ -1768,10 +1765,10 @@ function scheduleSnapshotChartRender() {
 let enabledAssets = null;
 
 // 2026-11-02 고정한 코인·주식(칩으로 늘 보임). 브라우저 기억 · 기본 = ETH·SOL·XRP·SNDK(사용자 «A 드롭다운» 시안).
-const STOCK_ASSETS = new Set(["sndk", "soxl", "skhynix", "mu"]);   // Binance TradFi 주식 선물 -- 팝오버 «주식» 그룹
+const STOCK_ASSETS = new Set(["soxl", "qqq", "spy"]);   // 2026-12-07   // Binance TradFi 주식 선물 -- 팝오버 «주식» 그룹
 function assetPins() {
   try { const v = JSON.parse(localStorage.getItem("snapPins") || "null"); if (Array.isArray(v)) return new Set(v); } catch (e) { /* 기억은 편의 */ }
-  return new Set(["eth", "sol", "xrp", "sndk"]);
+  return new Set(["eth", "btc", "soxl", "qqq", "spy"]);   // 2026-12-07 5종목 전부 고정(예전 ETH·SOL·XRP·SNDK)
 }
 function assetPinToggle(a) {
   const p = assetPins(); if (p.has(a)) p.delete(a); else p.add(a);
@@ -3332,7 +3329,7 @@ const NEWS_SRC = { theblock: "Block", cointelegraph: "CT", coindesk: "CD", tree:
   financialjuice: "FJ", trumpstruth: "Truth", fed: "Fed", sec: "SEC" };
 const NEWS_SRC_FULL = { theblock: "The Block", cointelegraph: "Cointelegraph", coindesk: "CoinDesk", tree: "Tree News", bwenews: "BWEnews",
   financialjuice: "FinancialJuice", trumpstruth: "Truth Social", fed: "Fed", sec: "SEC" };
-const NEWS_ASSETS = ["ETH", "BTC", "SOL", "XRP", "HYPE", "macro"];
+const NEWS_ASSETS = ["ETH", "BTC", "macro"]; // 12-07 «5개만»
 const newsAsset = (a) => (a === "macro" ? "매크로" : a === "other" ? "기타" : a || "");
 let newsLastFetchAt = 0, latestNews = null;
 const newsView = { relevant: true, coin: false };
@@ -4978,9 +4975,7 @@ let mcTipOf = (k) => MC_TIPS[k];   // renderMarketCtx 가 코인별 고래·리�
 const OPT_TIPS = {
   move: "옵션 가격에 들어 있는 기대 움직임. 1σ = 가격 × DVOL × √(기간/1년). 정규분포라면 68% 가 이 안이지만 2026년 실측은 종가 기준 5분 83% · 1시간 84% · 24시간 77% 가 안에 들었다(평균 크기는 맞고, 대부분은 띠보다 작게 움직이다 가끔 크게 벗어난다 — 3σ 넘는 움직임이 정규분포의 약 6배). 봉 중 한 번이라도 띠를 건드린 비율은 5분 33% · 1시간 38%. 시간대 차이도 크다: 04~11 UTC 는 띠가 넉넉하고(안 90% 근처) 13~15 UTC 미국장 초반은 빠듯하다(안 68% 근처). 손절이 5분 1σ 보다 훨씬 좁으면 소음에 걸리기 쉽다.\n차트 띠는 봉 시가에 고정된다: 5분 띠 = 이번 5분봉 시가 ± 5분 1σ, 1시간 띠 = 이번 정시 첫 봉 시가 ± 1시간 1σ(폭도 봉이 열릴 때 값으로 고정). 가격이 띠를 벗어나면 옵션시장 예상보다 큰 움직임.\nIV−실현(VRP) = 30일 내재(DVOL) − 지난 7일 실현(1시간봉): 기간이 달라 30일 실현으로 재면 부호가 34% 다르다. 양수면 옵션시장이 최근보다 큰 움직임을 값에 넣는 중(보통 양수). 어느 기간으로 재도 앞으로의 VRP 예측력은 없었다.\n우리 검정(2026년만): DVOL 24시간 1σ 안에 실제로 든 날 77% · 크기 비 1.00(과거 24h 실현변동성 폭은 1.32 로 좁다). 평균 크기는 맞고 꼬리는 두껍다 — 벗어나는 23% 는 크게 벗어난다.\nVoV = 내재 변동성(DVOL)의 시간당 로그 변화 흔들림, 지난 24시간. ✅검증: 크면 다음 24시간 DVOL 이 더 크게 바뀐다(271일) · VoV 상위 20% 날은 24시간 1σ 띠 적중 66%(평소 80%) — 단 «최근 실현 변동성이 IV 보다 크다»와 같은 정보.\n꼬리 확률 = 옵션 가격(스마일)을 행사가로 미분한 위험중립 확률로, 만기에 선도가에서 2·3·5% 넘게 벗어날 확률(위·아래 합, Breeden·Litzenberger 1978). 🟡실제보다 크게 나오는 방향(±2% 예측 20% vs 실제 18% · ±3% 10% vs 7%)이나 46만기로는 확정 못 함. DVOL 로 환산한 확률(±2% 를 +15pp 과대)보다는 확실히 실제에 가깝다.",
   rg: "실현 감마 국면(2026-10-02, 딜러 감마를 대신한다): 직전 12시간 ETH 5분 종가 수익률의 1차 자기상관. 음수 = 움직임이 곧 되돌아가는 장(롱감마형 — 누가 헤지하든 결과가 «누름»), 양수 = 이어지는 장(숏감마형 — «키움»). 딜러가 누구인지 가정하지 않고 효과를 가격에서 직접 잰다.\n왜 바꿨나: Deribit 은 누가 딜러인지 공개하지 않는다. 체결 기반·블록만·RFQ·관행·뒤집은 관행 등 여섯 가정 모두 검증에서 일관된 지지가 없었고(체결 기반은 종목-시점의 7.9% 에서 «딜러 포지션 > 미결제»), 업계(Glassnode·Amberdata)도 같은 가정을 검증 없이 쓴다.\n분위 = 2021~24 ETHUSDT 5분(정시 표본 35,051개) 중 위치. 국면 = 하위 1/3(−0.077 이하) 되돌림 쪽 · 상위 1/3(+0.012 이상) 추세 쪽.\n우리 검정(손대지 않은 2025-01~2026-09): 다음 4시간 실현 변동성 ÷ 평소 예측(HAR) = 되돌림 쪽 0.94배 · 보통 0.99배 · 추세 쪽 1.02배 — 크기 정보로 약하게 맞는다. 🔴국면은 오래 안 간다(지금 값이 다음 4시간 값을 거의 예측 못 함) · 큰 움직임의 1시간 되돌림 차이(56% vs 52%)는 확정 못 함 — «되돌림 장이니 역매매»로 쓰지 말 것. 체결 기반 딜러 감마와 같은 조건으로 맞붙이면 정확도는 구분 불가였지만, 가정이 없고 우연 점검에서 더 강했다(p .002 vs .07). ETH 만 검증.",
-  rg_xrp: "실현 감마 국면(XRP, 2026-10-31 검정 통과): 직전 12시간 XRP 5분 종가 수익률의 1차 자기상관. 음수 = 움직임이 곧 되돌아가는 장(롱감마형 — «누름»), 양수 = 이어지는 장(숏감마형 — «키움»). 딜러가 누구인지 가정하지 않고 효과를 가격에서 직접 잰다.\n분위 = 2021~24 XRPUSDT 5분(정시 표본 34,907개) 중 위치. 국면 = 하위 1/3(−0.088 이하) 되돌림 쪽 · 상위 1/3(0.000 이상) 추세 쪽 — ETH 와 경계가 다르다(XRP 는 평소 되돌림이 더 잦다).\n우리 검정(사전등록 docs/prereg/xrp_realized_gamma_regime_20261031.md · 손대지 않은 2025-01~2026-09, 638일): 다음 4시간 실현 변동성의 HAR 잔차에 분위 계수 +0.153(일 블록 95% CI +0.079~+0.227 · 행 섞기 위약 +0.014) — 크기 정보로 맞는다. 다음 4시간 실현 ÷ 평소 예측(HAR) = 되돌림 쪽 0.91배 · 보통 0.98배 · 추세 쪽 1.02배. 같은 코드로 ETH 를 돌려 ETH 숫자(0.94·0.99·1.02)를 그대로 재현했다.\n🔴방향 신호가 아니다 — «되돌림 장이니 역매매»로 쓰지 말 것(ETH 에서 큰 움직임 되돌림 차이는 확정 못 했고 XRP 는 재지 않았다).",
   rg_btc: "실현 감마 국면(BTC, 2026-10-31 검정 통과): 직전 12시간 BTC 5분 종가 수익률의 1차 자기상관. 음수 = 움직임이 곧 되돌아가는 장(롱감마형 — «누름»), 양수 = 이어지는 장(숏감마형 — «키움»). 딜러가 누구인지 가정하지 않고 효과를 가격에서 직접 잰다.\n분위 = 2021~24 BTCUSDT 5분(정시 표본 35,051개) 중 위치. 국면 = 하위 1/3(−0.087 이하) 되돌림 쪽 · 상위 1/3(−0.001 이상) 추세 쪽 — ETH 와 경계가 다르다(BTC 는 평소 되돌림이 더 잦다).\n우리 검정(사전등록 docs/prereg/btcsol_feature_retest_20261031.md · 손대지 않은 2025-01~2026-09, 638일): 다음 4시간 실현 변동성의 HAR 잔차에 분위 계수 +0.144(일 블록 95% CI +0.065~+0.220 · 행 섞기 위약 −0.018) — 크기 정보로 맞는다. 다음 4시간 실현 ÷ 평소 예측(HAR) = 되돌림 쪽 0.90배 · 보통 1.01배 · 추세 쪽 1.01배(차이는 거의 되돌림 쪽에 있다). 같은 코드로 ETH 숫자(0.94·0.99·1.02)·XRP 계수를 그대로 재현했다.\n🔴방향 신호가 아니다 — «되돌림 장이니 역매매»로 쓰지 말 것.",
-  rg_sol: "실현 감마 국면(SOL, 2026-10-31 검정 통과): 직전 12시간 SOL 5분 종가 수익률의 1차 자기상관. 음수 = 움직임이 곧 되돌아가는 장(롱감마형 — «누름»), 양수 = 이어지는 장(숏감마형 — «키움»). 딜러가 누구인지 가정하지 않고 효과를 가격에서 직접 잰다.\n분위 = 2021~24 SOLUSDT 5분(정시 표본 35,051개) 중 위치. 국면 = 하위 1/3(−0.069 이하) 되돌림 쪽 · 상위 1/3(+0.012 이상) 추세 쪽.\n우리 검정(사전등록 docs/prereg/btcsol_feature_retest_20261031.md · 손대지 않은 2025-01~2026-09, 638일): 다음 4시간 실현 변동성의 HAR 잔차에 분위 계수 +0.107(일 블록 95% CI +0.036~+0.185 · 행 섞기 위약 −0.004) — 크기 정보로 맞는다. 다음 4시간 실현 ÷ 평소 예측(HAR) = 되돌림 쪽 0.89배 · 보통 0.93배 · 추세 쪽 0.96배 — 순서는 맞지만 세 국면 모두 1 미만(이 기간 평소 예측이 SOL 변동성을 크게 잡았다). 그래서 이 칸의 «작은 쪽»은 국면 차이보다 평소 예측의 과대에서 온 몫이 크다 — 국면끼리 비교해서 읽을 것.\n🔴방향 신호가 아니다 — «되돌림 장이니 역매매»로 쓰지 말 것.",
   exp: "Deribit 만기(매일·매주 금·월말·분기말 08:00 UTC = 17:00 KST). 시각은 모두 KST. 규모 = 콜+풋 미결제 × 지수 = 명목 달러(실제 옵션 값어치인 프리미엄은 그 0.2% 안팎). max pain = 만기에 보유자에게 줄 내재가치 합이 가장 작은 결제가(프리미엄 무시 · 누가 보유했는지 모른 채 미결제만으로 계산). 차트·사다리의 max pain 선은 늘 «가까운 만기» 하나이고, 그 만기 미결제는 보통 전체의 2% 안팎이다(라벨에 비중). P/C = 풋÷콜 미결제 수량 — 심리 지표가 아니다: 풋 매도는 강세·풋 매수는 헤지일 수 있고, 정의마다 값이 크게 다르다(가까운 만기 1.5 · 7일 1.0 · 전 만기 0.6 · 프리미엄 0.2).\n우리 검정: 만기 날 행사가로 끌려가는 핀닝·자석은 없었다(f 0.49~0.52, 표본 밖 1년 동전). 큰 만기 전후는 «이벤트 회피»(레버리지 낮추기) 용도.\n시간축 그림은 풋프린트 카드 맨 아래 왼쪽 «옵션 만기».",
   mood: "리버설·버터플라이는 «7일 고정만기»로 잰다: 만기마다 외가격 옵션의 델타로 보간해 정확히 델타 ±0.25 의 IV 를 구하고, 7일 양옆 두 만기를 시간으로 보간한다(30일 값은 괄호). 2026-10-01 까지는 가까운 만기(늘 24시간 미만) 최근접 행사가로 쟀는데 실제 델타가 0.15~0.31 이고 1시간에 평균 3.6pt 흔들려 잡음이었다(7일 고정만기는 0.58pt). 단위 pt = IV %포인트(가격 % 아님), IV 는 Deribit 평가값(mark_iv).\n25Δ 리스크 리버설 = 델타 +0.25 콜 IV − 델타 −0.25 풋 IV(지금가에서 위아래 비슷한 거리). 음수로 깊으면(−5pt 쯤 아래) 하락 방어 풋 수요 = 공포 · 양수면 상승 콜에 웃돈 · ±1pt 안은 중립.\n버터플라이 = (25Δ 콜 IV + 25Δ 풋 IV)/2 − ATM IV = 스마일이 휜 정도. 클수록 «방향은 몰라도 크게 튈» 꼬리에 값이 붙음. 작은 양수가 평상시.\n기간 구조 = 7·30·60일 고정만기 ATM IV(연율 %, 양옆 만기의 총분산 보간). 가까운 일간 만기는 남은 시간에 미국장이 드느냐에 따라 7일 대비 0.71~0.92배로 출렁여 뺐다(만기별 값은 «옵션 만기» 시간축 선). 뒤로 갈수록 높으면 정상(콘탱고) · 앞이 더 높으면(역전) «지금 당장» 큰 움직임을 값에 넣는 스트레스(급락·이벤트 직전). IV 41 ≈ 하루 1σ ±2.1%(41/√365).\n블록 거래 = 장외에서 합의해 거래소에 올린 큰 거래(원자료 다리 그대로, 전략 이름 추정 안 함).\n우리 검정: 아직 없음 — 스큐는 과거분을 살 수 없어 2026-09-28 부터 쌓는 중. 예측력 모름 → 매매 신호 말고 «분위기가 바뀌었나»(리버설 급락·기간 구조 역전) 확인용.\n기간 구조 기울기 = 고정만기 ATM IV 의 1일−7일 · 7일−30일. 1일이 7일보다 높으면 «역전»(주황). ✅검증: 역전이면 다음 24시간 실현 변동성이 DVOL 예상의 약 1.38배(45일, DVOL·최근 실현 통제 후에도 남음 · 겹치지 않는 하루 1표본 33일로는 경계선). 7일−30일도 같은 방향.\n(2026-10-02 의미 검증 뒤 남긴 옵션 정보 — 크기·국면만 말하고 방향은 말하지 않는다. 뺀 줄(검증 결과): 옵션 내재 폭(DVOL 과 동률) · 위험중립 왜도·첨도(왜도는 반대 방향, 늘 음수·늘 3 초과) · 변동성 순매수(이후 24h 예측력 없음) · 블록 요청자(순베가 = 블록 몫과 중복 · 순델타 방향 정보 없음) · O/S(높을수록 오히려 조용) · 정산 창(07~08 UTC 는 평소의 0.8배로 조용 · 미결제 크기와 무관) · 이벤트 예상 폭(공식이 0 으로 잘림) · ATM 호가 폭(11-18 판정: 넓을수록 다음 24시간이 오히려 조금 조용 — «급변 경계»와 반대, 46일) · 옵션 선도 − 지수(11-18 판정: 근거 없음).)",
   ladder: "행사가 사다리: 세로 = 행사가(지수 ±6%, 위 = 비쌈 · 풋프린트와 같은 방향). 왼쪽 빨강 = 풋 미결제, 오른쪽 초록 = 콜 미결제(달러). 흰 점선 = 지금 가격, 주황 점선 = 가까운 만기 max pain. 칩으로 범위(내일 만기 · 7일 안 만기 합 · 전 만기)를 바꾼다.\n우리 검정: «미결제가 큰 행사가로 가격이 끌린다(자석)»는 1년 표본 밖에서 동전 — 벽·지지저항으로 읽지 말고 «계약이 어디에 쌓였나»로만.\n청록 선 = 가까운 만기 전에 한 번이라도 닿을 확률 50%(실선)·25%·10%(점선), 옅은 띠 = 50% 안쪽. Deribit 행사가별 IV 로 역산한 위험중립 확률이고 «닿음 ≈ 2×그 가격을 넘어 끝날 확률» 근사다(ETH·BTC·XRP — XRP 는 USDC 선형옵션). 주황 실선 = 내 청산가, 초록·빨강 점선 = 내 지정가 매수·매도. 참고 표시 — 방향 신호가 아니다.",
@@ -4995,19 +4990,11 @@ const OPT_TIPS = {
 //   마감봉만 쓴다(형성 중 봉은 값이 계속 변한다). 순수 함수 -- test/test_market_ctx_patterns_20260929.mjs 가 본문을 떼어 돌린다.
 const RG_REF = [[1, -0.2952], [5, -0.2068], [10, -0.1671], [20, -0.1185], [30, -0.0866], [40, -0.0587], [50, -0.0321],
                 [60, -0.0061], [70, 0.022], [80, 0.0558], [90, 0.1017], [95, 0.1419], [99, 0.2252]];
-// 2026-10-31 XRP(사전등록 docs/prereg/xrp_realized_gamma_regime_20261031.md 통과): XRP 2021~24 정시 표본 34,907개 분위 · 국면 경계 · 보류 배수.
-const RG_REF_XRP = [[1, -0.2948], [5, -0.2159], [10, -0.1785], [20, -0.1309], [30, -0.0977], [40, -0.0703], [50, -0.0445],
-                    [60, -0.0189], [70, 0.0100], [80, 0.0437], [90, 0.0925], [95, 0.1359], [99, 0.2321]];
 // 2026-10-31 BTC(사전등록 docs/prereg/btcsol_feature_retest_20261031.md §3 통과): BTC 2021~24 정시 표본 35,051개 분위 · 경계 · 보류 배수.
 const RG_REF_BTC = [[1, -0.2927], [5, -0.2152], [10, -0.1742], [20, -0.1287], [30, -0.0960], [40, -0.0698], [50, -0.0455],
                     [60, -0.0198], [70, 0.0091], [80, 0.0441], [90, 0.0906], [95, 0.1313], [99, 0.2096]];
-// 2026-10-31 SOL(같은 사전등록 §3 통과): SOL 2021~24 정시 표본 35,051개 분위 · 경계 · 보류 배수(셋 다 1 미만 -- 문구는 배수로 고른다, rgWord).
-const RG_REF_SOL = [[1, -0.2643], [5, -0.1876], [10, -0.1519], [20, -0.1083], [30, -0.0774], [40, -0.0520], [50, -0.0283],
-                    [60, -0.0046], [70, 0.0210], [80, 0.0502], [90, 0.0940], [95, 0.1356], [99, 0.2168]];
 const RG_BY = { ETH: { ref: RG_REF, cut: [-0.0769, 0.0124], x: ["0.94", "0.99", "1.02"], tip: "rg" },
-                XRP: { ref: RG_REF_XRP, cut: [-0.0881, 0.0000], x: ["0.91", "0.98", "1.02"], tip: "rg_xrp" },
-                BTC: { ref: RG_REF_BTC, cut: [-0.0870, -0.0010], x: ["0.90", "1.01", "1.01"], tip: "rg_btc" },
-                SOL: { ref: RG_REF_SOL, cut: [-0.0687, 0.0121], x: ["0.89", "0.93", "0.96"], tip: "rg_sol" } };
+                BTC: { ref: RG_REF_BTC, cut: [-0.0870, -0.0010], x: ["0.90", "1.01", "1.01"], tip: "rg_btc" } };
 // 배수 → 문구(2026-10-31 SOL 배수가 셋 다 1 미만이라 국면별 고정 문구가 숫자와 어긋났다). ETH·XRP 문구는 그대로 나온다.
 const rgWord = (x) => (Number(x) <= 0.97 ? "예상보다 약간 작은 쪽" : Number(x) >= 1.02 ? "예상보다 약간 큰 쪽" : "예상과 비슷");
 function optRealizedGamma(candles, nowS = Date.now() / 1000, ref = RG_REF, cut = [-0.0769, 0.0124]) {
@@ -5382,7 +5369,7 @@ function renderOptions() {
   if (row) row.hidden = !o;
   optRowCols();
   if (!o) {
-    body.innerHTML = `<div class="opt-note">${!cur ? "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC·SOL·XRP · CBOE 미국 상장 주식만)"
+    body.innerHTML = `<div class="opt-note">${!cur ? "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC · Alpaca SOXL·QQQ·SPY)"
       : latestGex && latestGex.error ? `옵션 수집 지연 (${escapeHtml(latestGex.error)})` : "옵션 불러오는 중…"}</div>`;
     return;
   }
@@ -5468,7 +5455,7 @@ async function refreshGex() {
     if (!res.ok) throw new Error(`gex ${res.status}`);
     latestGex = await res.json();
     const cur = optData().cur;   // 2026-10-08 닿음 등고선용 스마일(ETH·BTC · 10-31 XRP USDC 선형) -- 실패하면 등고선만 빠진다
-    if (["ETH", "BTC", "XRP", "SOL"].includes(cur)) {   // 서버 api_opt_smile 이 받는 코인(2026-12-01 SOL)
+    if (["ETH", "BTC"].includes(cur)) {   // 서버 api_opt_smile 이 받는 코인(12-07 5종목 -- 예전 XRP·SOL)
       try {
         const sm = await fetch(`/api/opt-smile?asset=${cur.toLowerCase()}`, { cache: "no-cache" });
         if (sm.ok) latestSmile[cur] = await sm.json();
@@ -5634,7 +5621,7 @@ async function refreshSwing() {   // 2026-11-15 «1h·30m 스윙» · 12-01 순�
 
 // 2026-10-16 사용자 «같이 해서 시안» → «배포»(시안 ①): 칸별 아이스버그(/api/iceberg = scripts/live_eth_iceberg_20261016, 30초 · ETH 만).
 //   표시 전용 -- 신호·알림 아님. 연구 28일 23건 15분 +7.6bp[2.6,15.0] → 전진 150건이면 판정(research_eth_dom_levels_absorption_20261016 --judge).
-const ICE_ASSETS = new Set(["eth", "xrp"]);   // 아이스버그 워커가 도는 코인(서버 api_iceberg 와 같다 · 10-20 XRP)
+const ICE_ASSETS = new Set(["eth"]);   // 아이스버그 워커가 도는 코인(서버 api_iceberg 와 같다 · 10-20 XRP)
 let latestIceberg = null, icebergLastFetchAt = 0;
 async function refreshIceberg() {
   renderIceChip();
@@ -5660,10 +5647,7 @@ function renderIceChip() {
   const age = g.ok ? g.age_s + (Date.now() - (g._at || Date.now())) / 1000 : 0;
   const stale = !g.ok || age > 120, n = g.ok ? g.n : 0, target = g.ok ? g.target : 150, pct = Math.min(100, Math.round(n / target * 100));
   c.classList.toggle("stale", stale);
-  const html = g.ok && target == null   // 2026-10-20 XRP = 사전등록 없음(표시 전용) -- 검증 막대 대신 24시간 건수
-    ? `<div class="nc-ice-row"><strong>칸별 아이스버그 · XRP</strong><span class="nc-ice-st">${stale ? "멈춤" : "표시 전용"}</span><b>24h ${g.events.length}건</b></div>`
-      + `<p class="nc-hint">ETH 와 같은 정의를 XRP 0.0001 칸(1틱)에 적용 · 사전등록·판정 없음 · 신호·알림 아님.</p>`
-    : `<div class="nc-ice-row"><strong>칸별 아이스버그</strong><span class="nc-ice-st">${stale ? "멈춤" : "검증 중"}</span><b>${n}/${target}</b></div>`
+  const html = `<div class="nc-ice-row"><strong>칸별 아이스버그</strong><span class="nc-ice-st">${stale ? "멈춤" : "검증 중"}</span><b>${n}/${target}</b></div>`
     + `<span class="nc-ice-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>`
     + `<p class="nc-hint">같은 $0.1 칸에서 30초 동안 보이던 잔량의 2배 넘게 체결됐는데 칸이 버티고 다시 채워진 사건. 연구 28일 23건 · 15분 +7.6bp[2.6, 15.0] — `
     + `2026-10-16부터 ${target}건 모이면 판정합니다. 신호·알림 아님 · 풋프린트 육각형 = 최근 24시간 사건(초록 = 숨은 매수 · 빨강 = 숨은 매도).</p>`
@@ -5706,12 +5690,9 @@ function iceMarks(svg, candles, xAt, yAt, bw, yMin, yMax, NS) {
 // 2026-10-15 ⑤ 예측 판 «4h 방향»(ETH, /api/dir4h = scripts/live_eth_dir4h_20261015 · 서버 5분 캐시) -- 참고용
 let latestDir4h = null, dir4hLastFetchAt = 0;
 // 2026-10-31 SOL·XRP 4h 방향(docs/experiments/btc_sol_xrp_dir4h_20261031.md · 시험 26-06~10 엄격 통과 · BTC 불통과라 없음)
-const DIR4H_ASSETS = new Set(["eth", "sol", "xrp"]);
+const DIR4H_ASSETS = new Set(["eth"]);
 const DIR4H_NOTE = {   // [모델 줄, 맺음 줄]
-  eth: ["매달 재학습 HGB(ETH 65피쳐, 최근 365일)", "2025~26 IC .06 · 2023~24 검증 불통과 · 참고용(전진 판정 전)"],
-  sol: ["매달 재학습 HGB(ETH 학습 모형을 SOL 65피쳐에 적용, 최근 365일)", "시험 26-06~10 IC .069 엄격 통과 · bp = 학습 창 표준편차로 SOL 단위 환산 · 참고용(전진 판정 전)"],
-  xrp: ["매달 재학습 HGB(ETH·BTC·SOL·XRP 합동 학습 · XRP 65피쳐, 최근 365일)",
-    "시험 26-06~10 IC .045 경계선 통과 · 검증 26-01~05 IC ≈ 0 · 피어슨 ≈ 0(크기 정보 없음) — 약한 부호 정보 · bp = 학습 창 표준편차로 환산 · 전진 확인 중"] };
+  eth: ["매달 재학습 HGB(ETH 65피쳐, 최근 365일)", "2025~26 IC .06 · 2023~24 검증 불통과 · 참고용(전진 판정 전)"] };
 const dir4hNow = () => (latestDir4h && latestDir4h.ok && (latestDir4h.asset || "eth") === activeSnapshotAsset ? latestDir4h : null);
 async function refreshDir4h() {
   if (activePageTab !== "snapshot" || document.hidden || !DIR4H_ASSETS.has(activeSnapshotAsset)) return;
@@ -5727,12 +5708,10 @@ async function refreshDir4h() {
 let latestDirShort = null, dirShortLastFetchAt = 0;
 // 2026-10-31 BTC·SOL·XRP(docs/experiments/coin_dir_short_btc_sol_20261031.md · xrp_dir_short_20261031.md, 시험 26-06~10 엄격 통과 · 65피쳐판)
 //   [모델 줄, 15분 적중(밖·안), 1시간 적중(밖·안)] -- ETH 학습 팔은 점수 중심이 위로 밀려(상승 편향) 점수·문턱은 안 보이고 분위만
-const DIRSHORT_ASSETS = new Set(["eth", "btc", "sol", "xrp"]);
+const DIRSHORT_ASSETS = new Set(["eth", "btc"]);
 const DIRSHORT_NOTE = {
   eth: ["매달 재학습 LightGBM(65피쳐 + 호가 깊이 10열 · 표적 4종 × 시드 5)", ["56", "51"], ["55", "52"]],
-  btc: ["매달 재학습 LightGBM(65피쳐 · 표적 4종 × 시드 5) · 15분 = BTC 학습 · 1시간 = ETH 로 학습한 모형", ["54.8", "50.9"], ["53.6", "51.0"]],
-  sol: ["매달 재학습 LightGBM(65피쳐 · 표적 4종 × 시드 5) · 15분·1시간 = ETH 로 학습한 모형", ["54.1", "50.9"], ["54.3", "50.1"]],
-  xrp: ["매달 재학습 LightGBM(65피쳐 · 표적 4종 × 시드 5) · 15분 = XRP 학습 · 1시간 = ETH 로 학습한 모형", ["53.7", "51.6"], ["54.5", "50.9"]] };
+  btc: ["매달 재학습 LightGBM(65피쳐 · 표적 4종 × 시드 5) · 15분 = BTC 학습 · 1시간 = ETH 로 학습한 모형", ["54.8", "50.9"], ["53.6", "51.0"]] };
 const dirShortNow = () => (latestDirShort && latestDirShort.ok && (latestDirShort.asset || "eth") === activeSnapshotAsset ? latestDirShort : null);
 async function refreshDirShort() {
   if (activePageTab !== "snapshot" || document.hidden || !DIRSHORT_ASSETS.has(activeSnapshotAsset)) return;
@@ -5762,7 +5741,7 @@ function boxState(b, s) {
 const mcTipBtn = (key, name) => `<button type="button" class="mc-q mc-q1" ${helpAttrs(key)} title="${name} — 설명" aria-label="${name} 설명"><span aria-hidden="true">?</span></button>`;
 // 2026-10-15 ⑤ 예측 판 «4h 변동성»(ETH, /api/vol-forecast · 서버 5분 캐시) -- 표시 전용
 let latestVol4h = null, vol4hLastFetchAt = 0;
-const VOL4H_ASSETS = new Set(["eth", "xrp", "btc", "sol"]);   // 2026-10-20 XRP 4h 변동성(ETH+XRP 합동 학습 · 2025~ R² .680 > HAR .568)
+const VOL4H_ASSETS = new Set(["eth", "btc"]);   // 2026-10-20 XRP 4h 변동성(ETH+XRP 합동 학습 · 2025~ R² .680 > HAR .568)
 async function refreshVol4h() {
   if (activePageTab !== "snapshot" || document.hidden || !VOL4H_ASSETS.has(activeSnapshotAsset)) return;
   const now = Date.now();
@@ -5784,7 +5763,7 @@ function fcTrendCell(t, cell) {
   const tags = `<span class="fc-tl">${t.votes.map((x) => `<i class="${x.up ? "u" : ""}" title="${x.L}일 전 종가 ${px(x.ref_now)}보다 ${x.up ? "높게" : "낮게"} 마감">${x.L}</i>`).join("")}</span>`;
   return cell("지금 추세", `${up ? "up" : "dn"} now`, `${up ? "▲ 상승" : "▼ 하락"} <small class="fc-cnt">${ups}:${n - ups}</small>`, `위 ${ups} · 아래 ${n - ups} · ${t.age_days}일째 · 매일 09시 마감`,
     `지금 추세 — 예측 아님. 매일 09시(KST) 일봉 종가를 7·14·28·56·90일 전 종가와 비교한 5표 중 다수 · ${t.age_days}일째 같은 방향`
-      + (TREND_NOTE[activeSnapshotAsset] || ""), "",
+      , "",
     tags, null, f1Html(t.f1, px));
 }
 // 2026-11-09 F1 «7일 추세»(트레일링 스탑 세션 요청 · 사용자 시안 C): 7·14·21·28일 전 종가 대비 4표 다수 · 2:2 중립 · 서버 trend_rule.F1_LOOKBACKS(고정).
@@ -5800,8 +5779,6 @@ function f1Html(f, px) {
     + `<span class="f1-n">${f.ups}:${f.downs} · 참고용</span></span><span class="fc-tl f1-tl">${chips}</span></div>`;
 }
 
-// 2026-10-31 ⑤ 툴팁 코인별 실측 -- docs/experiments/xrp_trend_cb7d_20261031.md · «지금 추세» 다음 7일 적중(2024-01~2026-10-23)
-const TREND_NOTE = { xrp: " · XRP 실측(2018~): 다음 7일 적중 45% · 5표 모두 위일 때 40%만 오름 -- XRP 에선 추세가 이어진다는 뜻이 아니다" };
 // 2026-11-02 사용자 «7일 예측 칸을 빼고 이번 모델(횡보/추세 분별)을 넣어줘» -- 값은 서버 크론이 매 시 정각(+2분) 쌓은 마지막 행(/api/regime-band), 화면은 계산 안 함
 const REGIME_BAND_POLL_MS = 300000;
 let latestRegimeBand = null, regimeBandLastFetchAt = 0;
@@ -7742,7 +7719,7 @@ function renderDirBoard() {   // 왼쪽 위 «지표 방향» 판 -- 줄 = 지�
     fpTipOn(dg, `<b>설명 줄 ${R.desc.length}개 -- 지금 일어난 일일 뿐, 다음 방향 근거 없음</b><br>${R.desc.map((l) => `${escapeHtml(l.topic)} · ${escapeHtml(short(l))}`).join("<br>")}`);
   }
 }
-const OB_ASSETS = new Set(["eth", "btc", "sol", "xrp"]);   // 검증한 코인만(주식은 미검증)
+const OB_ASSETS = new Set(["eth", "btc"]);   // 검증한 코인만(주식은 미검증)
 const obWant = () => (mcLine.ob || mcLine.fvg) && OB_ASSETS.has(activeSnapshotAsset);
 const OB_N = 50, OB_LIFE = 100, M15 = 900;
 const obMemo = {};   // 봉 크기(초)별
@@ -10353,7 +10330,7 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
   //   2026-10-26 사용자 «현재가에 붙어 계속 움직이지 말고 5분마다»: 중심·폭 모두 서버 5분 예측값에만 묶임(실시간 시세로 안 흔들림).
   //   박스(직사각형 = 유지 확률)와 구별되게 옵션 색 실선 · 묵은 값(15분↑)은 안 그림 · 화면 끝에서 잘리면 꺾쇠.
   // 2026-10-31 XRP 도(감사표 A-1 #2): XRP 는 옵션 IV 보정이 없어 QX4 σ(sig4h_pct) 그대로 -- 모양·색 같고 글자에서 «옵션 IV»만 뺀다.
-  const vKey = { eth: "sig4h_iv_pct", btc: "sig4h_iv_pct", xrp: "sig4h_pct", sol: "sig4h_pct" }[activeSnapshotAsset];   // 코인 -> 부채꼴 σ 칸(10-31 BTC QX4I 통과 · SOL IV 없음)
+  const vKey = { eth: "sig4h_iv_pct", btc: "sig4h_iv_pct" }[activeSnapshotAsset];   // 코인 -> 부채꼴 σ 칸(10-31 BTC QX4I 통과 · SOL IV 없음)
   const vI = BOX_ON_CHART && !fcPath && isSnapshotChart && footprint && vKey && latestVol4h && latestVol4h.ok && latestVol4h.asset === activeSnapshotAsset
     && Number.isFinite(latestVol4h[vKey]) && Date.now() - latestVol4h.asof_ms <= 900e3 ? latestVol4h : null;
   const vIv = vKey === "sig4h_iv_pct", vSig = vI ? vI[vKey] : 0;

@@ -80,6 +80,10 @@ fn on_l(body: Option<&str>, fine: bool) {
         if let Some(j) = body.and_then(|b| serde_json::from_str::<Value>(b).ok()) { if let Some(r) = ras(&j) { l.ras = Some((r, j["scale"].as_f64().unwrap_or(f64::NAN))); } }
     });
 }
+/// 버린 옛 코인 답(web.rs inp stale)도 «답 기다림»은 푼다 -- 안 풀면 코인을 오간 뒤 그 자료를 다시 안 묻고 띠·기울기가 멈춘다(12-07 «다른 자산으로 왔다갔다할 때 호가 차트가 멈춤») · 래스터는 그대로
+pub fn on_stale(kind: &str) {
+    ST.with(|t| { let mut s = t.borrow_mut(); match kind { "Book" => s.busy = false, "BookLong" => s.long.busy = false, "BookFine" => s.fine.busy = false, "Tilt" => s.tbusy = false, _ => {} } });
+}
 fn long_of(s: &St, fine: bool) -> Option<&(Ras, f64)> { if fine { s.fine.ras.as_ref() } else { s.long.ras.as_ref() } }
 /// 답: 실패·못 읽음 = 옛 래스터 그대로 · scale = 그 판의 int8 눈금(±127 에 해당하는 수량)
 pub fn on_get(body: Option<&str>) {
@@ -415,6 +419,22 @@ mod t {
         on_fine(None);
         tick_fine(1200.0, "btc", "", Some((2, 480)), &mut o); assert_eq!(n(&mut o).len(), 1);
         assert_eq!(long_meta(true), None, "코인 바뀜 = 비움");
+    }
+    /// 12-07 멈춤 재현: 묻는 중 코인을 갔다 오면 그 답은 web.rs 가 버린다(stale) -- on_stale 이 없으면 busy 가 남아 다시 안 묻는다
+    #[test]
+    fn stale_reply_releases() {
+        let mut o = vec![];
+        tick_long(0.0, "eth", "", 8, &mut o);
+        tick_fine(0.0, "eth", "", Some((1, 300)), &mut o);
+        o.clear();
+        tick_long(9000.0, "eth", "", 8, &mut o);
+        tick_fine(9000.0, "eth", "", Some((1, 300)), &mut o);
+        assert!(o.is_empty(), "답 전(옛 답이 버려지면 여기서 영원히 멈춰 있었다)");
+        on_stale("BookLong");
+        on_stale("BookFine");
+        tick_long(9000.0, "eth", "", 8, &mut o);
+        tick_fine(9000.0, "eth", "", Some((1, 300)), &mut o);
+        assert_eq!(o.len(), 2, "버린 답 뒤 다시 묻는다");
     }
     /// 1초마다 묻고 · 답 전엔 다시 안 묻고 · 숨으면 안 묻는다 · 실패 = 옛 래스터
     #[test]

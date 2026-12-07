@@ -1,12 +1,12 @@
 //! rtduck: DuckDB 로 쓰는 수집기. RTDUCK_KIND = oi_lsratio | hl_trades | hl_positions | market_data.
 //!   market_data duckdb_persist_worker.py 서버 형태의 화면·감시 몫: TAIL_SYMBOLS(기본 ETHUSDT -- 서버 감독과 같다) 청산 요격기 → QUANT_TAIL_DB_PATH(기본 data/live/rtduck/tail_risk.duckdb)
 //!               + liq_burst_state.json · WRITE_DASHBOARD_STATE(기본 true) → dashboard_state.json (둘 다 RTDUCK_LIVE_DIR 기본 data/live/rtduck -- data/live 는 RTDUCK_TAKEOVER=1 일 때만)
-//!               + 미시구조 COLLECT_MICROSTRUCTURE(기본 true) · BOT_SYMBOLS(기본 ETHUSDT,BTCUSDT,SOLUSDT) → QUANT_MICRO_DB_PATH(기본 data/live/rtduck/microstructure.duckdb)
+//!               + 미시구조 COLLECT_MICROSTRUCTURE(기본 true) · BOT_SYMBOLS(기본 ETHUSDT,BTCUSDT -- 12-07 5종목) → QUANT_MICRO_DB_PATH(기본 data/live/rtduck/microstructure.duckdb)
 //!               🔴미시구조의 REST(openInterest·premiumIndex 10초 · aggTrades 대체)는 RTDUCK_REST=1 일 때만 -- 꺼지면 poll_connected=false(data_stale)
 //!   hl_positions HL_POS_COINS(기본 ETH -- 원본과 같다 · HL_POS_COIN 도) · HL_ROOT(체결 DuckDB 를 읽기만) · HL_POS_DB(기본 data/hot/rtduck/<원본과 같은 이름> --
 //!               data/hot/<그 이름> 은 RTDUCK_TAKEOVER=1 일 때만) · 🔴HL info REST 전용이라 RTDUCK_REST=1 없으면 아무것도 안 한다
 //!   hl_trades   HL_COINS(기본 ETH) · HL_ROOT(기본 data/live/rtduck/orderflow/hyperliquid -- 원본 폴더 data/live/orderflow/hyperliquid 는 RTDUCK_TAKEOVER=1 일 때만)
-//!   oi_lsratio  BOT_SYMBOLS(기본 ETHUSDT,BTCUSDT,SOLUSDT -- 원본 기본값) · QUANT_OI_LSRATIO_DB_PATH(기본 data/live/rtduck/oi_lsratio.duckdb --
+//!   oi_lsratio  BOT_SYMBOLS(기본 ETHUSDT,BTCUSDT -- 12-07 5종목 · 원본 SOL 포함) · QUANT_OI_LSRATIO_DB_PATH(기본 data/live/rtduck/oi_lsratio.duckdb --
 //!               원본 파일 data/live/oi_lsratio.duckdb 는 RTDUCK_TAKEOVER=1 일 때만) · OI_ENABLE · OI_POLL_INTERVAL_SEC · OI_FETCH_LIMIT(원본과 같다)
 //!   🔴REST 는 RTDUCK_REST=1 일 때만 보낸다(기본 꺼짐 -- 꺼져 있으면 원천 다섯이 모두 실패한 것과 같아 아무것도 안 쓴다).
 //!   🔧밴 파일(RTCOLLECT_BAN_FILE 기본 data/live/binance_ban_until)을 지킨다: 밴 중이면 안 보내고 418·429 는 기록(원본은 모른다).
@@ -50,7 +50,7 @@ fn main() {
 }
 
 fn run_oi() {
-    let syms: Vec<String> = env_s("BOT_SYMBOLS", "ETHUSDT,BTCUSDT,SOLUSDT").split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+    let syms: Vec<String> = env_s("BOT_SYMBOLS", "ETHUSDT,BTCUSDT").split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
     let db = PathBuf::from(env_s("QUANT_OI_LSRATIO_DB_PATH", "data/live/rtduck/oi_lsratio.duckdb"));
     if db.ends_with("data/live/oi_lsratio.duckdb") && env_s("RTDUCK_TAKEOVER", "") != "1" {
         die(2, &format!("🔴{} 는 파이썬 워커의 파일이다 -- 그림자는 다른 경로에. 전환이면 RTDUCK_TAKEOVER=1", db.display()));
@@ -223,7 +223,7 @@ fn run_market() {
     if db.ends_with("data/live/tail_risk.duckdb") && env_s("RTDUCK_TAKEOVER", "") != "1" {
         die(2, &format!("🔴{} 는 파이썬 워커의 파일이다 -- 전환 때만 RTDUCK_TAKEOVER=1", db.display()));
     }
-    let bot = env_s("BOT_SYMBOLS", "ETHUSDT,BTCUSDT,SOLUSDT");
+    let bot = env_s("BOT_SYMBOLS", "ETHUSDT,BTCUSDT");
     let micro: Vec<String> = if flag("COLLECT_MICROSTRUCTURE", "true") {
         bot.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()
     } else {

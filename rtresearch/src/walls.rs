@@ -15,11 +15,11 @@ const YNG_S: i64 = 300;
 const FLK_LIFE: i64 = 60;
 const FLK_WIN: i64 = 300;
 const TOUCH_BP: f64 = 3.0;
-const T_DES: i64 = 1_790_812_800; // 2026-10-01 00:00 UTC
-const T_TEST: i64 = 1_793_491_200; // 2026-11-01
-const T_LATE: i64 = 1_795_910_400; // 2026-11-29
-const T_END: i64 = 1_796_515_200; // 2026-12-06
-const DAY: i64 = 86_400;
+pub(crate) const T_DES: i64 = 1_790_812_800; // 2026-10-01 00:00 UTC
+pub(crate) const T_TEST: i64 = 1_793_491_200; // 2026-11-01
+pub(crate) const T_LATE: i64 = 1_795_910_400; // 2026-11-29
+pub(crate) const T_END: i64 = 1_796_515_200; // 2026-12-06
+pub(crate) const DAY: i64 = 86_400;
 
 /// 칸($0.1) → [매수 잔량, 매도 잔량]
 type Bins = HashMap<i64, [f64; 2]>;
@@ -191,7 +191,7 @@ fn run_day(dd: &str, day: &str) {
 }
 
 /// "YYYY-MM-DD" 00:00 UTC 초 (2026 안)
-fn day_sec(day: &str) -> i64 {
+pub(crate) fn day_sec(day: &str) -> i64 {
     let mut t = T_DES;
     let mut d = "2026-10-01".to_string();
     while d.as_str() < day { d = day_add(&d, 1); t += DAY; }
@@ -202,13 +202,13 @@ fn day_sec(day: &str) -> i64 {
 // ───────────────────────────── 분석 ─────────────────────────────
 
 /// 최소제곱(정규방정식 · 부분 피벗 가우스). x[0] = 1 상수항.
-struct Ols { xtx: Vec<Vec<f64>>, xty: Vec<f64>, b: Vec<f64> }
+pub(crate) struct Ols { xtx: Vec<Vec<f64>>, xty: Vec<f64>, b: Vec<f64> }
 impl Ols {
-    fn new(k: usize) -> Self { Ols { xtx: vec![vec![0.0; k]; k], xty: vec![0.0; k], b: vec![0.0; k] } }
-    fn add(&mut self, x: &[f64], y: f64) {
+    pub(crate) fn new(k: usize) -> Self { Ols { xtx: vec![vec![0.0; k]; k], xty: vec![0.0; k], b: vec![0.0; k] } }
+    pub(crate) fn add(&mut self, x: &[f64], y: f64) {
         for i in 0..x.len() { self.xty[i] += x[i] * y; for j in 0..x.len() { self.xtx[i][j] += x[i] * x[j] } }
     }
-    fn solve(&mut self) {
+    pub(crate) fn solve(&mut self) {
         let k = self.b.len();
         let (mut a, mut y) = (self.xtx.clone(), self.xty.clone());
         for c in 0..k {
@@ -225,7 +225,7 @@ impl Ols {
         }
         for i in 0..k { self.b[i] = if a[i][i] != 0.0 { y[i] / a[i][i] } else { 0.0 } }
     }
-    fn pred(&self, x: &[f64]) -> f64 { x.iter().zip(&self.b).map(|(a, b)| a * b).sum() }
+    pub(crate) fn pred(&self, x: &[f64]) -> f64 { x.iter().zip(&self.b).map(|(a, b)| a * b).sum() }
 }
 
 /// 열: 0 mid · 1 DEP · 2 OLD · 3 YNG · 4 FLK · 5 FLKR (색인 = T_DES 부터 초)
@@ -303,28 +303,31 @@ fn boot_days(v: &[f64]) -> [f64; 4] {
     [qt(&mut bs, 0.05), qt(&mut bs, 0.10), qt(&mut bs, 0.90), qt(&mut bs, 0.95)]
 }
 
-struct Pc { des: f64, test: f64, b: [f64; 4], pos: f64, nd: usize, plc: f64, late: f64 }
+pub(crate) struct Pc { pub des: f64, pub test: f64, pub b: [f64; 4], pub pos: f64, pub nd: usize, pub plc: f64, pub late: f64 }
 
 /// 편상관 판정 묶음: 피쳐 열 f · 지평 h · 통제 추가 열 extra
 fn pcorr(d: &Dt, f: usize, h: i64, extra: &[usize]) -> Pc {
-    let fx = d.resid(&|i| d.c[f][i], extra);
-    let fy = d.resid(&|i| d.ret(i, h), extra);
+    pc_stats(&d.resid(&|i| d.c[f][i], extra), &d.resid(&|i| d.ret(i, h), extra))
+}
+
+/// 잔차 열 두 개(색인 = T_DES 부터 초) → 설계·시험 날짜별 상관 평균 · 붓스트랩 · 같은 부호 날 · 원형 밀기 위약 · 늦은 창
+pub(crate) fn pc_stats(fx: &[f32], fy: &[f32]) -> Pc {
     let (dd, dt, dl) = (((T_TEST - T_DES) / DAY) as usize, ((T_END - T_DES) / DAY) as usize, ((T_LATE - T_DES) / DAY) as usize);
-    let des: Vec<f64> = (0..dd).map(|a| day_corr(&fx, &fy, a, a)).collect();
-    let tst: Vec<f64> = (dd..dt).map(|a| day_corr(&fx, &fy, a, a)).collect();
+    let des: Vec<f64> = (0..dd).map(|a| day_corr(fx, fy, a, a)).collect();
+    let tst: Vec<f64> = (dd..dt).map(|a| day_corr(fx, fy, a, a)).collect();
     let test = mean(&tst);
     let sg = test.signum();
     let ok: Vec<f64> = tst.iter().copied().filter(|x| x.is_finite()).collect();
     let pos = ok.iter().filter(|x| x.signum() == sg).count() as f64 / ok.len() as f64;
     // 위약: 시험 날 a 의 피쳐 ↔ 날 (a+k) 의 라벨(원형 · k = 1..n−1)
     let nt = dt - dd;
-    let plc: Vec<f64> = (1..nt).map(|k| mean(&(0..nt).map(|a| day_corr(&fx, &fy, dd + a, dd + (a + k) % nt)).collect::<Vec<_>>())).collect();
+    let plc: Vec<f64> = (1..nt).map(|k| mean(&(0..nt).map(|a| day_corr(fx, fy, dd + a, dd + (a + k) % nt)).collect::<Vec<_>>())).collect();
     let below = plc.iter().filter(|p| p.abs() < test.abs()).count() as f64 / plc.len() as f64;
-    let late = mean(&(dl..dt).map(|a| day_corr(&fx, &fy, a, a)).collect::<Vec<_>>());
+    let late = mean(&(dl..dt).map(|a| day_corr(fx, fy, a, a)).collect::<Vec<_>>());
     Pc { des: mean(&des), test, b: boot_days(&tst), pos, nd: ok.len(), plc: below, late }
 }
 
-fn pc_line(name: &str, h: i64, p: &Pc) -> String {
+pub(crate) fn pc_line(name: &str, h: i64, p: &Pc) -> String {
     format!("| {name} | {h}초 | {:+.4} | **{:+.4}** | [{:+.4}, {:+.4}] · 하한10% {:+.4} | {:.0}% ({}일) | {:.0}분위 | {:+.4} |",
             p.des, p.test, p.b[0], p.b[3], p.b[1], p.pos * 100.0, p.nd, p.plc * 100.0, p.late)
 }

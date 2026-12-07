@@ -578,3 +578,16 @@ requests 경로(macro_trend)는 server.py:171 의 binance_ban_guard 가 Session.
 |---|---|---|
 | rest klines 응답 | 바이낸스 응답 길이 | limit 120·1500 행(요청이 정함) · ponytail: 본문 길이 상한 없음(ureq 읽기 그대로) |
 | swr `cycle_path:{SYM}:{start}` 키 | 쿼리 start(ms) | 원본처럼 상한 없음(30일 안 정수 · 화면은 순환 첫 체결 하나) -- ponytail |
+
+## 11. 전환 끝(2026-12-07 서버 실측)
+
+- 서버 상태: 127.0.0.1:8787(파이썬 대시보드) 안 들음 · crontab 의 `supervise_server.sh` 줄은 주석(`#rtserve-cutover#`) · rtserve 가 8790 에서 전환 모드(`supervisor_rtserve_live.sh` · @reboot 등록) · 표식 `data/live/rtserve_live.on` 있음 → 배포 감시·주문 되돌리기·알림 워커는 8790 을 본다.
+- 🔴`/api/vol-forecast` 뺌(12-07 사용자 지시): 4시간 변동성은 화면에서 뺀 칸 · 서버 모델 폴더에 qx4.json·svm_*.json 이 올라간 적이 없어 늘 `artifact_missing` 이었다. rtserve 주소·rtmodel `qx4` 모듈·`signals::Svm`·`vol4h`·내보내기 도구(export_qx4·export_svm)·그 시험을 지움 → 위 절들의 vol-forecast·QX4 줄은 지난 기록. 박스 유지의 QX4I 등조(`qx4i_iso.json` · box_hold)는 다른 것이라 그대로. 휴대폰 JS 는 아직 이 주소를 묻지만 404 면 그 줄을 안 그린다.
+- 주소: 원본 등록부 84 중 rtserve 에 없는 것 = `/api/sr-watch` 하나. 화면(JS·rtui)이 부르지 않아 **옮기지 않는다(버림)**.
+- 🔴원본 서버 파일(dashboard 의 server 모듈)은 서버로는 안 돌지만 **지우지 않는다**:
+  - 라이브 워커가 라이브러리로 가져다 쓴다(지지·저항 알림 · 매크로 스마일 · 매크로 일간 수집 · LLM 브리핑).
+  - rtserve·rtorder·rtmodel 의 «원본과 같은가» 정답지 생성기(`*/tools/gen_*_fixture.py`)와 `test/` 다수가 원본 함수를 돌린다.
+  - 되돌리기 절차(`supervisor_rtserve_live.sh` 머리 주석 5번)가 이 서버에 기댄다.
+- 지우려면 먼저: 워커 넷이 쓰는 함수를 Rust 로 옮김 → 정답지를 동결(생성기 없이 fixture 만) → 되돌리기 길을 버린다는 사용자 결정. 그 전에는 파일을 그대로 둔다.
+- 휴대폰 화면(`dashboard/live/` JS)은 rtserve 가 정적 파일로 낸다 -- 안드로이드 앱(rtapp)이 자리 잡을 때까지 그대로.
+- 웹 화면(rtui) 남은 칸: `docs/rtui_card_inventory_20261129.md` 의 «안 옮김» 목록은 11-29 것이라 낡았다 -- 12-07 에 열쇠말로 다시 대조하니 열여섯 묶음(툴팁·코인 검색·지표 그림·FVG·옵션 «내 선»·메모/오답 입력·지도 원천 단추·기억·전체화면·강제 조회·알림 진단·지지/저항 선·주문 선·맨 위 고정·카드 레일) 모두 코드가 있다(있다 ≠ 원본과 같다 -- 화면 대조는 따로).

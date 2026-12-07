@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 
-const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|macro_daily|macro_bias|macro_smile";
+const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|alpaca_chain|liqmap_scorer|soxl_weekend|news|news_judge|news_cloud|macro_daily|macro_bias|macro_smile";
 
 fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -101,9 +101,12 @@ fn main() {
             "ob5m" | "bookdepth" => run_book_worker(&kind),
             "iceberg" => run_iceberg(),
             "treasury_futures" | "macro_5m" | "cboe_chain" => run_cron(&kind),
+            "alpaca_chain" => run_alpaca(),
             "liqmap_scorer" => run_liqmap(),
             "soxl_weekend" => run_soxl_weekend(),
             "news" => run_news(),
+            "news_judge" => run_news_judge(),
+            "news_cloud" => run_news_cloud(),
             "macro_daily" | "macro_bias" => run_macro(&kind),
             "macro_smile" => run_macro_smile(),
             k => die(2, &format!("RTCOLLECT_KIND={k} -- {KINDS}")),
@@ -597,6 +600,37 @@ fn binance_rest(ua: &'static str, timeout_s: u64) -> impl FnMut(&str) -> Result<
     }
 }
 
+/// 예약 수집기 alpaca_chain [종목…](기본 QQQ·SPY·SOXL · 한 번 돌고 끝 · cron 미 본장 10분마다): Alpaca 무료 지연 옵션 → ALPACA_OUT(기본 data/live/options_equity/alpaca)
+///   → 요약 ALPACA_STATE(기본 data/live/alpaca_option_state.json -- rtserve /api/gex 가 cboe 상태 뒤에 합친다). 키 = ALPACA_API_KEY·ALPACA_API_SECRET(환경 · 없으면 점-env 파일 한 줄씩).
+///   주소 바꿔 끼우기(시험): RTCOLLECT_ALPACA_DATA · RTCOLLECT_ALPACA_TRADE. 실현변동성 = cboe 와 같은 캐시·RTCOLLECT_REST 규칙.
+fn run_alpaca() -> ! {
+    let key = |n: &str| std::env::var(n).ok().or_else(|| rtcollect::macro_daily::dotenv_value(&std::fs::read_to_string(".env").ok()?, n)).filter(|k| !k.is_empty());
+    let (Some(id), Some(sec)) = (key("ALPACA_API_KEY"), key("ALPACA_API_SECRET")) else { die(2, "ALPACA_API_KEY·ALPACA_API_SECRET 없음(점-env)") };
+    let mut syms: Vec<String> = std::env::args().skip(1).map(|a| a.to_uppercase()).collect();
+    if syms.is_empty() {
+        syms = rtcollect::alpaca::DEFAULT.iter().map(|s| s.to_string()).collect();
+    }
+    let agent = rtcollect::rest::agent(Duration::from_secs(30));
+    let mut get = |u: &str| -> Result<(u16, Vec<u8>), String> {
+        // 🔴키는 머리에만 -- 오류 글에 키를 싣지 않는다
+        let mut r = agent.get(u).header("APCA-API-KEY-ID", &id).header("APCA-API-SECRET-KEY", &sec).call().map_err(|e| format!("연결 실패({})", e.to_string().chars().take(60).collect::<String>()))?;
+        let st = r.status().as_u16();
+        let mut body = vec![];
+        std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut body).map_err(|e| format!("읽기 실패({e})"))?;
+        Ok((st, body))
+    };
+    let out = PathBuf::from(env_s("ALPACA_OUT", "data/live/options_equity/alpaca"));
+    let state = PathBuf::from(env_s("ALPACA_STATE", "data/live/alpaca_option_state.json"));
+    let cache = PathBuf::from(env_s("CBOE_RV_CACHE", "data/live/rtcollect/cboe_rv7_cache.json"));
+    let mut klines = binance_rest("crypto-scalping-collector/1.0", 20);
+    let mut after = |p: &std::path::Path| {
+        let now = rtbase::wall_s();
+        rtcollect::cboe_summary::write_state(p, &state, now, &mut |sym: &str| rtcollect::cboe_summary::realized_vol_7d(sym, &cache, now, &mut klines))
+    };
+    let (d, t) = (env_s("RTCOLLECT_ALPACA_DATA", rtcollect::alpaca::DATA), env_s("RTCOLLECT_ALPACA_TRADE", rtcollect::alpaca::TRADE));
+    std::process::exit(rtcollect::alpaca::run(&syms, &out, &d, &t, &mut get, rtbase::wall_s(), &mut after))
+}
+
 /// FRED_API_KEY(사용자 결정 11-29 = 원본과 같은 자리): 프로세스 환경에 있으면 그것(빈 값도 -- load_dotenv 는 있는 변수를 안 덮는다) ·
 /// 없으면 지금 폴더(cron 줄은 저장소 루트로 cd)의 점-env 파일에서 그 이름 한 줄만. 🔴키는 어디에도 찍지 않는다(오류 글은 macro_daily::scrub).
 fn fred_key() -> Option<String> {
@@ -765,6 +799,49 @@ fn run_soxl_weekend() -> ! {
             std::process::exit(0)
         }
         Err(e) => die(1, &e),
+    }
+}
+
+/// 뉴스 판정(live_news_judge_20261005 -- 상주). NEWS_RSS_DB(run_news 와 같은 규칙: 파이썬 파일 data/hot/news_rss.sqlite 는 RTCOLLECT_TAKEOVER=1 일 때만) ·
+/// OLLAYA_URL(기본 http://127.0.0.1:11435). 🔴파이썬 워커와 같은 DB 에 둘을 켜면 같은 기사를 두 번 판정한다 -- 전환 때 파이썬 감독을 먼저 끈다.
+fn run_news_judge() -> ! {
+    use rtcollect::news_judge as nj;
+    let db = db_path("NEWS_RSS_DB", "news_rss.sqlite");
+    let url = format!("{}/api/decide", env_s("OLLAYA_URL", "http://127.0.0.1:11435"));
+    let c = nj::connect(&db).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+    let agent = rtcollect::rest::agent(Duration::from_secs(120)); // urlopen(timeout=120)
+    let now = || (rtbase::wall_s() * 1000.0) as i64;
+    if std::env::args().any(|a| a == "--stall") {
+        println!("{}", nj::stall_min(&c, now()).unwrap_or_else(|e| die(1, &format!("DB: {e}"))));
+        std::process::exit(0);
+    }
+    println!("판정 {} via {url} → {}", nj::MODEL, db.display());
+    loop {
+        let batch = nj::pending(&c, now(), 20).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+        let ok = nj::judge_batch(&c, &batch, &mut |t| nj::decide(&agent, &url, t), &mut || now(), &mut |l| println!("{}", l.chars().take(200).collect::<String>()))
+            .unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+        std::thread::sleep(Duration::from_secs(if !ok { 30 } else if batch.len() == 20 { 1 } else { 5 }));
+    }
+}
+
+/// 뉴스 클라우드 묶음 판정 그림자(docs/news_judge_cloud_design_20261207.md 6-1단계) -- judgments_cloud 에만 쓴다(대시보드·실제 판정 무관).
+/// NEWS_RSS_DB · NEWS_CLOUD_CHAIN(기본 news_judge::CLOUD_CHAIN) · GEMINI_API_KEY·GROQ_API_KEY(supervisor 가 ~/.config/news_judge.env 에서 읽음).
+/// 바깥 호출 = Google·Groq 만(공개 기사 제목·요약) -- 바이낸스와 무관. 한 번 묻기 30초 · 재시도 없음(실패 = 다음 모델).
+fn run_news_cloud() -> ! {
+    use rtcollect::news_judge as nj;
+    let db = db_path("NEWS_RSS_DB", "news_rss.sqlite");
+    let c = nj::connect(&db).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+    nj::connect_cloud(&c).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+    let chain: Vec<String> = env_s("NEWS_CLOUD_CHAIN", nj::CLOUD_CHAIN).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let agent = rtcollect::rest::agent(Duration::from_secs(30));
+    let now = || (rtbase::wall_s() * 1000.0) as i64;
+    let mut rest = std::collections::HashMap::new();
+    println!("클라우드 그림자 {chain:?} → {} judgments_cloud", db.display());
+    loop {
+        let ok = nj::cloud_step(&c, &chain, &mut rest, &mut |m, t| nj::ask_batch(&agent, m, t, true, 0), &mut || now(),
+                                &mut |l| println!("{}", l.chars().take(200).collect::<String>()))
+            .unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+        std::thread::sleep(Duration::from_secs(if ok { 5 } else { 30 }));
     }
 }
 

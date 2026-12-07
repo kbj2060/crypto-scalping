@@ -28,8 +28,18 @@ fn serve() -> (String, Log) {
             let name = path.trim_start_matches("/api/").split('?').next().unwrap_or("").to_string();
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/api").join(&name);
             let body = if q.to_lowercase().contains("upgrade: websocket") || name.contains("..") { None } else { std::fs::read(file).ok() };
+            // 주문 주소(rtui/compare/ord_e2e.py 가짜 서버와 같은 모양) · 계좌에 주문 심볼을 붙인다(없으면 주문 층이 «이 코인은 주문 없음»)
+            let j = |v: serde_json::Value| Some(v.to_string().into_bytes());
+            let body = match name.as_str() {
+                "binance-account" => body.map(|b| { let mut v: serde_json::Value = serde_json::from_slice(&b).unwrap(); v["exec_symbols"] = serde_json::json!({"eth": "ETHUSDC"}); v.to_string().into_bytes() }),
+                "manual-entry/status" => j(if path.contains("asset=") { serde_json::json!({"wait_list": []}) } else { serde_json::json!({"state": {"phase": "idle"}}) }),
+                "manual-entry/preview" => j(serde_json::json!({"ok": true, "plan": {"quantity": 0.25, "target_leverage": 10, "leverage_steps": [5, 10, 20, 25, 50], "projection": {"equity_usdt": 1000}}})),
+                "manual-entry/submit" => { lg.lock().unwrap().push(format!("SUBMIT {}", q.split_whitespace().next().unwrap_or(""))); j(serde_json::json!({"ok": true, "state": {"side": "LONG", "asset": "eth", "kind": "entry", "quantity": 0.25, "phase": "submitting", "filled": 0}})) }
+                _ => body,
+            };
+            let post_echo = q.starts_with("POST") && !name.starts_with("manual-");
             // 올리기 답: 오답노트 = 보낸 줄에 id 를 붙여 · 메모 = 저장 시각
-            let body = if q.starts_with("POST") { let mut v: serde_json::Value = serde_json::from_str(q.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or_default(); v["id"] = 77.into(); v["at"] = 1.into(); Some(v.to_string().into_bytes()) } else { body };
+            let body = if post_echo { let mut v: serde_json::Value = serde_json::from_str(q.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or_default(); v["id"] = 77.into(); v["at"] = 1.into(); Some(v.to_string().into_bytes()) } else { body };
             let (code, body) = body.map_or((404, b"{}".to_vec()), |b| (200, b));
             let _ = write!(s, "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             let _ = s.write_all(&body);
@@ -425,4 +435,35 @@ fn wrong_note_add_and_memo_save() {
     let at = pos2(at.x, top + 80.0);
     r.below(at.y - 160.0, 8.0, 1,|on: &bool| *on, |r| r.posted("acct-notes"));
     r.until("메모 올림", 8.0, |r| r.posted("acct-notes") && r.posted("메모 시험"));
+}
+
+/// 주문: 잠긴 채 LONG 을 눌러도 주문 주소는 하나도 안 간다 → 풀리면(시험 = 지문 대신 깃발) 주문 층이 켜져 선 도구가 열리고 미리보기를 묻는다 → «진입» = 올리기 한 번 · 앱이 뒤로 가면 층이 꺼진다
+/// 가짜 서버로만(127.0.0.1) -- 진짜 주문 서버에는 닿지 않는다
+#[test]
+fn order_locked_until_unlocked() {
+    let mut r = Rig::live(PORT, 0);
+    r.mouse = true;
+    let t = r.lay().tools.expect("도구 줄");
+    let long = pos2(t.max.x - 14.0 - 76.0 - 8.0 - 38.0, t.center().y);
+    r.tap(long);
+    r.frames(30);
+    assert!(r.app.ask.is_some() && !rtui::ord::on(), "잠긴 채: 지문을 기다리고 주문 층은 꺼져 있다");
+    assert!(!r.asked("/api/manual-"), "잠긴 채 주문 주소를 물었다");
+    r.app.pc_ord = true;
+    r.until("주문 층 켜짐 + 선 도구 + 미리보기", 8.0, |r| rtui::ord::with(|s| s.tool.is_some()) == Some(true) && r.asked("/api/manual-entry/preview") && r.asked("/api/manual-entry/status"));
+    assert!(r.app.ask.is_none());
+    // «진입» 단추(주문 층이 알려 주는 자리)
+    let go = || serde_json::from_str::<serde_json::Value>(&rtui::ordui::test_hits()).unwrap().as_array().unwrap().iter().find(|h| h[0] == "Go").map(|h| pos2((h[1].as_f64().unwrap() + h[3].as_f64().unwrap() / 2.0) as f32, (h[2].as_f64().unwrap() + h[4].as_f64().unwrap() / 2.0) as f32));
+    r.until("진입 단추 열림", 8.0, |_| go().is_some() && rtui::ord::with(|s| !s.go_view().0) == Some(true));
+    let at = go().unwrap();
+    assert!(Rect::from_min_size(Pos2::ZERO, PORT).contains(at), "진입 단추가 화면 밖 {at:?}");
+    r.tap(at);
+    r.until("진입 올림", 8.0, |r| r.asked("SUBMIT POST"));
+    assert_eq!(r.log.lock().unwrap().iter().filter(|p| p.starts_with("SUBMIT")).count(), 1, "올리기는 한 번");
+    // 앱이 뒤로 가면(초점 잃음) 다시 잠근다
+    r.app.pc_ord = false;
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, r.size)), time: Some(r.t), focused: false, ..Default::default() };
+    let app = &mut r.app;
+    let _ = r.ctx.run_ui(raw, |ui| app.frame(ui, None));
+    assert!(!rtui::ord::on(), "초점을 잃으면 주문 층이 꺼져야");
 }

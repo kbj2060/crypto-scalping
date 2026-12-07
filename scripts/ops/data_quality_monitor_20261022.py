@@ -30,7 +30,7 @@ import ops_watchdog as W  # noqa: E402  (.env · send_telegram)
 HOT, LAKE = ROOT / "data" / "hot", ROOT / "data" / "lake"
 OUT = ROOT / "data" / "live" / "ops_watchdog"
 REPORT, DAILY, STATE = OUT / "data_quality.json", OUT / "data_quality_daily.jsonl", OUT / "data_quality_state.json"
-COINS = ("ETH", "BTC", "SOL", "XRP")
+COINS = ("ETH", "BTC")   # 2026-12-07 사용자 «5종목만» -- SOL·XRP 수집 정지(SOXL·QQQ·SPY 는 Bybit·현물이 없어 이 표 대상 아님)
 TOL = 1e-4                                   # 수집기 VERIFY_TOLERANCE 와 같다(테이프 합 vs 1분봉 상대오차)
 LEDGER_FROM = "2026-10-01"                   # 장부 첫 날 -- 판정 달력에서 수집기에 기대는 가장 이른 시작(gex_rev)
 # 끝난 날은 이만큼 지나서 장부에 쓴다(한 번 쓰면 안 고침). 2026-11-09 감사 거짓 CRIT: 00:18 UTC 에 쓰니 deribit_chain 은

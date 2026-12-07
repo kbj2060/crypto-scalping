@@ -40,7 +40,8 @@ fn pnl(a: &Value, p: &Value, prices: &HashMap<String, f64>) -> f64 {
 }
 
 /// a = 코인(소문자 -- 원본 .it data-a · 누르면 그 코인 탭)
-pub struct Chip { pub label: String, pub val: String, pub c: Col, pub a: String }
+/// ratio = 진입 비율(증거금 ÷ 잔고 · head::margin_share) -- 12-07 펜 메모 «여기에 진입비율도»
+pub struct Chip { pub label: String, pub val: String, pub c: Col, pub a: String, pub ratio: Option<String> }
 
 /// 3905 renderPnlTicker 의 칸 글자·색 -- 빈 목록 = 숨김. acct = /api/binance-account 응답(ok 인 것만 -- feed 가 거른다)
 pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
@@ -49,13 +50,13 @@ pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
         let u = pnl(a, p, prices);
         let s = p["symbol"].as_str().unwrap_or("");
         let abs = if u.is_finite() { to_fixed(u.abs(), 2) } else { "Infinity".into() };
-        Chip { a: coin(s).to_lowercase(), label: format!("{} {}", coin(s), if p["side"] == "LONG" { "롱" } else { "숏" }), val: format!("{}${abs}", if u >= 0.0 { "+" } else { "−" }), c: if u >= 0.0 { Col::Good } else { Col::Bad } }
+        Chip { ratio: crate::head::margin_share(a, p).map(crate::head::pct_s), a: coin(s).to_lowercase(), label: format!("{} {}", coin(s), if p["side"] == "LONG" { "롱" } else { "숏" }), val: format!("{}${abs}", if u >= 0.0 { "+" } else { "−" }), c: if u >= 0.0 { Col::Good } else { Col::Bad } }
     }).collect()
 }
 
-/// 2636 높이 · 2638 칸 폭 · 3914 칸 셋
-pub const H: f64 = 42.0;
-const CW: f64 = 132.0;
+/// 칸 높이·폭 -- 12-07 펜 메모 «ETH 롱 수익금 상하 배치 → 좌우 배치로 높이를 줄여»: 이름·손익 한 줄(원본 두 줄 42 × 132 → 28 × 172) · 같은 날 «진입비율도» → 이름 · 비율 · 손익(폭 212)
+pub const H: f64 = 28.0;
+pub const CW: f64 = 212.0;
 const PAD: f64 = 16.0;
 
 /// 줄 자리: (보이는 상자 왼쪽, 폭, 첫 칸 왼쪽) -- 칸 셋까지 · 덜 차면 가운데
@@ -80,16 +81,18 @@ pub fn paint(p: &eframe::egui::Painter, cs: &[Chip], x0: f32, y0: f32, w: f64, t
     if cs.is_empty() { return false; }
     let (bx, bw, sx) = row(cs.len(), x0 as f64, w);
     let pb = p.with_clip_rect(Rect::from_min_size(pos2(bx as f32, y0), vec2(bw as f32, H as f32)).intersect(p.clip_rect()));
-    // grid align-content center: 이름 줄 14.3 + 손익 줄 20.7 = 35 → 위 3.5
-    let (ly, vy) = (y0 as f64 + 3.5 + 14.3 / 2.0, y0 as f64 + 3.5 + 14.3 + 20.7 / 2.0);
+    let cy = y0 as f64 + H / 2.0; // 한 줄 가운데
+    let pm_w = |lw: f64| CW - 2.0 * PAD - lw - 8.0;
     for (i, c) in cs.iter().enumerate() {
         let x = sx + i as f64 * CW;
         if i > 0 { pb.line_segment([pos2(x as f32 + 0.5, y0), pos2(x as f32 + 0.5, y0 + H as f32)], Stroke::new(1.0, rgba(Col::Line, 1.0))); }
-        pb.text(pos2((x + PAD) as f32, ly as f32), Align2::LEFT_CENTER, &c.label, fid(11.0, 600), rgba(Col::Muted, 1.0));
-        // 12-03 펜 메모 «움직이지 말고 고정»: 손익 숫자 한 벌을 칸 왼쪽에 고정(원본은 6초에 한 벌씩 흐름) · 칸(100)보다 길면 끝을 자른다
+        let mut lw = pb.text(pos2((x + PAD) as f32, cy as f32), Align2::LEFT_CENTER, &c.label, fid(11.0, 600), rgba(Col::Muted, 1.0)).width() as f64;
+        if let Some(r) = &c.ratio { lw += 6.0 + pb.text(pos2((x + PAD + lw + 6.0) as f32, cy as f32), Align2::LEFT_CENTER, r, mono(12.0, 700), rgba(Col::Ink, 1.0)).width() as f64; } // 진입 비율(이름 바로 뒤 · 손익보다 작게)
+        // 12-03 펜 메모 «움직이지 말고 고정»: 손익 숫자 한 벌 고정 · 이름 오른쪽 8 · 칸보다 길면 끝을 자른다
         let g = p.layout_no_wrap(c.val.clone(), mono(18.0, 700), rgba(c.c, 1.0));
-        let pm = pb.with_clip_rect(Rect::from_min_size(pos2((x + PAD) as f32, y0), vec2((CW - 2.0 * PAD) as f32, H as f32)).intersect(pb.clip_rect()));
-        pm.galley(pos2((x + PAD) as f32, (vy - g.size().y as f64 / 2.0) as f32), g, rgba(c.c, 1.0));
+        let vx = x + PAD + lw + 8.0;
+        let pm = pb.with_clip_rect(Rect::from_min_size(pos2(vx as f32, y0), vec2(pm_w(lw) as f32, H as f32)).intersect(pb.clip_rect()));
+        pm.galley(pos2(vx as f32, (cy - g.size().y as f64 / 2.0) as f32), g, rgba(c.c, 1.0));
     }
     let _ = t;
     false
@@ -121,12 +124,13 @@ mod t {
         assert!(n >= 10, "{n}");
     }
 
-    /// 칸 누르기 자리: 두 칸(264)은 폭 396 가운데 · 넷이면 셋만 보인다 · 칸 사이·밖 = None
+    /// 칸 누르기 자리: 두 칸은 폭 칸 셋 가운데 · 넷이면 셋만 보인다 · 칸 사이·밖 = None
     #[test]
     fn hit() {
-        assert_eq!([0.0, 65.0, 66.0, 197.0, 198.0, 329.0, 330.0, 395.0].map(|x| at(2, 0.0, 396.0, x)), [None, None, Some(0), Some(0), Some(1), Some(1), None, None]);
-        assert_eq!([0.0, 131.0, 132.0, 395.0, 396.0].map(|x| at(4, 0.0, 396.0, x)), [Some(0), Some(0), Some(1), Some(2), None]);
-        assert_eq!(at(0, 0.0, 396.0, 200.0), None);
+        let (w, h) = (3.0 * CW, CW / 2.0); // 둘이면 가운데(CW/2 부터)
+        assert_eq!([0.0, h - 1.0, h, h + CW - 1.0, h + CW, h + 2.0 * CW - 1.0, h + 2.0 * CW, w - 1.0].map(|x| at(2, 0.0, w, x)), [None, None, Some(0), Some(0), Some(1), Some(1), None, None]);
+        assert_eq!([0.0, CW - 1.0, CW, w - 1.0, w].map(|x| at(4, 0.0, w, x)), [Some(0), Some(0), Some(1), Some(2), None]);
+        assert_eq!(at(0, 0.0, w, 200.0), None);
     }
 
     /// 10초마다 계좌 · 허브는 구독 없이 붙어 «모든 종목» 가격만 · Prices 번호가 비면 다시 붙는다(심볼 번호와 따로)

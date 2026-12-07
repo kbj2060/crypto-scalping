@@ -41,19 +41,23 @@ fn or0(v: &Value) -> String { if truthy(v) { js(v) } else { "0".into() } }
 // ── 시각 ──
 /// 브라우저 지역 시각 hh:mm(tz = getTimezoneOffset 분)
 pub(crate) fn hm(t: f64, tz: i64) -> String { let m = ((t * 1000.0).floor() as i64 - tz * 60_000).div_euclid(60_000); format!("{:02}:{:02}", m.div_euclid(60).rem_euclid(24), m.rem_euclid(60)) }
-fn days_civil(y: i64, m: i64, d: i64) -> i64 { let y = if m <= 2 { y - 1 } else { y }; let era = y.div_euclid(400); let yoe = y - era * 400; let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1; era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 }
+pub(crate) fn days_civil(y: i64, m: i64, d: i64) -> i64 { let y = if m <= 2 { y - 1 } else { y }; let era = y.div_euclid(400); let yoe = y - era * 400; let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1; era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 }
 fn year_of(days: i64) -> i64 { let mut y = 1970 + days.div_euclid(366); while days_civil(y + 1, 1, 1) <= days { y += 1; } y }
 /// 0 = 일요일
 fn weekday(days: i64) -> i64 { (days + 4).rem_euclid(7) }
 /// 미국 일광 절약 시간(3월 둘째 일요일 02:00 지역 표준 ~ 11월 첫 일요일 02:00 지역 일광) -- std = 표준시 UTC 차(시)
 pub(crate) fn us_local(t: f64, std: i64) -> (i64, i64) {
+    let l = us_local_s(t, std);
+    (weekday(l.div_euclid(86400)), l.rem_euclid(86400) / 60)
+}
+/// us_local 의 지역 시각(초 -- 지역 1970-01-01 부터)
+pub(crate) fn us_local_s(t: f64, std: i64) -> i64 {
     let s = t.floor() as i64;
     let y = year_of((s + std * 3600).div_euclid(86400));
     let sun = |m: i64, k: i64| { let d1 = days_civil(y, m, 1); d1 + (7 - weekday(d1)) % 7 + 7 * (k - 1) };
     let on = sun(3, 2) * 86400 + 2 * 3600 - std * 3600;
     let off = sun(11, 1) * 86400 + 2 * 3600 - (std + 1) * 3600;
-    let l = s + (std + if s >= on && s < off { 1 } else { 0 }) * 3600;
-    (weekday(l.div_euclid(86400)), l.rem_euclid(86400) / 60)
+    s + (std + if s >= on && s < off { 1 } else { 0 }) * 3600
 }
 /// 3480 cmeOpen(시카고 일 17:00 ~ 금 16:00 · 매일 16~17시 정비)
 fn cme_open(t: f64) -> bool { let (w, m) = us_local(t, -6); let h = m / 60; match w { 6 => false, 0 => h >= 17, 5 => h < 16, _ => h != 16 } }
@@ -83,6 +87,8 @@ pub struct In<'a> {
     pub sel: Option<&'a str>,
     /// 한 단(styles.css 3009 «max-width 1500»: 표 위 · 상세 아래 -- 한 화면 page.rs 1단 창 ≤ 1500)
     pub one: bool,
+    /// 12-07 주식·ETF 탭(eqs::on)이면 그 종목(아니면 빈 글): 코인 열 4(BTC·ETH 지금 국면·13주 뒤 편향) 접기 + «이 종목과 시장» 상관 줄(시안 C2)
+    pub eq: &'a str,
 }
 impl In<'_> {
     fn ns(&self) -> f64 { self.now / 1000.0 }
@@ -459,12 +465,13 @@ fn key_draw(cx: &mut Cx, key: &Key, mut ky: f64) {
 
 // ── 표(.mt-mx 격자 · 열 9 · 사이 10) ──
 /// 열 왼쪽 · 폭
-struct Cols { x: [f64; 9], w: [f64; 9] }
-fn cols(lw: f64) -> Cols {
-    let w = [(lw - 652.0).max(104.0), 66.0, 118.0, 84.0, 52.0, 52.0, 52.0, 52.0, 96.0];
+struct Cols { x: [f64; 9], w: [f64; 9], eq: bool }
+fn cols(lw: f64, eq: bool) -> Cols {
+    let mut w = [(lw - 652.0).max(104.0), 66.0, 118.0, 84.0, 52.0, 52.0, 52.0, 52.0, 96.0];
+    if eq { w[0] += 4.0 * 62.0; w[4..8].fill(0.0); } // 주식·ETF: 코인 열 4 접기 -- 그 폭(52 + 사이 10)을 이름 칸에
     let mut x = [0.0; 9];
-    for k in 1..9 { x[k] = x[k - 1] + w[k - 1] + 10.0; }
-    Cols { x, w }
+    for k in 1..9 { x[k] = x[k - 1] + w[k - 1] + if w[k - 1] > 0.0 { 10.0 } else { 0.0 }; }
+    Cols { x, w, eq }
 }
 /// 머리 세 줄(26 · 16.5 · 23) → 첫 계열 줄 위
 fn mx_head(cx: &mut Cx, c: &Cols, s: &Value) -> f64 {
@@ -479,7 +486,7 @@ fn mx_head(cx: &mut Cx, c: &Cols, s: &Value) -> f64 {
     cx.t(x, hy, "오늘 24h", MUTED10, 1.0);
     let x = center(cx, "위치(σ)", c.x[3], 84.0);
     cx.t(x, hy, "위치(σ)", MUTED10, 1.0);
-    for (g, s) in [(4, "지금 국면"), (6, "13주 뒤 편향")] {
+    for (g, s) in [(4, "지금 국면"), (6, "13주 뒤 편향")].into_iter().filter(|_| !c.eq) {
         let gw = 114.0;
         let bw = cx.w(s, MUTED10) + 19.0;
         qbtn(cx, c.x[g] + (gw - bw) / 2.0, y1, s, MUTED10, 12.5, 11.875);
@@ -488,13 +495,13 @@ fn mx_head(cx: &mut Cx, c: &Cols, s: &Value) -> f64 {
     cx.t(c.x[8], hy, "수신", MUTED10, 1.0);
     // 머리 2(16.5): 코인 이름
     let y2 = y1 + 26.0;
-    for (k, a) in [(4, "BTC"), (5, "ETH"), (6, "BTC"), (7, "ETH")] { let x = center(cx, a, c.x[k], 52.0); cx.t(x, y2, a, MUTED10, 1.0); }
+    for (k, a) in [(4, "BTC"), (5, "ETH"), (6, "BTC"), (7, "ETH")].into_iter().filter(|_| !c.eq) { let x = center(cx, a, c.x[k], 52.0); cx.t(x, y2, a, MUTED10, 1.0); }
     // 머리 3(23): 합계 -- 아래 테 --line
     let y3 = y2 + 16.5;
     for k in 0..9 { cx.b(c.x[k], y3 + 22.0, c.w[k], 1.0, Col::Line, 1.0, 0.0); }
     let tt = st(11.0, 700, true, 0.0, Col::Good);
     let sp = (cx.m)(" ", 11.0, 600, true);
-    for (k, (kind, a)) in MT_CELLS.iter().enumerate() {
+    for (k, (kind, a)) in MT_CELLS.iter().enumerate().filter(|_| !c.eq) {
         let x = &s[*a];
         let (u, d) = (or0(&x[format!("{kind}_up")]), or0(&x[format!("{kind}_dn")]));
         let (wu, wd) = (cx.w(&u, tt), cx.w(&d, tt));
@@ -537,7 +544,7 @@ fn mx_row(cx: &mut Cx, i: &In, t: &Tbl, n: &str, c: &Cols, y: f64, rh: f64) {
     cx.t(x, gt(mid(11.5), 11.5, 11.5, true), v, vt, 1.0);
     today_cell(cx, i, n, c.x[2], &mid);
     gauge(cx, c.x[3], mid(6.0), num(&r["live"]["z"]));
-    for (k, (kind, a)) in MT_CELLS.iter().enumerate() { tile_of(cx, c.x[4 + k] + 6.0, mid(22.0), t.by(n, kind).filter(|r| r["assets"][*a].is_object()), a); }
+    for (k, (kind, a)) in MT_CELLS.iter().enumerate().filter(|_| !c.eq) { tile_of(cx, c.x[4 + k] + 6.0, mid(22.0), t.by(n, kind).filter(|r| r["assets"][*a].is_object()), a); }
     // 수신 불
     let (fst, lab, _) = feed(i, r, n);
     let dy = mid(8.0);
@@ -823,6 +830,40 @@ fn body_ph(mut cx: Cx, mut out: Out, i: &In, p: &Value, t: &Tbl, w: f64) -> Out 
     out
 }
 
+/// 12-07 주식·ETF 시안 C2 «M»: 이 종목과 시장(60일 · 1분 수익 상관) 타일 4 → 끝 y. ponytail: 값은 예시(손 표) -- 원천 = rtresearch macrocand 상관을 서버가 내면 바꾼다
+fn corr_strip(cx: &mut Cx, i: &In, dx: f64, dw: f64, y: f64) -> f64 {
+    let sym = i.eq;
+    let rows: [(&str, f64, &str); 4] = match sym {
+        "spy" => [("S&P 선물", 0.95, "왜 움직이나 = 시장"), ("QQQ", 0.93, "지수끼리"), ("VIX", -0.68, "공포 오르면 내림"), ("10Y 금리", -0.22, "금리 오르면 눌림")],
+        "soxl" => [("나스닥 선물", 0.74, "왜 움직이나 = 시장"), ("QQQ", 0.78, "기술주 따라"), ("SOX 지수", 0.97, "3배 레버리지 원본"), ("VIX", -0.52, "공포 오르면 내림")],
+        _ => [("나스닥 선물", 0.89, "왜 움직이나 = 시장"), ("SPY", 0.93, "지수끼리"), ("VIX", -0.61, "공포 오르면 내림"), ("SOXL", 0.78, "반도체가 끌 때")],
+    };
+    let up = sym.to_uppercase();
+    let ht = st(13.0, 700, false, 0.0, Col::Text);
+    let title = "이 종목과 시장(60일 · 1분 수익 상관)";
+    cx.t(dx, y, title, ht, 1.0);
+    let tg = "서술용 · 예측 증분 0(12-07 탐색) · 값은 예시";
+    let tt = st(10.0, 700, false, 0.0, Col::Amber);
+    let tx0 = dx + cx.w(title, ht) + 10.0;
+    let tw = cx.w(tg, tt) + 12.0;
+    cx.b(tx0, y, tw, 16.0, Col::Amber, 0.12, 3.0);
+    cx.o(tx0, y, tw, 16.0, 1.0, Col::Amber, 0.6, 3.0);
+    cx.t(tx0 + 6.0, y + 2.0, tg, tt, 1.0);
+    let (ty, th, gap) = (y + 28.0, 72.0, 12.0);
+    let w = (dw - 3.0 * gap) / 4.0;
+    for (k, (name, r, why)) in rows.iter().enumerate() {
+        let x = dx + k as f64 * (w + gap);
+        cx.b(x, ty, w, th, Col::White, 0.035, 8.0);
+        cx.o(x, ty, w, th, 1.0, Col::SoftLine, 1.0, 8.0);
+        cx.t(x + 12.0, ty + 10.0, format!("{up} ↔ {name}"), st(11.0, 400, false, 0.0, Col::Muted), 1.0);
+        let v = format!("{}.{}", if *r < 0.0 { "−" } else { "" }, &to_fixed(r.abs(), 2)[2..]);
+        cx.t(x + 12.0, ty + 26.0, v, st(18.0, 700, true, 0.0, if *r < 0.0 { Col::Bad } else { Col::Text }), 1.0);
+        cx.t(x + 12.0, ty + 52.0, *why, st(10.5, 400, false, 0.0, Col::Muted), 1.0);
+    }
+    let ny = ty + th + 12.0;
+    ny + para(cx, dx, ny, dw, &[("«지금 왜 움직이는가»를 읽는 용도 — 60분 변동성 · 15분 방향 예측에는 보탬 0(12-07 Macro 후보 탐색) → 숫자만, 신호 꼬리표 없음".into(), META)], 18.6)
+}
+
 /// 3559 renderMacroTrend → #mtBody(폭 w · 높이 h) 안 그림
 pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let mut cx = Cx { m, v: vec![], k: false };
@@ -847,7 +888,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let auto = 26.0 + 16.5 + 23.0 + 24.5 * t.fams.len() as f64;
     let mx_h = if nat { auto + nrows as f64 * 28.0 } else { wrap_h - 12.0 - key.h }; // .mt-r > * 28(fit1 밖) · fit1 = 남는 높이를 1fr
     key_draw(&mut cx, &key, 10.0 + mx_h + 12.0);
-    let c = cols(lw);
+    let c = cols(lw, !i.eq.is_empty());
     let y = mx_head(&mut cx, &c, &p["summary"]);
     mx_rows(&mut cx, &mut out, i, &t, &c, ((mx_h - auto) / nrows as f64).max(22.0), y);
     // ── 상세 칸 ──
@@ -859,7 +900,8 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     out.det = if i.one { [0.0, dtop + 1.0, w, 0.0] } else { [dx0 + 1.0, 10.0, w - dx0 - 1.0, wrap_h] };
     cx.k = true;
     let y0 = if i.one { dtop + 1.0 + 14.0 } else { 10.0 };
-    let y_end = detail(&mut cx, i, &t, dx, w - dx, y0);
+    let mut y_end = detail(&mut cx, i, &t, dx, w - dx, y0);
+    if !i.eq.is_empty() { y_end = corr_strip(&mut cx, i, dx, w - dx, y_end + 18.0); }
     if nat { // 내용 높이: 두 단 = 표·범례와 상세 중 긴 쪽 · 한 단 = 표·범례 + 16 + 테 + 14 + 상세
         wrap_h = if i.one { y_end - 10.0 } else { left_h.max(y_end - y0) };
         if i.one { out.det[3] = y_end - out.det[1]; } else { out.det[3] = wrap_h; cx.k = false; cx.b(dx0, 10.0, 1.0, wrap_h, Col::SoftLine, 1.0, 0.0); }
@@ -1014,6 +1056,8 @@ pub struct Store {
     pub rows: Vec<(f64, f64, String)>, pub left: f64,
     /// 한 단(In::one) · 지난 본문 높이(Out::h -- 한 화면 fit1 밖 카드 높이)
     pub one: bool, pub h: f64,
+    /// In::eq = 주식·ETF 종목 이름(아니면 빈 글 · lib.rs ui_mt 가 탭마다 넣는다)
+    pub eq: String,
     /// 자료 판: 응답·줄 누르기마다 +1(page.rs 가 같은 판이면 지난 그림을 다시 쓴다)
     pub ver: u64,
 }
@@ -1068,7 +1112,7 @@ impl Store {
     }
     pub fn input(&self, now: f64, tz: i64) -> In<'_> {
         In { now, tz, trend: self.trend.as_ref(), events: self.events.as_ref(), xyz: &self.xyz, xyz_live: self.xyz_live.as_ref(), skew: self.skew,
-             intra: self.intra.as_ref().map(|(a, p)| (*a, p)), treas: self.treas.as_ref().map(|(a, p)| (*a, p)), sel: self.sel.as_deref(), one: self.one }
+             intra: self.intra.as_ref().map(|(a, p)| (*a, p)), treas: self.treas.as_ref().map(|(a, p)| (*a, p)), sel: self.sel.as_deref(), one: self.one, eq: &self.eq }
     }
     /// 줄 누르기(3621: 줄 어디든 -- 왼쪽 표 안) → 다시 짓기
     pub fn click(&mut self, x: f64, y: f64, now: f64) -> bool {
@@ -1091,7 +1135,7 @@ pub(crate) mod t {
     fn bars(v: &Value) -> Vec<[f64; 2]> { v.as_array().into_iter().flatten().map(|b| [f(&b[0]), f(&b[1])]).collect() }
     fn input<'a>(s: &'a Value, xyz: &'a [[f64; 2]]) -> In<'a> {
         In { now: f(&s["now"]) * 1000.0, tz: -540, trend: nn(&s["trend"]), events: nn(&s["events"]), xyz, xyz_live: s["xyz"].get("live").filter(|v| !v.is_null()), skew: 0.0,
-             intra: nn(&s["intra"]).map(|v| (f(&v["at"]), &v["p"])), treas: nn(&s["treas"]).map(|v| (f(&v["at"]), &v["p"])), sel: s["sel"].as_str(), one: false }
+             intra: nn(&s["intra"]).map(|v| (f(&v["at"]), &v["p"])), treas: nn(&s["treas"]).map(|v| (f(&v["at"]), &v["p"])), sel: s["sel"].as_str(), one: false, eq: "" }
     }
     pub(crate) fn wb(wt: f64, mono: bool) -> u16 { if wt == crate::draw::DISPLAY as f64 { 400 } else if mono { if wt >= 600.0 { 700 } else { 400 } } else if wt <= 500.0 { 400 } else if wt < 750.0 { 700 } else { 800 } }
     pub(crate) fn r4(v: &Value) -> [f64; 4] { let a = v.as_array().unwrap(); [f(&a[0]), f(&a[1]), f(&a[2]), f(&a[3])] }

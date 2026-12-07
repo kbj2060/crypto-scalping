@@ -11,6 +11,7 @@
 //! - `rest`      = 바이낸스 테이프의 REST 1분봉 대조(verify_1m)·aggTrades 복구(backfill_1m) -- 기본 꺼짐(main.rs `RTCOLLECT_REST=1`).
 //! - `rest_venue` = OKX ctVal 대조·history-candles 대조·history-trades 복구 · Bybit 1분봉 대조 -- 같은 `rest::Rest` 뼈대, 기본 꺼짐.
 //! 아직 안 옮긴 수집기(저장 형식이 SQLite 가 아닌 것들) = rtcollect/REMAINING.md.
+pub mod alpaca;
 pub mod binance;
 pub mod binance_ctx;
 pub mod bookdepth;
@@ -22,6 +23,7 @@ pub mod cron;
 pub mod depth;
 pub mod net;
 pub mod news;
+pub mod news_judge;
 pub mod hl_ctx;
 pub mod html;
 pub mod iceberg;

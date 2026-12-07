@@ -72,6 +72,18 @@ pub fn chart_if_on(asset: &str) -> Option<Option<(f64, Vec<FpBar>)>> {
 mod t {
     use super::*;
     /// 정답지 = 원본 refreshFootprint1m·fp1mBuild 를 가짜 fetch·시계에서 돌린 것(compare/fp1m_js.mjs) -- 묻는 주소 차례 · 받은 뒤 캔들·봉(시각·OHLC·거래량·칸 수)
+    /// 12-07: 받는 중 코인을 갔다 오면 그 답은 web.rs 가 버린다 -- release(= on_get(None)) 뒤 다시 묻는다(전엔 busy 가 남아 영원히 멈춤)
+    #[test]
+    fn stale_reply_releases() {
+        let mut m = M1 { on: true, ..Default::default() };
+        let mut o = vec![];
+        m.tick(10_000.0, "eth", "", &mut o);
+        m.tick(20_000.0, "eth", "", &mut o);
+        assert_eq!(o.len(), 1, "받는 중");
+        m.on_get(None, "");
+        m.tick(30_000.0, "eth", "", &mut o);
+        assert_eq!(o.len(), 2, "버린 답 뒤 다시 묻는다");
+    }
     #[test]
     fn js_parity() {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("FP1M_JS").unwrap_or_else(|_| format!("{}/compare/fixture/fp1m_js.json", env!("CARGO_MANIFEST_DIR")))).unwrap()).unwrap();

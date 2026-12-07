@@ -42,8 +42,7 @@ const MAKER_BP: f64 = 2.0;
 const TAKER_BP: f64 = 5.0;
 const REBALANCE_BAND: f64 = 0.25;
 
-pub const MARKET_SYMBOLS: [(&str, &str); 9] = [("eth", "ETHUSDT"), ("sol", "SOLUSDT"), ("btc", "BTCUSDT"), ("xrp", "XRPUSDT"), ("hype", "HYPEUSDT"),
-    ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("skhynix", "SKHYNIXUSDT"), ("mu", "MUUSDT")];
+pub const MARKET_SYMBOLS: [(&str, &str); 5] = [("eth", "ETHUSDT"), ("btc", "BTCUSDT"), ("soxl", "SOXLUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")]; // 2026-12-07 5종목
 
 pub fn market_symbol(asset: &str) -> Option<&'static str> {
     MARKET_SYMBOLS.iter().find(|x| x.0 == asset).map(|x| x.1)
@@ -493,17 +492,17 @@ impl Desk {
     /// 코인 → 주문 심볼(MANUAL_EXEC_SYMBOLS).
     pub fn exec_symbol(&self, asset: &str) -> Option<String> {
         match asset {
+            // 2026-12-07 5종목 -- sol·xrp·sndk 주문 닫음
             "eth" => Some(self.w.eth_symbol.clone()),
-            "sol" => Some("SOLUSDC".into()),
-            "xrp" => Some("XRPUSDC".into()),
             "btc" => Some("BTCUSDC".into()),
-            "sndk" => Some("SNDKUSDT".into()),
             "soxl" => Some("SOXLUSDT".into()),
+            "qqq" => Some("QQQUSDT".into()), // 2026-12-07 사용자 «나머지 작업 진행» -- 주식 선물이라 SOXL 처럼 주문 심볼 = 시세 심볼(USDT)
+            "spy" => Some("SPYUSDT".into()),
             _ => None,
         }
     }
     pub fn exec_symbols(&self) -> Vec<String> {
-        ["eth", "sol", "xrp", "btc", "sndk", "soxl"].iter().filter_map(|a| self.exec_symbol(a)).collect()
+        ["eth", "btc", "soxl", "qqq", "spy"].iter().filter_map(|a| self.exec_symbol(a)).collect()
     }
 
     /// 주문 심볼(USDC) 중간가 ÷ 화면 심볼(USDT) 중간가. ponytail(원본): 못 읽으면 1(5분봉 감시만 수 bp 어긋남 · P21).

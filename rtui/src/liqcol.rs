@@ -15,8 +15,8 @@ thread_local! { static WIN: std::cell::Cell<u32> = const { std::cell::Cell::new(
 /// 막대 기간(app.js fpLiqWin · 기본 1일)
 pub fn win() -> u32 { WIN.with(|w| w.get()) }
 pub fn set_win(d: u32) { WIN.with(|w| w.set(d)); }
-// 12-05 사용자 «구간분석 옆에 청산맵 켜고 끄는 그림 단추»: 끄면 청산맵(밀도 층·가격축 자)만 안 그린다 -- 청산 프로파일 기둥·기간 단추는 그대로(12-05 사용자 «청산 프로파일까지는 제거하지 말고») · ponytail: 안 기억(새로 열면 켬) -- 기억하려면 localStorage
-thread_local! { static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
+// 12-05 사용자 «구간분석 옆에 청산맵 켜고 끄는 그림 단추»: 끄면 청산맵(밀도 층·가격축 자)만 안 그린다 -- 청산 프로파일 기둥·기간 단추는 그대로(12-05 사용자 «청산 프로파일까지는 제거하지 말고») · 12-07 펜 메모 «디폴트 값을 청산맵 끄기로» = 새로 열면 끔 · ponytail: 안 기억 -- 기억하려면 localStorage
+thread_local! { static SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub fn shown() -> bool { SHOW.with(|s| s.get()) }
 pub fn set_shown(v: bool) { SHOW.with(|s| s.set(v)); }
 /// 기간 단추 [1d][7d][30d](app.js fpColTogEl · placeFpColTog 9316 · styles.css 2593-2603 .fp-col-tog · 원본 1920 실측 1029·176 26/28/35×15):

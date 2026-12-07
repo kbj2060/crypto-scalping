@@ -279,7 +279,9 @@ FLOW_SPECS = {"eth": _flow_spec("eth", FOOTPRINT_BUCKET, 2),
               # 2026-11-02 SOXL(TradFi ETF 선물): 칸 $0.02 = ETH 와 같은 상대 폭(~2.5bp, $80.8) · 테이프 칸 0.01(바이낸스·OKX)의 2배 · 현물 없음
               "soxl": _flow_spec("soxl", 0.01, 2, spot=False),
               # 2026-11-13 SKHYNIX($938)·MU($796): 칸 $0.2 ≈ 2.1~2.5bp(ETH 와 같은 상대 폭) · 테이프 칸(SKHYNIX 0.1 · MU 0.05, 바이낸스·OKX)의 정수배 · 현물 없음
-              "skhynix": _flow_spec("skhynix", 0.1, 2, spot=False), "mu": _flow_spec("mu", 0.05, 2, spot=False)}
+              "skhynix": _flow_spec("skhynix", 0.1, 2, spot=False), "mu": _flow_spec("mu", 0.05, 2, spot=False),
+              # 2026-12-07 사용자 «ETH·BTC·SOXL·QQQ·SPY 5개만»: QQQ($652)·SPY($726) 칸 $0.05 ≈ 0.7~0.8bp · 테이프 칸 0.01 의 5배 · 현물 없음
+              "qqq": _flow_spec("qqq", 0.05, 2, spot=False), "spy": _flow_spec("spy", 0.05, 2, spot=False)}
 # 12-03 칸 폭 1/5 쪽(테이프 칸 배수) -- 사용자 «칸 커버리지가 너무 커 스캘핑에 비효율» · 위 주석의 칸 폭 숫자는 옛 값(상대 폭 근거)
 assert FLOW_SPECS["eth"].snapshot_path == FOOTPRINT_SNAPSHOT_PATH and FLOW_SPECS["eth"].spot_url == SPOT_WS_URL
 

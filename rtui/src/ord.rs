@@ -44,7 +44,7 @@ pub fn line_fmt(v: f64) -> String { loc(v, line_dig(v)) }
 pub fn line_px(v: f64) -> String { to_fixed(v, line_dig(v)) }
 fn acct_px(v: f64) -> String { loc(v, if v.abs() < 10.0 { 4 } else { 2 }) }
 fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
-const LABELS: [(&str, &str, &str); 8] = [("eth", "ETH", "ETHUSDT"), ("sol", "SOL", "SOLUSDT"), ("btc", "BTC", "BTCUSDT"), ("xrp", "XRP", "XRPUSDT"), ("sndk", "SNDK", "SNDKUSDT"), ("soxl", "SOXL", "SOXLUSDT"), ("skhynix", "SKHYNIX", "SKHYNIXUSDT"), ("mu", "MU", "MUUSDT")];
+const LABELS: [(&str, &str, &str); 5] = [("eth", "ETH", "ETHUSDT"), ("btc", "BTC", "BTCUSDT"), ("soxl", "SOXL", "SOXLUSDT"), ("qqq", "QQQ", "QQQUSDT"), ("spy", "SPY", "SPYUSDT")];
 fn label(a: &str) -> Option<(&'static str, &'static str)> { LABELS.iter().find(|l| l.0 == a).map(|l| (l.1, l.2)) }
 /// Date.parse(ISO) -- 시각대 표기 없으면 UTC 로 읽는다(ponytail: 원본은 그때 보는 사람 시계 -- 서버는 늘 +00:00 을 붙인다)
 pub fn date_parse(s: &str) -> f64 {
@@ -1236,6 +1236,8 @@ thread_local! { static ST: std::cell::RefCell<Option<St>> = const { std::cell::R
 pub fn with<R>(f: impl FnOnce(&mut St) -> R) -> Option<R> { ST.with(|s| s.borrow_mut().as_mut().map(f)) }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) }
 pub fn enable(asset: &str, api: &str, now: f64, store: &Value) { ST.with(|s| *s.borrow_mut() = Some(St::new(asset, api, now, store))); }
+/// 앱(rtapp): 다시 잠글 때 주문 층을 끈다(할 일·단추가 사라진다)
+pub fn disable() { ST.with(|s| *s.borrow_mut() = None); }
 pub fn take_out() -> Vec<Value> { with(|s| s.take_out()).unwrap_or_default() }
 /// 1815: 주문 막대(MANAGE)·선 초안·선 확인이 열려 있으면 참(전체화면 [ ] 가 코인을 안 바꾼다)
 pub fn busy() -> bool { with(|s| s.pop.is_some() || s.draft.is_some() || s.edit.as_ref().is_some_and(|e| e.cfm)).unwrap_or(false) }

@@ -84,8 +84,19 @@ pub fn tick(hidden: bool) {
 /// at = 물은 카드 차례(한 화면 · 없으면 0)
 #[wasm_bindgen]
 pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>, url: Option<String>) {
-    if let Some(u) = url.as_deref() { if crate::inp::with(|s| s.stale(&format!("{}|{kind}|{u}", at.unwrap_or(0)))) { return; } } // 코인을 바꾸기 전에 나간 응답(inp.rs · 12-03 요청마다 세대)
+    if let Some(u) = url.as_deref() { if crate::inp::with(|s| s.stale(&format!("{}|{kind}|{u}", at.unwrap_or(0)))) { release(kind); return; } } // 코인을 바꾸기 전에 나간 응답(inp.rs · 12-03 요청마다 세대)
     with_at(at.unwrap_or(0) as usize, |c| crate::route(c, kind, body.as_deref(), date_now()));
+}
+/// 버린 옛 코인 답(inp stale)도 «답 기다림»은 푼다 -- 안 풀면 코인을 오간 뒤 그 칸이 다시 안 묻고 멈춘다(12-07 호가 띠 · 같은 꼴 점검: 1분 풋프린트·버블 테이프·히트맵) ·
+///   각 칸의 «실패» 경로(None)가 기다림만 풀고 받은 것은 그대로 두는 칸만 -- 1단 호가 기둥(bookcol)은 10초 보호가 따로 있고 None 이 그림을 지워서 빼고, 일봉 풋프린트(fpd)는 코인 바꿀 때 set_on 이 비운다
+fn release(kind: &str) {
+    match kind {
+        "Book" | "BookLong" | "BookFine" | "Tilt" => crate::book::on_stale(kind),
+        "TickBars" => crate::tick::release(),
+        "Fp1m" => crate::fp1m::on_get(None, ""),
+        "BbmTape" | "BbmHeatF" | "BbmHeatC" => crate::bbm::on_get(kind, None),
+        _ => {}
+    }
 }
 /// at = 소켓을 연 카드 차례(한 화면 · 허브 주인이면 가격 줄을 나눠 준다)
 #[wasm_bindgen]

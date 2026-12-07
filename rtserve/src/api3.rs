@@ -569,7 +569,7 @@ fn xcvd_merge_write(cfg: &Config, a: &str, path: &std::path::Path, cur: &Map<Str
 
 // ───────────────── /api/flow/heatmap(server.py api_flow_heatmap 4692~4732 · 계산 heatmap.rs · 읽기 raster_read.rs) ─────────────────
 
-const HEATMAP_SYMBOLS: [&str; 8] = ["ethusdt", "btcusdt", "solusdt", "xrpusdt", "sndkusdt", "soxlusdt", "skhynixusdt", "muusdt"]; // server.py:396
+const HEATMAP_SYMBOLS: [&str; 10] = ["ethusdt", "btcusdt", "solusdt", "xrpusdt", "sndkusdt", "soxlusdt", "skhynixusdt", "muusdt", "qqqusdt", "spyusdt"]; // server.py:396
 const HEATMAP_MAX_COLS: i128 = 900; // server.py:397
 
 /// 체결 대조 원천: 그 심볼의 흐름 엔진 풋프린트(허브 칸 · 가격 = round(키 × 칸 폭, dp) · 매수·매도 = round(x, 3) -- 원본은 반올림 전 칸 · 문서 §7-2 실측)
