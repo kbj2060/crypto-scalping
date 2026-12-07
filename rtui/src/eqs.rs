@@ -20,14 +20,14 @@ impl Ph {
 
 fn has(tab: &[(i64, i64, i64)], d: i64) -> bool { tab.iter().any(|&(y, m, dd)| crate::mt::days_civil(y, m, dd) == d) }
 /// 뉴욕 지역 (일 번호, 분)
-fn ny(t: i64) -> (i64, i64) { let l = crate::mt::us_local_s(t as f64, -5); (l.div_euclid(86400), l.rem_euclid(86400) / 60) }
+pub(crate) fn ny(t: i64) -> (i64, i64) { let l = crate::mt::us_local_s(t as f64, -5); (l.div_euclid(86400), l.rem_euclid(86400) / 60) }
 /// 본장 마감(분) -- None = 주말·휴장
-fn close_min(d: i64) -> Option<i64> {
+pub(crate) fn close_min(d: i64) -> Option<i64> {
     let w = (d + 4).rem_euclid(7);
     (w != 0 && w != 6 && !has(&HOLI, d)).then(|| if has(&EARLY, d) { 780 } else { 960 })
 }
 /// 지역 (일, 분) → UTC 초(뉴욕 = UTC−5 또는 −4)
-fn utc(d: i64, m: i64) -> i64 { let u = d * 86400 + m * 60 + 5 * 3600; if ny(u) == (d, m) { u } else { u - 3600 } }
+pub(crate) fn utc(d: i64, m: i64) -> i64 { let u = d * 86400 + m * 60 + 5 * 3600; if ny(u) == (d, m) { u } else { u - 3600 } }
 
 pub fn phase(t: i64) -> Ph {
     let (d, m) = ny(t);
@@ -68,7 +68,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], now_ms: f64) -> crate::fp::S
         let (t0, t1) = (cs[0].time, cs[cs.len() - 1].time + step);
         let x_t = |t: i64| g.ml + ((t - t0) as f64 / step as f64 + g.x0b) * g.slot;
         let (mut t, mut p, mut since) = ((t0 / 300) * 300, phase(t0), t0);
-        let mut seg = |a: i64, b: i64, p: Ph, dim: &mut Vec<Prim>| if p != Ph::Rth { let (xa, xb) = (x_t(a).max(g.ml), x_t(b).min(g.ml + g.cw)); if xb > xa { dim.push(Prim::Rect { x: xa, y: top, w: xb - xa, h: bot - top, c: Col::Rgb(0, 0, 0), a: 0.16, rx: 0.0, clip: Clip::Plot }); } };
+        let seg = |a: i64, b: i64, p: Ph, dim: &mut Vec<Prim>| if p != Ph::Rth { let (xa, xb) = (x_t(a).max(g.ml), x_t(b).min(g.ml + g.cw)); if xb > xa { dim.push(Prim::Rect { x: xa, y: top, w: xb - xa, h: bot - top, c: Col::Rgb(0, 0, 0), a: 0.16, rx: 0.0, clip: Clip::Plot }); } };
         while t < t1 {
             t += 300;
             let q = phase(t);

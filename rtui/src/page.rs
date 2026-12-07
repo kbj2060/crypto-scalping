@@ -557,7 +557,7 @@ impl Page {
                 K::News => { ch.origin = off(l.chart[0], t[2] + l.bdy); if vis(t[2], l.hs[2]) { crate::help::origin(ch.origin); crate::news::ui(ch, ui, now); } drawn.push(("newsBody", [l.chart[0], t[2] + l.bdy, ch.cfg.w_all, ch.cfg.h_all])); }
                 K::Opt => { // 안 보여도 1초마다 그려 높이를 잰다(화면 밖 모양은 테셀레이션에서 버려진다) -- 높이가 Account 자리
                     ch.origin = off(l.x, opt_top);
-                    if vis(opt_top, self.opt_h) || now - self.opt_at >= 1000.0 { self.opt_at = now; crate::help::origin(ch.origin); self.opt_h = ch.ui_opt(ui).max(if l.fit() { l.card_h } else { 0.0 }); ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
+                    if vis(opt_top, self.opt_h) || now - self.opt_at >= 1000.0 { self.opt_at = now; crate::help::origin(ch.origin); self.opt_h = ch.ui_opt(ui, now).max(if l.fit() { l.card_h } else { 0.0 }); ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); }
                     drawn.push(("optCard", [l.x, opt_top, l.w, self.opt_h]));
                 }
                 K::Acc => { ch.origin = off(l.x, acc_top + l.bdy); if vis(acc_top, l.hs[4]) { crate::acc::ui(ch, ui, now); }

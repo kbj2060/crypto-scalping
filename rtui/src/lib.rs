@@ -9,6 +9,7 @@ pub mod bookcol;
 pub mod data;
 pub mod dirs;
 pub mod eqs;
+pub mod eqopt;
 pub mod dirb;
 pub mod fc;
 pub mod draw;
@@ -185,7 +186,9 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
+        let eq = if eqs::on(&self.feed.asset) { self.feed.asset.clone() } else { String::new() };
         let Some(m) = self.feed.mt.as_mut() else { return None };
+        if m.eq != eq { (m.eq, m.drawn) = (eq, 0.0); m.ver += 1; } // 12-07 주식·ETF: 코인 열 접기·상관 줄(mt.rs)
         if m.head {
             let (v, hw, hh) = mt::head(&m.input(now, tz), &measure);
             let all = [0.0, 0.0, hw, hh];
@@ -209,14 +212,15 @@ impl Chart {
         (out.h > 0.0).then(|| { m.h = out.h; out.h })
     }
     /// Option 카드 한 장(feed.opt.on) -- 폭 = cfg.w_all(fill 이면 창) · 사다리 높이 = cfg.h_all(0 이면 1080 창 fitLadderFormula 514) · /api/gex 가 온 시각·가격으로 그린다(원본도 그때만 다시 그린다)
-    pub fn ui_opt(&mut self, ui: &mut egui::Ui) -> f64 {
+    pub fn ui_opt(&mut self, ui: &mut egui::Ui, wall: f64) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
         if let Some(c) = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }) { opt::scope_click((c.x - self.origin.x) as f64, (c.y - self.origin.y) as f64); } // 사다리 범위 칩(5327)
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;
         let c: Vec<(i64, f64)> = f.candles.iter().map(|c| (c.time, c.close)).collect();
-        let i = opt::In { asset: &f.asset, now: f.opt.at, tz: self.cfg.tz_off_min as f64, price: f.opt.px, gex: f.opt.gex.as_ref(), smile: &f.opt.smile, candles: &c,
+        let eq = eqs::on(&f.asset); // 12-07 주식·ETF = 예시 옵션 카드(eqopt) -- /api/gex 를 기다리지 않고 지금 시각·허브 가격
+        let i = opt::In { asset: &f.asset, now: if eq { wall } else { f.opt.at }, tz: self.cfg.tz_off_min as f64, price: if eq { Some(f.price).filter(|p| *p > 0.0) } else { f.opt.px }, gex: f.opt.gex.as_ref(), smile: &f.opt.smile, candles: &c,
                           acct: f.acct.as_ref(),
                           lad: if self.cfg.h_all > 0.0 { self.cfg.h_all } else { 514.0 }, ck: if f.opt.ck > 0.0 { f.opt.ck } else { 0.9 }, hd: f.opt.hd };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
@@ -365,7 +369,7 @@ impl Chart {
         if self.feed.liqx.is_some() && !tabs::on() { self.ui_liqx(ui, now); return None; } // 풋프린트 페이지 «청산» 보기도 liqx 를 든다(liqv.rs)
         if self.feed.rem_only { self.ui_rem(ui, now); return None; }
         if self.feed.mt.is_some() { self.ui_mt(ui, now); return None; }
-        if self.feed.opt.on { self.ui_opt(ui); return None; }
+        if self.feed.opt.on { self.ui_opt(ui, now); return None; }
         if dirb::on() { self.ui_dirb(ui, now); return None; } // 왼쪽 위 «지표 방향» 판(?card=dirb · dirb.rs)
         if news::on() { news::ui(self, ui, now); return None; }
         if acc::on() { acc::ui(self, ui, now); return None; } // Account 카드(?card=acc · acc.rs)
@@ -435,7 +439,7 @@ impl Chart {
         self.add_side_columns(&mut sc, k);
         if let Some((x0, x1)) = sc.g.cols_left() { sc.mirror(&["profile", "liqcol"], x0, x1, &measure); } // 12-03 시안 B: 왼쪽 기둥 좌우 반전(맨 왼쪽 = 청산)
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
-        let sc = if eqs::on(&self.feed.asset) { eqs::add(sc, &c5, now) } else { sc }; // 12-07 주식·ETF 탭만: 장 경계·전일 본장 종가(eqs.rs)
+        let sc = if eqs::on(&self.feed.asset) { eqopt::fp(eqs::add(sc, &c5, now), &c5, now) } else { sc }; // 12-07 주식·ETF 탭만: 장 경계·전일 본장 종가(eqs.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = sc;
         sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다

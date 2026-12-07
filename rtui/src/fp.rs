@@ -299,6 +299,9 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     //   기둥 그리기 코드는 그대로 블록 [ml, ml + lb] 안에 그리고, 좌우 반전은 lib.rs(Scene::mirror)가 한다(맨 왼쪽 = 청산). 1단은 원래 배치.
     let lb = trade_w + 2.0 * dt_w + 2.0 * dt_g;
     let (ml, e_col) = if one { (ml, w - mr - book_w + 6.0) } else { (ml + lb + 8.0, ml + lb + dt_g) }; // e_col = 원본 cBook(기둥 오른쪽 끝 기준)
+    // 12-07 주식·ETF 2단만: 왼쪽 기둥과 플롯 사이 «옵션 감마» 기둥(eqopt::fp ⑦) 자리 -- 플롯이 그만큼 좁아진다(코인 = 0)
+    let gam = if !one && crate::eqs::on(&cfg.unit.to_ascii_lowercase()) { EQ_GAMMA_W } else { 0.0 };
+    let (ml, cw) = (ml + gam, cw - gam);
     let quad_h = if one { 108.0 } else { 172.0 }; // 8791 FP_LIN 이면 172(11-23 108 → 172 -- 리본 22 + CVD 캔들 판)
     let lane_in = if one { 0.0 } else { quad_h + 24.0 }; // 8841
     let ch = if one { h - mt - mb - quad_h - 6.0 } else { h - mt - mb }; // 8842 (LANE_IN 이면 레인은 플롯 안 · 아니면 플롯 아래 LANE_GAP 6)
@@ -338,6 +341,8 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
 /// 9403-9405 fpThin: 창이 12봉 넘고 칸 반쪽이 5px 밑
 /// 12-05 사다리 칸 숫자가 들어가는 봉 폭(숫자 28 + 막대) -- view::fit_qty 도 이 값으로 창을 고른다
 pub const LADDER_NUM_BW: f64 = 56.0;
+/// 12-07 주식·ETF 옵션 감마 기둥 폭(시안 A ⑦)
+pub const EQ_GAMMA_W: f64 = 66.0;
 
 fn fp_thin(bw: f64, slot: f64, window: f64) -> bool {
     let fpc_wc = 3f64.max(8f64.min(slot * 0.14)); // 9403
