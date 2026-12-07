@@ -132,7 +132,7 @@ pub async fn subscribe_owned(url: String, feed: Arc<Mutex<Feed>>, stop: Arc<Atom
 pub async fn subscribe(url: &str, feed: Arc<Mutex<Feed>>, stop: Arc<AtomicBool>) {
     use tokio_tungstenite::tungstenite::Message;
     // 2026-12-07 사용자 «주문·손절 감시가 SOL·XRP·SNDK 가격을 허브에서 받는 것도 제거» -- 5종목(ETH·BTC·SOXL·QQQ·SPY) 중 주문이 열린 ETH·BTC·SOXL 만
-    let symbols = ["ethusdc", "ethusdt", "btcusdc", "btcusdt", "soxlusdt"];
+    let symbols = ["ethusdc", "ethusdt", "btcusdc", "btcusdt", "soxlusdt", "qqqusdt", "spyusdt"];
     let mut wait = 1.0f64;
     let mut said: HashMap<String, f64> = HashMap::new(); // 사유 → 마지막으로 적은 시각
     while !stop.load(Ordering::SeqCst) {

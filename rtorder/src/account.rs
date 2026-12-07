@@ -556,9 +556,9 @@ impl AccountBook {
     /// 조회 대상 심볼 = 시세 심볼(시세만 코인 빼고) + 주문 심볼(원본 dict.fromkeys 순서).
     pub fn symbols(&self) -> Vec<String> {
         let mut v: Vec<String> = vec![];
-        // 2026-12-07 사용자 «주문·손절 감시가 SOL·XRP·SNDK 가격을 허브에서 받는 것도 제거» -- 5종목(ETH·BTC·SOXL·QQQ·SPY) 중 주문이 열린 ETH·BTC·SOXL 만
-        for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT"].iter().map(|s| s.to_string())
-            .chain([self.eth_symbol.clone(), "BTCUSDC".into(), "SOXLUSDT".into()]) {
+        // 2026-12-07 사용자 «주문·손절 감시가 SOL·XRP·SNDK 가격을 허브에서 받는 것도 제거» -- 5종목(ETH·BTC·SOXL·QQQ·SPY)만
+        for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"].iter().map(|s| s.to_string())
+            .chain([self.eth_symbol.clone(), "BTCUSDC".into(), "SOXLUSDT".into(), "QQQUSDT".into(), "SPYUSDT".into()]) {
             if !v.contains(&s) {
                 v.push(s);
             }
@@ -566,7 +566,7 @@ impl AccountBook {
         v
     }
     pub fn exec_symbols(&self) -> Value {
-        json!({"eth": self.eth_symbol, "btc": "BTCUSDC", "soxl": "SOXLUSDT"}) // 2026-12-07 5종목
+        json!({"eth": self.eth_symbol, "btc": "BTCUSDC", "soxl": "SOXLUSDT", "qqq": "QQQUSDT", "spy": "SPYUSDT"}) // 2026-12-07 5종목
     }
     pub async fn produce<R: AccountRest>(&mut self, rest: &mut R) -> Result<Value, String> {
         let quote = if self.eth_symbol.ends_with("USDC") { "USDC" } else { "USDT" };

@@ -8,6 +8,7 @@ pub mod book;
 pub mod bookcol;
 pub mod data;
 pub mod dirs;
+pub mod eqs;
 pub mod dirb;
 pub mod fc;
 pub mod draw;
@@ -434,6 +435,7 @@ impl Chart {
         self.add_side_columns(&mut sc, k);
         if let Some((x0, x1)) = sc.g.cols_left() { sc.mirror(&["profile", "liqcol"], x0, x1, &measure); } // 12-03 시안 B: 왼쪽 기둥 좌우 반전(맨 왼쪽 = 청산)
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
+        let sc = if eqs::on(&self.feed.asset) { eqs::add(sc, &c5, now) } else { sc }; // 12-07 주식·ETF 탭만: 장 경계·전일 본장 종가(eqs.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = sc;
         sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
