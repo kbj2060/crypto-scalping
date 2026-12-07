@@ -43,10 +43,12 @@ pub fn real(o: &Value, now_s: i64, cands: &[(i64, f64)], px: f64) -> Option<Ex> 
     let ks = ks0.iter().rev().map(|k| (k.0 * r, k.1 / gm, k.2 / gm, net_at(k.0) / cm)).collect();
     let lv = |side: &str, i: usize| n(&o["gex"][side][i][0]).map_or(f64::NAN, |k| k * r);
     let cmv = |d: &str| n(&o["cm"][d]["atm"]); // 고정 만기 IV(%) -- {atm, rr, bf}
-    let ivs = [cmv("1"), cmv("7"), cmv("30"), cmv("60")];
-    let any = ivs.iter().flatten().next().copied()?;
-    let ivs = ivs.map(|v| v.unwrap_or(any));
     let exps: Vec<(i64, f64)> = o["expiries"].as_array()?.iter().filter_map(|e| Some(((n(&e["exp_ms"])? / 1000.0) as i64, n(&e["atm_iv"])?))).filter(|e| e.0 > now_s).collect();
+    // 고정 만기 cm 은 25Δ 날개가 받은 범위(±30%) 안이어야 나온다 -- SOXL(IV ~200%)은 7일만 → 빈 칸은 만기별 ATM IV 를 남은 날로 선형 보간(양끝 = 가장 가까운 만기)
+    let pts: Vec<(f64, f64)> = exps.iter().map(|e| ((e.0 - now_s) as f64 / 86400.0, e.1)).collect();
+    if pts.is_empty() { return None; }
+    let at_day = |d: f64| { let j = pts.partition_point(|p| p.0 <= d); if j == 0 { pts[0].1 } else if j == pts.len() { pts[j - 1].1 } else { let (a, b) = (pts[j - 1], pts[j]); a.1 + (b.1 - a.1) * (d - a.0) / (b.0 - a.0) } };
+    let ivs = [("1", 1.0), ("7", 7.0), ("30", 30.0), ("60", 60.0)].map(|(k, d)| cmv(k).unwrap_or_else(|| at_day(d)));
     let rr25 = n(&o["cm"]["7"]["rr"]); // 7일 고정 만기 25Δ 콜−풋
     let g = &o["gamma"];
     Some(Ex { base: idx * r, step, call_wall: lv("pos", 0), put_wall: lv("neg", 0), flip: n(&g["flip"]).map_or(f64::NAN, |f| f * r), gp1: lv("pos", 1), gm1: lv("neg", 1), gm2: lv("neg", 2),
@@ -444,7 +446,7 @@ mod t {
         assert_eq!(e.ks.len(), 3, "±5% 밖(140·170) 뺌");
         assert!((e.ks[0].0 - 155.0 * 0.244).abs() < 1e-9 && (e.call_wall - 155.0 * 0.244).abs() < 1e-9 && e.gm1.is_nan(), "높은 행사가부터 · 없는 레벨 = NaN");
         assert!((e.ks[0].3 - 5.0 / 12.0).abs() < 1e-9, "순 GEX = 곡선 보간(155 = 150~162 의 5/12 × 100) ÷ 최대 절댓값 100");
-        assert_eq!(e.ivs, [50.4, 48.0, 45.0, 50.4]);
+        assert_eq!(e.ivs, [50.4, 48.0, 45.0, 49.0], "빈 60일 = 남은 만기(9.8일 · 49.0) 하나 → 끝값");
         assert!(real(&o, now + 4 * 86400, &[], 37.0).is_none(), "낡으면 예시로");
         let mut c = o.clone();
         c["src"] = "CBOE 지연".into();

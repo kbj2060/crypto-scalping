@@ -56,7 +56,7 @@ fn parse_et(s: &str) -> Option<i64> {
 }
 
 /// 옵션 기호 `<SYM><yymmdd><C|P><행사가×1000 8자리>` → (만기 UTC 초 = 미 동부 16:00, C?, 행사가).
-fn parse_opt(o: &str) -> Option<(i64, bool, f64)> {
+pub(crate) fn parse_opt(o: &str) -> Option<(i64, bool, f64)> {
     let b = o.as_bytes();
     if b.len() < 15 {
         return None;
