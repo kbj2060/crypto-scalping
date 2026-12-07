@@ -12,7 +12,7 @@ use crate::data::num_or_nan as f;
 use serde_json::Value;
 
 /// 5687 DIR4H_ASSETS
-pub const DIR4H: [&str; 3] = ["eth", "sol", "xrp"];
+pub const DIR4H: [&str; 1] = ["eth"];
 /// 글자 폭(글, 크기, 굵기, 고정폭 --font-mono 인가)
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16, bool) -> f64;
 
@@ -465,8 +465,7 @@ pub(crate) mod t {
         assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Radar, Kind::Tex, Kind::DirShort, Kind::PredRec]);
         f.tick(1e6 + 300_000.0, false, false);
         assert!(gets(&mut f).contains(&(Kind::Band, "/api/regime-band".into())));
-        for (a, sym, want) in [("sol", "SOLUSDT", vec!["/api/trend?asset=sol", "/api/dir4h?asset=sol", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=sol", "/api/dir-short?asset=sol", "/api/pred-record"]),
-                               ("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/dir-short?asset=btc", "/api/pred-record"]),
+        for (a, sym, want) in [("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/dir-short?asset=btc", "/api/pred-record"]),
                                ("soxl", "SOXLUSDT", vec!["/api/trend?asset=soxl", "/api/regime-band", "/api/risk-radar", "/api/pred-record"])] {
             let mut g = Feed::new(a, sym, Source::Push, Urls::default(), false);
             g.dirs_only = true;

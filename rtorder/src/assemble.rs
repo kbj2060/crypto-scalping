@@ -42,8 +42,7 @@ const MAKER_BP: f64 = 2.0;
 const TAKER_BP: f64 = 5.0;
 const REBALANCE_BAND: f64 = 0.25;
 
-pub const MARKET_SYMBOLS: [(&str, &str); 11] = [("eth", "ETHUSDT"), ("sol", "SOLUSDT"), ("btc", "BTCUSDT"), ("xrp", "XRPUSDT"), ("hype", "HYPEUSDT"),
-    ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("skhynix", "SKHYNIXUSDT"), ("mu", "MUUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")];
+pub const MARKET_SYMBOLS: [(&str, &str); 5] = [("eth", "ETHUSDT"), ("btc", "BTCUSDT"), ("soxl", "SOXLUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")]; // 2026-12-07 5종목
 
 pub fn market_symbol(asset: &str) -> Option<&'static str> {
     MARKET_SYMBOLS.iter().find(|x| x.0 == asset).map(|x| x.1)
