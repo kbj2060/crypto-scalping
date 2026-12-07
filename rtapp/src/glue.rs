@@ -28,6 +28,12 @@ pub enum Ev { Get { at: usize, kind: String, body: Option<String> }, Ws { at: us
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Link { Wait, Ok, Down, Auth }
 
+/// 새 판(설계 §5): 서버 /rtweb/app/rtapp.ver(판 번호 한 줄)가 이 빌드의 번호(RTAPP_VER · build.sh 가 넣는다)보다 크면 New → 누르면 rtapp.apk 를 받아 Ready(파일)
+#[derive(Clone, PartialEq, Debug)]
+pub enum Upd { No, New, Loading, Ready(std::path::PathBuf), Fail }
+/// 인증 실패(HTML)·없는 파일·같은 판 = 새 판 아님
+pub fn newer(status: u16, body: &str, mine: u64) -> bool { status == 200 && body.trim().parse::<u64>().is_ok_and(|v| v > mine) }
+
 enum Msg { Done { url: String, status: Option<u16>, text: String, why: String }, Ws { at: usize, id: u64, text: String }, WsClose { at: usize, id: u64 } }
 
 pub struct Glue {
@@ -38,6 +44,7 @@ pub struct Glue {
     pub link: Link,
     /// 마지막으로 잘 안 된 답의 까닭(«HTTP 404» · 오류 글) -- 머리 줄 꼬리표 옆에 보인다(폰에는 로그 창이 없다)
     pub why: String,
+    /** 이 빌드의 판 번호(0 = 번호 없는 빌드 -- 새 판을 안 본다) · 새 판 상태 · 마지막으로 본 시각 */ pub ver: u64, pub upd: Upd, upd_at: f64, utx: Sender<Upd>, urx: Receiver<Upd>,
 }
 
 /// 응답 → 카드에 줄 글(웹 접착의 read 와 같은 규칙)
@@ -62,7 +69,45 @@ impl Glue {
         let (tx, rx) = channel();
         let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().new_agent();
         let (itx, irx) = channel();
-        Glue { cfg, agent, tx, rx, ctx, itx, irx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new() }
+        let (utx, urx) = channel();
+        let ver = option_env!("RTAPP_VER").and_then(|v| v.parse().ok()).unwrap_or(0);
+        Glue { cfg, agent, tx, rx, ctx, itx, irx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new(), ver, upd: Upd::No, upd_at: f64::MIN, utx, urx }
+    }
+    /// 매 장: 받기 결과를 거두고, 10분마다 새 판이 있는지 묻는다
+    pub fn upd_check(&mut self, now: f64) {
+        while let Ok(u) = self.urx.try_recv() { self.upd = u; }
+        if self.ver == 0 || self.upd != Upd::No || now - self.upd_at < 600_000.0 { return; }
+        self.upd_at = now;
+        let (agent, tx, ctx, hs, url, mine) = (self.agent.clone(), self.utx.clone(), self.ctx.clone(), self.cfg.headers.clone(), format!("{}/rtweb/app/rtapp.ver", self.cfg.api), self.ver);
+        std::thread::spawn(move || {
+            let mut q = agent.get(&url);
+            for (k, v) in &hs { q = q.header(k, v); }
+            if let Ok(mut r) = q.call() && newer(r.status().as_u16(), &r.body_mut().read_to_string().unwrap_or_default(), mine) { let _ = tx.send(Upd::New); ctx.request_repaint(); }
+        });
+    }
+    /// 새 판 받기(칩을 누른 뒤) → dir/rtapp.apk. 다 받은 뒤에 이름을 바꾼다(반쪽 파일을 설치 화면에 안 넘긴다)
+    /// ponytail: 내용 해시는 안 본다(TLS + 서명이 다른 APK 는 안드로이드가 거절) · 끊기면 처음부터 다시 · 제한 10분
+    pub fn upd_get(&mut self, dir: std::path::PathBuf) {
+        if !matches!(self.upd, Upd::New | Upd::Fail) { return; }
+        self.upd = Upd::Loading;
+        let (agent, tx, ctx, hs, url) = (self.agent.clone(), self.utx.clone(), self.ctx.clone(), self.cfg.headers.clone(), format!("{}/rtweb/app/rtapp.apk", self.cfg.api));
+        std::thread::spawn(move || {
+            let run = || -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+                let mut q = agent.get(&url);
+                for (k, v) in &hs { q = q.header(k, v); }
+                let mut r = q.config().timeout_global(Some(Duration::from_secs(600))).build().call()?;
+                if r.status().as_u16() != 200 { return Err("상태".into()); }
+                let (part, done) = (dir.join("rtapp.apk.part"), dir.join("rtapp.apk"));
+                std::io::copy(&mut r.body_mut().as_reader(), &mut std::fs::File::create(&part)?)?;
+                let mut head = [0u8; 2];
+                std::io::Read::read_exact(&mut std::fs::File::open(&part)?, &mut head)?;
+                if &head != b"PK" { return Err("APK 아님".into()); } // 인증 화면(HTML) 등
+                std::fs::rename(&part, &done)?;
+                Ok(done)
+            };
+            let _ = tx.send(run().map_or(Upd::Fail, Upd::Ready));
+            ctx.request_repaint();
+        });
     }
     /// 코인을 바꿀 때: 오는 중인 답은 버리고(기다리는 카드가 없으면 안 나눠 준다) 소켓은 닫는다(보내는 쪽이 사라지면 스레드가 닫는다)
     pub fn reset(&mut self) { self.waiting.clear(); self.ws.clear(); }
@@ -186,6 +231,45 @@ mod t {
         assert_eq!((body_for("BbmTape", Some(400), ""), body_for("BbmTape", Some(404), "")), (Some("400".into()), None));
         assert_eq!([link_for(None, ""), link_for(Some(403), ""), link_for(Some(302), ""), link_for(Some(200), " <html>"), link_for(Some(200), "{}"), link_for(Some(502), ""), link_for(Some(404), "")],
                    [Some(Link::Down), Some(Link::Auth), Some(Link::Auth), Some(Link::Auth), Some(Link::Ok), Some(Link::Down), None]);
+    }
+
+    /// 새 판: 가짜 서버의 판 번호가 내 것보다 크면 New → 받으면 파일이 그대로 → Ready · 같은 판이면 그대로 No · APK 가 아니면(인증 화면) Fail
+    #[test]
+    fn upd_roundtrip() {
+        assert_eq!([newer(200, "8\n", 7), newer(200, "7", 7), newer(403, "8", 7), newer(200, "<html>", 7)], [true, false, false, false]);
+        let serve = |apk: &'static [u8]| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).unwrap();
+                let q = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body: &[u8] = if q.starts_with("GET /rtweb/app/rtapp.ver ") { b"8\n" } else if q.starts_with("GET /rtweb/app/rtapp.apk ") && q.to_lowercase().contains("x-token: abc") { apk } else { b"" };
+                write!(s, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if body.is_empty() { "404 Not Found" } else { "200 OK" }, body.len()).unwrap();
+                s.write_all(body).unwrap();
+            });
+            Glue::new(Cfg { api: format!("http://127.0.0.1:{port}"), trade_ws: None, headers: headers("X-Token: abc") }, egui::Context::default())
+        };
+        let wait = |g: &mut Glue, want: fn(&Upd) -> bool| { for _ in 0..100 { g.upd_check(0.0); if want(&g.upd) { return; } std::thread::sleep(Duration::from_millis(30)); } panic!("새 판 상태 {:?}", g.upd) };
+        let dir = std::env::temp_dir().join(format!("rtapp-upd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = serve(b"PK\x03\x04apk");
+        g.ver = 8;
+        g.upd_check(0.0);
+        std::thread::sleep(Duration::from_millis(300));
+        g.upd_check(1.0);
+        assert_eq!(g.upd, Upd::No, "같은 판");
+        (g.ver, g.upd_at) = (7, f64::MIN);
+        wait(&mut g, |u| *u == Upd::New);
+        g.upd_get(dir.clone());
+        wait(&mut g, |u| matches!(u, Upd::Ready(_)));
+        assert_eq!(std::fs::read(dir.join("rtapp.apk")).unwrap(), b"PK\x03\x04apk");
+        let mut g = serve(b"<html>login</html>");
+        g.upd = Upd::New;
+        g.upd_get(dir.clone());
+        wait(&mut g, |u| *u == Upd::Fail);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// 가짜 서버 하나로: 토큰 머리가 실린다 · 같은 주소를 두 카드가 물으면 한 번만 가고 둘 다 받는다 · 인증 실패 = 꼬리표

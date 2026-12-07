@@ -37,7 +37,7 @@ pub fn lay(full: Rect, top: f32, bottom: f32) -> Lay {
 /// plot = 지난 장 가격 플롯 자리(여기서 시작한 끌기·휠은 차트 몫 -- 페이지를 안 민다) · demo_now = 합성 카드 자료가 지어진 시각(ms · 낡음 판정이 안 걸리게)
 pub struct Phone { /** 전체화면(가로로 돌려 차트만) · 앱에 바라는 것: 전체화면 켜고 끄기 · 코인 바꾸기(lib.rs 가 하고 비운다) · 코인 고르기 판 열림 */ pub full: bool, pub want_full: Option<bool>, pub want_asset: Option<&'static str>, pub pick: bool,
     /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4], /** 지난 장에 쌓은 구역들(화면 상자 · 카드 자리 → 화면 변환 · 몇째 그림) -- 누르기를 카드 자리로 되돌린다 */ pub taps: Vec<(Rect, egui::emath::TSTransform, usize)>,
-    pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64,
+    pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, pub plot: Rect, pub demo_now: f64, /** 새 판 알림 글(lib.rs 가 채운다) · 눌렀다(lib.rs 가 받아서 설치 화면으로 넘기고 비운다) */ pub upd: Option<&'static str>, pub want_upd: bool,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
     pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 차트를 길게 눌러 캔들 정보를 보는 중 */ pub peek: bool, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
 
@@ -233,6 +233,8 @@ impl Phone {
         let mut x = if word.is_empty() { p.circle_filled(pos2(name.max.x + 13.0, y1 + 1.0), 3.5, rgba(col, 1.0)); name.max.x + 28.0 } else {
             let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
             txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0 };
+        // 새 판 알림: 연결 꼬리표 옆 칩 -- 누르면 받아서 설치 화면으로
+        if let Some(s) = self.upd { let (hit, x1) = chip(ui, x, Rect::from_min_max(pos2(r.min.x, y1 - HIT / 2.0), pos2(r.max.x, y1 + HIT / 2.0)), s, true, "upd"); self.want_upd |= hit; x = x1 + 10.0; }
         if self.tab != 0 {
             if live { // 코인 칩: 보이는 높이 32 · 누르는 자리 48
                 let w = p.layout_no_wrap(unit.clone(), fid(12.5, 700), Color32::WHITE).size().x + 34.0;
@@ -308,7 +310,7 @@ impl Phone {
     fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
         let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, true, "short");
         let (b, _) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, true, "long");
-        if a || b { self.note = Some("주문은 서버에 연결된 뒤에 열립니다"); }
+        if a || b { self.note = Some("주문은 아직 준비 중입니다"); }
     }
 
     /// 도구 줄(엄지 자리): 왼쪽 = 켜고 끄는 칩 · 오른쪽 = LONG·SHORT · 잠긴 단추를 누르면 줄 위에 이유 한 줄

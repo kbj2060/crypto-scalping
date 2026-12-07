@@ -39,6 +39,11 @@ impl App {
         let (now, main) = (now_ms(), &mut self.ph.chart);
         self.ph.now = now;
         l.glue.inp(now);
+        // 새 판(설계 §5): 있으면 머리 줄 칩 → 누르면 받기 → 다 받으면 시스템 설치 화면(취소하면 칩이 남아 다시 누를 수 있다)
+        l.glue.upd_check(now);
+        if std::mem::take(&mut self.ph.want_upd) { l.glue.upd_get(data_dir()); }
+        if let glue::Upd::Ready(p) = &l.glue.upd { install(p); l.glue.upd = glue::Upd::New; }
+        self.ph.upd = match l.glue.upd { glue::Upd::New => Some("새 판 설치"), glue::Upd::Loading => Some("새 판 받는 중…"), glue::Upd::Fail => Some("받기 실패 · 다시"), _ => None };
         for ev in l.glue.poll() {
             match ev {
                 glue::Ev::Get { at, kind, body } => rtui::route(match at { 0 => &mut *main, 1..=3 => &mut side[at - 1], _ => &mut tabs[(at - 4).min(3)] }, &kind, body.as_deref(), now),
@@ -210,7 +215,7 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
-    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     App { ph, live, shot, frames: 0, ime: None }
 }
@@ -249,6 +254,44 @@ fn leave() {
 }
 #[cfg(not(target_os = "android"))]
 fn leave() {}
+
+/// 받은 APK 를 두는 곳(안드로이드 = 앱 files 폴더 -- manifest 의 FileProvider 가 내주는 자리)
+fn data_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "android")]
+    return APP.get().and_then(|a| a.internal_data_path()).unwrap_or_default();
+    #[cfg(not(target_os = "android"))]
+    std::env::temp_dir()
+}
+/// 받은 APK 를 시스템 설치 화면에 넘긴다: FileProvider 주소(manifest «dev.tradingroom.m0.apk») + Intent VIEW. 설치를 누르는 것은 사용자(안드로이드가 조용한 설치를 막는다)
+/// 실패는 조용히 넘긴다(칩이 남아 다시 누를 수 있다) · 폰 실기 확인 전
+#[cfg(target_os = "android")]
+fn install(path: &std::path::Path) {
+    use jni::{JValue, jni_sig, jni_str, objects::JObject};
+    fn go(env: &mut jni::Env, act: &JObject, path: &str) -> jni::errors::Result<()> {
+        let p = env.new_string(path)?;
+        let file = env.new_object(jni_str!("java/io/File"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&p)])?;
+        let auth = env.new_string("dev.tradingroom.m0.apk")?;
+        // 앱 클래스는 FindClass 로 안 잡힌다 -- android-activity 가 이 스레드에 걸어 둔 앱 클래스 로더로
+        let fp = env.load_class(jni_str!("androidx.core.content.FileProvider"))?;
+        let uri = env.call_static_method(fp, jni_str!("getUriForFile"), jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;"), &[JValue::Object(act), JValue::Object(&auth), JValue::Object(&file)])?.l()?;
+        let view = env.new_string("android.intent.action.VIEW")?;
+        let it = env.new_object(jni_str!("android/content/Intent"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&view)])?;
+        let mime = env.new_string("application/vnd.android.package-archive")?;
+        env.call_method(&it, jni_str!("setDataAndType"), jni_sig!("(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;"), &[JValue::Object(&uri), JValue::Object(&mime)])?;
+        env.call_method(&it, jni_str!("addFlags"), jni_sig!("(I)Landroid/content/Intent;"), &[JValue::Int(1)])?; // 1 = FLAG_GRANT_READ_URI_PERMISSION
+        env.call_method(act, jni_str!("startActivity"), jni_sig!("(Landroid/content/Intent;)V"), &[JValue::Object(&it)])?;
+        Ok(())
+    }
+    let Some(app) = APP.get() else { return };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let act = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        if go(env, &act, &path.to_string_lossy()).is_err() { env.exception_clear(); } // 걸린 예외를 두면 다음 JNI 호출에서 앱이 죽는다
+        Ok(())
+    });
+}
+#[cfg(not(target_os = "android"))]
+fn install(_: &std::path::Path) {}
 
 fn options() -> eframe::NativeOptions {
     eframe::NativeOptions {

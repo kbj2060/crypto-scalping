@@ -306,6 +306,16 @@ rtapp/           (새로) 작업공간 구성원
 - 확인: rtui 119 · rtapp 23 통과 · PC 창 캡처(아래 탭 넷 · 날짜 고른 달력). 폰 실기 확인 전.
 - 남은 것: 옵션 주식 판 폰 배치 · «?» 설명(호버 전제)을 폰에서 여는 길.
 
+### 12-07 새 판을 앱 안에서 받아 설치 (사용자 «수정하고 배포하는 즉시 반영되게»)
+
+- 한 명령 `bash rtapp/android/ship.sh` = 빌드 → 서버 `rtui/dist/app/`에 `rtapp.apk`·`rtapp.ver` 올림. rtserve 가 이미 `/rtweb/` 으로 그 폴더를 내주므로 서버 코드는 안 바뀐다.
+- 판 번호 = 빌드 시각(분). `build.sh` 가 `RTAPP_VER` 로 Rust(`glue.rs`)와 gradle(`versionCode`)에 같은 값을 넣는다.
+- 앱: 시작할 때와 10분마다 `rtapp.ver` 를 읽어 제 번호보다 크면 머리 줄에 «새 판 설치» 칩 → 누르면 받아서(`glue.rs` `upd_get`) 시스템 설치 화면에 넘긴다(`lib.rs` `install` · FileProvider). «설치»를 누르는 것은 사용자(안드로이드가 조용한 설치를 막는다).
+- 올리기 전에 스크립트가 인증 없이 `/rtweb/` 이 열리는지 보고, 열리면 멈춘다(APK 안에 접속 Secret).
+- 확인: `glue::t::upd_roundtrip`(가짜 서버 · 같은 판·새 판·받기·APK 아님) · rtapp 24 통과 · arm64 check · gradle 매니페스트 합치기 · PC 창 캡처(칩). 폰에서 설치 화면이 뜨는지는 실기 확인 전.
+- 안 한 것: main 머지 때 저절로 빌드(이 브랜치가 main 에 들어가고, Secret 을 사람 없이 읽을 자리가 정해진 뒤) · 받은 파일 해시 확인 · 이어 받기.
+- 처음 한 번은 이 판을 예전처럼 손으로 깔아야 한다(그 전 판에는 칩이 없다). 처음 누를 때 «이 출처 허용»을 한 번 묻는다.
+
 ## 10. 웹을 고쳤을 때 앱에 옮기기
 
 ### 기준점 (앱에 옮긴 뒤 이 한 줄만 고친다)
@@ -333,7 +343,7 @@ git log --oneline ed080381..origin/main -- rtui/src dashboard/live
 
 1. `cargo test -p rtui --lib`(데스크톱 불변) · `cargo test -p rtapp --lib`
 2. PC 창 캡처로 그 탭을 봄(`rtapp shot <png> 412 915 <탭>`)
-3. `rtapp/android/app/build.gradle` 판 번호 올림 → 사용자 빌드 → 폰 확인
+3. `bash rtapp/android/ship.sh`(사용자 셸 · 빌드해서 서버에 올림) → 폰의 «새 판 설치» 칩 → 폰 확인. 판 번호는 빌드 시각이라 손으로 안 올린다
 4. 위 기준점 줄을 옮긴 main 커밋으로 고침(일부만 옮겼으면 안 옮긴 것을 아래 표에 적음)
 
 ### 일부러 안 옮긴 것
