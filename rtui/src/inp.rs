@@ -624,7 +624,7 @@ fn asset_pop(o: &mut Out, s: &St, more_x: f64, coin: Option<[f64; 2]>, y0: f64, 
     let sr = [px + 12.0, py + 12.0, w - 24.0, 34.0];
     bx(pv, sr[0], sr[1], sr[2], sr[3], if s.light { Col::Rgb(0xdf, 0xe4, 0xee) } else { Col::Rgb(22, 26, 34) }, 1.0, 10.0);
     ol(pv, sr[0], sr[1], sr[2], sr[3], Col::Line, 1.0, 10.0);
-    if s.q.is_empty() { txt(pv, sr[0] + 12.0, sr[1] + 10.0, "코인·주식 검색 (예: nv, sol)", 13.0, 400, Col::Muted, 0.8); }
+    if s.q.is_empty() { txt(pv, sr[0] + 12.0, sr[1] + 10.0, "코인·주식 검색 (예: qqq, soxl)", 13.0, 400, Col::Muted, 0.8); }
     o.search = Some(sr);
     let mut gy = py + 12.0 + 34.0;
     for (name, list) in &groups {

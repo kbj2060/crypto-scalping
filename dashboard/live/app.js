@@ -3334,7 +3334,7 @@ const NEWS_SRC = { theblock: "Block", cointelegraph: "CT", coindesk: "CD", tree:
   financialjuice: "FJ", trumpstruth: "Truth", fed: "Fed", sec: "SEC" };
 const NEWS_SRC_FULL = { theblock: "The Block", cointelegraph: "Cointelegraph", coindesk: "CoinDesk", tree: "Tree News", bwenews: "BWEnews",
   financialjuice: "FinancialJuice", trumpstruth: "Truth Social", fed: "Fed", sec: "SEC" };
-const NEWS_ASSETS = ["ETH", "BTC", "SOL", "XRP", "HYPE", "macro"];
+const NEWS_ASSETS = ["ETH", "BTC", "macro"]; // 12-07 «5개만»
 const newsAsset = (a) => (a === "macro" ? "매크로" : a === "other" ? "기타" : a || "");
 let newsLastFetchAt = 0, latestNews = null;
 const newsView = { relevant: true, coin: false };

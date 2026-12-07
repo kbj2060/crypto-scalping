@@ -24,8 +24,7 @@ const LEV: [i64; 6] = [10, 20, 25, 50, 75, 100];
 const MMR: f64 = 0.005;
 const TIER_GROUPS: [(&str, &[i64]); 4] = [("10", &[10]), ("20~25", &[20, 25]), ("50", &[50]), ("75~100", &[75, 100])];
 /// scripts/coin_config.COIN_CONFIG 순서·binance_symbol(코인 목록 = lake 에 그 코인 청산 폴더가 있는 것).
-pub const COINS: [(&str, &str); 9] = [("eth", "ETHUSDT"), ("btc", "BTCUSDT"), ("sol", "SOLUSDT"), ("xrp", "XRPUSDT"), ("hype", "HYPEUSDT"),
-                                      ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("skhynix", "SKHYNIXUSDT"), ("mu", "MUUSDT")];
+pub const COINS: [(&str, &str); 5] = [("eth", "ETHUSDT"), ("btc", "BTCUSDT"), ("soxl", "SOXLUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")]; // 12-07 사용자 «5개만»(cron 은 아직 파이썬 live_liq_tab 과 같은 목록)
 
 use rtcollect::ob5m::np_sum; // numpy 8192칸 묶음 짝 합
 
