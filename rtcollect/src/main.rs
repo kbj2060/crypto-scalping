@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 
-const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|news_judge|macro_daily|macro_bias|macro_smile";
+const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|news_judge|news_cloud|macro_daily|macro_bias|macro_smile";
 
 fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -105,6 +105,7 @@ fn main() {
             "soxl_weekend" => run_soxl_weekend(),
             "news" => run_news(),
             "news_judge" => run_news_judge(),
+            "news_cloud" => run_news_cloud(),
             "macro_daily" | "macro_bias" => run_macro(&kind),
             "macro_smile" => run_macro_smile(),
             k => die(2, &format!("RTCOLLECT_KIND={k} -- {KINDS}")),
@@ -788,6 +789,27 @@ fn run_news_judge() -> ! {
         let ok = nj::judge_batch(&c, &batch, &mut |t| nj::decide(&agent, &url, t), &mut || now(), &mut |l| println!("{}", l.chars().take(200).collect::<String>()))
             .unwrap_or_else(|e| die(1, &format!("DB: {e}")));
         std::thread::sleep(Duration::from_secs(if !ok { 30 } else if batch.len() == 20 { 1 } else { 5 }));
+    }
+}
+
+/// 뉴스 클라우드 묶음 판정 그림자(docs/news_judge_cloud_design_20261207.md 6-1단계) -- judgments_cloud 에만 쓴다(대시보드·실제 판정 무관).
+/// NEWS_RSS_DB · NEWS_CLOUD_CHAIN(기본 news_judge::CLOUD_CHAIN) · GEMINI_API_KEY·GROQ_API_KEY(supervisor 가 ~/.config/news_judge.env 에서 읽음).
+/// 바깥 호출 = Google·Groq 만(공개 기사 제목·요약) -- 바이낸스와 무관. 한 번 묻기 30초 · 재시도 없음(실패 = 다음 모델).
+fn run_news_cloud() -> ! {
+    use rtcollect::news_judge as nj;
+    let db = db_path("NEWS_RSS_DB", "news_rss.sqlite");
+    let c = nj::connect(&db).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+    nj::connect_cloud(&c).unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+    let chain: Vec<String> = env_s("NEWS_CLOUD_CHAIN", nj::CLOUD_CHAIN).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let agent = rtcollect::rest::agent(Duration::from_secs(30));
+    let now = || (rtbase::wall_s() * 1000.0) as i64;
+    let mut rest = std::collections::HashMap::new();
+    println!("클라우드 그림자 {chain:?} → {} judgments_cloud", db.display());
+    loop {
+        let ok = nj::cloud_step(&c, &chain, &mut rest, &mut |m, t| nj::ask_batch(&agent, m, t, true, 0), &mut || now(),
+                                &mut |l| println!("{}", l.chars().take(200).collect::<String>()))
+            .unwrap_or_else(|e| die(1, &format!("DB: {e}")));
+        std::thread::sleep(Duration::from_secs(if ok { 5 } else { 30 }));
     }
 }
 

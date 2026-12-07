@@ -149,6 +149,152 @@ pub fn decide(agent: &ureq::Agent, url: &str, text: &str) -> Result<Value, AskEr
     v.get("answers").cloned().ok_or_else(|| AskErr::Other("answers 없음".into()))
 }
 
+pub const KINDS: [(&str, &str, &str); 6] = [
+    ("cause", "C", "A new event, decision or announcement that could move markets"),
+    ("price_report", "R", "A report that prices already moved (rose, fell, crashed, hit a high or low)"),
+    ("promo", "P", "A coin project or company promoting its own product, roadmap, listing or partnership"),
+    ("opinion", "O", "Commentary, analysis, interview or market sentiment reading"),
+    ("macro", "M", "Macroeconomy, central banks, rates, inflation, geopolitics"),
+    ("other", "N", "Unrelated to crypto or financial markets"),
+];
+pub const SYS: &str = "You label crypto news headlines. For each headline answer three things.\n\
+btc: the likely short-term effect of this news on the price of Bitcoin (BTC) -- bullish (up), bearish (down) or neutral (no clear effect). \
+News about other coins, tokens or projects usually has no effect on Bitcoin.\n\
+eth: the same for Ether (ETH). News about other coins, tokens or projects usually has no effect on Ether.\n\
+kind: cause = a new event, decision or announcement that could move markets; price_report = a report that prices already moved; \
+promo = a coin project or company promoting its own product, roadmap, listing or partnership; opinion = commentary, analysis or interview; \
+macro = macroeconomy, central banks, rates, inflation, geopolitics; other = unrelated to crypto or financial markets.\n\
+Answer only with JSON.";
+pub fn sign(s: &str) -> &'static str { match s { "bullish" => "+", "bearish" => "-", _ => "0" } }
+pub fn kind_code(s: &str) -> &'static str { KINDS.iter().find(|k| k.0 == s).map_or("N", |k| k.1) }
+
+pub fn post_h(agent: &ureq::Agent, url: &str, body: &Value, hdr: &[(&str, String)]) -> Result<Value, AskErr> {
+    let to = |e: ureq::Error| match e { ureq::Error::Timeout(_) => AskErr::Timeout, e => AskErr::Other(e.to_string()) };
+    let mut q = agent.post(url).header("Content-Type", "application/json");
+    for (k, v) in hdr { q = q.header(*k, v); }
+    let mut r = q.send(body.to_string()).map_err(to)?;
+    let st = r.status().as_u16();
+    let txt = r.body_mut().read_to_string().map_err(to)?;
+    if st != 200 { return Err(AskErr::Other(format!("{st} {}", txt.chars().take(200).collect::<String>()))); }
+    serde_json::from_str(&txt).map_err(|e| AskErr::Other(e.to_string()))
+}
+
+/// OpenAI 호환 채팅 한 번 → JSON 답. rest = "<제공자>:<모델>"
+pub fn oai_chat(agent: &ureq::Agent, rest: &str, sys: &str, user: &str, retries: u64) -> Result<Value, AskErr> {
+    let (prov, model) = rest.split_once(':').ok_or_else(|| AskErr::Other(format!("팔 {rest}")))?;
+    let (url, kv) = match prov {
+        "groq" => ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
+        "gemini" => ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY"),
+        _ => return Err(AskErr::Other(format!("모르는 제공자 {prov}"))),
+    };
+    let key = std::env::var(kv).map_err(|_| AskErr::Other(format!("{kv} 없음")))?;
+    let body = json!({"model": model, "temperature": 0, "response_format": {"type": "json_object"},
+        "messages": [{"role": "system", "content": sys}, {"role": "user", "content": user}]});
+    let mut tries = 0;
+    let r = loop {
+        match post_h(agent, url, &body, &[("Authorization", format!("Bearer {key}"))]) {
+            Err(AskErr::Other(e)) if (e.starts_with("429") || e.starts_with("503")) && tries < retries => { tries += 1; std::thread::sleep(std::time::Duration::from_secs(15 * tries)); }
+            r => break r?,
+        }
+    };
+    let t = r["choices"][0]["message"]["content"].as_str().unwrap_or("");
+    let t = t.rsplit("</thought>").next().unwrap_or(t); // Gemma 는 <thought>…</thought> 뒤에 답
+    let t = match (t.find('{'), t.rfind('}')) { (Some(a), Some(b)) if a < b => &t[a..=b], _ => t.trim() }; // 코드 울타리·앞뒤 글 떼기
+    serde_json::from_str(t).map_err(|e| AskErr::Other(format!("JSON {e} {t}")))
+}
+
+/// 묶음(사전등록 docs/prereg/news_judge_batch_20261207.md): 기사 n건을 번호 붙여 한 번에 → 번호별 {btc, eth, kind[, asset, incident]}
+/// extra = 자산·해킹 두 칸 더 묻기(docs/prereg/news_judge_asset_incident_20261207.md)
+pub const ASSETS: [&str; 7] = ["BTC", "ETH", "SOL", "XRP", "HYPE", "macro", "other"];
+pub fn ask_batch(agent: &ureq::Agent, rest: &str, texts: &[String], extra: bool, retries: u64) -> Result<Vec<Value>, AskErr> {
+    let (more_q, more_f) = if extra {
+        ("\nasset: which asset the news is mainly about -- BTC (Bitcoin, or the crypto market as a whole), ETH (Ethereum / Ether), SOL (Solana), XRP (Ripple / XRP), \
+HYPE (Hyperliquid), macro (macroeconomy, central banks, rates, inflation, geopolitics, commodities), other (other coins, companies or topics).\n\
+incident: true only if the news reports that a hack, exploit, theft of crypto or an outage of a network, exchange or protocol actually happened; warnings and plans are false.",
+         ", \"asset\": \"BTC|ETH|SOL|XRP|HYPE|macro|other\", \"incident\": true|false")
+    } else { ("", "") };
+    let sys = format!("{SYS}{more_q}\nYou will get several numbered headlines. Judge each one on its own. \
+Return exactly {{\"items\": [{{\"n\": 1, \"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"{more_f}}}, ...]}} with one entry per headline, in order.");
+    let user: String = texts.iter().enumerate().map(|(i, t)| format!("[{}] {}\n\n", i + 1, t)).collect();
+    let c = oai_chat(agent, rest, &sys, &user, retries)?;
+    let items = c["items"].as_array().ok_or_else(|| AskErr::Other(format!("모양 {c}")))?;
+    (1..=texts.len()).map(|n| {
+        let v = items.iter().find(|v| v["n"].as_u64() == Some(n as u64)).ok_or_else(|| AskErr::Other(format!("{n}번 없음")))?;
+        (|| {
+            let mut o = json!({"btc": sign(v["btc"].as_str()?), "eth": sign(v["eth"].as_str()?), "kind": kind_code(v["kind"].as_str()?)});
+            if extra {
+                o["asset"] = json!(ASSETS.iter().find(|a| a.eq_ignore_ascii_case(v["asset"].as_str().unwrap_or("")))?);
+                o["incident"] = json!(v["incident"].as_bool().or_else(|| v["incident"].as_str().map(|x| x == "true"))?);
+            }
+            Some(o)
+        })().ok_or_else(|| AskErr::Other(format!("모양 {v}")))
+    }).collect()
+}
+
+// ── 클라우드 묶음 판정(docs/news_judge_cloud_design_20261207.md · 12-07 사용자 «이 설계로 진행») ──
+// 지금은 그림자: judgments_cloud 표에만 쓴다(실제 판정 judgments 는 jevk5 그대로). 질문 = news_eval 의 oaib10a(묶음 10건 + 자산·해킹).
+
+/// 기본 넘겨받기 순서(후보 시험 docs/news_judge_model_swap_result_20261207.md): 4 Hydrogen(하루 20) → 3.5·3.1 Flash Lite(각 500) → Groq gpt-oss(1,000).
+pub const CLOUD_CHAIN: &str = "gemini:gemini-4-hydrogen,gemini:gemini-3.5-flash-lite,gemini:gemini-3.1-flash-lite,groq:openai/gpt-oss-120b";
+pub const CLOUD_BATCH: usize = 10;
+pub const CLOUD_WAIT_MS: i64 = 60_000; // 가장 오래 기다린 기사가 60초면 10건 안 차도 보낸다
+pub const CLOUD_REST_MS: i64 = 10 * 60_000; // 실패한 모델은 10분 쉰다
+pub const CLOUD_LOOKBACK_MS: i64 = 2 * 3600 * 1000; // ponytail: 처음 켤 때 24시간치 몰아 보내 하루 한도를 태우지 않게 최근 2시간만
+
+pub fn connect_cloud(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS judgments_cloud(source TEXT, link TEXT, model TEXT, btc TEXT, eth TEXT, kind TEXT, asset TEXT,
+        incident INTEGER, judged_ms INTEGER, ms INTEGER, wait_ms INTEGER, PRIMARY KEY(source, link))")
+}
+
+/// 클라우드 판정 없는 기사(source, link, 글, 처음 본 시각) -- 오래 기다린 것부터. backfill 은 게시 24시간 안만.
+pub fn cloud_pending(c: &Connection, now_ms: i64, limit: i64) -> rusqlite::Result<Vec<(String, String, String, i64)>> {
+    let mut st = c.prepare_cached("SELECT i.source, i.link, i.title, i.summary, i.first_seen_ms FROM items i
+        LEFT JOIN judgments_cloud j ON j.source = i.source AND j.link = i.link
+        WHERE j.link IS NULL AND i.first_seen_ms >= ? AND (i.backfill = 0 OR coalesce(i.pub_ms, i.first_seen_ms) >= ?)
+        ORDER BY i.first_seen_ms LIMIT ?")?;
+    let rows = st.query_map(params![now_ms - CLOUD_LOOKBACK_MS, now_ms - BACKFILL_MAX_AGE_MS, limit], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            r.get::<_, Option<String>>(3)?.unwrap_or_default(), r.get::<_, i64>(4)?))
+    })?;
+    rows.map(|r| r.map(|(s, l, t, m, f)| (s, l, text_of(&t, &m), f))).collect()
+}
+
+/// 한 번 돌기: 빈 글은 skip:empty · 10건 찼거나 60초 기다렸으면 순서대로 물어 처음 성공한 모델 답을 쓴다.
+/// 실패한 모델은 rest(모델→다시 쓸 시각)에 10분. 반환 = 보낸 묶음을 아무도 못 받았으면 false(기사는 남는다).
+pub fn cloud_step(c: &Connection, chain: &[String], rest: &mut std::collections::HashMap<String, i64>,
+                  ask: &mut dyn FnMut(&str, &[String]) -> Result<Vec<Value>, AskErr>, now_ms: &mut dyn FnMut() -> i64,
+                  log: &mut dyn FnMut(String)) -> rusqlite::Result<bool> {
+    let now = now_ms();
+    let mut items = Vec::new();
+    for it in cloud_pending(c, now, 50)? {
+        if has_content(&it.2) { items.push(it) } else {
+            c.execute("INSERT OR REPLACE INTO judgments_cloud(source, link, model, judged_ms) VALUES(?,?,'skip:empty',?)", params![it.0, it.1, now])?;
+        }
+        if items.len() == CLOUD_BATCH { break; }
+    }
+    if items.is_empty() || (items.len() < CLOUD_BATCH && now - items[0].3 < CLOUD_WAIT_MS) { return Ok(true); }
+    let texts: Vec<String> = items.iter().map(|i| i.2.clone()).collect();
+    for m in chain.iter().filter(|m| rest.get(*m).is_none_or(|&t| t <= now)).collect::<Vec<_>>() {
+        let t0 = now_ms();
+        match ask(m, &texts) {
+            Ok(ans) => {
+                let done = now_ms();
+                for ((source, link, _, seen), a) in items.iter().zip(&ans) {
+                    c.execute("INSERT OR REPLACE INTO judgments_cloud VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                              params![source, link, m, a["btc"].as_str(), a["eth"].as_str(), a["kind"].as_str(), a["asset"].as_str(),
+                                      a["incident"].as_bool().map(i64::from), done, done - t0, done - seen])?;
+                }
+                return Ok(true);
+            }
+            Err(e) => {
+                log(format!("클라우드 실패 {m} {}건 {}", texts.len(), format!("{e:?}").chars().take(160).collect::<String>()));
+                rest.insert(m.clone(), now + CLOUD_REST_MS);
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod t {
     use super::*;
@@ -226,5 +372,53 @@ mod t {
         assert_eq!(stall_min(&c, now + BACKFILL_MAX_AGE_MS + 60_000).unwrap(), 0);
         judge_batch(&c, &only("slow"), &mut ok, &mut clk, &mut log).unwrap();
         assert_eq!(stall_min(&c, now + 45 * 60_000).unwrap(), 0);
+    }
+
+    /// 클라우드 그림자: 10건 미만·60초 전엔 안 보냄 · 429 → 다음 모델 + 10분 쉼 · 깨진 답 → 다음 · 다 실패 → 남김 · 실제 judgments 는 안 건드림
+    #[test]
+    fn cloud() {
+        let c = connect(Path::new(":memory:")).unwrap();
+        connect_cloud(&c).unwrap();
+        c.execute_batch("CREATE TABLE items(source, link, title, summary, categories, pub_ms, first_seen_ms, backfill)").unwrap();
+        let now = 10 * BACKFILL_MAX_AGE_MS;
+        for i in 0..3 { ins(&c, &format!("a{i}"), "Some headline words here", Some(now), now, 0); }
+        ins(&c, "img", "[No Title] - Post from October 4, 2026", Some(now), now, 0);
+        ins(&c, "old", "Too old to bother judging", Some(now), now - CLOUD_LOOKBACK_MS - 1, 0);
+        let chain: Vec<String> = CLOUD_CHAIN.split(',').map(String::from).collect();
+        let mut rest = std::collections::HashMap::new();
+        let mut asked = Vec::new();
+        let mut fake = |m: &str, t: &[String]| -> Result<Vec<Value>, AskErr> {
+            asked.push(m.to_string());
+            match m {
+                "gemini:gemini-4-hydrogen" => Err(AskErr::Other("429 quota".into())),
+                "gemini:gemini-3.5-flash-lite" => Err(AskErr::Other("모양 {}".into())),
+                _ => Ok(t.iter().map(|_| json!({"btc": "-", "eth": "0", "kind": "C", "asset": "BTC", "incident": true})).collect()),
+            }
+        };
+        let mut log = |_l: String| {};
+        let mut t = now + 30_000; // 30초: 3건뿐 → 안 보냄
+        assert!(cloud_step(&c, &chain, &mut rest, &mut fake, &mut || t, &mut log).unwrap());
+        t = now + 61_000; // 60초 넘음 → 보냄: hydrogen 429 → 3.5 깨짐 → 3.1 성공
+        assert!(cloud_step(&c, &chain, &mut rest, &mut fake, &mut || t, &mut log).unwrap());
+        let n = |q: &str| c.query_row(q, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(n("SELECT count(*) FROM judgments_cloud WHERE model='gemini:gemini-3.1-flash-lite' AND btc='-' AND incident=1 AND wait_ms=61000"), 3);
+        assert_eq!(n("SELECT count(*) FROM judgments_cloud WHERE model='skip:empty'"), 1);
+        assert_eq!(n("SELECT count(*) FROM judgments_cloud WHERE link='old'"), 0);
+        assert_eq!(n("SELECT count(*) FROM judgments"), 0);
+        // 10분 안에 새 기사 → 쉬는 두 모델은 건너뛰고 3.1 부터 · 10분 뒤엔 hydrogen 부터 다시
+        ins(&c, "b", "Another headline words", Some(now), t, 0);
+        t += 61_000;
+        cloud_step(&c, &chain, &mut rest, &mut fake, &mut || t, &mut log).unwrap();
+        ins(&c, "c", "Third headline words", Some(now), t, 0);
+        t += CLOUD_REST_MS;
+        cloud_step(&c, &chain, &mut rest, &mut fake, &mut || t, &mut log).unwrap();
+        assert_eq!(asked, ["gemini:gemini-4-hydrogen", "gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite",
+                           "gemini:gemini-3.1-flash-lite", "gemini:gemini-4-hydrogen", "gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite"]);
+        // 다 실패 → false · 기사 남음
+        ins(&c, "d", "Fourth headline words", Some(now), t, 0);
+        t += CLOUD_REST_MS + 61_000;
+        let mut down = |_: &str, _: &[String]| -> Result<Vec<Value>, AskErr> { Err(AskErr::Timeout) };
+        assert!(!cloud_step(&c, &chain, &mut rest, &mut down, &mut || t, &mut log).unwrap());
+        assert_eq!(cloud_pending(&c, t, 50).unwrap().len(), 1);
     }
 }
