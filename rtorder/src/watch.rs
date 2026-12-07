@@ -25,6 +25,8 @@ pub const RETRY_SEC: f64 = 30.0; // 정리 실패·조회 실패·청산 실패 
 pub const TP_CANCEL_RETRY_SEC: f64 = 10.0; // 선 발동 전 익절 지정가 취소 실패 -- 계좌 조회(무게 ~50)를 2초마다 반복하지 않게
 pub const LIMIT_REC_MAX_AGE: f64 = 6.0 * 3600.0; // 대기 최대 4시간 + 여유 -- 이보다 오래된 파일은 지금 포지션의 것이 아니다(검증 #3)
 pub const WAIT_SLOTS_MAX: i64 = 10; // ponytail(원본): 대기마다 집행 루프가 3초마다 주문 조회 -- 10개 ≈ 분당 200회. 더 필요하면 올린다
+// 🔴12-07 5종목 정리 때 일부러 남김: asset_of 는 모르는 심볼을 «eth» 로 본다 -- 여기서 SOL·XRP·SNDK 를 빼면 거래소 앱에서 낸 그 종목 체결이
+//   ETH 익절 조각 체결로 읽혀 ETH 포지션을 건드릴 수 있다. 빼려면 asset_of 가 모르는 심볼을 무시하도록 먼저 바꾼다.
 const MARKET_SYMBOLS: [(&str, &str); 11] = [("eth", "ETHUSDT"), ("sol", "SOLUSDT"), ("btc", "BTCUSDT"), ("xrp", "XRPUSDT"), ("hype", "HYPEUSDT"),
     ("sndk", "SNDKUSDT"), ("soxl", "SOXLUSDT"), ("skhynix", "SKHYNIXUSDT"), ("mu", "MUUSDT"), ("qqq", "QQQUSDT"), ("spy", "SPYUSDT")];
 /// 코인 → 주문 심볼(eth 는 환경 `DASHBOARD_MANUAL_EXEC_SYMBOL` -- `Watcher::eth_symbol`). 순서 = 원본 dict 순서(exec_asset_of 가 앞에서부터 찾는다).

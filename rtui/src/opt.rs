@@ -30,7 +30,7 @@ impl crate::feed::Feed {
             Some(v) => {
                 crate::eqopt::set_gex(&v); // 주식 풋프린트 카드(⑥⑦⑧)가 읽는다
                 self.opt.gex = Some(v);
-                if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC", "XRP", "SOL"].contains(&c.as_str())) {
+                if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC"].contains(&c.as_str())) {
                     self.out.push(crate::feed::Req::Get { kind: crate::feed::Kind::Smile, url: format!("{}/api/opt-smile?asset={}", self.urls.api, cur.to_lowercase()) });
                 }
             }
@@ -98,11 +98,9 @@ fn sigma(o: &Value, px: f64, sec: f64) -> Option<f64> { iv(o).filter(|v| *v != 0
 fn front<'a>(o: &'a Value, now: f64) -> Option<&'a Value> { o["expiries"].as_array()?.iter().find(|e| f(&e["exp_ms"]) > now) }
 
 /// 4992~5007 RG_REF · RG_BY(분위 표 · 경계 · 배수 · 설명 키)
-const RG: [(&str, [f64; 13], [f64; 2], [&str; 3], &str); 4] = [
+const RG: [(&str, [f64; 13], [f64; 2], [&str; 3], &str); 2] = [
     ("ETH", [-0.2952, -0.2068, -0.1671, -0.1185, -0.0866, -0.0587, -0.0321, -0.0061, 0.022, 0.0558, 0.1017, 0.1419, 0.2252], [-0.0769, 0.0124], ["0.94", "0.99", "1.02"], "rg"),
-    ("XRP", [-0.2948, -0.2159, -0.1785, -0.1309, -0.0977, -0.0703, -0.0445, -0.0189, 0.0100, 0.0437, 0.0925, 0.1359, 0.2321], [-0.0881, 0.0000], ["0.91", "0.98", "1.02"], "rg_xrp"),
-    ("BTC", [-0.2927, -0.2152, -0.1742, -0.1287, -0.0960, -0.0698, -0.0455, -0.0198, 0.0091, 0.0441, 0.0906, 0.1313, 0.2096], [-0.0870, -0.0010], ["0.90", "1.01", "1.01"], "rg_btc"),
-    ("SOL", [-0.2643, -0.1876, -0.1519, -0.1083, -0.0774, -0.0520, -0.0283, -0.0046, 0.0210, 0.0502, 0.0940, 0.1356, 0.2168], [-0.0687, 0.0121], ["0.89", "0.93", "0.96"], "rg_sol")];
+    ("BTC", [-0.2927, -0.2152, -0.1742, -0.1287, -0.0960, -0.0698, -0.0455, -0.0198, 0.0091, 0.0441, 0.0906, 0.1313, 0.2096], [-0.0870, -0.0010], ["0.90", "1.01", "1.01"], "rg_btc")];
 const RG_Q: [f64; 13] = [1.0, 5.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 95.0, 99.0];
 /// 5009 optRealizedGamma → (값, 분위, 쪽 0 되돌림 · 1 보통 · 2 추세)
 fn rgamma(c: &[(i64, f64)], now_s: f64, refq: &[f64; 13], cut: [f64; 2]) -> Option<(f64, f64, usize)> {
@@ -719,7 +717,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let err = gex.and_then(|g| g.get("error")).filter(|e| !e.is_null()).map(|e| e.as_str().map_or_else(|| crate::srl::js(e), String::from));
     let note_row = |b: &mut Html, s: &str, c: Col| { b.t(17.0, y0 + 3.0 + 7.695, s, 11.0, 400, c, 0.85); };
     let Some(o) = o else {
-        let s = if cur.is_none() { "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC·SOL·XRP · CBOE 미국 상장 주식만)".to_string() } else if let Some(e) = &err { format!("옵션 수집 지연 ({e})") } else { "옵션 불러오는 중…".into() };
+        let s = if cur.is_none() { "이 코인은 옵션을 수집하지 않습니다 (Deribit ETH·BTC · Alpaca SOXL·QQQ·SPY)".to_string() } else if let Some(e) = &err { format!("옵션 수집 지연 ({e})") } else { "옵션 불러오는 중…".into() };
         note_row(&mut b, &s, Col::Muted);
         return Out { html: b.v, svgs: vec![], h: y0 + 3.0 + NOTE + 10.0 + 17.0 };
     };
@@ -754,7 +752,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let rgc = RG.iter().find(|r| r.0 == cur);
     let rg = rgc.and_then(|r| rgamma(i.candles, now / 1000.0, &r.1, r.2));
     let (gtip, gitems) = match (rgc, rg) {
-        (None, _) => ("rg", vec![Kv::Note("ETH·XRP·BTC·SOL 만 검증 — 이 코인은 표시 안 함".into(), Col::Muted)]),
+        (None, _) => ("rg", vec![Kv::Note("ETH·BTC 만 검증 — 이 코인은 표시 안 함".into(), Col::Muted)]),
         (Some(r), None) => (r.4, vec![Kv::Note("5분봉 12시간치 대기".into(), Col::Muted)]),
         (Some(r), Some((v, p, side))) => (r.4, vec![
             kv("12시간 자기상관", format!("{}{} · 2021~24 중 {}%", if v >= 0.0 { "+" } else { "−" }, fx(v.abs(), 3), if p < 50.0 { format!("하위 {}", jr(p).max(1.0)) } else { format!("상위 {}", jr(100.0 - p).max(1.0)) })),
@@ -1087,7 +1085,7 @@ mod t {
         assert!(f.opt.smile.is_empty());
         let mut s = Feed::new("sol", "SOLUSDT", Source::Push, Urls::default(), false);
         s.on_gex(Some(r#"{"available":true,"currencies":{"SOL":{}}}"#), 1.0);
-        assert_eq!(gets(&mut s), vec![(Kind::Smile, "/api/opt-smile?asset=sol".into())], "2026-12-01 SOL 스마일(USDC 선형)");
+        assert!(gets(&mut s).is_empty(), "12-07 5종목: SOL 스마일 끔");
         let mut h = Feed::new("hype", "HYPEUSDT", Source::Push, Urls::default(), false);
         h.on_gex(Some(r#"{"available":true,"currencies":{"HYPE":{}}}"#), 1.0);
         assert!(gets(&mut h).is_empty(), "HYPE 는 스마일 없음");

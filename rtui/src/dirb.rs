@@ -21,7 +21,7 @@ pub struct Line { pub topic: String, pub grade: String, pub dir: f64, pub text: 
 pub struct Read { pub hot: Vec<Line>, pub desc: Vec<Line> }
 
 /// 하락의 결(12-03 사용자 시안 B · /api/trend-tex) -- 검정한 4코인만 · 요란(loud) = 4~12h 되돌림 쪽 · 조용(quiet) = 이어짐 쪽 · 보통·추세 아님 = 없음
-pub const TEX_ASSETS: [&str; 4] = ["eth", "btc", "sol", "xrp"];
+pub const TEX_ASSETS: [&str; 2] = ["eth", "btc"];
 pub struct Tex { pub loud: bool, pub ratio: f64 }
 const TEX_H: f64 = 24.0;
 /// 정시 상태가 2시간 넘게 묵었으면 안 보인다(서버 캐시 10분 + 정시 한 칸 여유)

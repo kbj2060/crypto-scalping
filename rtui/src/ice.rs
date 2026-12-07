@@ -1,5 +1,5 @@
 //! 알림 센터 «전진 검증 중» 아이스버그 칩(?card=ice) -- app.js renderIceChip 5634 · 칸 = 알림 센터 <dialog>(640) 안 section.nc-sec(폭 602 · 1920 화면).
-//! 자료 = /api/iceberg?asset= 30초(5617 refreshIceberg · ETH·XRP 만 묻는다 · 숨으면 안 묻는다) · 받은 시각(_at)으로 나이를 늘린다(age_s + 흐른 초 > 120 = 멈춤).
+//! 자료 = /api/iceberg?asset= 30초(5617 refreshIceberg · ETH 만 묻는다 · 숨으면 안 묻는다) · 받은 시각(_at)으로 나이를 늘린다(age_s + 흐른 초 > 120 = 멈춤).
 //! 자리 = 진짜 index.html 의 알림 센터를 열고 원본 styles.css 로 헤드리스 크로미움에서 잰 값(compare/ice_js.mjs → ice_layout.py → 시험 js_parity).
 //! 안 옮긴 것: 알림 센터의 다른 칸(판정 예정일·구독…) · 풋프린트 육각형(iceMarks) · 좁은 화면 폭.
 //! ponytail: 받기 실패는 HTTP 코드 없이 «fetch_failed»(접착이 실패 응답을 None 으로 준다 -- 원본은 «HTTP 503» 꼴).
@@ -13,7 +13,7 @@ use std::cell::RefCell;
 
 pub const W: f64 = 602.0;
 const POLL_MS: f64 = 30_000.0;
-const ASSETS: [&str; 2] = ["eth", "xrp"]; // 5615 ICE_ASSETS
+const ASSETS: [&str; 1] = ["eth"]; // 5615 ICE_ASSETS(12-07 5종목 -- 예전 xrp)
 
 /// g = /api/iceberg 응답(+ _at = 받은 시각 ms) · now = Date.now()
 pub struct In<'a> { pub g: Option<&'a Value>, pub now: f64 }
@@ -59,11 +59,8 @@ pub fn card(i: &In, m: Measure) -> (Vec<It>, f64) {
     let n: Value = if ok { g["n"].clone() } else { 0.into() };
     let target: Value = if ok { g["target"].clone() } else { 150.into() };
     let js = crate::srl::js;
-    let xrp = ok && target.is_null();
     // 줄(.nc-ice-row flex baseline): strong 13 · 상태 11 · 오른쪽 b mono 13/1
-    let (strong, st, right) = if xrp {
-        ("칸별 아이스버그 · XRP", if stale { "멈춤" } else { "표시 전용" }, format!("24h {}건", g["events"].as_array().map_or(0, Vec::len)))
-    } else { ("칸별 아이스버그", if stale { "멈춤" } else { "검증 중" }, format!("{}/{}", js(&n), js(&target))) };
+    let (strong, st, right) = ("칸별 아이스버그", if stale { "멈춤" } else { "검증 중" }, format!("{}/{}", js(&n), js(&target)));
     let bm = ((13.0 - cont(13.0, true)) / 2.0).floor() + asc(13.0, true);
     let base = asc(13.0, false).max(asc(11.0, false)).max(bm);
     let rh = (base - asc(13.0, false) + cont(13.0, false)).max(base - asc(11.0, false) + cont(11.0, false)).max(base - bm + 13.0);
@@ -77,10 +74,6 @@ pub fn card(i: &In, m: Measure) -> (Vec<It>, f64) {
         for (k, l) in ls.iter().enumerate() { t(v, 0.0, gt(*y + 18.0 * k as f64, 18.0, 12.0), l.clone(), 12.0, 400, false, c); }
         *y += 18.0 * ls.len() as f64 + 6.0;
     };
-    if xrp {
-        para(&mut v, &mut y, "ETH 와 같은 정의를 XRP 0.0001 칸(1틱)에 적용 · 사전등록·판정 없음 · 신호·알림 아님.", Col::Muted);
-        return (v, y - 6.0);
-    }
     let pct = 100f64.min(jr(f(&n) / f(&target) * 100.0));
     v.push(It::B { x: 0.0, y, w: W, h: 4.0, c: Col::Muted, a: 0.2, rad: 2.0, k: false });
     v.push(It::B { x: 0.0, y, w: lu(W * pct / 100.0), h: 4.0, c: Col::Text, a: 0.7, rad: 0.0, k: true }); // 막대 안(overflow hidden)
@@ -170,17 +163,17 @@ mod t {
         assert!(n >= 40, "{n}");
     }
 
-    /// 30초 · 숨으면 · ETH·XRP 밖이면 안 묻는다 · 실패 = fetch_failed(받은 시각 실림)
+    /// 30초 · 숨으면 · ETH 밖이면 안 묻는다 · 실패 = fetch_failed(받은 시각 실림)
     #[test]
     fn poll() {
         let mut s = Store::default();
         let mut o = vec![];
         s.tick(1e9, true, "", "eth", &mut o);
-        s.tick(1e9, false, "", "sol", &mut o);
+        s.tick(1e9, false, "", "btc", &mut o);
         assert!(o.is_empty());
-        s.tick(1e9, false, "", "xrp", &mut o);
-        assert_eq!(o, vec![Req::Get { kind: Kind::Ice, url: "/api/iceberg?asset=xrp".into() }]);
-        s.tick(1e9 + 29_999.0, false, "", "xrp", &mut o);
+        s.tick(1e9, false, "", "eth", &mut o);
+        assert_eq!(o, vec![Req::Get { kind: Kind::Ice, url: "/api/iceberg?asset=eth".into() }]);
+        s.tick(1e9 + 29_999.0, false, "", "eth", &mut o);
         assert_eq!(o.len(), 1);
         s.on_get(None, 5.0);
         assert_eq!(s.g.as_ref().unwrap()["reason"], "fetch_failed");

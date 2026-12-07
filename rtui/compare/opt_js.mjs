@@ -7,7 +7,7 @@ const src = fs.readFileSync(process.env.APP_JS || here + "../../dashboard/live/a
 const fn = (name) => { const i = src.indexOf(`\nfunction ${name}(`); if (i < 0) throw name; return src.slice(i, src.indexOf("\n}\n", i) + 3); };
 const line = (head) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf("\n", i + 1)); };
 const block = (head, end) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf(end, i) + end.length); };
-const body = [line("const helpAttrs = "), ...["RG_REF", "RG_REF_XRP", "RG_REF_BTC", "RG_REF_SOL"].map((k) => block(`const ${k} = `, "]];\n")), block("const RG_BY = ", "} };\n"),
+const body = [line("const helpAttrs = "), ...["RG_REF", "RG_REF_BTC"].map((k) => block(`const ${k} = `, "]];\n")), block("const RG_BY = ", "} };\n"),
   line("const rgWord = "), line("const optIv = "), line("const optQ = "), line("const optUsd = "), line("const optPx = "), line("const optSigma = "), line("const optFront = "),
   line("const optHead = "), line("const optPct = "), line("const optPx1 = "), line("const OPT_MON = "), block("const OPT_SHAPE = ", "};\n"), block("const optColW = ", "\n};\n"),
   ...["fmtNum", "fmtUsdCompact", "escapeHtml", "optRealizedGamma", "optData", "optKst", "optChartK", "optLaneSvg", "optCm", "optAsOf", "optNcdf", "optTouchModel", "optMyLevels",

@@ -9,7 +9,18 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 fn fix() -> (Value, Value) {
-    (serde_json::from_str(include_str!("fixtures/macro_smile_input.json")).unwrap(), serde_json::from_str(include_str!("fixtures/macro_smile_golden.json")).unwrap())
+    let mut gold: Value = serde_json::from_str(include_str!("fixtures/macro_smile_golden.json")).unwrap();
+    // 2026-12-07 5종목: SMILE = eth·btc 만 -- 정답지(원본 4종)에서 XRP·SOL(USDC 선형) 요청·파일을 뺀다.
+    // ponytail: 정답지 생성기(tools/gen_macro_smile_fixture.py)는 그대로 -- 다시 만들 때 SMILE_CURS 를 eth·btc 로 줄이면 이 거르기를 지운다.
+    for g in gold.as_object_mut().unwrap().values_mut() {
+        if let Some(r) = g["requests"].as_array_mut() {
+            r.retain(|u| !u.as_str().unwrap_or("").contains("USDC"));
+        }
+        if let Some(f) = g["files"].as_object_mut() {
+            f.retain(|k, _| k != "opt_smile_xrp.json" && k != "opt_smile_sol.json");
+        }
+    }
+    (serde_json::from_str(include_str!("fixtures/macro_smile_input.json")).unwrap(), gold)
 }
 
 fn fixtures() -> PathBuf {

@@ -8,7 +8,7 @@ const fn = (name) => { const i = src.indexOf(`\nfunction ${name}(`); if (i < 0) 
 const line = (head) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf("\n", i + 1)); };
 const block = (head, end) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf(end, i) + end.length); };
 const body = [line("const DIR4H_ASSETS = "), block("const DIR4H_NOTE = {", "] };\n"), line("const DIRSHORT_ASSETS = "), block("const DIRSHORT_NOTE = {", "] };\n"),
-  line("const dirShortNow = "), line("const dir4hNow = "), line("const TREND_NOTE = "), line("const STOCK_ASSETS = "),
+  line("const dirShortNow = "), line("const dir4hNow = "), line("const STOCK_ASSETS = "),
   line("const helpAttrs = "), line("const mcTipBtn = "), line("const API_TREND_TEX_URL = "),
   ...["prHit", "predXsecHtml", "riskRadarNow", "rrCells", "fcTrendCell", "f1Html", "texCell", "fcRowHtml"].map(fn)].join("\n");
 const N = 1795000000000;   // 지어낸 지금(ms)
@@ -38,15 +38,15 @@ const inputs = [
       pred: { ok: true, coins: { eth: { "15m": rec(B), "1h": rec(B.slice(4)), "4h": rec([1, 0, 1, 1, 1, 0, 1]), band: { n: 30, hit: 21, daily: [["11-20", 4, 3], ["11-21", 6, 2], ["11-22", 10, 5]] } } }, xsec: xsec({}) },
       rb: { ok: true, coins: { eth: rb({}) } }, rr: { ok: true, stale: false, coins: { eth: rr({}) } }, srl: sr({}), tex: tx("loud", 1.998) }),
   S({}),
-  S({ asset: "sol", price: 181.234, trend: trend(-0.6, 1), dir4h: d4({ asset: "sol", signal: -1, pred_bp: -30.2 }), dirShort: ds({ asset: "sol" }),
-      pred: { ok: true, coins: { sol: { "4h": { n: 0, hit: null }, band: rec([0, 0, 1, 0, 0]) } }, xsec: xsec({ n: 0 }) },
-      rb: { ok: true, coins: { sol: rb({ p_trend: 0.55, confidence: 0.1 }) } }, rr: { ok: true, coins: { sol: rr({ price: 180.5, alert: { active: true, minutes_ago: 4 }, ratio60: null, baseline7d_sigma15_pct: null }) } }, tex: tx("quiet", 0.642) }),
+  S({ asset: "btc", price: 181.234, trend: trend(-0.6, 1), dir4h: { ok: false, reason: "unsupported_asset" }, dirShort: ds({ asset: "btc" }),   // 12-07 5종목: 예전 SOL 칸 → BTC
+      pred: { ok: true, coins: { btc: { "4h": { n: 0, hit: null }, band: rec([0, 0, 1, 0, 0]) } }, xsec: xsec({ n: 0 }) },
+      rb: { ok: true, coins: { btc: rb({ p_trend: 0.55, confidence: 0.1 }) } }, rr: { ok: true, coins: { btc: rr({ price: 180.5, alert: { active: true, minutes_ago: 4 }, ratio60: null, baseline7d_sigma15_pct: null }) } }, tex: tx("quiet", 0.642) }),
   S({ asset: "btc", price: 91234.5, trend: trend(0.2, 3, f1([1, -1, 1, 1])), dir4h: { ok: false, reason: "모델 없음" },
       pred: { ok: true, coins: { btc: { band: rec([1, 1, 1, 0, 1, 1]) } }, xsec: { latest: { rel_bp: { BTC: 0.2, ETH: -0.3 } }, n: 0 } },
       rb: { ok: true, coins: { btc: rb({ decided_at_ms: N - 91 * 60e3 }) } }, rr: { ok: true, coins: { btc: rr({ price: 91000, state60: "격함", ratio60: 2.9, sigma60_pct: 0.88, band80_pct: 0.41, band95_pct: 0.63 }) } }, tex: tx("none", 0.741, { r4_bp: 101.7, r24_bp: -8.3 }) }),
-  S({ asset: "xrp", price: 0.61234, trend: trend(-0.2, 2, f1([1, -1, 0, 1])), dir4h: d4({ asset: "xrp", decided_at_ms: N - 15 * 60e3 - 1, signal: 0, pred_bp: -5.5, hist: [] }),
-      pred: { ok: true, coins: { xrp: { "4h": rec([1, 1, 0]), band: rec([0, 1]) } } }, rb: { ok: true, coins: { xrp: rb({ p_trend: 0.2, confidence: 0.6 }) } },
-      rr: { ok: true, stale: true, coins: { xrp: rr({}) } }, tex: tx("mid", 1.03) }),
+  S({ asset: "eth", price: 0.61234, trend: trend(-0.2, 2, f1([1, -1, 0, 1])), dir4h: d4({ asset: "eth", decided_at_ms: N - 15 * 60e3 - 1, signal: 0, pred_bp: -5.5, hist: [] }),
+      pred: { ok: true, coins: { eth: { "4h": rec([1, 1, 0]), band: rec([0, 1]) } } }, rb: { ok: true, coins: { eth: rb({ p_trend: 0.2, confidence: 0.6 }) } },
+      rr: { ok: true, stale: true, coins: { eth: rr({}) } }, tex: tx("mid", 1.03) }),
   S({ asset: "soxl", price: 41.2, trend: trend(0.6, 5), rr: { ok: true, coins: { soxl: rr({ price: 41.0, session: "정규장", sigma60_pct: 1.21, band80_pct: 1.4, band95_pct: 2.2 }) } }, tex: tx("loud", 1.5) }),
   S({ trend: trend(0.2, 3), dir4h: d4({ decided_at_ms: N - 16 * 60e3, pred_bp: 2.1, signal: 0 }), openRev: orv({ entry_ms: N + H }), dirShort: ds({ book: "warm", pred: { "15m": { score: -0.1, pct: 30, signal: 0 }, "1h": { score: 0.2, pct: 75, signal: 0 } } }),
       pred: { ok: true, coins: { eth: {} }, xsec: xsec({ ic: -0.031 }) }, rb: { ok: true, coins: {} }, rr: { ok: true, coins: { eth: rr({ ratio60: 0.5, state60: "조용", baseline7d_sigma15_pct: 0.3 }) } }, srl: sr({ stale: true }), tex: tx("loud", 1.6, { asof: N - 3 * H }) }),
