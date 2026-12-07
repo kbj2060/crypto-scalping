@@ -415,8 +415,8 @@ fn gex_levels(options: &[Value], s: f64, now: f64) -> Value {
     json!({"net": net, "pos": pick(true), "neg": pick(false)})
 }
 
-/// `gamma_flip`(:92-124).
-fn gamma_flip(options: &[Value], s: f64, now: f64) -> Value {
+/// 가격 x 에서의 순 GEX(1% 움직일 때 USD · 콜 + 풋 −) 함수 · 행 수. 쓸 행(만기 전 · iv·미결제 > 0)이 없으면 None.
+fn net_gex(options: &[Value], now: f64) -> Option<(impl Fn(f64) -> f64, usize)> {
     let mut rows = vec![];
     for o in options {
         let Some((exp, call, k)) = o["option"].as_str().and_then(parse_opt) else { continue };
@@ -427,17 +427,23 @@ fn gamma_flip(options: &[Value], s: f64, now: f64) -> Value {
         }
     }
     if rows.is_empty() {
-        return Value::Null;
+        return None;
     }
+    let n = rows.len();
     let sd: Vec<f64> = rows.iter().map(|r| r.1 * r.2.sqrt()).collect();
-    let net = |x: f64| -> f64 {
+    Some((move |x: f64| -> f64 {
         let terms: Vec<f64> = rows.iter().zip(&sd).map(|(r, sd)| {
             let d1 = ((x / r.0).ln() + 0.5 * sd * sd) / sd;
             let g = (-0.5 * d1 * d1).exp() / ((2.0 * std::f64::consts::PI).sqrt() * x * sd);
             r.4 * r.3 * g
         }).collect();
         np_sum(&terms) * MULT * (x * x) * 0.01
-    };
+    }, n))
+}
+
+/// `gamma_flip`(:92-124).
+fn gamma_flip(options: &[Value], s: f64, now: f64) -> Value {
+    let Some((net, n)) = net_gex(options, now) else { return Value::Null };
     let grid: Vec<f64> = linspace(1.0 - 0.30, 1.0 + 0.30, 241).into_iter().map(|g| s * g).collect();
     let v: Vec<f64> = grid.iter().map(|x| net(*x)).collect();
     let now_v = net(s);
@@ -451,7 +457,40 @@ fn gamma_flip(options: &[Value], s: f64, now: f64) -> Value {
     }
     let flip = flip.filter(|f| *f != 0.0);
     json!({"net": pyround(now_v), "regime": if now_v > 0.0 { "long" } else { "short" }, "flip": flip.map(|f| pyround_n(f, 2)),
-           "flip_pct": flip.map(|f| pyround_n((f / s - 1.0) * 100.0, 2)), "n": rows.len()})
+           "flip_pct": flip.map(|f| pyround_n((f / s - 1.0) * 100.0, 2)), "n": n})
+}
+
+/// 주식 화면(rtui eqopt) 덧칸 -- Alpaca 원천만(CBOE 요약은 파이썬 원본과 같아야 해서 안 붙인다).
+///   k = 현재가 ±8% 행사가별 [행사가, 콜 GEX, 풋 GEX](1% 움직일 때 USD · 둘 다 양수) · curve = ±8% 81점 [가격, 순 GEX] ·
+///   front = 맨 앞 만기의 거래량 몫 · 감마(|γ×미결제|) 몫.
+fn eq_extra(options: &[Value], s: f64, now: f64) -> Value {
+    let mut by: Vec<(f64, f64, f64)> = vec![];
+    let (mut first, mut vol, mut gam) = (i64::MAX, vec![], vec![]);
+    for o in options {
+        let Some((exp, call, k)) = o["option"].as_str().and_then(parse_opt) else { continue };
+        if exp as f64 <= now {
+            continue;
+        }
+        first = first.min(exp);
+        let g = fnum(o.get("gamma")) * fnum(o.get("open_interest")) * MULT * s * s * 0.01;
+        vol.push((exp, fnum(o.get("volume"))));
+        gam.push((exp, g.abs()));
+        if (k / s - 1.0).abs() > 0.08 {
+            continue;
+        }
+        let i = by.iter().position(|x| x.0 == k).unwrap_or_else(|| { by.push((k, 0.0, 0.0)); by.len() - 1 });
+        if call { by[i].1 += g } else { by[i].2 += g }
+    }
+    by.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let share = |v: &[(i64, f64)]| {
+        let t: f64 = v.iter().map(|x| x.1).sum();
+        (t > 0.0).then(|| v.iter().filter(|x| x.0 == first).map(|x| x.1).sum::<f64>() / t)
+    };
+    let curve: Vec<Value> = net_gex(options, now).map_or(vec![], |(net, _)| {
+        linspace(s * 0.92, s * 1.08, 81).into_iter().map(|x| json!([pyround_n(x, 3), pyround(net(x))])).collect()
+    });
+    json!({"k": by.iter().map(|(k, c, p)| json!([k, pyround(*c), pyround(*p)])).collect::<Vec<_>>(), "curve": curve,
+           "front": {"exp_ms": (first != i64::MAX).then_some(first * 1000), "vol_share": share(&vol), "gamma_share": share(&gam)}})
 }
 
 /// pandas groupby(strike)[[c, p]].sum() -- 무리마다 Kahan 보정 합(pandas _libs group_sum) · 행사가 오름차순.
@@ -609,7 +648,8 @@ pub fn summarize(data: &Value, now: f64) -> Result<Map<String, Value>, String> {
     let mut out = Map::new();
     out.insert("recorded_at_utc".into(), json!(utc_iso(last, 0)));
     out.insert("currency".into(), data["symbol"].clone());
-    out.insert("src".into(), json!("CBOE 지연"));
+    let src = data["src"].as_str().unwrap_or("CBOE 지연"); // Alpaca 수집기가 «Alpaca 지연»을 싣는다
+    out.insert("src".into(), json!(src));
     out.insert("dvol".into(), Value::Null);
     out.insert("index".into(), json!(s));
     out.insert("rv7".into(), Value::Null);
@@ -639,6 +679,9 @@ pub fn summarize(data: &Value, now: f64) -> Result<Map<String, Value>, String> {
     }
     out.insert("cm".into(), Value::Object(cm));
     out.insert("strikes".into(), strikes(&ch, s));
+    if src.starts_with("Alpaca") {
+        out.insert("eq".into(), eq_extra(&options, s, now));
+    }
     Ok(out)
 }
 

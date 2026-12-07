@@ -28,6 +28,7 @@ impl crate::feed::Feed {
     pub fn on_gex(&mut self, body: Option<&str>, now: f64) {
         match body.and_then(|b| serde_json::from_str::<Value>(b).ok()) {
             Some(v) => {
+                crate::eqopt::set_gex(&v); // 주식 풋프린트 카드(⑥⑦⑧)가 읽는다
                 self.opt.gex = Some(v);
                 if let Some(cur) = cur(&self.asset, self.opt.gex.as_ref()).filter(|c| ["ETH", "BTC", "XRP", "SOL"].contains(&c.as_str())) {
                     self.out.push(crate::feed::Req::Get { kind: crate::feed::Kind::Smile, url: format!("{}/api/opt-smile?asset={}", self.urls.api, cur.to_lowercase()) });

@@ -148,7 +148,9 @@ fn gex_payload(cfg: &Config) -> R<V> {
         Wp { stamp_available: true, bare_missing: true, extra: vec![("currencies", json!({}))], ..Default::default() }, now)?;
     let Value::Object(mut out) = out else { unreachable!() };
     // out.setdefault("currencies", {}).update(json.loads(cboe)["currencies"]) -- (OSError, ValueError, KeyError) 만 삼킨다
-    let cboe = read_text(&lv.join("cboe_option_state.json")).ok_or(()).and_then(|s| py::loads(&s).map_err(|_| ()));
+    // 12-07 Alpaca 무료 지연(rtcollect alpaca_chain) 상태를 그 뒤에 같은 식으로 덮는다(CBOE 는 11-20 부터 403)
+    for f in ["cboe_option_state.json", "alpaca_option_state.json"] {
+    let cboe = read_text(&lv.join(f)).ok_or(()).and_then(|s| py::loads(&s).map_err(|_| ()));
     if let Ok(c) = cboe {
         match py::item(&c, "currencies") {
             Ok(add) => {
@@ -161,6 +163,7 @@ fn gex_payload(cfg: &Config) -> R<V> {
             Err(PyErr(m)) if m.starts_with("KeyError") => {}
             Err(e) => return Err(e),
         }
+    }
     }
     let blk = worker_payload(&lv.join("deribit_block_trades_state.json"), 3.0, "generated_at",
         Wp { stamp_available: true, bare_missing: true, extra: vec![("blocks", json!([]))], ..Default::default() }, now)?;
