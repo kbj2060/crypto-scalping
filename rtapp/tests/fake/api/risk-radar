@@ -1,0 +1,1 @@
+{"ok": true, "stale": false, "coins": {"eth": {"valid": true, "price": 3012.4, "sigma15_pct": 0.21, "band80_pct": 0.34, "band95_pct": 0.52, "baseline7d_sigma15_pct": 0.18, "alert": {"active": false}, "state60": "\ubcf4\ud1b5", "ratio60": 1.12, "sigma60_pct": 0.44}}}

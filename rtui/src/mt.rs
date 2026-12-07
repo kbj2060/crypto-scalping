@@ -595,7 +595,7 @@ fn detail(cx: &mut Cx, i: &In, t: &Tbl, dx: f64, dw: f64, mut y: f64) -> f64 {
     let cells: Vec<(&Value, &str)> = rs.iter().flat_map(|x| ["BTC", "ETH"].into_iter().filter(|a| x["assets"][*a].is_object()).map(move |a| (*x, a))).collect();
     y = why_list(cx, &cells, dx, dw, y) + 12.0;
     if let Some(tk) = today_key(sel) { y = today_fig(cx, i, tk, dx, dw, y); }
-    y = rel_table(cx, &cells, dx, dw, y);
+    y = if crate::plain() { rel_ph(cx, &cells, dx, dw, y) } else { rel_table(cx, &cells, dx, dw, y) };
     for x in &rs { y = overlay_fig(cx, x, dx, dw, y); }
     y + para(cx, dx, y, dw, &[("굵은 선 = 지표 13주 변화(위 = 코인 강세 쪽) · 회색 = 코인 13주 수익 · 52주 안 표준화(모양만) · 표본내 연구(13주 독립 관측 ≈11), 신호 아님".into(), META)], 18.6)
 }
@@ -698,7 +698,7 @@ fn overlay_fig(cx: &mut Cx, x: &Value, dx: f64, dw: f64, y: f64) -> f64 {
     y + 162.0 + 12.0
 }
 /// 꼬리 줄(위 fy): 기준 주 · 원천 실패 · 수신 늦음
-fn tail_line(cx: &mut Cx, i: &In, p: &Value, t: &Tbl, fy: f64) {
+fn tail_line(cx: &mut Cx, i: &In, p: &Value, t: &Tbl, fy: f64, wrap: Option<f64>) -> f64 {
     let week = t.rows.iter().filter_map(|r| r["live"]["week"].as_str().filter(|s| !s.is_empty())).max();
     let errs: Vec<&str> = p["errors"].as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     let late: Vec<&str> = t.names.iter().copied().filter(|n| feed(i, t.prim(n), n).0 == 1).collect();
@@ -709,8 +709,125 @@ fn tail_line(cx: &mut Cx, i: &In, p: &Value, t: &Tbl, fy: f64) {
     let sep = |runs: &mut Vec<(String, St)>, s: String| { match runs.last_mut() { Some(l) if l.1.c == Col::Muted => l.0 += " · ", _ => runs.push((" · ".into(), ft)) } runs.push((s, warn)); };
     if !errs.is_empty() { sep(&mut runs, format!("원천 실패 {}({})", errs.len(), errs.join(", "))); }
     if !late.is_empty() { sep(&mut runs, format!("수신 늦음 {}({})", late.len(), late.join(", "))); }
+    if let Some(w) = wrap { return para(cx, 4.0, fy, w - 8.0, &runs, 16.0); }
     let mut x = 0.0;
     for (s, t) in runs { let ww = cx.w(&s, t); cx.t(x, fy, s, t, 1.0); x += ww; }
+    13.0
+}
+
+// ── 앱(폰) 배치: 지표 한 줄 = 두 줄 블록(윗줄 이름·위치·13주 변화·수신 / 아랫줄 오늘·국면·편향 칸 넷) · 고른 지표의 상세는 그 줄 바로 아래 펼침 ──
+/// 블록 높이(누르는 자리 ≥ 48) · 폭 372 기준 자리: 게이지 왼쪽 · 13주 변화 오른쪽 끝 · 수신 불 · 칸 넷 왼쪽
+const PH_ROW: f64 = 62.0;
+const PH_G: f64 = 136.0;
+const PH_C: f64 = 286.0;
+const PH_F: f64 = 296.0;
+const PH_T: [f64; 4] = [164.0, 214.0, 274.0, 324.0];
+/// 머리: 윗줄 칸 이름 → 아랫줄 칸 이름(오늘 · 지금 국면 · 13주 뒤 편향) → 코인 → 합계. 반환 = 첫 계열 줄 위
+fn head_ph(cx: &mut Cx, w: f64, s: &Value) -> f64 {
+    let hy = gt(8.0, 18.0, 10.0, false);
+    cx.t(4.0, hy, "지표", MUTED10, 1.0);
+    let x = PH_G + (84.0 - cx.w("위치(σ)", MUTED10)) / 2.0;
+    cx.t(x, hy, "위치(σ)", MUTED10, 1.0);
+    let x = PH_C - cx.w("13주 변화", MUTED10);
+    cx.t(x, hy, "13주 변화", MUTED10, 1.0);
+    cx.t(PH_F, hy, "수신", MUTED10, 1.0);
+    let y1 = 32.0;
+    cx.t(4.0, gt(y1 + (26.0 - 16.5) / 2.0, 12.5, 10.0, false), "오늘 24h", MUTED10, 1.0);
+    for (g, lab) in [(0, "지금 국면"), (2, "13주 뒤 편향")] {
+        let bw = cx.w(lab, MUTED10) + 19.0;
+        qbtn(cx, PH_T[g] + (90.0 - bw) / 2.0, y1, lab, MUTED10, 12.5, 11.875);
+        cx.b(PH_T[g], y1 + 23.0, 90.0, 1.0, Col::SoftLine, 1.0, 0.0);
+    }
+    let y2 = y1 + 26.0;
+    for (k, a) in ["BTC", "ETH", "BTC", "ETH"].into_iter().enumerate() { let x = PH_T[k] + (40.0 - cx.w(a, MUTED10)) / 2.0; cx.t(x, y2, a, MUTED10, 1.0); }
+    let y3 = y2 + 16.5;
+    cx.b(0.0, y3 + 22.0, w, 1.0, Col::Line, 1.0, 0.0);
+    let tt = st(11.0, 700, true, 0.0, Col::Good);
+    let sp = (cx.m)(" ", 11.0, 600, true);
+    for (k, (kind, a)) in MT_CELLS.iter().enumerate() {
+        let x = &s[*a];
+        let (u, d) = (or0(&x[format!("{kind}_up")]), or0(&x[format!("{kind}_dn")]));
+        let (wu, wd) = (cx.w(&u, tt), cx.w(&d, tt));
+        let mut x0 = PH_T[k] + (40.0 - (12.0 + wu + sp + 12.0 + wd)) / 2.0;
+        for (dir, n, wn) in [(1, u, wu), (-1, d, wd)] {
+            cx.s(x0, y3 + 2.0, 11.0, 11.0, [14.0, 14.0], true, 1.0, ico(dir, dcol(dir)));
+            cx.t(x0 + 12.0, y3 + 1.0, n, St { c: dcol(dir), ..tt }, 1.0);
+            x0 += 12.0 + wn + sp;
+        }
+    }
+    y3 + 23.0
+}
+fn row_ph(cx: &mut Cx, i: &In, t: &Tbl, n: &str, w: f64, y: f64, open: bool) {
+    let r = t.prim(n);
+    if open { cx.b(0.0, y, w, PH_ROW, Col::White, 0.06, 0.0); cx.b(0.0, y, 2.0, PH_ROW, Col::Accent, 1.0, 0.0); }
+    cx.b(0.0, y, w, 1.0, Col::SoftLine, 1.0, 0.0);
+    let (m1, m2) = (|hh: f64| y + 5.0 + (26.0 - hh) / 2.0, |hh: f64| y + 31.0 + (26.0 - hh) / 2.0);
+    let nt = st(13.0, 600, false, 0.0, Col::Text);
+    cx.t(8.0, m1(16.0), n, nt, 1.0);
+    if truthy(&r["note"]) { let x = 8.0 + cx.w(n, nt); cx.t(x, m1(16.0) + 1.0, "*", st(9.0, 600, false, 0.0, Col::Muted), 1.0); }
+    gauge(cx, PH_G, m1(6.0), num(&r["live"]["z"]));
+    let vt = st(11.5, 600, true, 0.0, Col::Text);
+    let v = mt_fmt(&r["live"]["chg13"], r["unit"].as_str().unwrap_or(""));
+    let x = PH_C - cx.w(&v, vt);
+    cx.t(x, gt(m1(11.5), 11.5, 11.5, true), v, vt, 1.0);
+    let (fst, lab, _) = feed(i, r, n);
+    let (dc, da) = match fst { 0 => (Col::Good, 1.0), 1 => (Col::Bad, 1.0), _ => (Col::Muted, 0.5) };
+    cx.b(PH_F, m1(8.0), 8.0, 8.0, dc, da, 4.0);
+    if fst == 1 { cx.o(PH_F - 3.0, m1(8.0) - 3.0, 14.0, 14.0, 3.0, Col::Bad, 0.22, 7.0); }
+    cx.t(PH_F + 13.0, m1(13.0), lab, st(10.5, 400, false, 0.0, Col::Muted), 1.0);
+    today_cell(cx, i, n, 8.0, &m2);
+    for (k, (kind, a)) in MT_CELLS.iter().enumerate() { tile_of(cx, PH_T[k], m2(22.0), t.by(n, kind).filter(|r| r["assets"][*a].is_object()), a); }
+}
+/// 관계 표를 눕힌 것(폰 폭): 줄 = 항목 여섯 · 열 = 칸(BTC 지금 …)
+fn rel_ph(cx: &mut Cx, cells: &[(&Value, &str)], dx: f64, dw: f64, y: f64) -> f64 {
+    let th = st(10.0, 700, false, 0.0, Col::Muted);
+    let td = st(12.0, 400, true, 0.0, Col::Text);
+    let cw = (dw - 76.0) / cells.len().max(1) as f64;
+    let right = |cx: &Cx, k: usize, s: &str, t: St| dx + 76.0 + cw * (k + 1) as f64 - 4.0 - cx.w(s, t);
+    for (k, (x, a)) in cells.iter().enumerate() { let s = format!("{a} {}", kind_ko(x)); let px = right(cx, k, &s, th); cx.t(px, gt(y, 10.0, 10.0, false), s, th, 1.0); }
+    let heads = ["판정", "ETF 이후 r", "순열 p", "전반 r", "후반 r", "2020–23", "최근 52주"];
+    for (n, h) in heads.iter().enumerate() {
+        let rt = y + 16.5 + 27.0 * n as f64;
+        cx.b(dx, rt, dw, 1.0, Col::SoftLine, 1.0, 0.0);
+        cx.t(dx + 4.0, rt + 6.5, *h, st(11.0, 400, false, 0.0, Col::Muted), 1.0);
+        for (k, (x, a)) in cells.iter().enumerate() {
+            let (v, c) = (&x["assets"][*a], &x["live"]["assets"][*a]);
+            let s = match n { 0 => v["verdict"].as_str().unwrap_or("–").to_string(), 1 => mt_r(&v["r_p3"]), 2 => num(&v["perm_p"]).map_or("–".into(), |q| to_fixed(q, 3)),
+                3 => mt_r(&v["r_first_half"]), 4 => mt_r(&v["r_second_half"]), 5 => mt_r(&v["r_2020_23"]), _ => mt_r(&c["roll52"]) };
+            let t = if n == 0 { St { mono: false, z: 11.0, ..td } } else { td };
+            let px = right(cx, k, &s, t);
+            cx.t(px, rt + 6.0, s, t, 1.0);
+        }
+    }
+    y + 16.0 + 27.0 * heads.len() as f64 + 12.0
+}
+fn body_ph(mut cx: Cx, mut out: Out, i: &In, p: &Value, t: &Tbl, w: f64) -> Out {
+    let open = i.sel.filter(|s| t.names.contains(s));
+    let mut y = head_ph(&mut cx, w, &p["summary"]);
+    for (fname, ns) in &t.fams {
+        cx.t(4.0, gt(y + 14.0, 10.5, 10.5, false), *fname, st(10.5, 700, false, 1.05, Col::Muted), 1.0);
+        y += 30.0;
+        for n in ns {
+            out.rows.push((y, y + PH_ROW, n.to_string()));
+            row_ph(&mut cx, i, t, n, w, y, open == Some(*n));
+            y += PH_ROW;
+            if open == Some(*n) {
+                cx.k = true;
+                let y1 = detail(&mut cx, i, t, 10.0, w - 20.0, y + 12.0) + 16.0;
+                cx.k = false;
+                cx.b(0.0, y, 2.0, y1 - y, Col::Accent, 1.0, 0.0);
+                out.det = [0.0, y, w, y1 - y];
+                y = y1;
+            }
+        }
+    }
+    cx.b(0.0, y, w, 1.0, Col::SoftLine, 1.0, 0.0);
+    let key = key_layout(&cx, w - 8.0);
+    key_draw(&mut cx, &key, y + 14.0);
+    y += 14.0 + key.h + 14.0;
+    y += tail_line(&mut cx, i, p, t, y, Some(w));
+    (out.items, out.sel, out.left, out.h) = (cx.v, open.map(str::to_string), w, y + 14.0);
+    out
 }
 
 /// 12-07 주식·ETF 시안 C2 «M»: 이 종목과 시장(60일 · 1분 수익 상관) 타일 4 → 끝 y. ponytail: 값은 예시(손 표) -- 원천 = rtresearch macrocand 상관을 서버가 내면 바꾼다
@@ -760,6 +877,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
         return out;
     };
     let t = Tbl::new(p, i.sel);
+    if crate::plain() && i.one { return body_ph(cx, out, i, p, &t, w); }
     // 자리: 두 단(1.25fr · 1fr · 사이 28) · 꼬리 줄 13(위 14) · 위 여백 10 -- h ≤ 0 = 내용 높이(fit1 밖: 지표 줄 28 · 상세 = 제 내용) · 한 단 = 표 전폭 · 상세는 아래(사이 16 · 위 테 · 안쪽 14)
     let nat = h <= 0.0 || i.one;
     let lw = if i.one { w } else { (w - 28.0) * 1.25 / 2.25 };
@@ -791,7 +909,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     }
     // ── 꼬리 줄 ──
     cx.k = false;
-    tail_line(&mut cx, i, p, &t, 10.0 + wrap_h + 14.0);
+    tail_line(&mut cx, i, p, &t, 10.0 + wrap_h + 14.0, None);
     out.items = cx.v;
     out.sel = Some(t.sel);
     out.left = lw;
@@ -1000,7 +1118,8 @@ impl Store {
     pub fn click(&mut self, x: f64, y: f64, now: f64) -> bool {
         if x < 0.0 || x > self.left { return false; }
         let Some(n) = self.rows.iter().find(|r| y >= r.0 && y < r.1).map(|r| r.2.clone()) else { return false };
-        self.sel = Some(n);
+        // 앱(폰): 펼친 줄을 다시 누르면 접는다
+        self.sel = if crate::plain() && self.sel.as_deref() == Some(n.as_str()) { None } else { Some(n) };
         self.drawn = now;
         self.ver += 1;
         true
@@ -1219,6 +1338,17 @@ pub(crate) mod t {
         i.one = true;
         let one = body(&i, w, 0.0, &m);
         assert!(one.h > two.h + 300.0 && one.det[1] > two.rows.last().unwrap().1, "한 단 = 상세가 표 아래 {} {:?}", one.h, one.det);
+        // 앱(폰): 줄 = PH_ROW · 안 고르면 접힘 · 고르면 그 줄 바로 아래에 상세가 펼쳐져 뒤 줄이 그만큼 내려간다
+        crate::set_plain(true);
+        i.sel = None;
+        let shut = body(&i, 372.0, 0.0, &m);
+        let n0 = shut.rows[0].2.clone();
+        i.sel = Some(&n0);
+        let open = body(&i, 372.0, 0.0, &m);
+        crate::set_plain(false);
+        assert!(shut.sel.is_none() && shut.det[3] == 0.0 && shut.rows.iter().all(|r| r.1 - r.0 == PH_ROW), "폰: 접힘 {:?}", shut.det);
+        assert!(open.sel.as_deref() == Some(n0.as_str()) && open.det[1] == open.rows[0].1 && open.det[3] > 200.0, "폰: 펼침 {:?}", open.det);
+        assert!((open.rows[1].0 - shut.rows[1].0 - open.det[3]).abs() < 1e-9 && (open.h - shut.h - open.det[3]).abs() < 1e-9, "폰: 뒤 줄이 상세만큼 내려감");
         assert_eq!(one.left, w, "한 단 표 = 전폭");
     }
 

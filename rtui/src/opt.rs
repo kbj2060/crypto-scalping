@@ -190,7 +190,42 @@ impl Html<'_> {
     fn line(&mut self, x: f64, y: f64, w: f64, c: Col) { self.v.push(rc(x, y, w, 1.0, c, 1.0, 0.0)); }
     /// 글 조각 이어 쓰기(한 줄) → 끝 x
     fn run(&mut self, mut x: f64, cy: f64, parts: &[(String, u16, Col)], size: f64) -> f64 { for (s, wt, c) in parts { x += self.t(x, cy, s, size, *wt, *c, 1.0); } x }
+    /// 글 조각 이어 쓰기 · 폭 w 를 넘으면 낱말에서 줄바꿈(줄 높이 lh) → 쓴 줄 수(앱 배치)
+    fn run_wrap(&mut self, x0: f64, cy: f64, w: f64, parts: &[(String, u16, Col)], size: f64, lh: f64) -> f64 {
+        let (mut x, mut n) = (x0, 0.0);
+        for (s, wt, c) in parts { for word in s.split_inclusive(' ') {
+            let ww = (self.m)(word, size, *wt, false);
+            if x > x0 && x + ww > x0 + w { x = x0; n += 1.0; }
+            if !(x == x0 && word.trim().is_empty()) { self.t(x, cy + n * lh, word, size, *wt, *c, 1.0); x += ww; }
+        } }
+        n + 1.0
+    }
 }
+/// 앱(폰) 키-값 칸: 줄 32 · 키와 값이 한 줄에 안 들어가면 값을 아랫줄로 → 칸 높이
+fn kv_ph(b: &mut Html, x: f64, top: f64, w: f64, label: Option<&str>, title: &str, items: &[Kv]) -> f64 {
+    b.line(x, top, w, Col::Line);
+    let mut y = top + SEC_TOP;
+    if let Some(l) = label { b.t(x, y + 6.5, l, 11.0, 800, Col::Muted, 1.0); y += LABEL; }
+    b.q(x, y + 1.703, title);
+    y += H4;
+    for it in items {
+        match it {
+            Kv::Row(key, val, c) => {
+                let s = crate::fp::tnum(val);
+                let two = (b.m)(key, 13.0, 400, false) + 12.0 + (b.m)(&s, 13.0, 700, false) > w;
+                b.t(x, y + 16.0, key, 13.0, 400, Col::Muted, 1.0);
+                let vx = if two { x } else { x + w - (b.m)(&s, 13.0, 700, false) };
+                b.put(vx, y + if two { 37.0 } else { 16.0 }, s, 13.0, 700, *c, 1.0, false);
+                y += if two { 54.0 } else { 32.0 };
+            }
+            Kv::Note(s, c) => { b.t(x, y + 3.0 + 7.695, s, 11.0, 400, *c, 0.85); y += 3.0 + NOTE; }
+        }
+    }
+    y + SEC_BOT - top
+}
+thread_local! { static EQ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 마지막으로 그린 카드가 주식(CBOE) 판인가 -- 앱이 배치를 고른다(주식 판은 아직 폰 배치가 없다)
+pub fn is_eq() -> bool { EQ.with(|c| c.get()) }
 
 /// 키-값 칸 한 줄 · 설명 줄
 enum Kv { Row(String, String, Col), Note(String, Col) }
@@ -261,7 +296,8 @@ fn chips(b: &mut Html, x: f64, y: f64, w: f64, legend: Option<String>) -> f64 {
     for (t, k) in CHIPS {
         let on = k == cur;
         let bw = (b.m)(t, 11.5, 700, false) + 22.0;
-        SCOPE.with(|s| s.borrow_mut().1.push(([bx, y, bw, 26.0], k)));
+        // 앱(폰): 누르는 자리만 위아래로 넓힌다(보이는 칩은 그대로 26)
+        SCOPE.with(|s| s.borrow_mut().1.push((if crate::plain() { [bx - 3.0, y - 9.0, bw + 6.0, 44.0] } else { [bx, y, bw, 26.0] }, k)));
         if on { b.v.push(rc(bx, y, bw, 26.0, OPT, 0.12, 13.0)); }
         b.v.push(if on { round_box(bx, y, bw, 26.0, 13.0, OPT, 0.6) } else { round_box(bx, y, bw, 26.0, 13.0, Col::SoftLine, 1.0) });
         b.t(bx + 11.0, y + 12.25, t, 11.5, 700, if on { OPT } else { Col::Muted }, 1.0);
@@ -709,7 +745,8 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let (x1, y0) = (17.0, 72.0 + i.hd);
     // 머리(.ops-health-head 55 · 아래 선) · 제목 «Option» 17px · 옆 한 줄 = 수집 시각(5103 optHead · 5096 optAsOf)
     b.v.push(rc(17.0, 71.0 + i.hd, cw, 1.0, Col::SoftLine, 1.0, 0.0));
-    let hx = 35.0; // 12-07 펜 메모 «카드 제목 제거» -- 덧말(수집 시각)이 제목 자리
+    let ph = crate::plain() && w <= 420.0; // 앱(폰 폭)
+    let hx = if ph { 17.0 } else { 35.0 }; // 12-07 펜 메모 «카드 제목 제거» -- 덧말(수집 시각)이 제목 자리
     let gex = i.gex;
     let cur = cur(i.asset, gex);
     let g = cur.as_ref().and_then(|c| gex.filter(|g| crate::srl::truthy(&g["available"])).map(|g| &g["currencies"][c.as_str()]));
@@ -729,6 +766,8 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
         if age > 25.0 { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0); }
     }
     let eq = o["src"].is_string(); // 주식(CBOE) 판 -- 5388
+    EQ.with(|c| c.set(eq));
+    let ph = ph && !eq;
     let cur = cur.unwrap();
     let px = i.price.filter(|p| *p != 0.0).unwrap_or(f(&o["index"]));
     let fr = front(o, now);
@@ -782,6 +821,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let (xa, xb, xc, xd) = (x1, x1 + c1 + 28.0, x1 + c1 + 28.0 + c2 + 28.0, x1 + c1 + 28.0 + c2 + 28.0 + c3 + 28.0);
     let (wl, wf) = (c1 + 28.0 + c2, c3 + 28.0 + c4);
     let wlad = c2 + 28.0 + c3;
+    let (c4, wl, wf, wlad) = if ph { (cw, cw, cw, cw) } else { (c4, wl, wf, wlad) }; // 앱: 칸마다 전폭 · 아래로 쌓는다
     // 블록 한 줄 = [시각 auto][10][금액 64][10][다리 1fr]
     let blk_rows: Vec<_> = rows.iter().map(|r| {
         let t = kst(f(&r["ts_ms"]), false);
@@ -818,6 +858,63 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     let blk_min = SEC_TOP + LABEL + 19.0 + if bwarn { 3.0 + NOTE } else { 0.0 } + 4.0 + 33.0 + blk_rows.iter().map(|r| 13.0 + r.4 as f64 * LEGS).sum::<f64>() + SEC_BOT;
     let lane_min = SEC_TOP + 19.0 + 2.0 + lh + SEC_BOT;
     let flow_min = flow.as_ref().map_or(SEC_TOP + SEC_BOT, |q| SEC_TOP + 19.0 + 2.0 + q.0 + SEC_BOT);
+    // 거래 · 심리(블록) -- 칸 왼쪽 xd · 위 t3 · 폭 c4
+    let blk = |b: &mut Html, xd: f64, t3: f64| {
+        b.line(xd, t3, c4, Col::Line);
+        b.t(xd, t3 + SEC_TOP + 6.5, "거래 · 심리", 11.0, 800, Col::Muted, 1.0);
+        let mut y = t3 + SEC_TOP + LABEL;
+        b.q(xd, y, "블록 거래 · 지난 24시간");
+        y += 19.0;
+        if bwarn { y += 3.0; b.t(xd, y + 7.695, "블록 수집 지연 — 아래 목록은 마지막으로 받은 값", 11.0, 400, Col::Amber, 0.85); y += NOTE; }
+        y += 4.0;
+        b.v.push(round_box(xd, y, c4, 33.0, 10.0, Col::SoftLine, 1.0));
+        if blocks.is_empty() { let x = xd + 11.0 + b.tn(xd + 11.0, y + 16.5, "블록 24h ", 12.5, 400, Col::Text, 1.0); b.tn(x, y + 16.5, "0건", 12.5, 700, OPT, 1.0); }
+        else {
+            let tot = num(&bt["sum_by_coin"][cur.as_str()]).unwrap_or_else(|| blocks.iter().fold(0.0, |a, q| a + num(&q["notional_usd"]).unwrap_or(0.0)));
+            let mxb = Some(&bt["max_by_coin"][cur.as_str()]).filter(|v| crate::srl::truthy(v)).unwrap_or_else(|| blocks.iter().copied().reduce(|a, q| if num(&q["notional_usd"]).unwrap_or(0.0) > num(&a["notional_usd"]).unwrap_or(0.0) { q } else { a }).unwrap());
+            let n24 = Some(&bt["n_by_coin"][cur.as_str()]).filter(|v| !v.is_null()).map_or(blocks.len().to_string(), crate::srl::js);
+            let mut x = xd + 11.0;
+            x += b.tn(x, y + 16.5, "블록 24h ", 12.5, 400, Col::Text, 1.0);
+            x += b.tn(x, y + 16.5, &format!("{n24}건 · {}", usd(tot)), 12.5, 700, OPT, 1.0);
+            b.tn(x, y + 16.5, &format!(" · 최대 {} {}", usd(num(&mxb["notional_usd"]).unwrap_or(0.0)), kst(f(&mxb["ts_ms"]), false)), 12.5, 400, Col::Text, 1.0);
+        }
+        y += 33.0;
+        for (t, u, tw, lay, n) in &blk_rows {
+            b.line(xd, y, c4, Col::SoftLine);
+            let c0 = y + 7.0 + LEGS / 2.0;
+            b.tn(xd, c0, t, 12.0, 400, Col::Muted, 1.0);
+            b.tn(xd + tw + 10.0, c0, u, 12.0, 800, OPT, 1.0);
+            for (x, l, s, wt, c) in lay { if s.trim().is_empty() { continue; } b.tn(xd + tw + 84.0 + x, c0 + *l as f64 * LEGS, s, 12.0, *wt, *c, 1.0); }
+            y += 13.0 + *n as f64 * LEGS;
+        }
+    };
+    let lane_leg: [(String, u16, Col); 4] = [("막대".into(), 700, Col::Amber), (" 만기 규모(명목) · pain · P/C(미결제) · ".into(), 400, Col::Muted), ("선".into(), 700, OPT), (" 만기별 ATM IV · KST".into(), 400, Col::Muted)];
+    let flow_leg: Option<Vec<(String, u16, Col)>> = flow.as_ref().map(|_| {
+        let liq: f64 = fl.iter().map(|q| num(&q["liq"]).unwrap_or(0.0)).sum();
+        let tail = format!(" 체결 순델타(24h) 누적 · 테이커 기준{}{}", new_txt(&fl[..fl.len() - 1]).replace(" · 미결제", " · 24h 미결제"), if fl.iter().any(|q| f(&q["liq"]) > 0.0) { format!(" · 강제청산 {}", fx(liq, 0)) } else { String::new() });
+        vec![("콜".into(), 700, Col::Good), (" · ".into(), 400, Col::Muted), ("풋".into(), 700, Col::Bad), (format!(" 매수−매도({cur}) · "), 400, Col::Muted), ("선".into(), 700, OPT), (tail, 400, Col::Muted)]
+    });
+    if ph { // 앱(폰): 지금 → 사다리 → 블록 → 심리 → 실현 감마 → 만기 → 흐름을 한 줄로 쌓는다
+        let mut svgs = vec![];
+        let mut y = y0;
+        if let Some(e) = &err { note_row(&mut b, &format!("옵션 갱신 지연({e}) — 마지막으로 받은 값"), Col::Amber); y += 3.0 + NOTE + 10.0; }
+        y += kv_ph(&mut b, xa, y, cw, Some("지금"), "예상 폭", &mv);
+        ladder(&mut b, &mut svgs, xa, y, cw);
+        y += lad_min;
+        blk(&mut b, xa, y);
+        y += blk_min;
+        y += kv_ph(&mut b, xa, y, cw, None, "심리", &md);
+        y += kv_ph(&mut b, xa, y, cw, None, "실현 감마", &gitems);
+        for (title, leg, sv) in [Some(("옵션 만기 · 지금 ~ +120h", &lane_leg[..], (lh, lane_v))), flow.zip(flow_leg.as_deref()).map(|(q, l)| ("옵션 순매수 흐름 · 지난 24시간", l, q))].into_iter().flatten() {
+            b.line(xa, y, cw, Col::Line);
+            b.q(xa, y + SEC_TOP, title);
+            let n = b.run_wrap(xa, y + SEC_TOP + 19.0 + 12.0, cw, leg, 11.0, 15.0);
+            let top = y + SEC_TOP + 19.0 + 6.0 + n * 15.0 + 6.0;
+            y = top + sv.0 + SEC_BOT;
+            svgs.push((xa, top, sv.1));
+        }
+        return Out { html: b.v, svgs, h: y + 17.0 };
+    }
     // 줄: 2 = cov(지연 설명) 또는 격자 자리 없는 실현 감마 · 3 · 4 · 5
     let g_in2 = !gflex && err.is_none();
     let r2 = if err.is_some() { 3.0 + NOTE + 10.0 } else if g_in2 { gamma_min } else { 0.0 };
@@ -834,43 +931,14 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     kv_draw(&mut b, xd, t4, c4, r4, None, "심리", &md, true, f64::INFINITY);
     let mut svgs = vec![];
     ladder(&mut b, &mut svgs, xb, t3, wlad);
-    // 거래 · 심리(블록)
-    b.line(xd, t3, c4, Col::Line);
-    b.t(xd, t3 + SEC_TOP + 6.5, "거래 · 심리", 11.0, 800, Col::Muted, 1.0);
-    let mut y = t3 + SEC_TOP + LABEL;
-    b.q(xd, y, "블록 거래 · 지난 24시간");
-    y += 19.0;
-    if bwarn { y += 3.0; b.t(xd, y + 7.695, "블록 수집 지연 — 아래 목록은 마지막으로 받은 값", 11.0, 400, Col::Amber, 0.85); y += NOTE; }
-    y += 4.0;
-    b.v.push(round_box(xd, y, c4, 33.0, 10.0, Col::SoftLine, 1.0));
-    if blocks.is_empty() { let x = xd + 11.0 + b.tn(xd + 11.0, y + 16.5, "블록 24h ", 12.5, 400, Col::Text, 1.0); b.tn(x, y + 16.5, "0건", 12.5, 700, OPT, 1.0); }
-    else {
-        let tot = num(&bt["sum_by_coin"][cur.as_str()]).unwrap_or_else(|| blocks.iter().fold(0.0, |a, q| a + num(&q["notional_usd"]).unwrap_or(0.0)));
-        let mxb = Some(&bt["max_by_coin"][cur.as_str()]).filter(|v| crate::srl::truthy(v)).unwrap_or_else(|| blocks.iter().copied().reduce(|a, q| if num(&q["notional_usd"]).unwrap_or(0.0) > num(&a["notional_usd"]).unwrap_or(0.0) { q } else { a }).unwrap());
-        let n24 = Some(&bt["n_by_coin"][cur.as_str()]).filter(|v| !v.is_null()).map_or(blocks.len().to_string(), crate::srl::js);
-        let mut x = xd + 11.0;
-        x += b.tn(x, y + 16.5, "블록 24h ", 12.5, 400, Col::Text, 1.0);
-        x += b.tn(x, y + 16.5, &format!("{n24}건 · {}", usd(tot)), 12.5, 700, OPT, 1.0);
-        b.tn(x, y + 16.5, &format!(" · 최대 {} {}", usd(num(&mxb["notional_usd"]).unwrap_or(0.0)), kst(f(&mxb["ts_ms"]), false)), 12.5, 400, Col::Text, 1.0);
-    }
-    y += 33.0;
-    for (t, u, tw, lay, n) in &blk_rows {
-        b.line(xd, y, c4, Col::SoftLine);
-        let c0 = y + 7.0 + LEGS / 2.0;
-        b.tn(xd, c0, t, 12.0, 400, Col::Muted, 1.0);
-        b.tn(xd + tw + 10.0, c0, u, 12.0, 800, OPT, 1.0);
-        for (x, l, s, wt, c) in lay { if s.trim().is_empty() { continue; } b.tn(xd + tw + 84.0 + x, c0 + *l as f64 * LEGS, s, 12.0, *wt, *c, 1.0); }
-        y += 13.0 + *n as f64 * LEGS;
-    }
+    blk(&mut b, xd, t3);
     // 아래 줄: 만기 · 흐름
     b.line(xa, t5, wl, Col::Line);
-    head(&mut b, xa, t5 + SEC_TOP, "옵션 만기 · 지금 ~ +120h", &[("막대".into(), 700, Col::Amber), (" 만기 규모(명목) · pain · P/C(미결제) · ".into(), 400, Col::Muted), ("선".into(), 700, OPT), (" 만기별 ATM IV · KST".into(), 400, Col::Muted)]);
+    head(&mut b, xa, t5 + SEC_TOP, "옵션 만기 · 지금 ~ +120h", &lane_leg);
     svgs.push((xa, t5 + 30.0, lane_v));
     b.line(xc, t5, wf, Col::Line);
-    if let Some((_, fv)) = flow {
-        let liq: f64 = fl.iter().map(|q| num(&q["liq"]).unwrap_or(0.0)).sum();
-        let tail = format!(" 체결 순델타(24h) 누적 · 테이커 기준{}{}", new_txt(&fl[..fl.len() - 1]).replace(" · 미결제", " · 24h 미결제"), if fl.iter().any(|q| f(&q["liq"]) > 0.0) { format!(" · 강제청산 {}", fx(liq, 0)) } else { String::new() });
-        head(&mut b, xc, t5 + SEC_TOP, "옵션 순매수 흐름 · 지난 24시간", &[("콜".into(), 700, Col::Good), (" · ".into(), 400, Col::Muted), ("풋".into(), 700, Col::Bad), (format!(" 매수−매도({cur}) · "), 400, Col::Muted), ("선".into(), 700, OPT), (tail, 400, Col::Muted)]);
+    if let Some(((_, fv), leg)) = flow.zip(flow_leg) {
+        head(&mut b, xc, t5 + SEC_TOP, "옵션 순매수 흐름 · 지난 24시간", &leg);
         svgs.push((xc, t5 + 30.0, fv));
     }
     Out { html: b.v, svgs, h: t5 + r5 + 17.0 }

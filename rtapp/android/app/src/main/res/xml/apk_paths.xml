@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 새 판 APK(앱 files 폴더의 rtapp.apk)만 설치 화면에 내준다 -->
+<paths>
+    <files-path name="apk" path="rtapp.apk" />
+</paths>

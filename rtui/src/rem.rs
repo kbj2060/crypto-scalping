@@ -250,6 +250,8 @@ pub fn ribbon(k: &[(String, String, String, Col)], w: f64, measure: &dyn Fn(&str
     let mut v = vec![];
     for (i, (lab, val, sub, c)) in k.iter().enumerate() {
         let x = i as f64 * cw;
+        // 좁은 칸(휴대폰 다섯 칸 ≈ 78)은 앞말을 떼어 «아래 최대»·«위 최대»가 잘리지 않게 -- 데스크톱 칸 폭에서는 그대로
+        let lab = if cw < 90.0 { lab.strip_prefix("남은 매물 ").unwrap_or(lab) } else { lab };
         v.push(tx(x, 1.0 + 10.0, cut(lab, 11.0), 11.0, Col::Muted));
         v.push(Prim::Mono { x, y: 14.0 + 17.73, s: val.clone(), size: 18.0, wt: 700, c: *c, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
         if !sub.is_empty() { v.push(tx(x, 36.5 + 10.0, cut(sub, 10.5), 10.5, Col::Muted)); }

@@ -202,7 +202,7 @@ pub enum Hit { Span(usize), Month(i64), Day(String), Tab(&'static str), Cy(Strin
 #[derive(Default)]
 pub struct Out { pub items: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, /** 받아야 할 순환 가격선(키 · 심볼 · 시작ms) */ pub want: Vec<(String, String, f64)>,
                  /** 메모 칸 자리 · 날(inp.rs 가 그 위에 입력) · 오답노트 탭 본문 자리 */ pub note: Option<([f64; 4], String)>, pub wr: Option<[f64; 4]>,
-                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)> }
+                 /** 고른 날 거래 목록 상자 · 내용 높이(휠 스크롤) */ pub day: Option<([f64; 4], f64)>, /** 진행 중 순환: 타일 위 y · 그림 위 y · 그림 높이(앱이 구역을 잡는다 -- 순환이 하나면 고르기 칩 줄이 없어 36 올라간다) */ pub cy: Option<[f64; 3]>, /** 앱(폰) 배치로 그린 높이(0 = 폰 배치 아님) */ pub ph_h: f64, /** 실제로 그린 아래 탭(cy·st·cal·wr -- 고른 것이 없으면 포지션 유무로) */ pub tab: String }
 
 const SPANS: [(&str, f64); 4] = [("오늘", 0.0), ("1주", 7.0), ("1개월", 30.0), ("전체", -1.0)];
 const CHIP: St = st(11.5, 700, true, false, Col::Muted);
@@ -235,10 +235,15 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let bot_h = h - 17.0 - 18.0 - mid_h - 12.0;
     let (body_y, body_h) = (by + 24.0 + 10.0, bot_h - 24.0 - 24.0 - 10.0);
     let kb: K = Some([bx, body_y, bw, body_h]);
+    // 앱(폰 폭): 한 줄로 쌓는다 -- 순자산 → 기간 칩·곡선 → 아래 탭 → 탭 본문(제 높이 · out.ph_h). 곡선부터의 자리는 풀 수를 안 뒤 정한다
+    let ph = crate::plain() && w <= 420.0;
+    let (curve_x, curve_w, curve_h, rx, rw, bx, bw) = if ph { (4.0, w - 8.0, 260.0, 4.0, w - 8.0, 4.0, w - 8.0) } else { (curve_x, curve_w, curve_h, rx, rw, bx, bw) };
+    let (mut wy, mut curve_y, mut by) = (curve_y, curve_y, by);
+    if ph { (wy, curve_y, by) = (10.0, 40.0, 10.0); }
 
     let Some(a) = i.acct else {
         // 2738 «계좌를 불러오지 못했습니다» · 아래 탭은 처음 그대로(순환)
-        cx.t(rx, curve_y + 16.0, format!("계좌를 불러오지 못했습니다.{}", if i.err.is_empty() { String::new() } else { format!(" ({})", i.err) }), st(16.0, 400, false, false, Col::Muted));
+        cx.t(rx, curve_y + 16.0 + if ph { 30.0 } else { 0.0 }, format!("계좌를 불러오지 못했습니다.{}", if i.err.is_empty() { String::new() } else { format!(" ({})", i.err) }), st(16.0, 400, false, false, Col::Muted));
         tabs(&mut cx, &mut out, bx, by, i.tab_or("cy"), None);
         out.items = cx.v;
         return out;
@@ -278,6 +283,12 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let net = if inc_t.is_some() { real_t + unreal - unreal0.unwrap_or(0.0) } else if let Some(d) = dsv { equity_d - d } else { real + unreal };
     let today_pct = (start > 0.0).then(|| net / start);
 
+    if ph {
+        curve_y = if pw.pools.is_empty() { 10.0 } else { wy + 61.0 + if pw.pools.len() > 1 { 30.0 } else { 0.0 } + pw.pools.len() as f64 * 58.0 + 66.0 + 14.0 };
+        by = curve_y + 34.0 + 220.0 + 16.0;
+        wy = 10.0;
+    }
+    let (body_y, body_h, kb) = if ph { (by + 36.0, 1e5, None) } else { (body_y, body_h, kb) };
     // ── 곡선 칸(기간 칩 + svg) ──
     let mut x = curve_x;
     for (k, (lab, _)) in SPANS.iter().enumerate() { let cwk = chip(&mut cx, x, curve_y, &[lab], k == i.span); out.hits.push(([x, curve_y, cwk, 24.0], Hit::Span(k))); x += cwk + 4.0; }
@@ -293,7 +304,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
 
     // ── 오른쪽 기둥(.aw) ──
     let sg = (!sa.is_empty()).then(|| stat_groups(&sa).remove(0));
-    if !pw.pools.is_empty() { wealth(&mut cx, a, &pw, rx, curve_y, rw, net, today_pct, sg.as_ref(), SPANS[i.span].0); }
+    if !pw.pools.is_empty() { wealth(&mut cx, a, &pw, rx, wy, rw, net, today_pct, sg.as_ref(), SPANS[i.span].0); }
 
     // ── 아래 탭 ──
     // 2909 열린 순환: (심볼, 쪽)마다 잘리지 않은 것 중 진입이 가장 늦은 하나 · 포지션이 있는 것만
@@ -309,11 +320,21 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let open: Vec<(String, &Value, &Value)> = pick.into_iter().filter_map(|(k, t)| positions.iter().find(|p| p["symbol"] == t["symbol"] && p["side"] == t["side"]).map(|p| (k, t, *p))).collect();
     let tab = if ["cy", "st", "cal", "wr"].contains(&i.tab) { i.tab } else if has_pos { "cy" } else { "st" };
     tabs(&mut cx, &mut out, bx, by, tab, Some(open.len()));
+    out.tab = tab.to_string();
     cx.k = kb;
+    let mut end = body_y + 70.0;
     match tab {
-        "cy" => cycle(&mut cx, &mut out, i, &open, equity, bx, body_y, bw, body_h),
+        "cy" => end = cycle(&mut cx, &mut out, i, &open, equity, bx, body_y, bw, body_h),
+        "wr" if crate::plain() => end = body_y, // 앱: 입력·목록은 inputs() 가 화면에 직접 그린다
         "wr" => out.wr = Some([bx, body_y, bw, body_h]), // 오답노트(inp.rs acc_ui 가 입력·목록)
-        "st" => if sa.is_empty() { empty(&mut cx, bx, body_y, bw, "이 기간에 닫힌 왕복이 없습니다."); } else { stats(&mut cx, &sa, bx, body_y, bw, body_h); },
+        "st" => if sa.is_empty() { empty(&mut cx, bx, body_y, bw, "이 기간에 닫힌 왕복이 없습니다."); } else { end = stats(&mut cx, &sa, bx, body_y, bw, body_h); },
+        _ if ph => { // 달력(높이 400) → 고른 날(제 높이)
+            let sel = i.sel.filter(|k| *k < today.as_str());
+            calendar(&mut cx, &mut out, i, a, &tr, &today, sel, &wallet_at, inc, &inc_from, inc_cut, bx, body_y, bw, 400.0);
+            let d = day_box(&mut cx, &tr, &tt, &today, sel, inc, &inc_on, &wallet_at, &a["leverage_by_symbol"], 0.0, bx, body_y + 400.0 + 22.0, bw, 1e5);
+            end = d.0[1] + d.1.max(23.0);
+            out.day = Some(d);
+        }
         _ => {
             // 달력 | 고른 날
             let cols = tracks(bx, bw, &[1.0, 1.0], 20.0);
@@ -323,6 +344,7 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
             out.note = Some(([cols[1].0, body_y + body_h - 106.0, cols[1].1, 106.0], sel.unwrap_or(&today).to_string())); // 메모 칸(NOTE_H)
         }
     }
+    if ph { out.ph_h = end + 14.0; }
     out.items = cx.v;
     out
 }
@@ -390,7 +412,7 @@ fn wealth(cx: &mut Cx, a: &Value, w: &Pools, x: f64, y0: f64, wd: f64, net: f64,
         let stops: Vec<String> = live_pos(a).iter().filter(|q| s(&q["symbol"]).ends_with(&p.name) && unprot.contains(&format!("{}:{}", s(&q["symbol"]), s(&q["side"]).to_uppercase()))).map(|q| coin(&s(&q["symbol"]))).collect();
         let parts: Vec<(String, St)> = {
             let mut v = vec![(p.name.clone(), tn(12.5, 700, Col::Text)), (" ".into(), tn(12.0, 400, Col::Text)), (if p.n > 0 { p.pos.clone() } else { "포지션 없음".into() }, tn(12.0, 400, Col::Muted))];
-            if !stops.is_empty() { v.push((" ".into(), tn(12.0, 400, Col::Text))); v.push((format!("🔴{} 손절 없음", stops.join("·")), tn(12.0, 400, Col::Bad))); }
+            if !stops.is_empty() { v.push((" ".into(), tn(12.0, 400, Col::Text))); v.push((format!("{}{} 손절 없음", if crate::plain() { "" } else { "🔴" }, stops.join("·")) /* 앱 글꼴에는 그림 글자가 없다(네모로 나옴) -- 글이 이미 빨강 */, tn(12.0, 400, Col::Bad))); }
             v
         };
         let nat: f64 = parts.iter().map(|(t, sty)| cx.w(t, *sty)).sum();
@@ -474,7 +496,9 @@ fn today_svg(tt: &[&Trip], unreal: f64, has_pos: bool, t0: f64, now: f64, w: f64
 fn curve_svg(a: &[&Trip], unreal: f64, has_pos: bool, now: f64, w: f64, h: f64, pw: &Pools) -> Vec<El> {
     let split = a.iter().any(|t| quote(&t.sym) == "USDC") && a.iter().any(|t| quote(&t.sym) == "USDT");
     let pool_un = |q: &str| pw.pools.iter().find(|p| p.name == q).map_or(0.0, |p| p.unreal);
-    let (ml, mr, top) = (54.0, if split { 84.0 } else { 10.0 }, 10.0);
+    // 앱(plain): 그림이 폰 폭을 다 쓴다 → 바깥 여백 없이, 눈금 값·끝 이름표는 그림 안쪽에
+    let ph = crate::plain();
+    let (ml, mr, top) = if ph { (2.0, 2.0, 12.0) } else { (54.0, if split { 84.0 } else { 10.0 }, 10.0) };
     let mid = jround(h * 0.66);
     let bot = h - 18.0;
     let ts = a[0].entry;
@@ -496,7 +520,8 @@ fn curve_svg(a: &[&Trip], unreal: f64, has_pos: bool, now: f64, w: f64, h: f64, 
     let mut v = vec![];
     for q in [lo, 0.0, hi] {
         v.push(line([ml, yy(q), w - mr, yy(q)], Col::Ink, if q == 0.0 { 0.22 } else { 0.07 }));
-        v.push(tx(ml - 6.0, yy(q) + 4.0, suc(q), 10.0, Col::Muted, Anchor::End));
+        if ph { if q != 0.0 || (yy(0.0) - yy(lo)).abs().min((yy(0.0) - yy(hi)).abs()) > 12.0 { v.push(tx(ml + 3.0, yy(q) - 3.0, suc(q), 10.0, Col::Muted, Anchor::Start)); } }
+        else { v.push(tx(ml - 6.0, yy(q) + 4.0, suc(q), 10.0, Col::Muted, Anchor::End)); }
     }
     let (mut d, mut dd): (D, D) = (vec![('M', vec![ml, yy(0.0)])], vec![('M', vec![ml, yd(0.0)])]);
     for p in &pts { d.push(('H', vec![fx(xx(p.t), 1)])); d.push(('V', vec![fx(yy(p.c), 1)])); dd.push(('H', vec![fx(xx(p.t), 1)])); dd.push(('V', vec![fx(yd(p.dd), 1)])); }
@@ -516,13 +541,13 @@ fn curve_svg(a: &[&Trip], unreal: f64, has_pos: bool, now: f64, w: f64, h: f64, 
         ends.push(("합산", yy(end_c), end_c, 0.0));
         ends.sort_by(|x, y| x.1.total_cmp(&y.1));
         for k in 0..ends.len() { ends[k].3 = if k > 0 && ends[k].1 < ends[k - 1].3 + 12.0 { ends[k - 1].3 + 12.0 } else { ends[k].1 }; }
-        for e in &ends { let sum = e.0 == "합산"; v.push(El::Text { x: w - mr + 5.0, y: e.3 + 3.5, s: format!("{} {}", e.0, suc(e.2)), z: 10.5, wt: if sum { 700 } else { 500 }, mono: false, anchor: Anchor::Start, c: if sum { Col::Ink } else { Col::Muted }, a: 1.0, halo: false, ts: None }); }
+        for e in &ends { let sum = e.0 == "합산"; v.push(El::Text { x: if ph { w - mr - 5.0 } else { w - mr + 5.0 }, y: e.3 + if ph { -3.0 } else { 3.5 }, s: format!("{} {}", e.0, suc(e.2)), z: 10.5, wt: if sum { 700 } else { 500 }, mono: false, anchor: if ph { Anchor::End } else { Anchor::Start }, c: if sum { Col::Ink } else { Col::Muted }, a: 1.0, halo: ph, ts: None }); }
     }
     if has_pos { v.push(El::Line { p: [xx(now), yy(c), xx(now), yy(end_c)], c: if unreal >= 0.0 { Col::Good } else { Col::Bad }, a: 1.0, sw: 3.0, dash: vec![3.0, 2.0] }); }
     v.push(tx(ml, mid + 12.0, "낙폭(직전 최고점 대비)", 10.0, Col::Muted, Anchor::Start));
     v.push(El::Path { d: closed(&dd, yd(0.0)), fill: Some((Col::Bad, 0.2)), stroke: None, sw: 1.0, dash: vec![] });
     v.push(El::Path { d: dd, fill: None, stroke: Some((Col::Bad, 0.7)), sw: 1.0, dash: vec![] });
-    v.push(tx(ml - 6.0, yd(dd_min) + 4.0, suc(dd_min), 10.0, Col::Bad, Anchor::End));
+    v.push(if ph { tx(w - mr - 5.0, yd(dd_min) - 3.0, suc(dd_min), 10.0, Col::Bad, Anchor::End) } else { tx(ml - 6.0, yd(dd_min) + 4.0, suc(dd_min), 10.0, Col::Bad, Anchor::End) });
     // 최악 3건(손실만) -- 이름표끼리 90px 안이면 둘째부터 동그라미만
     let mut order: Vec<usize> = (0..a.len()).collect();
     order.sort_by(|&x, &y| a[x].pnl.total_cmp(&a[y].pnl));
@@ -538,22 +563,27 @@ fn curve_svg(a: &[&Trip], unreal: f64, has_pos: bool, now: f64, w: f64, h: f64, 
     for p in &pts { v.push(El::Rect { r: [fx(xx(p.t) - 3.0, 1), top, 6.0, mid - top], rx: 0.0, fill: None, stroke: None, sw: 1.0, dash: vec![] }); }
     let tk = if now - ts > 20.0 * DAY { 7.0 * DAY } else { DAY };
     let mut t = day0(&key(ts)) + tk;
+    // 앱(plain)의 좁은 그림에서는 날짜가 겹친다 → 34px 에 하나꼴로 솎는다(데스크톱은 원본 그대로)
+    let tk = if crate::plain() { tk * (34.0 / (xx(t + tk) - xx(t)).max(1e-9)).ceil().max(1.0) } else { tk };
     while t < now { v.push(tx(xx(t), h - 3.0, md(t), 10.0, Col::Muted, Anchor::Middle)); t += tk; }
     v
 }
 
 /// 2706 acctStatsHtml(fit: 카드 = 칸 높이 · 줄 넷이 남는 높이를 고르게)
-fn stats(cx: &mut Cx, a: &[&Trip], x0: f64, y0: f64, w: f64, h: f64) {
+fn stats(cx: &mut Cx, a: &[&Trip], x0: f64, y0: f64, w: f64, h: f64) -> f64 {
     let g = stat_groups(a);
     let n = g.len() as f64;
-    let cw = (w - 14.0 * (n - 1.0)) / n;
+    // 앱(폰 폭): 묶음(합산·USDC·USDT)을 옆이 아니라 아래로 · 줄 26
+    let nar = crate::plain() && w <= 420.0;
+    let cw = if nar { w } else { (w - 14.0 * (n - 1.0)) / n };
     let mx = g.iter().map(|x| x.tot.abs()).fold(1.0, f64::max);
     let mxa = g.iter().map(|x| x.aw.max(x.al.abs())).fold(1.0, f64::max);
     let mxd = g.iter().map(|x| x.mdd.abs()).fold(1.0, f64::max);
     let half = |v: f64, m: f64| fx(if m > 0.0 { (v.abs() / m * 100.0).min(100.0) / 2.0 } else { 0.0 }, 1);
-    let rh = (h - 1.0 - 10.0 - 2.0 - 15.0 - 36.0) / 4.0;
+    let rh = if nar { 26.0 } else { (h - 1.0 - 10.0 - 2.0 - 15.0 - 36.0) / 4.0 };
+    let gh = 11.0 + 15.0 + 9.0 + 4.0 * (rh + 9.0) + 8.0;
     for (k, x) in g.iter().enumerate() {
-        let cx0 = x0 + k as f64 * (cw + 14.0);
+        let (cx0, y0) = if nar { (x0, y0 + k as f64 * gh) } else { (x0 + k as f64 * (cw + 14.0), y0) };
         cx.b(cx0, y0, cw, 1.0, Col::SoftLine, 1.0, 0.0);
         let hy = y0 + 11.0;
         let qw = cx.t(cx0, hy, x.q.clone(), st(13.0, 700, false, false, Col::Text));
@@ -588,6 +618,7 @@ fn stats(cx: &mut Cx, a: &[&Trip], x0: f64, y0: f64, w: f64, h: f64) {
             cx.t(cx0 + cw - vw, gt(ry + (rh - 12.5) / 2.0, 12.5, 12.5, true), val, vs);
         }
     }
+    y0 + if nar { n * gh } else { h }
 }
 
 /// 달력 하루: 손익 · 왕복 수 · 지갑 기록(인컴 · 있으면 손익 = 그 값)
@@ -616,7 +647,7 @@ fn cal_btn(cx: &mut Cx, x: f64, y0: f64, s0: &str, dis: bool) -> f64 {
 }
 /// 아래 알림 줄(.acct-foot: 안쪽 0 20 16 · 11px · 경고 = 위 6 · 11.5px 줄 1.5 · 주황) → 높이 -- 바닥에 붙인다 · inc_from = 지갑 기록이 있으면 그 시작 날
 #[allow(clippy::too_many_arguments)]
-fn cal_foot(cx: &mut Cx, a: &Value, tr: &[Trip], ym: &str, oldest: &str, inc_from: Option<&str>, inc_cut: f64, x0: f64, bottom: f64) -> f64 {
+fn cal_foot(cx: &mut Cx, a: &Value, tr: &[Trip], ym: &str, oldest: &str, inc_from: Option<&str>, inc_cut: f64, x0: f64, bottom: f64, w: f64) -> f64 {
     let fail: Vec<String> = a["trades_failed"].as_array().into_iter().flatten().map(s).collect();
     let cut: Vec<String> = a["trades_truncated"].as_array().into_iter().flatten().map(s).collect();
     let warn = [if fail.is_empty() { String::new() } else { format!("체결 조회 실패: {} — 이 심볼의 진행 중 순환·원장이 잠시 빠졌습니다(다음 조회에 복구)", fail.join(", ")) },
@@ -628,9 +659,18 @@ fn cal_foot(cx: &mut Cx, a: &Value, tr: &[Trip], ym: &str, oldest: &str, inc_fro
     let mut feet: Vec<(f64, f64, String, St)> = vec![];
     if let Some(t) = foot { feet.push((0.0, 13.0, t, st(11.0, 400, false, false, Col::Muted))); }
     if !warn.is_empty() { feet.push((6.0, 17.25, warn, st(11.5, 400, false, false, Col::Amber))); }
+    // 앱(폰 폭): 긴 알림은 낱말에서 줄바꿈(이어지는 줄은 사이 없이 = 위 바깥 −22)
+    let nar = crate::plain() && w <= 420.0;
+    if nar {
+        feet = feet.into_iter().flat_map(|(mt, lh, t, sty)| {
+            let mut ls = vec![String::new()];
+            for wd in t.split(' ') { let l = ls.last_mut().unwrap(); let c = if l.is_empty() { wd.to_string() } else { format!("{l} {wd}") }; if !l.is_empty() && cx.w(&c, sty) > w - 8.0 { ls.push(wd.to_string()); } else { *l = c; } }
+            ls.into_iter().enumerate().map(|(n, l)| (if n == 0 { mt } else { -22.0 }, lh, l, sty)).collect::<Vec<_>>()
+        }).collect();
+    }
     let fh: f64 = feet.iter().map(|q| 6.0 + q.0 + q.1 + 16.0).sum();
     let mut fy = bottom - fh;
-    for (mt, lh, t, sty) in feet { fy += 6.0 + mt; cx.t(x0 + 20.0, gt(fy, lh, sty.z, false), t, sty); fy += lh + 16.0; }
+    for (mt, lh, t, sty) in feet { fy += 6.0 + mt; cx.t(x0 + if nar { 4.0 } else { 20.0 }, gt(fy, lh, sty.z, false), t, sty); fy += lh + 16.0; }
     fh
 }
 /// 칸 값 두 줄(손익 · 비율 -- 오른쪽 붙임 · 칸 높이 rh 가운데)
@@ -686,7 +726,7 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
     xx += cx.t(xx, y0 + 3.5, s1, m12);
     xx += cx.t(xx, y0 + 3.5, s2, m12.w(700).c(mc)) + sp;
     cx.t(xx, y0 + 3.5, s3, m12.w(700).c(mc));
-    let fh = cal_foot(cx, a, tr, &ym, &oldest, inc.map(|_| inc_from), inc_cut, x0, y0 + h);
+    let fh = cal_foot(cx, a, tr, &ym, &oldest, inc.map(|_| inc_from), inc_cut, x0, y0 + h, w);
     // 달력 격자(7 1fr + 1.1fr · 사이 3 · 요일 줄 auto · 주 줄들이 남는 높이를 고르게)
     let gy = y0 + 21.0 + 6.0;
     let gh = h - 21.0 - 6.0 - fh;
@@ -715,12 +755,13 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
         let kc = cx.k;
         cx.k = and(kc, [cx0, ry, cwid.round(), rh.round()]);
         let ds = st(10.0, if is_sel { 700 } else { 400 }, false, false, if is_sel { Col::Amber } else { Col::Muted });
-        let iy = if o.is_some() { ry + 3.0 + fl((rh - 6.0 - 22.0) / 2.0) } else { ry + 3.0 + fl((rh - 6.0 - 12.0) / 2.0) };
+        let nar = crate::plain() && w <= 420.0; // 앱(폰 폭): 칸이 좁아 날짜는 위 · 손익은 그 아래
+        let iy = if nar && o.is_some() { ry + 4.0 } else if o.is_some() { ry + 3.0 + fl((rh - 6.0 - 22.0) / 2.0) } else { ry + 3.0 + fl((rh - 6.0 - 12.0) / 2.0) };
         cx.t(cx0 + 6.0, iy, d.to_string(), ds);
         if let Some(o) = o {
             let dp = pct_of(o.pnl, day0(&k), day0(&k) + DAY);
             let b = if o.pnl.abs() < 9.95 { format!("{}${}", if o.pnl >= 0.0 { "+" } else { "−" }, to_fixed(o.pnl.abs(), 1)) } else { suc(o.pnl) };
-            cal_val(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700);
+            if nar { cal_val(cx, cx0 + cwid - 4.0, ry + 16.0, rh - 19.0, &b, &pct(dp), Col::Text, 700); } else { cal_val(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700); }
         }
         cx.k = kc;
         col += 1;
@@ -754,15 +795,18 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
     let w2 = cx.t(x0 + w1 + 10.0, y0 - 2.0, pct((wbase > 0.0).then(|| vfig / wbase)), st(17.0, 700, true, false, tc(tone(vfig), Col::Muted)).ls(-0.01));
     let (_, m, d) = ymd(dk);
     let wday = ["일", "월", "화", "수", "목", "금", "토"][(kday(s0) + 4).rem_euclid(7) as usize];
-    cx.t(x0 + w1 + 10.0 + w2 + 10.0, y0 + 3.0, format!("{m:02}/{d:02}({wday}){} · 닫힌 거래 {}건{}{}", if sel.is_some() { "" } else { " · 오늘" }, vt.len(),
+    let nar = crate::plain() && w <= 420.0; // 앱(폰 폭): 설명 줄은 숫자 아래로
+    cx.t(if nar { x0 } else { x0 + w1 + 10.0 + w2 + 10.0 }, y0 + if nar { 24.0 } else { 3.0 }, format!("{m:02}/{d:02}({wday}){} · 닫힌 거래 {}건{}{}", if sel.is_some() { "" } else { " · 오늘" }, vt.len(),
         if vt.is_empty() { String::new() } else { format!(" (승 {} 패 {})", wins, vt.len() - wins) }, if inc_v.is_some() { " · 펀딩·수수료 포함" } else { "" }), st(12.5, 400, false, false, Col::Muted));
     // 목록(.acct-day-ol: 줄 23 · 사이 2 · 104 | .8fr | 1.2fr | 1fr | auto · 안쪽 4 6)
-    let ly = y0 + 18.0 + 8.0;
-    let vh = bh - 26.0;
-    cx.k = and(kc, [x0, ly, w, vh]);
+    let ly = y0 + 18.0 + 8.0 + if nar { 22.0 } else { 0.0 };
+    // 앱(plain): 목록 안 휠이 없다 → 자르지 않고 다 그린다(앱이 내용 높이만큼 잘라 쌓는다) · 줄은 좁은 폭에 맞게 두 줄(시각·종목·손익 / 가격·보유)
+    let ph = crate::plain();
+    let vh = if ph { 1e6 } else { bh - 26.0 };
+    cx.k = if ph { None } else { and(kc, [x0, ly, w, vh]) };
     // 넘치면 오른쪽에 얇은 스크롤 막대(칩과 같은 둥근 알약 · 손잡이 = muted) -- 줄은 그만큼(12) 좁힌다
     let row_h = |t: &Trip| { let tm = format!("{}{}→{}", if key(t.entry) == key(t.exit) { String::new() } else { format!("{} ", md(t.entry)) }, hm(t.entry), hm(t.exit));
-        if cx.w(&tm, st(11.5, 400, true, false, Col::Muted)) > 104.0 && tm.contains(' ') { 8.0 + 1.0 + fl(13.8) * 2.0 } else { 23.0 } };
+        if ph || cx.w(&tm, st(11.5, 400, true, false, Col::Muted)) > 104.0 && tm.contains(' ') { 8.0 + 1.0 + fl(13.8) * 2.0 } else { 23.0 } };
     let full: f64 = vt.iter().map(|t| row_h(t) + 2.0).sum::<f64>() - if vt.is_empty() { 0.0 } else { 2.0 };
     let over = full > vh + 0.5;
     let scroll = if over { scroll.clamp(0.0, full - vh) } else { 0.0 };
@@ -784,9 +828,20 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
         let xs = [x0 + 6.0, x0 + 6.0 + 114.0, fl(x0 + 6.0 + 114.0 + 0.8 * fr + 10.0), fl(x0 + 6.0 + 114.0 + 2.0 * fr + 20.0)];
         let tm = format!("{}{}→{}", if key(t.entry) == key(t.exit) { String::new() } else { format!("{} ", md(t.entry)) }, hm(t.entry), hm(t.exit));
         let two = cx.w(&tm, mono) > 104.0 && tm.contains(' ');
-        let lh = if two { 8.0 + 1.0 + fl(13.8) * 2.0 } else { 23.0 };
+        let lh = if ph || two { 8.0 + 1.0 + fl(13.8) * 2.0 } else { 23.0 };
         if j % 2 == 0 { cx.b(x0, ry, w, lh, Col::Ink, 0.03, 6.0); }
         let top = ry + 4.0;
+        if ph {
+            let (c2, l2) = (x0 + 6.0 + 132.0, top + fl(13.8));
+            cx.t(xs[0], top, tm, mono);
+            cx.t(c2, top - 1.0, format!("{} {}", coin(&t.sym), if v["side"] == "LONG" { "롱" } else { "숏" }), sans.w(700));
+            cx.t(x0 + w - 6.0 - bw, top - 1.0, s1, bs(tc(tone(t.pnl), Col::Text)));
+            cx.t(xs[0], l2, format!("{} → {}", px(f(&v["entry_price"])), px(f(&v["exit_price"]))), mono.c(Col::Text));
+            let (adds, pk) = (n0(&v["adds"]), f(&v["peak_x"]));
+            cx.t(c2 + 28.0, l2 - 1.0, format!("{}{}{}", dur(t.exit - t.entry), if adds != 0.0 { format!(" · 추가 {}회", jn(adds)) } else { String::new() }, if pk > 6.0 { format!(" · {}배", jn(pk)) } else { String::new() }), sans.c(Col::Muted));
+            ry += lh + 2.0;
+            continue;
+        }
         match tm.split_once(' ').filter(|_| two) { Some((l1, l2)) => { cx.t(xs[0], top, l1, mono); cx.t(xs[0], top + fl(13.8), l2, mono); } None => { cx.t(xs[0], top, tm, mono); } }
         let xr = xs[1] + cx.t(xs[1], top, format!("{} {} 진입 ", coin(&t.sym), if v["side"] == "LONG" { "롱" } else { "숏" }), sans);
         // 12-03 펜 메모 «코인 갯수가 아니라 진입 비율로»: 진입 = 최대 명목 ÷ 레버리지 ÷ 그때 자산(= 진입 칸의 «증거금 %») · 레버리지는 지금 계좌 설정(종목별)
@@ -812,11 +867,11 @@ fn day_box(cx: &mut Cx, tr: &[Trip], tt: &[&Trip], today: &str, sel: Option<&str
 
 /// 2903 renderCycleCard(한 번에 하나 · 열린 순환이 둘 이상이면 탭) + 2855 cycleSvg
 #[allow(clippy::too_many_arguments)]
-fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], equity: f64, x0: f64, y0: f64, w: f64, h: f64) {
+fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], equity: f64, x0: f64, y0: f64, w: f64, h: f64) -> f64 {
     let now = i.now;
     let Some(shown) = open.iter().find(|o| o.0 == i.cytab).or(open.first()) else {
         empty(cx, x0, y0, w, "진행 중인 순환이 없습니다 — 포지션을 열면 여기에 뜹니다.");
-        return;
+        return y0 + 70.0;
     };
     let mut y = y0;
     if open.len() > 1 {
@@ -847,7 +902,9 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
     cx.t(x0 + 8.0, base - 10.0, "진행 중", st(11.0, 800, false, false, Col::OnFill));
     let _ = lw;
     let tw = cx.t(x0 + 58.0, base - 14.0, format!("{cn} {} 순환", if long { "롱" } else { "숏" }), st(15.0, 800, false, false, Col::Text));
-    cx.t(x0 + 58.0 + tw + 10.0, base - 11.0, format!("{} 시작 · {} · {} {} · {} {}", hmn(legs[0][0]), dur(now - legs[0][0]), if long { "매수" } else { "매도" }, nin, if long { "매도" } else { "매수" }, legs.len() - nin), st(12.0, 400, false, false, Col::Muted));
+    let nar = crate::plain() && w <= 420.0; // 앱(폰 폭): 머리 설명은 아랫줄 · 타일은 둘씩 세 줄 · 그림 높이 280
+    if nar { y += 20.0; }
+    cx.t(if nar { x0 } else { x0 + 58.0 + tw + 10.0 }, if nar { base + 12.0 } else { base - 11.0 }, format!("{} 시작 · {} · {} {} · {} {}", hmn(legs[0][0]), dur(now - legs[0][0]), if long { "매수" } else { "매도" }, nin, if long { "매도" } else { "매수" }, legs.len() - nin), st(12.0, 400, false, false, Col::Muted));
     y += 19.0 + 12.0;
     // 타일 여섯(6열 · 사이 8 · 안쪽 8 10 · 칸 68)
     let (mut qq, mut aa, mut peak) = (0.0f64, 0.0f64, 0.0f64);
@@ -866,9 +923,13 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
         ("그냥 보유였다면", if cut { "—".into() } else { su(hold) }, (!cut).then(|| pct2(hold_r)), (!cut).then(|| tone(hold)), if cut { "체결 이력이 잘려 첫 체결 모름".into() } else { format!("최대 원금 {} · 첫 진입가 @{}", suc(hold0).chars().skip(1).collect::<String>(), px(fpx)) }),
         ("순환 효과", if cut { "—".into() } else { su(cyc) }, (!cut).then(|| { let d = (tot_r - hold_r) * 100.0; format!("{}{}%p", if d >= 0.0 { "+" } else { "−" }, to_fixed(d.abs(), 2)) }), (!cut).then(|| tone(cyc)), "합계 − 그냥 보유 · 수익률 차".into()),
     ];
-    let tcol = tracks(x0, w, &[1.0; 6], 8.0);
-    for ((tx0, tw0), (lab, val, small, tn, sub)) in tcol.iter().zip(tiles) {
-        cx.b(*tx0, y, *tw0, 68.0, Col::White, 0.05, 10.0);
+    let tcol = tracks(x0, w, if nar { &[1.0; 2][..] } else { &[1.0; 6][..] }, 8.0);
+    let y_t = y;
+    for (n, (lab, val, small, tn, sub)) in tiles.into_iter().enumerate() {
+        let ((tx0, tw0), y) = if nar { (tcol[n % 2], y_t + (n / 2) as f64 * 76.0) } else { (tcol[n], y_t) };
+        let k0 = cx.k;
+        if nar { cx.k = and(k0, [tx0, y, tw0, 68.0]); }
+        cx.b(tx0, y, tw0, 68.0, Col::White, 0.05, 10.0);
         let m11 = st(11.0, 400, false, false, Col::Muted);
         cx.t(tx0 + 10.0, y + 8.0, lab, m11);
         let c = tn.map_or(Col::Text, |t| tc(t, Col::Text));
@@ -877,11 +938,13 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
         let vw = cx.t(tx0 + 10.0, y + 24.0, if has { format!("{val} ") } else { val }, bs);
         if let Some(sm) = small { cx.t(tx0 + 10.0 + vw + 2.0, y + 27.0, sm, st(12.0, 700, true, false, c).a(0.85)); }
         cx.t(tx0 + 10.0, y + 47.0, sub, m11);
+        cx.k = k0;
     }
-    y += 68.0 + 12.0;
+    y += if nar { 3.0 * 76.0 + 4.0 } else { 68.0 + 12.0 };
     // 그림(높이 = 칸 높이 − 나머지 · 2962 cyRest)
     let rest = (y - y0) + 10.0 + 24.0;
-    let ch = (h - rest).max(60.0);
+    let ch = if nar { 280.0 } else { (h - rest).max(60.0) };
+    out.cy = Some([y - 80.0, y, ch]);
     cx.b(x0, y, w, ch, Col::ChartBg, 1.0, 10.0);
     cx.v.push(It::S { x: x0, y, w, h: ch, vb: [w, ch], k: cx.k, els: cycle_svg(&legs, long, mark, n0(&pos["entry_price"]), &rows, now, w, ch) });
     y += ch + 10.0;
@@ -909,6 +972,7 @@ fn cycle(cx: &mut Cx, out: &mut Out, i: &In, open: &[(String, &Value, &Value)], 
         x += cw + 6.0;
     }
     cx.k = kc;
+    y + 24.0
 }
 #[allow(clippy::too_many_arguments)]
 fn cycle_svg(legs: &[[f64; 7]], long: bool, mark: f64, entry: f64, rows: &[[f64; 2]], now: f64, w: f64, h: f64) -> Vec<El> {
@@ -1060,11 +1124,11 @@ pub struct Store {
     pub span: usize, pub back: i64, pub sel: Option<String>, pub tab: String, pub cytab: String,
     acct_at: f64,
     /** 낡은 값의 시각(staleAccount.at) · 강제 조회 묻는 중 · 단추 다시 켜는 시각(응답 + 3초) */ stale_at: f64, ref_busy: bool, ref_until: f64,
-    pub hits: Vec<([f64; 4], Hit)>,
-    /** 고른 날 거래 목록 스크롤 · 지난 그림의 목록 상자·내용 높이 */ pub day_scroll: f64, day: Option<([f64; 4], f64)>,
+    pub hits: Vec<([f64; 4], Hit)>, /** 지난 그림의 아래 탭 */ pub shown: String,
+    /** 고른 날 거래 목록 스크롤 · 지난 그림의 목록 상자·내용 높이 */ pub day_scroll: f64, pub day: Option<([f64; 4], f64)>, pub cy: Option<[f64; 3]>, /** 지난 그림의 폰 배치 높이 */ pub ph_h: f64,
 }
 impl Default for Store {
-    fn default() -> Self { Self { acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], day_scroll: 0.0, day: None } }
+    fn default() -> Self { Self { ph_h: 0.0, cy: None, acct: None, good: None, stale: None, err: String::new(), paths: vec![], path_at: vec![], pending: Default::default(), span: 2, back: 0, sel: None, tab: String::new(), cytab: String::new(), acct_at: f64::NEG_INFINITY, stale_at: 0.0, ref_busy: false, ref_until: f64::NEG_INFINITY, hits: vec![], shown: String::new(), day_scroll: 0.0, day: None } }
 }
 /// 한 화면(page.rs): 고른 날 거래 목록 상자(카드 몸 기준) -- 넘칠 때만(그 위 휠 = 목록 · 아니면 페이지)
 pub fn list_rect() -> Option<[f64; 4]> { ST.with(|s| s.borrow().as_ref().and_then(|st| st.day).filter(|d| d.1 > d.0[3]).map(|d| d.0)) }
@@ -1112,7 +1176,9 @@ impl Store {
     }
     /// 누르기(2486 · 2591 · 2899) → 보기가 바뀌었나
     pub fn click(&mut self, x: f64, y: f64, now: f64) -> bool {
-        let Some(h) = self.hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|q| q.1.clone()) else { return false };
+        // 앱(폰): 낮은 단추(칩 24 · 달 넘기기 21)는 누르는 자리를 위아래로 40 까지 넓혀 본다(보이는 모양은 그대로 · 정확히 맞은 자리가 먼저)
+        let hit = |grow: bool| self.hits.iter().find(|(r, _)| { let p = if grow && r[3] < 40.0 { (40.0 - r[3]) / 2.0 } else { 0.0 }; x >= r[0] && x < r[0] + r[2] && y >= r[1] - p && y < r[1] + r[3] + p }).map(|q| q.1.clone());
+        let Some(h) = hit(false).or_else(|| if crate::plain() { hit(true) } else { None }) else { return false };
         match h {
             Hit::Span(k) => self.span = k,
             Hit::Month(d) => self.back = (self.back + d).max(0),
@@ -1203,8 +1269,8 @@ pub fn head_ui(ui: &eframe::egui::Ui, p: &eframe::egui::Painter, o: eframe::egui
         p.add(eframe::egui::Shape::line(vec![q(20.5, 4.5), q(20.5, 10.0), q(15.0, 10.0)], sk));
         if hov {
             ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::PointingHand);
-            if ui.input(|i| i.pointer.primary_clicked()) { st.ref_click(now); }
         }
+        if !dis && crate::click_at(ui).is_some_and(|q| r.contains(q)) { st.ref_click(now); }
         if dis { ui.ctx().request_repaint(); }
         Some(bx)
     })
@@ -1213,6 +1279,25 @@ pub fn head_ui(ui: &eframe::egui::Ui, p: &eframe::egui::Painter, o: eframe::egui
 thread_local! { static ST: RefCell<Option<Store>> = const { RefCell::new(None) }; }
 /// ?card=acc 로 켠다(web.rs start)
 pub fn start() { ST.with(|s| *s.borrow_mut() = Some(Store::default())); }
+/// 상태 읽기(앱 배치 · 시험)
+pub fn peek<R>(f: impl FnOnce(&Store) -> R) -> Option<R> { ST.with(|s| s.borrow().as_ref().map(f)) }
+/// 앱: 메모(달력 탭)·오답노트(오답노트 탭) 입력 칸을 at 에 폭 w 로 직접 그린다(카드 그림은 화면 밖에서 잘라 쌓으므로 위젯은 따로) → 쓴 높이
+pub fn inputs(ui: &mut eframe::egui::Ui, at: eframe::egui::Pos2, w: f64, now: f64, api: &str) -> f32 {
+    let h = inputs_h();
+    let Some((tab, has, day)) = ST.with(|s| s.borrow().as_ref().map(|st| (st.shown.clone(), st.input(now).acct.is_some(), st.sel.clone().filter(|k| *k < key(now)).unwrap_or_else(|| key(now))))) else { return 0.0 };
+    crate::set_plain(true);
+    match tab.as_str() {
+        "cal" => crate::inp::acc_ui(ui, at, has, Some(([0.0, 0.0, w, h as f64], day.clone())), None, &day, now, api),
+        "wr" => crate::inp::acc_ui(ui, at, has, None, Some([0.0, 0.0, w, h as f64]), &day, now, api),
+        _ => {}
+    }
+    crate::set_plain(false);
+    h
+}
+/// inputs 가 쓸 높이(그리기 전에 자리 잡기용)
+pub fn inputs_h() -> f32 { peek(|s| match s.shown.as_str() { "cal" => 150.0, "wr" => 330.0, _ => 0.0 }).unwrap_or(0.0) }
+/// 상태 놓기(캡처·시험)
+pub fn poke(f: impl FnOnce(&mut Store)) { ST.with(|s| if let Some(st) = s.borrow_mut().as_mut() { f(st) }) }
 pub fn on() -> bool { ST.with(|s| s.borrow().is_some()) && crate::cur(crate::slot::ACC) }
 /// 시험(compare/inp_e2e.py): 아래 탭 누르기 자리(카드 상자 기준) · 이름 = "Tab:cy" 꼴
 pub fn tab_hits() -> Vec<([f64; 4], String)> { ST.with(|s| s.borrow().as_ref().map(|st| st.hits.iter().filter_map(|(r, h)| if let Hit::Tab(k) = h { Some((*r, format!("Tab:{k}"))) } else { None }).collect()).unwrap_or_default()) }
@@ -1232,7 +1317,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
     let p = ui.painter();
     if ch.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, ch.bg); }
     let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), crate::draw::mono(z as f32, wt), eframe::egui::Color32::WHITE).size().x as f64 } else { crate::draw::measure(p, s, z, wt) };
-    let (click, hover, dy) = ui.input(|i| (if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }, i.pointer.hover_pos(), i.smooth_scroll_delta.y as f64));
+    let (click, hover, dy) = (crate::click_at(ui), ui.input(|i| i.pointer.hover_pos()), ui.input(|i| i.smooth_scroll_delta.y as f64));
     let api = ch.feed.urls.api.clone();
     let inp = ST.with(|s| {
         let mut b = s.borrow_mut();
@@ -1244,8 +1329,11 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         }
         let out = body(&st.input(now), w, h, &measure);
         st.day = out.day;
+        st.cy = out.cy;
+        st.ph_h = out.ph_h;
         if let Some((r, full)) = out.day { st.day_scroll = st.day_scroll.clamp(0.0, (full - r[3]).max(0.0)); }
         st.hits = out.hits;
+        st.shown = out.tab;
         st.want(&out.want, now, &api, &mut ch.feed.out);
         let paint = |run: &[Prim], k: K| { let r = k.unwrap_or([0.0, 0.0, w, h]); crate::draw::paint(p, run, o, r, r, 1.0); };
         let (mut run, mut cur): (Vec<Prim>, K) = (vec![], None);
@@ -1259,7 +1347,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         let day = st.sel.clone().filter(|k| *k < key(now)).unwrap_or_else(|| key(now));
         Some((has, out.note, out.wr, day))
     });
-    if let Some((has, note, wr, day)) = inp { crate::inp::acc_ui(ui, o, has, note, wr, &day, now, &api); } // 메모·오답노트 입력(inp.rs)
+    if let Some((has, note, wr, day)) = inp.filter(|_| !crate::plain()) { crate::inp::acc_ui(ui, o, has, note, wr, &day, now, &api); } // 메모·오답노트 입력(inp.rs)
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
 }
 

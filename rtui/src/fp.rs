@@ -73,6 +73,8 @@ pub struct Cfg {
     pub split: f64,
     /// 전체화면(8664 FPW -- html.fp-wide · 2단만): 오른쪽 칸 폭 0(위 한 줄·기둥·아래 띠는 2단 그대로)
     pub wide: bool,
+    /// 휴대폰 앱(rtapp)만 켠다 -- 1단(split 0)에서 옆 기둥(호가 띠·체결·델타·청산·호가)을 플롯 옆이 아니라 아래 칸(PROF_PANEL · Scene::gp)에 그리고 아래 1초 수급 자리·위 범례 줄을 뺀다(원본 휴대폰 화면의 PROF 칸과 같은 구조). 웹은 늘 false = 그대로
+    pub phone: bool,
     /// 창 봉 수(app.js 118 FP_BARS 36 · 버튼·휠이 바꾼다)
     pub window: f64,
     /// 브라우저 new Date().getTimezoneOffset()(분, 서울 −540)
@@ -83,6 +85,7 @@ pub struct Cfg {
 }
 
 /// 한 장의 기하(svg viewBox 단위) -- 레인·프로파일·표식·호버가 같은 값을 읽는다
+#[derive(Clone)]
 pub struct Geo {
     pub w: f64, pub h: f64, pub ml: f64, pub mr: f64, pub mt: f64, pub mb: f64, pub cw: f64, pub ch: f64, pub plot_bottom: f64,
     pub quad_y: f64, pub lane_top: f64,
@@ -114,6 +117,10 @@ pub struct Scene {
     /// (이름, 시작, 끝) -- prims 안 요소 묶음(좌표 대조용)
     pub groups: Vec<(&'static str, usize, usize)>,
     pub g: Geo,
+    /// 휴대폰 앱: 옆 기둥(호가 띠·체결·델타·청산·호가)을 그리는 아래 칸 기하 -- 같은 가격 범위 · 세로 자리와 기둥 가로 자리만 다르다(원본 휴대폰 PROF 8613)
+    pub gp: Option<Geo>,
+    /// 휴대폰 앱 아래 칸 둘째 줄(체결·델타) -- 첫 줄(gp) = 호가 띠·청산·호가 기둥
+    pub gp2: Option<Geo>,
     /// 보이는 봉 · 봉별 화면 행(행 → [매수, 매도]) · 봉별 POC 행 -- 호버가 읽는다
     pub candles: Vec<Candle>,
     pub bar_rows: Vec<BTreeMap<i64, [f64; 2]>>,
@@ -134,6 +141,8 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// 옆 기둥을 그릴 기하(휴대폰 = 아래 칸 · 그 밖 = 플롯)
+    pub fn cg(&self) -> &Geo { self.gp.as_ref().unwrap_or(&self.g) }
     pub(crate) fn add(&mut self, name: &'static str, mut v: Vec<Prim>) {
         let s = self.prims.len();
         self.prims.append(&mut v);
@@ -259,14 +268,26 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let dt = crate::profile::build(&g, &candles, by_time);
     let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
-    let mut sc = Scene { prims: vec![], groups: vec![], g, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
+    let (gp, gp2) = if cfg.phone { let (a, b, _) = prof_geo(&g, cfg.h_all); (Some(a), Some(b)) } else { (None, None) };
+    let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
     sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });
     sc.add("lane", lane_fg);
     sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
     sc.add("svg", svg);
-    sc.add("profile", dt.as_ref().map_or(vec![], |d| crate::profile::draw(&sc.g, d)));
+    sc.add("profile", dt.as_ref().map_or(vec![], |d| match (&sc.gp, &sc.gp2) {
+        (Some(a), Some(b)) => { // 휴대폰 앱: 기둥 머리는 줄마다 prof_spine 이 쓴다(profile.rs 의 한 줄짜리 머리는 뺀다)
+            let (mut v, gx) = (crate::profile::draw(b, d), b.c_del);
+            v.retain(|p| !matches!(p, Prim::Text { size, wt: 700, c: Col::Muted, .. } if *size == 9.0) && !matches!(p, Prim::Line { c: Col::SoftLine, .. })); // 가운데 0 선 = 눈금 칸 두 변(prof_spine)
+            // 델타 막대(가운데 오른쪽)는 눈금 칸 너머로 · 값 영역 띠(맨 앞 Accent)는 그만큼 넓힌다
+            for p in &mut v { if let Prim::Rect { x, w, c, .. } = p { if *x >= gx { *x += PROF_GUT - 1.0; } else if matches!(c, Col::Accent) { *w += PROF_GUT; } } }
+            v.extend(prof_spine(a, cfg.dp, gx, ["호가 흐름", "청산"]));
+            v.extend(prof_spine(b, cfg.dp, gx, ["체결", "델타"]));
+            v
+        }
+        _ => crate::profile::draw(&sc.g, d),
+    }));
     sc.add("lane_text", lane_svg);
     sc.add("pill", pill);
     sc.liq = candles.iter().map(|c| inp.liq.get(&c.time).cloned()).collect();
@@ -277,23 +298,24 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
 /// 기하 8420-8603(데스크톱 넓은 화면 2단 · split 0 = 1단: 창 폭 < 1700 -- --fp-split 없음 · S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) + 세로 범위 8646-8689 + 행 크기 9040-9056
 fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64) -> Geo {
     let one = cfg.split == 0.0;
+    let ph = one && cfg.phone;
     let (w_all, h_all) = (cfg.w_all, cfg.h_all);
     let sub_w = if one { w_all } else if cfg.wide { 0.0 } else { ((w_all - 20.0) * cfg.split).round() + 35.0 }; // 8669 SPLIT_GAP 20 · FP_LEFT_SHIFT 35 (6563)
     let w = if one { w_all } else { w_all - 20.0 - sub_w }; // 8670
-    let h = if one { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
-    let sub_total = if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
-    let ml = (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
-    let mr = 34.0 - 26.0; // 8742
+    let h = if ph { h_all - PROF_PANEL } else if one { h_all - (400.0 - 14.0 - 18.0) - 8.0 } else { h_all }; // 8684-8689 1단: 바닥 = 1초 수급 칸(S1_PANEL 368) + SUB_GAP 위
+    let sub_total = if ph { 10.0 } else if one { 38.0 + 14.0 + 10.0 + 8.0 } else { 38.0 + 8.0 }; // 8691 SUB_LEGEND_H (+ STATS_ROW_H + 10) + SUB_GAP
+    let ml = if ph { 0.0 } else { (36.0 - 26.0) + 26.0 - if one { 0.0 } else { 35.0 } }; // 8740 풋프린트 36 − CENTER_NUDGE + CENTER_NUDGE − FP_LEFT_SHIFT(2단만)
+    let mr = if ph { 0.0 } else { 34.0 - 26.0 }; // 8742 (휴대폰 앱: 좌우 여백 없음 -- 12-06 사용자)
     let mt = if one { 12.0 + sub_total } else { 4.0 + sub_total + 6.0 }; // 8743 mtTop(1단 12 · 2단 4) + SUB_TOTAL + FP_TOP_ALIGN(6561 · 2단만)
     let mb = if one { 28.0 } else { 4.0 }; // 8743 FP_LIN 이면 4(11-23 미니 버블 띠 150 을 뺐다 -- 그 몫을 플롯·레인이 나눠 가짐)
     let ps: f64 = if w >= 1000.0 { 0.75 } else { 0.76 }; // 8573
-    let trade_w = (88.0 * ps).round(); // 8577
-    let (liq_c, dt_w, dt_g) = ((72.0 * ps).round(), (64.0 * ps).round(), 6.0); // 8584
+    let trade_w = if ph { 0.0 } else { (88.0 * ps).round() }; // 8577 (휴대폰 앱: 기둥은 아래 칸 prof_geo)
+    let (liq_c, dt_w, dt_g) = (if ph { 0.0 } else { (72.0 * ps).round() }, if ph { 0.0 } else { (64.0 * ps).round() }, 6.0); // 8584
     // 8816 BOOK_W: 원본 1단은 오른쪽 끝 호가 기둥(84 · 플롯 폭 < 1000 이면 64) -- 그 안 호가 막대·위 막대 계기 넷 = bookcol.rs(lib.rs 가 1단만 그린다)
-    let book_w = if one { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
+    let book_w = if one && !ph { if w >= 1000.0 { 84.0 } else { 64.0 } } else { 0.0 };
     // 11-30 사용자 «호가 프로파일 너비 2배»: 맨 왼쪽 호가 띠(book.rs · trade_x0 + 4 ~ 체결·델타 − 6 = liq_c + trade_w + 2·dt_g − 2)를 그 폭만큼 더 -- 캔들 칸이 그만큼 좁아진다(원본 화면엔 이 칸이 없다)
-    let book2 = liq_c + trade_w + 2.0 * dt_g - 2.0;
-    let reg_w = liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2; // 8826 + 호가 띠 2배
+    let book2 = if ph { 0.0 } else { liq_c + trade_w + 2.0 * dt_g - 2.0 };
+    let reg_w = if ph { 0.0 } else { liq_c + trade_w + 2.0 * dt_w + book_w + 4.0 * dt_g + 2.0 + book2 }; // 8826 + 호가 띠 2배 · 휴대폰 앱 = 플롯이 폭 전부(현재가 알약은 마지막 봉 위에 겹친다)
     let cw = w - ml - mr - reg_w; // 8586
     // 12-03 펜 메모(시안 B): 2단 = 체결·델타 + 청산 기둥(블록 lb)을 차트 왼쪽으로 -- 플롯이 lb + 8 만큼 오른쪽으로 가고 오른쪽엔 호가 띠만 남는다(플롯 폭 그대로).
     //   기둥 그리기 코드는 그대로 블록 [ml, ml + lb] 안에 그리고, 좌우 반전은 lib.rs(Scene::mirror)가 한다(맨 왼쪽 = 청산). 1단은 원래 배치.
@@ -338,6 +360,43 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
           t_anc: e_col - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 } // 8829 cBook = w − mr − BOOK_W + 6 · 10601
 }
 
+/// 휴대폰 앱 아래 프로파일 칸 = 두 줄(12-07 사용자: 첫 줄 호가·청산 · 둘째 줄 체결·델타 · 두 줄 모두 현재가 선): 위 틈 8 + (머리 PROF_HEAD + 몸 PROF_ROW) × 2 + 바닥 6
+pub const PROF_HEAD: f64 = 36.0;
+pub const PROF_ROW: f64 = 156.0;
+pub const PROF_PANEL: f64 = 8.0 + 2.0 * (PROF_HEAD + PROF_ROW) + 6.0;
+/// 아래 칸 가운데 가격 눈금 칸 폭(위·아래 끝 가격 · 현재가 값이 여기 가운데 정렬 -- «101234.5» 9px 가 들어가는 폭)
+const PROF_GUT: f64 = 52.0;
+/// 아래 칸 기하 둘: 가격 범위·행 격자는 플롯 그대로 · 세로 = 줄 · 가로 = [왼 칸 | 가운데 눈금 PROF_GUT | 오른 칸] -- 두 줄이 같은 열(왼 칸 = ml + 4 부터 · 두 칸 폭 같음).
+///   첫 줄 = [호가 띠 | 청산(좌우 반전 -- lib.rs 가 뒤집는다)] · 둘째 줄 = [체결 | 델타] · 반환 셋째 = 눈금 칸 왼쪽 x
+fn prof_geo(g: &Geo, h_all: f64) -> (Geo, Geo, f64) {
+    let row = |k: f64| { let top = g.h + 8.0 + PROF_HEAD + k * (PROF_HEAD + PROF_ROW); (top, top + PROF_ROW) };
+    debug_assert!((row(1.0).1 - (h_all - 6.0)).abs() < 1.0, "h_all = 플롯 + PROF_PANEL");
+    let base = |(top, bot): (f64, f64)| Geo { mt: top, ch: bot - top, plot_bottom: bot, quad_y: bot + 6.0, lane_top: bot, row_px: g.row_size * (bot - top) / g.y_span, trade_x0: g.ml, ..g.clone() };
+    let cw = ((g.w - g.ml - g.mr - 8.0 - PROF_GUT) / 2.0).floor(); // 한 칸 폭
+    let gx = g.ml + 4.0 + cw;
+    // book::span = trade_x0 + 4 ~ (t_anc − trade_w) − 6 · liqcol::col = (c_tpo, dt_w) -- 청산 막대·바닥선은 칸 너머 ~6 까지 그려져 그만큼 좁힌다
+    let a = Geo { trade_w: 0.0, dt_w: cw - 6.0, c_tpo: gx + PROF_GUT, c_del: gx, t_anc: gx + 6.0, ..base(row(0.0)) };
+    // profile::cols = (t_anc − trade_w, 가운데, c_tpo) -- 체결은 가운데에서 왼쪽으로 · 델타는 scene 이 눈금 칸만큼 오른쪽으로 민다
+    let b = Geo { trade_w: cw, dt_w: cw, t_anc: gx, c_del: gx, c_tpo: gx + PROF_GUT, ..base(row(1.0)) };
+    (a, b, gx)
+}
+/// 줄 하나의 머리 글(두 칸 왼쪽 끝) · 가운데 눈금 칸(위·아래 끝 가격 · 현재가 값 = 선 높이 그대로)·현재가 선(두 칸에 실선 -- 가격이 움직이면 같이 움직인다 · 차트와 같은 범위)
+fn prof_spine(p: &Geo, dp: usize, gx: f64, heads: [&str; 2]) -> Vec<Prim> {
+    let (xr, mid) = (gx + PROF_GUT, gx + PROF_GUT / 2.0);
+    let t = |y: f64, v: f64, c: Col, wt: u16| Prim::Mono { x: mid, y, s: crate::data::to_fixed(v, dp), size: 9.0, wt, c, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No };
+    let rule = |x: f64| Prim::Line { pts: vec![[x, p.mt], [x, p.plot_bottom]], c: Col::SoftLine, a: 1.0, lw: 1.0, dash: None, clip: Clip::No };
+    let mut v = vec![Prim::Rect { x: p.ml, y: p.mt - 30.5, w: p.w - p.mr - p.ml, h: 1.0, c: Col::Line, a: 1.0, rx: 0.0, clip: Clip::No }, rule(gx), rule(xr)];
+    for (x, s) in [p.ml + 4.0, xr].into_iter().zip(heads) { v.push(Prim::Text { x, y: p.mt - 8.0, s: s.into(), size: 10.5, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }); }
+    let y = p.y_at(p.current);
+    let on = p.current > 0.0 && y > p.mt && y < p.plot_bottom;
+    for (ty, val) in [(p.mt + 9.0, p.y_max), (p.plot_bottom - 2.0, p.y_min)] { if !on || (ty - 3.0 - y).abs() > 12.0 { v.push(t(ty, val, Col::Muted, 600)); } } // 현재가 값과 겹치면 끝 눈금을 뺀다
+    if on {
+        for (x0, x1) in [(p.ml, gx), (xr, p.w - p.mr)] { v.push(Prim::Line { pts: vec![[x0, y], [x1, y]], c: Col::Ink, a: 0.85, lw: 1.0, dash: None, clip: Clip::No }); }
+        v.push(t((y + 3.0).clamp(p.mt + 9.0, p.plot_bottom - 2.0), p.current, Col::Ink, 700));
+    }
+    v
+}
+
 /// 9403-9405 fpThin: 창이 12봉 넘고 칸 반쪽이 5px 밑
 /// 12-05 사다리 칸 숫자가 들어가는 봉 폭(숫자 28 + 막대) -- view::fit_qty 도 이 값으로 창을 고른다
 pub const LADDER_NUM_BW: f64 = 56.0;
@@ -364,7 +423,7 @@ fn time_axis(g: &Geo, candles: &[Candle], tz_off_min: i64, one: bool, panned: bo
     let bar_sec = if candles.len() > 1 { candles[1].time - candles[0].time } else { 300 };
     let tz = tz_off_min * 60;
     let tick_sec = [300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172_800, 345_600].into_iter()
-        .find(|&qq| qq % bar_sec == 0 && (qq / bar_sec) as f64 * slot >= cw / 7.0).unwrap_or(604_800);
+        .find(|&qq| qq % bar_sec == 0 && (qq / bar_sec) as f64 * slot >= (cw / 7.0).max(min_tick_px)).unwrap_or(604_800); // 좁은 플롯(휴대폰 앱 · cw < 364)에서 글자가 겹치지 않게 -- 데스크톱 플롯(cw/7 ≥ 52)은 그대로
     let mut idx: Vec<usize> = vec![];
     for (i, c) in candles.iter().enumerate() {
         let x = g.x_at(i) + bw / 2.0;
