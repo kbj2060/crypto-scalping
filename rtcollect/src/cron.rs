@@ -174,7 +174,11 @@ pub fn cboe_collect(sym: &str, out: &Path, base: &str, get: Get, now: f64) -> Re
         Value::String(s) => s.clone(),
         v => crate::py_str(Some(v), ""),
     };
-    let d = out.join(sym);
+    save_gz(&out.join(sym), &seq_s, now, &raw)
+}
+
+/// 원본 그대로 <d>/<UTC날짜>/<HHMMSS>.json.gz(gzip 6) · 같은 seq 면 안 쓴다(None) · 파일 먼저 쓰고 last_seqno 나중. alpaca 도 쓴다.
+pub fn save_gz(d: &Path, seq_s: &str, now: f64, raw: &[u8]) -> Result<Option<PathBuf>, String> {
     let state = d.join("last_seqno");
     if std::fs::read_to_string(&state).is_ok_and(|s| s.trim() == seq_s) {
         return Ok(None);
@@ -189,11 +193,11 @@ pub fn cboe_collect(sym: &str, out: &Path, base: &str, get: Get, now: f64) -> Re
     {
         use std::io::Write;
         let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
-        z.write_all(&raw).map_err(e)?;
+        z.write_all(raw).map_err(e)?;
         std::fs::write(&tmp, z.finish().map_err(e)?).map_err(e)?;
     }
     std::fs::rename(&tmp, &path).map_err(e)?;
-    std::fs::write(&state, &seq_s).map_err(e)?; // 파일 먼저 · 표식 나중
+    std::fs::write(&state, seq_s).map_err(e)?; // 파일 먼저 · 표식 나중
     Ok(Some(path))
 }
 

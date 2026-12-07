@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 
-const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|liqmap_scorer|soxl_weekend|news|news_judge|news_cloud|macro_daily|macro_bias|macro_smile";
+const KINDS: &str = "binance_tape|bybit_liq|bybit_tape|okx_tape|okx_ctx|binance_ctx|xyz|hl_ctx|hl_bt|depth|raster|ob5m|bookdepth|iceberg|treasury_futures|macro_5m|cboe_chain|alpaca_chain|liqmap_scorer|soxl_weekend|news|news_judge|news_cloud|macro_daily|macro_bias|macro_smile";
 
 fn env_f(k: &str, d: f64) -> f64 {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -101,6 +101,7 @@ fn main() {
             "ob5m" | "bookdepth" => run_book_worker(&kind),
             "iceberg" => run_iceberg(),
             "treasury_futures" | "macro_5m" | "cboe_chain" => run_cron(&kind),
+            "alpaca_chain" => run_alpaca(),
             "liqmap_scorer" => run_liqmap(),
             "soxl_weekend" => run_soxl_weekend(),
             "news" => run_news(),
@@ -597,6 +598,37 @@ fn binance_rest(ua: &'static str, timeout_s: u64) -> impl FnMut(&str) -> Result<
         rtbase::ban_note(&ban, st, &body, None, now);
         if st >= 400 { Err(format!("HTTP {st}")) } else { Ok(body.into_bytes()) }
     }
+}
+
+/// 예약 수집기 alpaca_chain [종목…](기본 QQQ·SPY·SOXL · 한 번 돌고 끝 · cron 미 본장 10분마다): Alpaca 무료 지연 옵션 → ALPACA_OUT(기본 data/live/options_equity/alpaca)
+///   → 요약 ALPACA_STATE(기본 data/live/alpaca_option_state.json -- rtserve /api/gex 가 cboe 상태 뒤에 합친다). 키 = ALPACA_API_KEY·ALPACA_API_SECRET(환경 · 없으면 점-env 파일 한 줄씩).
+///   주소 바꿔 끼우기(시험): RTCOLLECT_ALPACA_DATA · RTCOLLECT_ALPACA_TRADE. 실현변동성 = cboe 와 같은 캐시·RTCOLLECT_REST 규칙.
+fn run_alpaca() -> ! {
+    let key = |n: &str| std::env::var(n).ok().or_else(|| rtcollect::macro_daily::dotenv_value(&std::fs::read_to_string(".env").ok()?, n)).filter(|k| !k.is_empty());
+    let (Some(id), Some(sec)) = (key("ALPACA_API_KEY"), key("ALPACA_API_SECRET")) else { die(2, "ALPACA_API_KEY·ALPACA_API_SECRET 없음(점-env)") };
+    let mut syms: Vec<String> = std::env::args().skip(1).map(|a| a.to_uppercase()).collect();
+    if syms.is_empty() {
+        syms = rtcollect::alpaca::DEFAULT.iter().map(|s| s.to_string()).collect();
+    }
+    let agent = rtcollect::rest::agent(Duration::from_secs(30));
+    let mut get = |u: &str| -> Result<(u16, Vec<u8>), String> {
+        // 🔴키는 머리에만 -- 오류 글에 키를 싣지 않는다
+        let mut r = agent.get(u).header("APCA-API-KEY-ID", &id).header("APCA-API-SECRET-KEY", &sec).call().map_err(|e| format!("연결 실패({})", e.to_string().chars().take(60).collect::<String>()))?;
+        let st = r.status().as_u16();
+        let mut body = vec![];
+        std::io::Read::read_to_end(&mut r.body_mut().as_reader(), &mut body).map_err(|e| format!("읽기 실패({e})"))?;
+        Ok((st, body))
+    };
+    let out = PathBuf::from(env_s("ALPACA_OUT", "data/live/options_equity/alpaca"));
+    let state = PathBuf::from(env_s("ALPACA_STATE", "data/live/alpaca_option_state.json"));
+    let cache = PathBuf::from(env_s("CBOE_RV_CACHE", "data/live/rtcollect/cboe_rv7_cache.json"));
+    let mut klines = binance_rest("crypto-scalping-collector/1.0", 20);
+    let mut after = |p: &std::path::Path| {
+        let now = rtbase::wall_s();
+        rtcollect::cboe_summary::write_state(p, &state, now, &mut |sym: &str| rtcollect::cboe_summary::realized_vol_7d(sym, &cache, now, &mut klines))
+    };
+    let (d, t) = (env_s("RTCOLLECT_ALPACA_DATA", rtcollect::alpaca::DATA), env_s("RTCOLLECT_ALPACA_TRADE", rtcollect::alpaca::TRADE));
+    std::process::exit(rtcollect::alpaca::run(&syms, &out, &d, &t, &mut get, rtbase::wall_s(), &mut after))
 }
 
 /// FRED_API_KEY(사용자 결정 11-29 = 원본과 같은 자리): 프로세스 환경에 있으면 그것(빈 값도 -- load_dotenv 는 있는 변수를 안 덮는다) ·
