@@ -1,6 +1,13 @@
-# 설계: 뉴스 판정 — 무료 클라우드 묶음 + 로컬 넘겨받기 (2026-12-07 · 승인 전)
+# 설계: 뉴스 판정 — 무료 클라우드 묶음 + 로컬 넘겨받기 (2026-12-07 · 12-07 사용자 «이 설계로 진행» → 1단계 그림자 구현)
 
 근거: `docs/news_judge_model_swap_result_20261207.md` (보조 비교 — 묶음 Gemini .627 / gpt-oss .616 / 지금 jevk5 .537).
+
+## 0. 12-07 확정판(후보 시험 뒤 · 아래 1~7 보다 우선)
+- 순서: Gemini 4 Hydrogen(하루 20) → 3.5 Flash Lite(500) → 3.1 Flash Lite(500) → Groq gpt-oss-120b(1,000) → (본 표 전환 뒤) 로컬 jevk5. `NEWS_CLOUD_CHAIN` 으로 바꿈.
+- 질문 = 시험한 `oaib10a`(묶음 10건 + 자산 + 해킹) — 3절 ⚠ 중 알트 꼬리표·해킹 배지는 새 답으로 채워짐. 남은 ⚠ = 확률 %·impact 표.
+- 한 번 묻기 30초 · 재시도 없음(실패 = 다음 모델로, 그 모델은 10분 쉼). 처음 켤 때는 최근 2시간 기사만(하루 한도 보호).
+- 구현: `rtcollect/src/news_judge.rs` `cloud_step`(selftest `cloud`) · `RTCOLLECT_KIND=news_cloud` · `scripts/ops/supervisor_news_cloud.sh` → `judgments_cloud` 표(모델·btc·eth·kind·asset·incident·응답 ms·기사 처음 본 뒤 대기 ms).
+- 로컬 3순위 = jevk5 유지(qwen3:8b 는 따로 결정).
 
 ## 1. 순서 (한 묶음마다 위에서부터)
 

@@ -2,28 +2,12 @@
 //!   news_eval ask <팔> <정답지.jsonl> <답.jsonl>   -- 팔 = jevk5new(ollaya /api/decide · OLLAYA_URL) | ollama:<모델>(OLLAMA_URL 기본 127.0.0.1:11436) | claude:<모델>(ANTHROPIC_API_KEY)
 //!                                                     이미 답한 id 는 건너뛴다(끊겨도 이어서).
 //!   news_eval score <정답지.jsonl> <답.jsonl>...    -- 팔마다 macro-F1(BTC·ETH 600칸 · + − 0) · 지금 판정(base) 대비 짝 부트스트랩 10번째 백분위 · 종류 정확도 · 시간
-use rtcollect::news_judge::{text_of, AskErr};
+use rtcollect::news_judge::{ask_batch, kind_code, oai_chat, post_h, sign, text_of, AskErr, ASSETS, KINDS, SYS};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-const KINDS: [(&str, &str, &str); 6] = [
-    ("cause", "C", "A new event, decision or announcement that could move markets"),
-    ("price_report", "R", "A report that prices already moved (rose, fell, crashed, hit a high or low)"),
-    ("promo", "P", "A coin project or company promoting its own product, roadmap, listing or partnership"),
-    ("opinion", "O", "Commentary, analysis, interview or market sentiment reading"),
-    ("macro", "M", "Macroeconomy, central banks, rates, inflation, geopolitics"),
-    ("other", "N", "Unrelated to crypto or financial markets"),
-];
-const SYS: &str = "You label crypto news headlines. For each headline answer three things.\n\
-btc: the likely short-term effect of this news on the price of Bitcoin (BTC) -- bullish (up), bearish (down) or neutral (no clear effect). \
-News about other coins, tokens or projects usually has no effect on Bitcoin.\n\
-eth: the same for Ether (ETH). News about other coins, tokens or projects usually has no effect on Ether.\n\
-kind: cause = a new event, decision or announcement that could move markets; price_report = a report that prices already moved; \
-promo = a coin project or company promoting its own product, roadmap, listing or partnership; opinion = commentary, analysis or interview; \
-macro = macroeconomy, central banks, rates, inflation, geopolitics; other = unrelated to crypto or financial markets.\n\
-Answer only with JSON.";
 /// 간접 악재 지시(덧붙임 사전등록 docs/prereg/news_judge_indirect_20261207.md) -- 팔 이름 ollama_ind:<모델>
 const IND: &str = "\nIndirect effects count. News does not have to mention Bitcoin or Ether to move them: \
 war, military attacks, threats to oil supply or shipping, sanctions, surprise interest-rate or inflation news, \
@@ -43,73 +27,7 @@ fn schema() -> Value {
     let e = json!({"type": "string", "enum": ["bullish", "bearish", "neutral"]});
     json!({"type": "object", "properties": {"btc": e, "eth": e, "kind": {"type": "string", "enum": KINDS.iter().map(|k| k.0).collect::<Vec<_>>()}}, "required": ["btc", "eth", "kind"]})
 }
-fn sign(s: &str) -> &'static str { match s { "bullish" => "+", "bearish" => "-", _ => "0" } }
-fn kind_code(s: &str) -> &'static str { KINDS.iter().find(|k| k.0 == s).map_or("N", |k| k.1) }
-
 fn post(agent: &ureq::Agent, url: &str, body: &Value) -> Result<Value, AskErr> { post_h(agent, url, body, &[]) }
-fn post_h(agent: &ureq::Agent, url: &str, body: &Value, hdr: &[(&str, String)]) -> Result<Value, AskErr> {
-    let to = |e: ureq::Error| match e { ureq::Error::Timeout(_) => AskErr::Timeout, e => AskErr::Other(e.to_string()) };
-    let mut q = agent.post(url).header("Content-Type", "application/json");
-    for (k, v) in hdr { q = q.header(*k, v); }
-    let mut r = q.send(body.to_string()).map_err(to)?;
-    let st = r.status().as_u16();
-    let txt = r.body_mut().read_to_string().map_err(to)?;
-    if st != 200 { return Err(AskErr::Other(format!("{st} {}", txt.chars().take(200).collect::<String>()))); }
-    serde_json::from_str(&txt).map_err(|e| AskErr::Other(e.to_string()))
-}
-
-/// OpenAI 호환 채팅 한 번 → JSON 답. rest = "<제공자>:<모델>"
-fn oai_chat(agent: &ureq::Agent, rest: &str, sys: &str, user: &str) -> Result<Value, AskErr> {
-    let (prov, model) = rest.split_once(':').ok_or_else(|| AskErr::Other(format!("팔 {rest}")))?;
-    let (url, kv) = match prov {
-        "groq" => ("https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY"),
-        "gemini" => ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_API_KEY"),
-        _ => return Err(AskErr::Other(format!("모르는 제공자 {prov}"))),
-    };
-    let key = std::env::var(kv).map_err(|_| AskErr::Other(format!("{kv} 없음")))?;
-    let body = json!({"model": model, "temperature": 0, "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": sys}, {"role": "user", "content": user}]});
-    let mut tries = 0;
-    let r = loop {
-        match post_h(agent, url, &body, &[("Authorization", format!("Bearer {key}"))]) {
-            Err(AskErr::Other(e)) if (e.starts_with("429") || e.starts_with("503")) && tries < 6 => { tries += 1; std::thread::sleep(Duration::from_secs(15 * tries)); }
-            r => break r?,
-        }
-    };
-    let t = r["choices"][0]["message"]["content"].as_str().unwrap_or("");
-    let t = t.rsplit("</thought>").next().unwrap_or(t); // Gemma 는 <thought>…</thought> 뒤에 답
-    let t = match (t.find('{'), t.rfind('}')) { (Some(a), Some(b)) if a < b => &t[a..=b], _ => t.trim() }; // 코드 울타리·앞뒤 글 떼기
-    serde_json::from_str(t).map_err(|e| AskErr::Other(format!("JSON {e} {t}")))
-}
-
-/// 묶음(사전등록 docs/prereg/news_judge_batch_20261207.md): 기사 n건을 번호 붙여 한 번에 → 번호별 {btc, eth, kind[, asset, incident]}
-/// extra = 자산·해킹 두 칸 더 묻기(docs/prereg/news_judge_asset_incident_20261207.md)
-const ASSETS: [&str; 7] = ["BTC", "ETH", "SOL", "XRP", "HYPE", "macro", "other"];
-fn ask_batch(agent: &ureq::Agent, rest: &str, texts: &[String], extra: bool) -> Result<Vec<Value>, AskErr> {
-    let (more_q, more_f) = if extra {
-        ("\nasset: which asset the news is mainly about -- BTC (Bitcoin, or the crypto market as a whole), ETH (Ethereum / Ether), SOL (Solana), XRP (Ripple / XRP), \
-HYPE (Hyperliquid), macro (macroeconomy, central banks, rates, inflation, geopolitics, commodities), other (other coins, companies or topics).\n\
-incident: true only if the news reports that a hack, exploit, theft of crypto or an outage of a network, exchange or protocol actually happened; warnings and plans are false.",
-         ", \"asset\": \"BTC|ETH|SOL|XRP|HYPE|macro|other\", \"incident\": true|false")
-    } else { ("", "") };
-    let sys = format!("{SYS}{more_q}\nYou will get several numbered headlines. Judge each one on its own. \
-Return exactly {{\"items\": [{{\"n\": 1, \"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"{more_f}}}, ...]}} with one entry per headline, in order.");
-    let user: String = texts.iter().enumerate().map(|(i, t)| format!("[{}] {}\n\n", i + 1, t)).collect();
-    let c = oai_chat(agent, rest, &sys, &user)?;
-    let items = c["items"].as_array().ok_or_else(|| AskErr::Other(format!("모양 {c}")))?;
-    (1..=texts.len()).map(|n| {
-        let v = items.iter().find(|v| v["n"].as_u64() == Some(n as u64)).ok_or_else(|| AskErr::Other(format!("{n}번 없음")))?;
-        (|| {
-            let mut o = json!({"btc": sign(v["btc"].as_str()?), "eth": sign(v["eth"].as_str()?), "kind": kind_code(v["kind"].as_str()?)});
-            if extra {
-                o["asset"] = json!(ASSETS.iter().find(|a| a.eq_ignore_ascii_case(v["asset"].as_str().unwrap_or("")))?);
-                o["incident"] = json!(v["incident"].as_bool().or_else(|| v["incident"].as_str().map(|x| x == "true"))?);
-            }
-            Some(o)
-        })().ok_or_else(|| AskErr::Other(format!("모양 {v}")))
-    }).collect()
-}
-
 /// 한 건 → (btc, eth, kind 코드)
 fn ask_one(agent: &ureq::Agent, arm: &str, text: &str) -> Result<(String, String, String), AskErr> {
     let pick = |v: &Value| -> Option<(String, String, String)> {
@@ -124,7 +42,7 @@ fn ask_one(agent: &ureq::Agent, arm: &str, text: &str) -> Result<(String, String
     if let Some(rest) = arm.strip_prefix("oai:") {
         // OpenAI 호환 무료 API(보조 분석 · 사전등록 밖) -- oai:groq:<모델> (GROQ_API_KEY) | oai:gemini:<모델> (GEMINI_API_KEY). 같은 SYS + 답 모양 한 줄.
         let sys = format!("{SYS}\nReturn exactly {{\"btc\": \"bullish|bearish|neutral\", \"eth\": \"bullish|bearish|neutral\", \"kind\": \"cause|price_report|promo|opinion|macro|other\"}}");
-        let c = oai_chat(agent, rest, &sys, text)?;
+        let c = oai_chat(agent, rest, &sys, text, 6)?;
         return pick(&c).ok_or_else(|| AskErr::Other(format!("모양 {c}")));
     }
     if let Some(model) = arm.strip_prefix("claude:") {
@@ -169,7 +87,7 @@ fn ask(arm: &str, gold: &str, out: &str) {
         for ch in todo.chunks(10) {
             let t0 = Instant::now();
             let texts: Vec<String> = ch.iter().map(|g| text_of(s(&g["title"]), s(&g["summary"]))).collect();
-            let r = ask_batch(&agent, rest, &texts, extra);
+            let r = ask_batch(&agent, rest, &texts, extra, 6);
             let ms = t0.elapsed().as_millis() as u64 / ch.len() as u64;
             for (i, g) in ch.iter().enumerate() {
                 let line = match &r {
