@@ -1,5 +1,7 @@
 # 결과: 차트 규칙·전통 지표 17종으로 진입 타점 설계 (2026-12-09)
 
+> **2026-12-09 정정**: 타점 대조(같은 다리 무작위)가 긴 다리 쪽으로 기울어 있었다. 고친 대조로는 대부분 100분위 — «무작위보다 못하다» 는 철회. 다만 같은 다리 즉시 진입과 짝 비교하면 시장가 신호는 다 못하다(타점 몫 없음은 그대로). 판정 불변. → `timing_control_fix_20261209.md`
+
 - 사전등록: `docs/prereg/indicator_entry_timing_20261209.md` (8f4f29e2, 계산 전) · 보류 구간 확인 기준 덧붙임 e0871fb1(데이터 받기 전)
 - 코드: `rtresearch/src/zzentry.rs::ind` (신호 = `chartune.rs::gen` 사건 그대로, 결과로 거르기 전) · 원 출력: `indicator_entry_timing_20261209_raw.md` · 보류: `indicator_entry_timing_holdout2223_20261209_raw.md`
 - 지표 = ETH 화면 칩 값 17종(ORB 2 · CCI · RSI2 · RSI 다이버전스 · 스윙 돌파 2 · OB 2 · FVG · EMA 2 · SMMA 2 · VWMA100 · 볼린저 · 일봉 SMA50) · BTC 같은 값

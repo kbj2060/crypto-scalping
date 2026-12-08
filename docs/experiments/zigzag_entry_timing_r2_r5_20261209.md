@@ -1,5 +1,7 @@
 # 결과: 지그재그 3선 + VWMA100 «타점» 연구 2~5라운드 (2026-12-09)
 
+> **2026-12-09 정정**: 타점 대조(같은 다리 무작위)가 긴 다리 쪽으로 기울어 있었다. 고친 대조로는 대부분 100분위 — «무작위보다 못하다» 는 철회. 다만 같은 다리 즉시 진입과 짝 비교하면 시장가 신호는 다 못하다(타점 몫 없음은 그대로). 판정 불변. → `timing_control_fix_20261209.md`
+
 - 계획·규칙: `docs/prereg/zigzag_entry_timing_r2_20261209.md`(6cbe7e82) · 라운드별 사전등록 r3(4f6e38ff)·r4(fa95b15d)·r5(b357348a) — 모두 계산 전 커밋
 - 코드: `rtresearch/src/zzentry.rs` (`zzentry r2|r3|r4|r5`) · 원 출력: `docs/experiments/zigzag_entry_timing_r{2,3,4,5}_20261209_raw.md`
 - 1라운드: `docs/experiments/zigzag_vwma_entry_20261208.md`
