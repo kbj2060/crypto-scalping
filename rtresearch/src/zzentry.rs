@@ -22,9 +22,9 @@ const NB: usize = 2000;
 const NR: usize = 200;
 const HZ: [usize; 3] = [12, 48, 144];
 fn day0(y: i64, m: i64, d: i64) -> i64 { rtbase::days_from_civil(y, m, d) * DAY }
+thread_local! { static ETF_ETH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// 구간(진입 시각): 학습(예열 2주 뺌) · 검증 · 시험
 /// ZZ_HOLDOUT 이 있으면 2022~23 보류 구간 하나만(지표 타점 덧붙임 · e0871fb1)
-thread_local! { static ETF_ETH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 fn periods() -> Vec<(&'static str, i64, i64)> {
     if std::env::var("ZZ_HOLDOUT").is_ok() { return vec![("보류 22-01-15~23-12", day0(2022, 1, 15), day0(2024, 1, 1))] }
     // ZZ_ETF: 학습 시작 = 그 자산 현물 ETF 거래 시작일(flow4 덧붙임 2 · 1b8325b6)
@@ -404,12 +404,15 @@ pub fn run_cli(a: &[String]) {
         Some("zl") => zl(&a[1..]),
         Some("gap") => gap(&a[1..]),
         Some("flow4") => flow4(&a[1..]),
+        Some("radar") => radar(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
 
 /// rtui zz.rs 시험과 같은 값 + 확정 봉 · 진입은 확정 봉 다음 · 봉 더하기 불변
 pub fn selftest() {
+    let x = solve(vec![vec![2.0, 1.0], vec![1.0, 3.0]], vec![3.0, 5.0]);
+    assert!((x[0] - 0.8).abs() < 1e-12 && (x[1] - 1.4).abs() < 1e-12);
     let v = [Some(100.0), Some(100.5), Some(101.2), None, Some(100.1), Some(99.0), Some(99.5), Some(101.0)];
     let p = zz(&v, &v, 1, |_, s| 0.01 * s);
     assert_eq!(p.iter().map(|q| (q.i, q.y, q.c, q.hi)).collect::<Vec<_>>(), vec![(0, 100.0, 2, false), (2, 101.2, 4, true), (5, 99.0, 7, false)]);
@@ -1839,4 +1842,133 @@ fn flow4(a: &[String]) {
     }
     std::fs::write(format!("{dir}/{out}"), &md).unwrap();
     print!("{md}");
+}
+
+// ── 위험 레이더 HAR-1m 재구성 (docs/prereg/etf_period_retest_20261209.md) ──
+// 원본 = scripts/research_realtime_risk_radar_20261115.py coin_run 의 15분 QLIKE 부분(경보·띠 제외).
+
+/// x[i-w+1..=i] 합·NaN 수(과거, 자기 포함) -- 앞쪽 w-1 칸 NaN
+fn rad_win(cs: &[f64], cn: &[f64], i: usize, w: usize) -> (f64, f64) {
+    if i + 1 < w { return (f64::NAN, f64::NAN) }
+    (cs[i + 1] - cs[i + 1 - w], cn[i + 1] - cn[i + 1 - w])
+}
+
+/// 가우스 소거(부분 피벗) -- a·x = b
+fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
+    let n = b.len();
+    for k in 0..n {
+        let p = (k..n).max_by(|&i, &j| a[i][k].abs().total_cmp(&a[j][k].abs())).unwrap();
+        a.swap(k, p); b.swap(k, p);
+        for i in k + 1..n { let f = a[i][k] / a[k][k]; for j in k..n { a[i][j] -= f * a[k][j] } b[i] -= f * b[k] }
+    }
+    let mut x = vec![0.0; n];
+    for k in (0..n).rev() { x[k] = (b[k] - (k + 1..n).map(|j| a[k][j] * x[j]).sum::<f64>()) / a[k][k] }
+    x
+}
+
+const RWIN: [usize; 7] = [1, 5, 15, 60, 240, 1440, 10080];
+
+/// (분 시작 m0, 1분 종가 격자) → 행별 (설계 행 55칸, y15, b0 분산, b1 분산)
+fn rad_rows(m0: i64, c: &[f64]) -> (Vec<[f64; 55]>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let n = c.len();
+    let r2: Vec<f64> = (0..n).map(|i| if i == 0 { f64::NAN } else { (c[i].ln() - c[i - 1].ln()).powi(2) }).collect();
+    let (mut cs, mut cn) = (vec![0.0; n + 1], vec![0.0; n + 1]);
+    for i in 0..n { cs[i + 1] = cs[i] + if r2[i].is_nan() { 0.0 } else { r2[i] }; cn[i + 1] = cn[i] + r2[i].is_nan() as u8 as f64 }
+    // B0: 직전 완결 168 시간봉 로그수익 표준편차(최소 150개)
+    let hidx: Vec<usize> = (0..n).filter(|&i| (i as i64 + m0 + 1) % 60 == 0).collect();
+    let hr: Vec<f64> = (0..hidx.len()).map(|j| if j == 0 { f64::NAN } else { c[hidx[j]].ln() - c[hidx[j - 1]].ln() }).collect();
+    let hsd: Vec<f64> = (0..hr.len()).map(|j| {
+        let v: Vec<f64> = hr[j.saturating_sub(167)..=j].iter().copied().filter(|x| !x.is_nan()).collect();
+        if v.len() < 150 { return f64::NAN }
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt()
+    }).collect();
+    let (mut xs, mut ys, mut b0, mut b1) = (Vec::with_capacity(n), vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n]);
+    let mut hj = 0usize;
+    for i in 0..n {
+        let mut x = [0.0; 55];
+        x[0] = 1.0;
+        for (q, &w) in RWIN.iter().enumerate() {
+            let (s, k) = rad_win(&cs, &cn, i, w);
+            let ok = if w <= 240 { k == 0.0 } else { k <= 0.05 * w as f64 };
+            x[1 + q] = if ok { 0.5 * (s * w as f64 / (w as f64 - k).max(1.0)).max(1e-10 * w as f64).ln() } else { f64::NAN };
+        }
+        let ts = (i as i64 + m0 + 1) * 60;
+        let cell = ((ts / 3600) % 24 + 24 * (((ts / 86400 + 3) % 7 >= 5) as i64)) as usize;
+        if cell > 0 { x[7 + cell] = 1.0 }
+        if i + 15 < n {
+            let (s, k) = (cs[i + 16] - cs[i + 1], cn[i + 16] - cn[i + 1]);
+            if k == 0.0 { ys[i] = s.max(1e-8 * 15.0).sqrt() }
+        }
+        while hj + 1 < hidx.len() && hidx[hj + 1] <= i { hj += 1 }
+        if !hidx.is_empty() && hidx[hj] <= i { b0[i] = hsd[hj].powi(2) * 15.0 / 60.0 }
+        b1[i] = (2.0 * x[4]).exp() * 15.0 / 60.0;
+        xs.push(x);
+    }
+    (xs, ys, b0, b1)
+}
+
+/// 학습 [tr0,tr1) 분 · 시험 [te0,te1) 분 → (시험 분 수, 날 수, QLIKE har·b0·b1, ΔB0 (평균·90% 상한·이긴 날), ΔB1 (같음))
+fn rad_score(m0: i64, xs: &[[f64; 55]], ys: &[f64], b0: &[f64], b1: &[f64], tr: (i64, i64), te: (i64, i64), rng: &mut Rng) -> String {
+    let inr = |i: usize, r: (i64, i64)| { let m = i as i64 + m0; m >= r.0 && m < r.1 };
+    let (mut xtx, mut xty) = (vec![vec![0.0; 55]; 55], vec![0.0; 55]);
+    let trok: Vec<usize> = (0..ys.len()).filter(|&i| inr(i, tr) && ys[i].is_finite() && xs[i].iter().all(|v| v.is_finite())).collect();
+    for &i in &trok { let ly = ys[i].ln(); for a in 0..55 { xty[a] += xs[i][a] * ly; for b in 0..55 { xtx[a][b] += xs[i][a] * xs[i][b] } } }
+    let beta = solve(xtx, xty);
+    let yh = |i: usize| xs[i].iter().zip(&beta).map(|(a, b)| a * b).sum::<f64>();
+    let cst = trok.iter().map(|&i| ys[i].powi(2) / (2.0 * yh(i)).exp()).sum::<f64>() / trok.len() as f64;
+    let sc = |v: &[f64]| { let k: Vec<f64> = (0..ys.len()).filter(|&i| inr(i, tr) && v[i].is_finite() && v[i] > 0.0 && ys[i].is_finite()).map(|i| ys[i].powi(2) / v[i]).collect(); k.iter().sum::<f64>() / k.len() as f64 };
+    let (s0, s1) = (sc(b0), sc(b1));
+    let ql = |y: f64, f: f64| { let x = y * y / f; x - x.ln() - 1.0 };
+    let mut days: BTreeMap<i64, [f64; 6]> = BTreeMap::new(); // 날 → (q har, q b0, q b1, d0 합, d1 합, 수)
+    for i in 0..ys.len() {
+        if !inr(i, te) || !ys[i].is_finite() { continue }
+        let f = cst * (2.0 * yh(i)).exp();
+        let (g0, g1) = (b0[i] * s0, b1[i] * s1);
+        if !(f.is_finite() && g0.is_finite() && g1.is_finite()) { continue }
+        let q = [ql(ys[i], f), ql(ys[i], g0), ql(ys[i], g1)];
+        let e = days.entry((i as i64 + m0) / 1440).or_default();
+        e[0] += q[0]; e[1] += q[1]; e[2] += q[2]; e[3] += q[0] - q[1]; e[4] += q[0] - q[2]; e[5] += 1.0;
+    }
+    let nn: f64 = days.values().map(|e| e[5]).sum();
+    let tot = |k: usize| days.values().map(|e| e[k]).sum::<f64>() / nn;
+    let mut dq = |k: usize| {
+        let dm: Vec<f64> = days.values().map(|e| e[k] / e[5]).collect();
+        let mut bs: Vec<f64> = (0..2000).map(|_| (0..dm.len()).map(|_| dm[rng.next(dm.len())]).sum::<f64>() / dm.len() as f64).collect();
+        bs.sort_by(f64::total_cmp);
+        format!("{:+.3} [상한 {:+.3}] · 이긴 날 {:.0}%", tot(k), bs[1799], 100.0 * dm.iter().filter(|x| **x < 0.0).count() as f64 / dm.len() as f64)
+    };
+    let (d0, d1) = (dq(3), dq(4));
+    format!("{} 분 · {} 일 | **{:.3}** / {:.3} / {:.3} | {d0} | {d1}", nn, days.len(), tot(0), tot(1), tot(2))
+}
+
+fn radar(a: &[String]) {
+    let dir = &a[0];
+    let mn = |y, m, d| day0(y, m, d) / 60_000;
+    let mut rng = Rng(20261115);
+    let mut md = String::from("# 위험 레이더 HAR-1m 재구성 · ETF 이후 학습 (사전등록 docs/prereg/etf_period_retest_20261209.md)\n\n\
+        QLIKE 낮을수록 좋음 · 현행 = B0(직전 168 시간봉 σ × 학습 눈금) · 지속성 = B1(직전 60분) · Δ = HAR − 기준 · 상한 = 날 재표집 2000회 단측 90%\n\n\
+        | 자산 | 학습 | 시험 | 건수 | QLIKE HAR / 현행 / 지속성 | Δ현행 | Δ지속성 |\n|---|---|---|---|---|---|---|\n");
+    for sym in SYMS {
+        let f = std::fs::File::open(format!("{dir}/m1l_{sym}.txt")).expect("m1l");
+        let mut tc: Vec<(i64, f64)> = BufReader::new(f).lines().map(|l| {
+            let l = l.unwrap(); let v: Vec<&str> = l.split_whitespace().collect();
+            (v[0].parse::<i64>().unwrap() / 60_000, v[4].parse().unwrap())
+        }).collect();
+        tc.sort_by_key(|x| x.0); tc.dedup_by_key(|x| x.0);
+        let m0 = tc[0].0;
+        let mut c = vec![f64::NAN; (tc.last().unwrap().0 - m0 + 1) as usize];
+        for (m, x) in &tc { c[(m - m0) as usize] = *x }
+        let (xs, ys, b0, b1) = rad_rows(m0, &c);
+        let etf = if sym == "ETHUSDT" { (mn(2024, 7, 23), "ETF 2024-07-23") } else { (mn(2024, 1, 11), "ETF 2024-01-11") };
+        for (tr0, trn) in [(mn(2024, 1, 8), "원래 2024-01-08"), etf] {
+            for (te, ten) in [((mn(2026, 6, 1), mn(2026, 10, 28)), "시험 26-06-01~10-27"), ((mn(2026, 10, 28), mn(2026, 12, 7)), "보조 26-10-28~12-06(원 채점 뒤)")] {
+                let r = rad_score(m0, &xs, &ys, &b0, &b1, (tr0, mn(2026, 1, 1)), te, &mut rng);
+                writeln!(md, "| {sym} | {trn}~25-12 | {ten} | {r} |").unwrap();
+                eprintln!("{sym} {trn} {ten} {r}");
+            }
+        }
+    }
+    std::fs::write(format!("{dir}/radar_etf.md"), &md).unwrap();
+    println!("{md}");
 }
