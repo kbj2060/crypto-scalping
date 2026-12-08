@@ -40,7 +40,7 @@ pub struct Glue {
     cfg: Cfg, agent: ureq::Agent, tx: Sender<Msg>, rx: Receiver<Msg>, ctx: egui::Context,
     waiting: HashMap<String, Vec<(usize, String)>>,
     ws: HashMap<usize, (u64, Sender<String>)>, ws_id: u64,
-    /** 계좌 메모·오답노트(rtui::inp) 답 줄 */ itx: Sender<(String, Option<String>)>, irx: Receiver<(String, Option<String>)>,
+    /** 내가 못 하는 할 일(Store -- lib.rs 가 가져가 앱 저장에 적는다) */ pub kept: Vec<serde_json::Value>, /** 계좌 메모·오답노트(rtui::inp) 답 줄 */ itx: Sender<(String, Option<String>)>, irx: Receiver<(String, Option<String>)>,
     pub link: Link,
     /// 마지막으로 잘 안 된 답의 까닭(«HTTP 404» · 오류 글) -- 머리 줄 꼬리표 옆에 보인다(폰에는 로그 창이 없다)
     pub why: String,
@@ -71,7 +71,7 @@ impl Glue {
         let (itx, irx) = channel();
         let (utx, urx) = channel();
         let ver = option_env!("RTAPP_VER").and_then(|v| v.parse().ok()).unwrap_or(0);
-        Glue { cfg, agent, tx, rx, ctx, itx, irx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new(), ver, upd: Upd::No, upd_at: f64::MIN, utx, urx }
+        Glue { kept: vec![], cfg, agent, tx, rx, ctx, itx, irx, waiting: HashMap::new(), ws: HashMap::new(), ws_id: 0, link: Link::Wait, why: String::new(), ver, upd: Upd::No, upd_at: f64::MIN, utx, urx }
     }
     /// 매 장: 받기 결과를 거두고, 10분마다 새 판이 있는지 묻는다
     pub fn upd_check(&mut self, now: f64) {
@@ -119,7 +119,7 @@ impl Glue {
     pub fn inp(&mut self, now: f64) {
         while let Ok((kind, body)) = self.irx.try_recv() { rtui::inp::with(|s| s.on_get(&kind, body.as_deref(), now, &self.cfg.api)); }
         for r in rtui::inp::take_out() {
-            let (post, q) = match (r.get("Post"), r.get("Get")) { (Some(q), _) => (true, q), (_, Some(q)) => (false, q), _ => continue }; // Store·Push = 브라우저 것
+            let (post, q) = match (r.get("Post"), r.get("Get")) { (Some(q), _) => (true, q), (_, Some(q)) => (false, q), _ => { self.kept.push(r); continue } }; // Store = 앱 저장(lib.rs store_put 이 가져간다) · Push = 브라우저 것
             let (Some(kind), Some(url)) = (q["kind"].as_str().map(String::from), q["url"].as_str().map(String::from)) else { continue };
             if !url.starts_with(&format!("{}/", self.cfg.api)) { continue; }
             let body = q["body"].as_str().unwrap_or_default().to_string();

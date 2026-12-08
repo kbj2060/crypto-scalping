@@ -156,10 +156,11 @@ impl Rig {
 fn demo_every_view_and_tab_draws() {
     let mut r = Rig::new(false, PORT, 0);
     assert!(!r.app.ph.chart.feed.candles.is_empty() && r.app.ph.tabs.is_none());
-    for v in 0..3 { r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..4 { r.app.ph.set_view(v); r.frames(3); }
     for t in 0..5 { r.app.ph.tab = t; r.frames(3); }
     r.size = vec2(915.0, 412.0);
-    for v in 0..3 { r.app.ph.tab = 0; r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..4 { r.app.ph.tab = 0; r.app.ph.set_view(v); r.frames(3); }
+    for i in [5, 4, 0, 1] { r.app.ph.set_tf(i); r.frames(3); } // 일봉·4시간봉·1분봉도 그려진다
 }
 
 // ───────────── 서버 연결
@@ -187,15 +188,36 @@ fn nav_switches_tabs_and_cards_fill() {
 fn view_and_timeframe_buttons() {
     let mut r = Rig::live(PORT, 0);
     let y = 66.0; // 머리 둘째 줄
-    let tfs = r.scan(y, 200.0, 400.0, |r| r.app.ph.chart.view.tf_k);
-    assert!([1, 6, 12].iter().all(|k| tfs.contains(k)), "봉 단추 셋(5m·30m·1h)이 다 눌려야: {tfs:?}");
+    // 봉: 단추 하나 → 여섯 칸 판(1m·5m·30m·1h·4h·1d) -- 고르면 판이 닫히고 그 봉이 된다
+    for i in [2usize, 3, 4, 5, 1, 0] {
+        r.tap(pos2(370.0, y));
+        assert!(r.app.ph.pick_tf, "봉 단추가 판을 열어야");
+        r.tap(pos2(14.0 + i as f32 * (344.0 / 6.0 + 8.0) + 28.0, 120.0));
+        assert!(!r.app.ph.pick_tf && r.app.ph.tf_now() == i, "봉 {i} 을 골랐는데 {}", r.app.ph.tf_now());
+    }
+    r.until("일봉·4시간봉·1분봉 자료를 물음", 8.0, |r| r.asked("/api/footprint-daily") && r.asked("/api/footprint-4h") && r.asked("tf=1m"));
+    r.app.ph.set_tf(1);
     let views = r.scan(y, 14.0, 200.0, |r| r.app.ph.view);
-    assert!((0..3).all(|v| views.contains(&v)), "보기 셋(풋프린트·청산·틱)이 다 눌려야: {views:?}");
+    assert!((0..4).all(|v| views.contains(&v)), "보기 넷(풋프린트·청산·틱·버블)이 다 눌려야: {views:?}");
+    // 지표·도구 판: 칩 → 판 → 맨 아래 줄 지표 칩들을 누르면 켠 지표 수가 바뀐다 · 밖을 누르면 닫힌다
+    r.app.ph.set_view(0);
+    r.frames(2);
+    let t = r.lay().tools.expect("도구 줄");
+    r.tap(pos2(t.min.x + 50.0, t.center().y));
+    assert!(r.app.ph.sheet, "지표·도구 칩이 판을 열어야");
+    let ns = r.scan(t.min.y - 36.0, 30.0, 380.0, |_| rtui::inp::with(|s| s.count()));
+    assert!(ns.len() >= 2 && r.app.ph.sheet, "지표 칩이 켜고 꺼져야: {ns:?}");
+    r.tap(pos2(200.0, 300.0));
+    assert!(!r.app.ph.sheet, "밖을 누르면 닫혀야");
     // 틱 보기: 칸 크기 단추
     r.app.ph.set_view(2);
     r.frames(2);
-    let sizes = r.scan(y, 150.0, 400.0, |r| r.app.ph.tick_n);
-    assert!(sizes.len() >= 3, "틱 크기 단추: {sizes:?}");
+    for i in [0usize, 4, 2] {
+        r.tap(pos2(370.0, y));
+        assert!(r.app.ph.pick_tf && r.app.ph.view == 2, "틱 크기 단추가 판을 열어야");
+        r.tap(pos2(14.0 + i as f32 * (352.0 / 5.0 + 8.0) + 28.0, 120.0));
+        assert!(!r.app.ph.pick_tf && r.app.ph.tick_n == rtui::tick::SIZES[i], "틱 크기 {i}: {}", r.app.ph.tick_n);
+    }
 }
 
 #[test]
@@ -224,7 +246,7 @@ fn fullscreen_rotates_and_back_returns() {
     r.tap(p);
     r.frames(2);
     assert!(r.app.ph.full && r.land(), "전체화면 = 가로: full {} size {:?}", r.app.ph.full, r.size);
-    for v in 0..3 { r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..4 { r.app.ph.set_view(v); r.frames(3); }
     r.app.ph.set_view(0);
     r.key(egui::Key::BrowserBack);
     r.frames(2);
@@ -435,6 +457,30 @@ fn wrong_note_add_and_memo_save() {
     let at = pos2(at.x, top + 80.0);
     r.below(at.y - 160.0, 8.0, 1,|on: &bool| *on, |r| r.posted("acct-notes"));
     r.until("메모 올림", 8.0, |r| r.posted("acct-notes") && r.posted("메모 시험"));
+}
+
+/// 청산: 아래 도구 줄 «청산·관리» → (잠금 풀림) → 관리 판 → 100% 한 번 = 안 나감 · 같은 단추 한 번 더 = 청산 올리기 한 번. 가짜 서버로만
+#[test]
+fn manage_button_closes_on_second_tap() {
+    let mut r = Rig::live(PORT, 0);
+    r.mouse = true;
+    r.until("계좌(포지션)", 8.0, |r| r.app.ph.chart.feed.acct.is_some());
+    let t = r.lay().tools.expect("도구 줄");
+    r.tap(pos2(t.max.x - 14.0 - 2.0 * (76.0 + 8.0) - 38.0, t.center().y));
+    r.frames(10);
+    assert!(r.app.ask.is_some() && !rtui::ord::on() && !r.asked("/api/manual-"), "잠긴 채: 지문을 기다린다");
+    r.app.pc_ord = true;
+    let hit = |k: &str| serde_json::from_str::<serde_json::Value>(&rtui::ordui::test_hits()).unwrap().as_array().unwrap().iter().find(|h| h[0] == k).map(|h| pos2((h[1].as_f64().unwrap() + h[3].as_f64().unwrap() / 2.0) as f32, (h[2].as_f64().unwrap() + h[4].as_f64().unwrap() / 2.0) as f32));
+    r.until("관리 판의 100% 단추", 8.0, |_| hit("Close(100.0)").is_some());
+    let at = hit("Close(100.0)").unwrap();
+    assert!(Rect::from_min_size(Pos2::ZERO, PORT).contains(at), "청산 단추가 화면 밖 {at:?}");
+    r.tap(at);
+    r.frames(20);
+    assert!(!r.posted("/api/manual-exit/submit"), "한 번 눌러서는 안 나간다");
+    r.tap(hit("Close(100.0)").expect("무장된 단추"));
+    r.until("청산 올림", 8.0, |r| r.posted("/api/manual-exit/submit"));
+    let n = r.log.lock().unwrap().iter().filter(|p| p.starts_with("POST /api/manual-exit/submit")).inspect(|p| assert!(p.contains("pct=100") && p.contains("side=LONG"), "{p}")).count();
+    assert_eq!(n, 1, "청산 올리기는 한 번");
 }
 
 /// 주문: 잠긴 채 LONG 을 눌러도 주문 주소는 하나도 안 간다 → 풀리면(시험 = 지문 대신 깃발) 주문 층이 켜져 선 도구가 열리고 미리보기를 묻는다 → «진입» = 올리기 한 번 · 앱이 뒤로 가면 층이 꺼진다
