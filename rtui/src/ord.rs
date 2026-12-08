@@ -822,6 +822,14 @@ impl St {
         self.set_timeout(now, 60.0, Tm::PopClose);
     }
     /// 막대 위 누름(1525 pointerdown) -- 터치면 청산 단추는 click 이 보낸다 · pct = 누른 청산 단추(마우스면 바로)
+    /// 폰 청산 단추 두 번 확인(선 지우기와 같은 5초 무장 · 12-08 사용자 «두 번 누르면 나가게»): 첫 누름 = 무장(false) · 무장된 채 같은 단추 = 풀고 true
+    pub fn close_arm(&mut self, pct: f64, now: f64) -> bool {
+        let id = format!("close:{pct}");
+        let h = self.ep_arm_t; self.clear(h);
+        if self.ep_arm != id { self.ep_arm = id; self.ep_arm_t = self.set_timeout(now, 5000.0, Tm::EpDisarm); return false; }
+        self.ep_arm.clear();
+        true
+    }
     pub fn pop_down(&mut self, touch: bool, pct: Option<f64>, now: f64) { match pct { Some(p) if !touch => self.close_pct(p, now), _ => self.pop_touch = touch } }
     /// 청산 단추 click(1533) -- 터치 뒤 click 또는 키보드(detail 0) = 바로 막대 닫고 청산(마우스 click 은 위 누름이 이미 보냈다)
     pub fn close_click(&mut self, pct: f64, detail: u32, now: f64) {

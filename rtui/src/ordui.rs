@@ -141,7 +141,7 @@ fn down(s: &mut St, h: Option<A>, q: Pos2, touch: bool, now: f64) {
         Some(A::AmTag(k, i)) => { s.armed_down(k, i, y, touch, now); d = 2; }
         Some(A::DraftTag) => { s.draft_down(y); d = 3; }
         Some(A::Go) => if touch { s.go_touch() } else { s.go(now) },
-        Some(A::Close(p)) => s.pop_down(touch, Some(p), now),
+        Some(A::Close(p)) => s.pop_down(touch || dock().is_some(), Some(p), now), // 폰 판 = 마우스(PC 창)여도 누르는 순간 보내지 않는다(두 번 확인)
         Some(A::Ep(..) | A::EpLeg(..)) => s.pop_down(touch, None, now),
         Some(A::DraftX) => s.draft_x(),
         Some(A::Slider(pct, r)) => { slide(s, pct, r, q.x, now); d = if pct { 4 } else { 5 }; U.with(|u| u.borrow_mut().press = None); }
@@ -167,7 +167,7 @@ fn rng(s: &St, pct: bool) -> (f64, f64, f64) { if pct { let m = s.max_pct(); (m.
 fn click(s: &mut St, a: A, now: f64) {
     match a {
         A::Go => s.go_click(1, now), // 마우스 = 위 누름이 보냈다(무시) · 터치 = 두 번 확인
-        A::Close(p) => s.close_click(p, 1, now), // 터치 뒤 click 만
+        A::Close(p) => if dock().is_none() || s.close_arm(p, now) { s.close_click(p, 1, now) }, // 터치 뒤 click 만 · 폰 = 두 번(첫 누름은 «한 번 더»)
         A::Toggle(w) => s.toggle(w, now),
         A::Pm => s.pm_click(),
         A::X => s.x(false), A::Tx => s.x(true),
@@ -762,7 +762,7 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
         (if short { "SHORT".into() } else { "LONG".into() }, if short { bad } else { good }, None, false), (format!("{} {}", ord::num_str(qty), s.unit()), tx, None, false),
         // 12-03 펜 메모 «박스 친 글 제거»: 손익(+$0.80)은 바로 위 MANAGE 단추에 같은 값이 있어 뺐다
         (format!("평단 {} · 청산가 {}", line_fmt(en), if liq > 0.0 { line_fmt(liq) } else { "없음".into() }), mu, None, false), ("│ 청산".into(), mu, None, false)];
-    for v in [25.0, 50.0, 100.0] { items.push((format!("{}%", ord::num_str(v)), bad, Some(A::Close(v)), false)); }
+    for v in [25.0, 50.0, 100.0] { let arm = s.ep_arm == format!("close:{v}"); items.push((format!("{}%{}", ord::num_str(v), if arm { " 한 번 더" } else { "" }), bad, Some(A::Close(v)), arm)); } // arm = 폰 두 번 확인(데스크톱은 안 건다)
     if !(truthy(&b) && !truthy(&b["lines"])) {
         items.push(("│ 선".into(), mu, None, false));
         for k in ["sl", "tp"] {
@@ -899,6 +899,15 @@ pub fn test_hits() -> String {
 mod t {
     use super::*;
     /// 대기 꼬리표(가운데 정렬): PEG·TAKER 바쁨(«…») 전후로 꼬리표 폭·✕ 자리가 그대로(12-01 -- 전엔 TAKER 바쁨에 27.2px 줄어 ✕ 가 13.6px 왼쪽으로 와 손 밑에 놓였다)
+    #[test]
+    /// 폰 청산 두 번 확인: 첫 누름 = 무장만 · 같은 단추 다시 = 통과 · 다른 단추 = 그쪽으로 다시 무장
+    fn close_needs_two() {
+        let mut s = St::new("eth", "", 0.0, &serde_json::Value::Null);
+        assert!(!s.close_arm(50.0, 0.0));
+        assert!(!s.close_arm(100.0, 1.0), "다른 단추는 처음부터");
+        assert!(s.close_arm(100.0, 2.0));
+        assert!(!s.close_arm(100.0, 3.0), "나간 뒤에는 다시 처음부터");
+    }
     #[test]
     fn busy_keeps_x() {
         let ctx = crate::new_ctx();

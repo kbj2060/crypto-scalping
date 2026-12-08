@@ -90,7 +90,8 @@ impl Glue {
     pub fn upd_get(&mut self, dir: std::path::PathBuf) {
         if !matches!(self.upd, Upd::New | Upd::Fail) { return; }
         self.upd = Upd::Loading;
-        let (agent, tx, ctx, hs, url) = (self.agent.clone(), self.utx.clone(), self.ctx.clone(), self.cfg.headers.clone(), format!("{}/rtweb/app/rtapp.apk", self.cfg.api));
+        let (agent, tx, ctx, hs, url) = (self.agent.clone(), self.utx.clone(), self.ctx.clone(), self.cfg.headers.clone(), // ?t = 받을 때마다 다른 주소: Cloudflare 가 .apk 를 4시간 캐시한다(판 번호는 새것인데 파일은 옛 판이 와서 «설치해도 그대로» -- 12-08 실기 · 거점마다 캐시가 따로)
+            format!("{}/rtweb/app/rtapp.apk?t={}", self.cfg.api, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())));
         std::thread::spawn(move || {
             let run = || -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
                 let mut q = agent.get(&url);
@@ -269,7 +270,7 @@ mod t {
                 let mut buf = [0u8; 2048];
                 let n = s.read(&mut buf).unwrap();
                 let q = String::from_utf8_lossy(&buf[..n]).to_string();
-                let body: &[u8] = if q.starts_with("GET /rtweb/app/rtapp.ver ") { b"8\n" } else if q.starts_with("GET /rtweb/app/rtapp.apk ") && q.to_lowercase().contains("x-token: abc") { apk } else { b"" };
+                let body: &[u8] = if q.starts_with("GET /rtweb/app/rtapp.ver ") { b"8\n" } else if q.starts_with("GET /rtweb/app/rtapp.apk?t=") && q.to_lowercase().contains("x-token: abc") { apk } else { b"" };
                 write!(s, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if body.is_empty() { "404 Not Found" } else { "200 OK" }, body.len()).unwrap();
                 s.write_all(body).unwrap();
             });
