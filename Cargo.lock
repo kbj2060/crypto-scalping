@@ -3230,6 +3230,7 @@ dependencies = [
  "duckdb",
  "flate2",
  "futures-util",
+ "rtbase",
  "rtcore",
  "rustls",
  "serde_json",
