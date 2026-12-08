@@ -85,62 +85,7 @@ pub fn tick(hidden: bool) {
 #[wasm_bindgen]
 pub fn on_get(kind: &str, body: Option<String>, at: Option<u32>, url: Option<String>) {
     if let Some(u) = url.as_deref() { if crate::inp::with(|s| s.stale(&format!("{}|{kind}|{u}", at.unwrap_or(0)))) { release(kind); return; } } // 코인을 바꾸기 전에 나간 응답(inp.rs · 12-03 요청마다 세대)
-    with_at(at.unwrap_or(0) as usize, |c| match kind {
-        k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body.as_deref(), date_now(), &api)); c.feed.dirty = true; }
-        "OrdAll" => crate::ord::with(|s| s.on_all(body.as_deref())).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
-        "TickBars" => { crate::tick::on_get(body.as_deref()); c.feed.dirty = true; }
-        k if k.starts_with("Ord") => { // 주문 층 답 = {"s": 상태, "b": 글} · 끊김 = null
-            let r = body.as_deref().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).map(|v| (v["s"].as_u64().unwrap_or(0) as u16, v["b"].as_str().unwrap_or("").to_string()));
-            crate::ord::with(|s| s.on_resp(k, r, date_now())); c.feed.dirty = true;
-        }
-        "Footprint" => c.feed.on_footprint(body.as_deref()),
-        "History" => c.feed.on_history(body.as_deref(), date_now()),
-        "Week" => c.feed.on_week(body.as_deref(), date_now()),
-        "Oi" => c.feed.on_oi(body.as_deref()),
-        "LiqSig" => c.feed.on_liq_sig(body.as_deref()),
-        "Liq" => c.feed.on_liq(body.as_deref()),
-        "LiqTail" => c.feed.on_liq_tail(body.as_deref()),
-        "Mc" => c.feed.on_mc(body.as_deref()),
-        "Acct" => { crate::ord::with(|s| s.on_acct(body.as_deref())); crate::tick::on_acct(body.as_deref()); c.feed.on_acct(body.as_deref()) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
-        "DirShort" => c.feed.on_dirs(body.as_deref()),
-        "PredRec" => c.feed.on_pred(body.as_deref()),
-        "Trend" => c.feed.on_fc(feed::Kind::Trend, body.as_deref()),
-        "Tex" => c.feed.on_fc(feed::Kind::Tex, body.as_deref()),
-        "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body.as_deref()),
-        "Band" => c.feed.on_fc(feed::Kind::Band, body.as_deref()),
-        "Radar" => c.feed.on_fc(feed::Kind::Radar, body.as_deref()),
-        "LiqTab" => c.feed.on_liq_tab(body.as_deref()),
-        "LiqMap" => c.feed.on_liq_map(body.as_deref()),
-        "FplMap1" => c.feed.on_fpl_map(0, body.as_deref()),
-        "FplMap7" => c.feed.on_fpl_map(1, body.as_deref()),
-        "FplMap30" => c.feed.on_fpl_map(2, body.as_deref()),
-        "Book" => { crate::book::on_get(body.as_deref()); c.feed.dirty = true; }
-        "BookLong" => { crate::book::on_long(body.as_deref()); c.feed.dirty = true; }
-        "BookFine" => { crate::book::on_fine(body.as_deref()); c.feed.dirty = true; }
-        "BookCol" => { crate::bookcol::on_get(body.as_deref(), &c.feed.asset); c.feed.dirty = true; }
-        "Tilt" => { crate::book::on_tilt(body.as_deref()); c.feed.dirty = true; }
-        "LiqAll" => { crate::ovl::on_get(kind, body.as_deref()); c.feed.dirty = true; if let Some(x) = c.feed.liqx.as_mut() { x.on_all(body.as_deref()) } } // 풋프린트 꼬리표도 쓴다(ovl.rs)
-        "LiqBars" => if let Some(x) = c.feed.liqx.as_mut() { x.on_bars(body.as_deref()) },
-        "MtTrend" | "MtToday" | "MtTreas" | "MtXyz" | "MtCal" => if let Some(m) = c.feed.mt.as_mut() {
-            use feed::Kind::*;
-            m.on_get(match kind { "MtTrend" => MtTrend, "MtToday" => MtToday, "MtTreas" => MtTreas, "MtXyz" => MtXyz, _ => MtCal }, body.as_deref(), date_now());
-            c.feed.dirty = true;
-        },
-        "Gex" => c.feed.on_gex(body.as_deref(), date_now()),
-        "Smile" => c.feed.on_smile(body.as_deref()),
-        "OvlTrend" | "OvlSwing" | "OvlSit" | "OvlTex" => { crate::ovl::on_get(kind, body.as_deref()); c.feed.dirty = true; }
-        "Situation" => { crate::dirb::on_get(body.as_deref()); c.feed.dirty = true; }
-        "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
-        "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body.as_deref()); c.feed.dirty = true; }
-        "Ob5m" => { crate::ob5m::on_get(body.as_deref(), &c.feed.asset.clone()); c.feed.dirty = true; }
-        "Fp1m" => { crate::fp1m::on_get(body.as_deref(), &c.feed.asset.clone()); c.feed.dirty = true; }
-        "FpdPp" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body.as_deref(), &api, &mut c.feed.out); c.feed.dirty = true; }
-        "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body.as_deref(), &api, &mut c.feed.out); c.feed.dirty = true; }
-        "BbmTape" | "BbmHeatF" | "BbmHeatC" => { crate::bbm::on_get(kind, body.as_deref()); c.feed.dirty = true; }
-        "AccAcct" | "AccPath" => { crate::acc::on_get(kind, body.as_deref(), date_now()); c.feed.dirty = true; }
-        "Ice" => { crate::ice::on_get(body.as_deref(), date_now()); c.feed.dirty = true; }
-        _ => {}
-    });
+    with_at(at.unwrap_or(0) as usize, |c| crate::route(c, kind, body.as_deref(), date_now()));
 }
 /// 버린 옛 코인 답(inp stale)도 «답 기다림»은 푼다 -- 안 풀면 코인을 오간 뒤 그 칸이 다시 안 묻고 멈춘다(12-07 호가 띠 · 같은 꼴 점검: 1분 풋프린트·버블 테이프·히트맵) ·
 ///   각 칸의 «실패» 경로(None)가 기다림만 풀고 받은 것은 그대로 두는 칸만 -- 1단 호가 기둥(bookcol)은 10초 보호가 따로 있고 None 이 그림을 지워서 빼고, 일봉 풋프린트(fpd)는 코인 바꿀 때 set_on 이 비운다

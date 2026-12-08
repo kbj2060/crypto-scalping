@@ -57,6 +57,19 @@ pub mod slot { pub const MAIN: u8 = 1; pub const HEAD: u8 = 2; pub const NEWS: u
 thread_local! { static CUR: Cell<u8> = const { Cell::new(slot::ALL) }; }
 pub fn cur(s: u8) -> bool { CUR.with(|c| c.get() & s != 0) }
 pub fn set_cur(s: u8) { CUR.with(|c| c.set(s)); }
+thread_local! { static QUIET: Cell<bool> = const { Cell::new(false) }; }
+/// 휴대폰 앱: true 인 동안 차트의 캔들 정보(호버)와 «지표 방향» 판을 안 그린다(앱이 길게 누를 때만 false) · 기본 false = 데스크톱 그대로
+pub fn set_quiet(q: bool) { QUIET.with(|c| c.set(q)); }
+pub(crate) fn quiet() -> bool { QUIET.with(|c| c.get()) }
+thread_local! { static TAP: Cell<Option<eframe::egui::Pos2>> = const { Cell::new(None) }; }
+/// 앱(rtapp): 카드를 화면 밖 자리에 그리는 동안, 그 자리 좌표로 옮긴 누르기 한 번(그린 뒤 None 으로) -- 카드는 `click_at` 으로 읽는다
+pub fn set_tap(p: Option<eframe::egui::Pos2>) { TAP.with(|c| c.set(p)); }
+thread_local! { static PLAIN: Cell<bool> = const { Cell::new(false) }; }
+/// 앱(rtapp): 카드를 화면 밖 자리에 여러 폭으로 그릴 때 egui 입력 위젯(계좌 메모·오답노트 칸)은 안 만든다 -- 같은 위젯을 한 장에 두 번 만들면 egui 가 죽고, 화면 밖 위젯은 어차피 못 누른다
+pub fn set_plain(on: bool) { PLAIN.with(|c| c.set(on)); }
+pub(crate) fn plain() -> bool { PLAIN.with(|c| c.get()) }
+/// 이번 장의 누르기 자리(화면 좌표) -- 앱이 넘긴 것이 있으면 그것
+pub(crate) fn click_at(ui: &eframe::egui::Ui) -> Option<eframe::egui::Pos2> { TAP.with(|c| c.get()).or_else(|| ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None })) }
 
 /// 마지막 그림의 자리(app.js chartGeo -- 끌기·휠이 화면 px → 봉으로 바꾼다)
 /// 청산 탭 툴팁(원본 showTooltip · 맨 위 층) -- 빈 줄이면 안 띄운다
@@ -185,8 +198,8 @@ impl Chart {
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
-        let click = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
-        let eq = if eqs::on(&self.feed.asset) { self.feed.asset.clone() } else { String::new() };
+        let click = click_at(ui);
+        let eq =if eqs::on(&self.feed.asset) { self.feed.asset.clone() } else { String::new() };
         let Some(m) = self.feed.mt.as_mut() else { return None };
         if m.eq != eq { (m.eq, m.drawn) = (eq, 0.0); m.ver += 1; } // 12-07 주식·ETF: 코인 열 접기·상관 줄(mt.rs)
         if m.head {
@@ -214,7 +227,7 @@ impl Chart {
     /// Option 카드 한 장(feed.opt.on) -- 폭 = cfg.w_all(fill 이면 창) · 사다리 높이 = cfg.h_all(0 이면 1080 창 fitLadderFormula 514) · /api/gex 가 온 시각·가격으로 그린다(원본도 그때만 다시 그린다)
     pub fn ui_opt(&mut self, ui: &mut egui::Ui, wall: f64) -> f64 {
         if self.fill { self.cfg.w_all = (ui.ctx().content_rect().width() - 2.0 * self.origin.x) as f64; }
-        if let Some(c) = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }) { opt::scope_click((c.x - self.origin.x) as f64, (c.y - self.origin.y) as f64); } // 사다리 범위 칩(5327)
+        if let Some(c) = click_at(ui) { opt::scope_click((c.x - self.origin.x) as f64, (c.y - self.origin.y) as f64); } // 사다리 범위 칩(5327)
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;
@@ -437,13 +450,14 @@ impl Chart {
             sc.insert_before("svg", "ob5m", v);
         }
         self.add_side_columns(&mut sc, k);
+        if let Some(a) = sc.gp.clone() { sc.mirror(&["liqcol"], a.c_tpo, a.c_tpo + a.dt_w + 6.0, &measure); } // 휴대폰 앱(12-07 사용자 «청산 프로파일은 좌우 반전»): 아래 칸 청산 = 오른쪽 끝이 바닥
         if let Some((x0, x1)) = sc.g.cols_left() { sc.mirror(&["profile", "liqcol"], x0, x1, &measure); } // 12-03 시안 B: 왼쪽 기둥 좌우 반전(맨 왼쪽 = 청산)
         let sc = ovl::add(sc, &c5, k, win.panned, self.feed.price, or_close(self.feed.shown), &self.feed.asset, self.feed.fpl_maps[0].as_ref(), &self.feed.candles, if m1.is_some() { &[] } else { &self.feed.week_pre }, now, &measure); // 차트 겹침 + «지표 방향» 판 + 가격 꼬리표(ovl.rs)
         let sc = if eqs::on(&self.feed.asset) { eqopt::fp(eqs::add(sc, &c5, now), &c5, now) } else { sc }; // 12-07 주식·ETF 탭만: 장 경계·전일 본장 종가(eqs.rs)
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = sc;
         sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
-        { // 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
+        if !self.cfg.phone { // (휴대폰 앱: 높이 15 단추는 손가락에 작다 -- 앱 도구 줄의 기간 칩이 대신한다) 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
             let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
             let o = self.origin;
             let hit = |q: Pos2| { let (x, y) = ((q.x - o.x) as f64, (q.y - o.y) as f64); hits.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).map(|h| h.1) };
@@ -455,7 +469,7 @@ impl Chart {
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
         self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr, ymin: g.y_min, ymax: g.y_max, cur: g.current }); // 8589 fpProfileSpan[1]
         // svg.onmousemove(10727) -- 끄는 중에도 호버는 그대로(지금 화면도 다시 그린 뒤 마지막 커서로 재생 8299)
-        let mut hv = ui.input(|i| i.pointer.hover_pos()).and_then(|pos| {
+        let mut hv = ui.input(|i| i.pointer.hover_pos()).filter(|_| !quiet()).and_then(|pos| {
             let (mx, my) = ((pos.x - self.origin.x) as f64, (pos.y - self.origin.y) as f64);
             if mx < 0.0 || my < 0.0 || mx > self.cfg.w_all || my > self.cfg.h_all { return None; }
             Some(hover::hover(&sc, mx, my, [pos.x as f64, pos.y as f64], self.cfg.tz_off_min, &measure))
@@ -489,12 +503,12 @@ impl Chart {
         let beta = f.liq_tab.as_ref().map(|t| &t["beta"]).filter(|b| b.is_object()).map(|b| (b["dn"].as_f64().unwrap_or(0.0), b["up"].as_f64().unwrap_or(0.0)));
         let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
         let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
-        let (lv, info) = liqcol::draw(&sc.g, &li, sc.g.current);
+        let (lv, info) = liqcol::draw(sc.cg(), &li, sc.g.current);
         sc.liqi = info;
-        let (bv, bi) = book::draw_now(&sc.g);
+        let (bv, bi) = book::draw_now(sc.cg());
         sc.booki = bi;
-        if self.cfg.split == 0.0 { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
-            if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(&sc.g, &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
+        if self.cfg.split == 0.0 && !self.cfg.phone { // 1단만: 오른쪽 끝 호가 기둥 + 위 막대 계기 넷(bookcol.rs -- 원본 2단엔 없다)
+            if let Some(h) = bookcol::now_hm(&f.asset) { let (v, i) = bookcol::draw(sc.cg(), &h); sc.insert_before("pill", "bookcol", v); sc.bcol = i.map(|i| (i, h.sm.clone(), f.asset.clone())); }
         }
         sc.insert_before("profile", "book", bv);
         sc.insert_before("profile", "liqcol", lv);
@@ -586,6 +600,66 @@ pub fn scene_json(sc: &fp::Scene, hv: Option<&hover::Hover>) -> String {
 
 /// 창 있는 앱(네이티브 glow · 웹 WebGL)
 /// last = 마지막으로 그린 장면 JSON(비교 하네스가 읽는다 -- 장면이 바뀐 프레임만 만든다)
+/// 답 하나를 카드에 나눠 준다(kind = feed::Kind 이름 또는 접착이 붙인 이름 · body = 응답 글 · 실패면 None) -- 웹 접착(web.rs on_get)과 앱 접착(rtapp glue.rs)이 같이 부른다
+pub fn route(c: &mut Chart, kind: &str, body: Option<&str>, now: f64) {
+    match kind {
+        k if k.starts_with("Inp") => { let api = c.feed.urls.api.clone(); crate::inp::with(|s| s.on_get(k, body, now, &api)); c.feed.dirty = true; }
+        "OrdAll" => crate::ord::with(|s| s.on_all(body)).unwrap_or(()), // 주문 층 24h 닿을 확률(/api/liq-tab?asset=all -- 보통 GET)
+        "TickBars" => { crate::tick::on_get(body); c.feed.dirty = true; }
+        k if k.starts_with("Ord") => { // 주문 층 답 = {"s": 상태, "b": 글} · 끊김 = null
+            let r = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).map(|v| (v["s"].as_u64().unwrap_or(0) as u16, v["b"].as_str().unwrap_or("").to_string()));
+            crate::ord::with(|s| s.on_resp(k, r, now)); c.feed.dirty = true;
+        }
+        "Footprint" => c.feed.on_footprint(body),
+        "History" => c.feed.on_history(body, now),
+        "Week" => c.feed.on_week(body, now),
+        "Oi" => c.feed.on_oi(body),
+        "LiqSig" => c.feed.on_liq_sig(body),
+        "Liq" => c.feed.on_liq(body),
+        "LiqTail" => c.feed.on_liq_tail(body),
+        "Mc" => c.feed.on_mc(body),
+        "Acct" => { crate::ord::with(|s| s.on_acct(body)); crate::tick::on_acct(body); c.feed.on_acct(body) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
+        "DirShort" => c.feed.on_dirs(body),
+        "PredRec" => c.feed.on_pred(body),
+        "Trend" => c.feed.on_fc(feed::Kind::Trend, body),
+        "Tex" => c.feed.on_fc(feed::Kind::Tex, body),
+        "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body),
+        "Band" => c.feed.on_fc(feed::Kind::Band, body),
+        "Radar" => c.feed.on_fc(feed::Kind::Radar, body),
+        "LiqTab" => c.feed.on_liq_tab(body),
+        "LiqMap" => c.feed.on_liq_map(body),
+        "FplMap1" => c.feed.on_fpl_map(0, body),
+        "FplMap7" => c.feed.on_fpl_map(1, body),
+        "FplMap30" => c.feed.on_fpl_map(2, body),
+        "Book" => { crate::book::on_get(body); c.feed.dirty = true; }
+        "BookLong" => { crate::book::on_long(body); c.feed.dirty = true; }
+        "BookFine" => { crate::book::on_fine(body); c.feed.dirty = true; }
+        "BookCol" => { crate::bookcol::on_get(body, &c.feed.asset); c.feed.dirty = true; }
+        "Tilt" => { crate::book::on_tilt(body); c.feed.dirty = true; }
+        "LiqAll" => { crate::ovl::on_get(kind, body); c.feed.dirty = true; if let Some(x) = c.feed.liqx.as_mut() { x.on_all(body) } } // 풋프린트 꼬리표도 쓴다(ovl.rs)
+        "LiqBars" => if let Some(x) = c.feed.liqx.as_mut() { x.on_bars(body) },
+        "MtTrend" | "MtToday" | "MtTreas" | "MtXyz" | "MtCal" => if let Some(m) = c.feed.mt.as_mut() {
+            use feed::Kind::*;
+            m.on_get(match kind { "MtTrend" => MtTrend, "MtToday" => MtToday, "MtTreas" => MtTreas, "MtXyz" => MtXyz, _ => MtCal }, body, now);
+            c.feed.dirty = true;
+        },
+        "Gex" => c.feed.on_gex(body, now),
+        "Smile" => c.feed.on_smile(body),
+        "OvlTrend" | "OvlSwing" | "OvlSit" | "OvlTex" => { crate::ovl::on_get(kind, body); c.feed.dirty = true; }
+        "Situation" => { crate::dirb::on_get(body); c.feed.dirty = true; }
+        "HeadState" | "HeadAlert" | "HeadSpk" => { crate::head::on_get(kind, body, now); c.feed.dirty = true; }
+        "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body); c.feed.dirty = true; }
+        "Ob5m" => { crate::ob5m::on_get(body, &c.feed.asset.clone()); c.feed.dirty = true; }
+        "Fp1m" => { crate::fp1m::on_get(body, &c.feed.asset.clone()); c.feed.dirty = true; }
+        "FpdPp" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body, &api, &mut c.feed.out); c.feed.dirty = true; }
+        "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body, &api, &mut c.feed.out); c.feed.dirty = true; }
+        "BbmTape" | "BbmHeatF" | "BbmHeatC" => { crate::bbm::on_get(kind, body); c.feed.dirty = true; }
+        "AccAcct" | "AccPath" => { crate::acc::on_get(kind, body, now); c.feed.dirty = true; }
+        "Ice" => { crate::ice::on_get(body, now); c.feed.dirty = true; }
+        _ => {}
+    }
+}
+
 pub struct App { pub chart: Chart, pub last: Option<String>, pub now: fn() -> f64 }
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -594,7 +668,7 @@ impl eframe::App for App {
 }
 
 pub fn default_cfg(window: f64, w_all: f64, h_all: f64, tz_off_min: i64) -> fp::Cfg {
-    fp::Cfg { w_all, h_all, split: 0.25, wide: false, window, tz_off_min, dp: 1, unit: "ETH".into() }
+    fp::Cfg { w_all, h_all, split: 0.25, wide: false, phone: false, window, tz_off_min, dp: 1, unit: "ETH".into() }
 }
 
 /// app.js 44-53 ASSET_CONFIG(흐름 코인 FLOW_ASSETS 55 만) -- (심볼, dp, 이름)

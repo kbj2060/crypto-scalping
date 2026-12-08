@@ -50,6 +50,8 @@ pub const IND: [(&str, usize, bool, f64); 4] = [("ema5", 5, false, 1.2), ("ema20
 
 #[derive(Default)]
 pub struct St {
+    /// 휴대폰 앱: 고른 한 칸만(set_solo)
+    pub solo: Option<usize>,
     pub on: bool, pub asset: String, pub d: HashMap<usize, D>, pub big: Vec<[f64; 5]>, pub busy: bool, pub err: String,
     /// S.hover {t, n, y}
     pub hover: Option<(f64, usize, Option<f64>)>, pub ord: usize, at: f64, req_asset: String,
@@ -475,6 +477,16 @@ pub fn cells(w0: f64, h: f64, status: bool) -> Vec<(usize, [f64; 4])> {
 
 thread_local! { static ST: RefCell<St> = RefCell::new(St { ord: 2000, ..Default::default() }); }
 pub fn on() -> bool { ST.with(|s| s.borrow().on) }
+/// 휴대폰 앱(rtapp): 다섯 칸 격자 대신 고른 한 칸만(None = 격자)
+pub fn set_solo(n: Option<usize>) { ST.with(|s| s.borrow_mut().solo = n); }
+/// 합성 자료(rtapp · 서버 연결 전): 시험 입력 한 장(fixture/tick_in.json 의 원소)을 그대로 싣는다
+pub fn demo(s: &Value) {
+    ST.with(|t| { let mut st = t.borrow_mut();
+        st.asset = s["asset"].as_str().unwrap_or("").into();
+        for (nn, x) in s["d"].as_object().into_iter().flatten() { if let Ok(n) = nn.parse() { st.d.insert(n, D { rows: x["rows"].as_array().map_or(vec![], |r| r.iter().filter_map(row).collect()), cur: row(&x["cur"]) }); } }
+        st.big = s["big"].as_array().map_or(vec![], |b| b.iter().filter_map(|b| b.as_array()).filter(|a| a.len() >= 5).map(|a| [0, 1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(if a[i] == true { 1.0 } else { 0.0 }))).collect());
+    });
+}
 pub fn set_on(on: bool) { ST.with(|s| { let mut s = s.borrow_mut(); s.on = on; if !on { s.geo.clear(); } }); }
 /// 기억(localStorage tickOrd2k)
 pub fn init(v: &Value) { if let Some(n) = v["tickOrd2k"].as_str().and_then(|s| s.parse::<usize>().ok()).filter(|n| SIZES.contains(n)) { ST.with(|s| s.borrow_mut().ord = n); } }
@@ -500,7 +512,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
     use eframe::egui::{pos2, vec2, Align2, Event, Rect};
     let p = ui.painter();
     let measure = |s: &str, z: f64, wt: u16| crate::draw::measure(p, s, z, wt);
-    let (events, hover, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.pointer.button_double_clicked(eframe::egui::PointerButton::Primary)));
+    let (events, hover, dbl) = ui.input(|i| (i.events.clone(), i.pointer.hover_pos().filter(|_| !crate::quiet()), i.pointer.button_double_clicked(eframe::egui::PointerButton::Primary)));
     let asset = ch.feed.asset.clone();
     let price = ch.feed.prices.get(&asset).copied().filter(|v| *v > 0.0).unwrap_or(ch.feed.price);
     let dens = ch.feed.fpl_maps[0].as_ref().and_then(|m| { // 1일 지도 heatmap_history 마지막 판(liquidationDensityHistory)
@@ -519,7 +531,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         let ind = IND.iter().map(|x| x.0).chain(["bb"]).filter(|k| crate::inp::line_on(k)).collect();
         let inp = In { now: price, lines: price_lines(&st.acct, &asset, price), dens, dp, tz: ch.cfg.tz_off_min, ord_layer: crate::ord::on(), ind, sr };
         let stat = if st.err.is_empty() { String::new() } else { format!("틱 봉 지연 ({})", st.err) };
-        let cs = cells(w, h, !stat.is_empty());
+        let cs = match st.solo { Some(n) => vec![(n, [0.0, PAD_TOP, w, h - PAD_TOP - if stat.is_empty() { 0.0 } else { 26.0 }])], None => cells(w, h, !stat.is_empty()) }; // 휴대폰 앱: 고른 한 칸이 상자 전부
         // 손: 캔버스 위 움직임 = 커서(다섯 칸 같은 시각) · 밖 = 지움 · 칸 제목 누르기 = 주문 칸
         let canvas = |c: &[f64; 4]| Rect::from_min_size(o + vec2(c[0] as f32, (c[1] + 5.0 + TITLE_H) as f32), vec2(c[2] as f32, (c[3] - 5.0 - TITLE_H) as f32));
         st.hover = match hover { // 주문 층 단추 위 = 캔버스 pointerleave
