@@ -173,7 +173,7 @@ fn vwma(c: &[f64], v: &[f64], n: usize) -> Vec<Option<f64>> {
 /// 팔: 평균 가중 (A = 거래량·거래대금 · B = 동일 · C = 평균 없음 n 1)
 #[derive(Clone, Copy, PartialEq)]
 enum Arm { A, B, C }
-struct Z { price: Vec<Pv>, cvd: Vec<Option<f64>>, leg_cvd: Vec<i8>, leg_oi: Vec<i8>, vw: Vec<Option<f64>> }
+struct Z { price: Vec<Pv>, cvd: Vec<Option<f64>>, leg_cvd: Vec<i8>, leg_oi: Vec<i8>, vw: Vec<Option<f64>>, pv_cvd: Vec<Pv>, leg_price: Vec<i8> }
 fn zigs(s: &S, arm: Arm) -> Z {
     let n = s.c.len();
     let (na, ones) = (if arm == Arm::C { 1 } else { N_AVG }, vec![1.0; n]);
@@ -192,9 +192,10 @@ fn zigs(s: &S, arm: Arm) -> Z {
     let price = zz(&raw, &smooth(&raw, wp, na), na, |i, x| ap[i].max(PCT) * x);
     let mut cum = 0.0;
     let cvd: Vec<Option<f64>> = (0..n).map(|i| if s.c[i].is_finite() { cum += 2.0 * s.tb[i] - s.v[i]; Some(cum) } else { None }).collect();
-    let lane = |v: &[Option<f64>]| { let k = lane_thr(v, LANE_K, LANE_N); legs(&zz(v, &smooth(v, wl, na), na, |i, _| k[i]), n) };
+    let lane = |v: &[Option<f64>]| { let k = lane_thr(v, LANE_K, LANE_N); zz(v, &smooth(v, wl, na), na, |i, _| k[i]) };
     let oi = opt(&s.oi);
-    Z { leg_cvd: lane(&cvd), leg_oi: lane(&oi), cvd, price, vw: vwma(&s.c, &s.v, VW) }
+    let pv_cvd = lane(&cvd);
+    Z { leg_cvd: legs(&pv_cvd, n), leg_oi: legs(&lane(&oi), n), cvd, leg_price: legs(&price, n), price, vw: vwma(&s.c, &s.v, VW), pv_cvd }
 }
 /// 한 거래
 #[derive(Clone)]
@@ -382,6 +383,7 @@ pub fn run_cli(a: &[String]) {
     match a.first().map(String::as_str) {
         Some("build") => build(&a[1..]),
         Some("run") => run(&a[1..]),
+        Some("r2") => r2(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -416,4 +418,146 @@ pub fn selftest() {
     assert!(!tr.is_empty());
     for (t, q) in tr.iter().zip(&z.price) { assert_eq!(t.e, q.c + 1, "진입은 확정 봉 다음 봉"); }
     eprintln!("zzentry selftest ok");
+}
+
+// ── 2라운드 이후: 청산 고정(H 봉) · 진입만 바꿈 (docs/prereg/zigzag_entry_timing_r2_20261209.md) ──
+const H: usize = 48;
+const WAIT: usize = 48;
+/// R1 주 판정 9칸 학습 p(ETH · 6602a8f4 원 출력) -- 누적 Holm 에 넣는다
+const R1_P: [f64; 9] = [0.060, 0.710, 0.121, 0.907, 0.216, 0.126, 0.047, 0.181, 0.979];
+#[derive(Clone, Copy)]
+enum Ent { Mkt, Lim(f64), Vwma }
+#[derive(Clone, Copy)]
+struct Ev { c: usize, side: f64, ent: Ent }
+struct T2 { c: usize, side: f64, net: f64, cand: Option<f64>, raw: f64, off: f64, v0: f64, hz: [f64; 2] }
+fn touch(s: &S, f: usize, side: f64, l: f64) -> bool { if side > 0.0 { s.l[f] <= l * (1.0 - 1e-4) } else { s.h[f] >= l * (1.0 + 1e-4) } }
+/// 체결 (봉 f, 값) · 지정가는 c+1..=c+WAIT 안 관통
+fn fill(s: &S, z: &Z, c: usize, side: f64, ent: Ent) -> Option<(usize, f64)> {
+    let n = s.c.len();
+    match ent {
+        Ent::Mkt => (c + 1 < n && s.o[c + 1].is_finite()).then(|| (c + 1, s.o[c + 1])),
+        Ent::Lim(l) => (c + 1..=(c + WAIT).min(n - 1)).find(|&f| touch(s, f, side, l)).map(|f| (f, l)),
+        Ent::Vwma => (c + 1..=(c + WAIT).min(n - 1)).find_map(|f| z.vw[f - 1].filter(|l| touch(s, f, side, *l)).map(|l| (f, l))),
+    }
+}
+fn ret(s: &S, f: usize, px: f64, side: f64, h: usize) -> f64 { s.c.get(f + h).filter(|x| x.is_finite()).map_or(f64::NAN, |x| side * (x / px - 1.0) * 1e4) }
+fn eval(s: &S, z: &Z, evs: &[Ev]) -> (Vec<T2>, Vec<f64>) {
+    let (mut out, mut missed) = (vec![], vec![]);
+    for e in evs {
+        let v0 = fill(s, z, e.c, e.side, Ent::Mkt).map_or(f64::NAN, |(f, px)| ret(s, f, px, e.side, H) - 10.0);
+        let mkt = matches!(e.ent, Ent::Mkt);
+        let Some((f, px)) = fill(s, z, e.c, e.side, e.ent) else { if v0.is_finite() { missed.push(v0) } continue };
+        let raw = ret(s, f, px, e.side, H);
+        if !raw.is_finite() { continue }
+        // 후보 비용: 지정가 0 · 시장가 칸은 종가c 지정가 3봉 관통(0) · 청산 5
+        let cand = if mkt { (e.c + 1..=(e.c + 3).min(s.c.len() - 1)).find(|&g| touch(s, g, e.side, s.c[e.c])).map(|g| ret(s, g, s.c[e.c], e.side, H) - 5.0).filter(|x| x.is_finite()) } else { Some(raw - 5.0) };
+        out.push(T2 { c: e.c, side: e.side, net: raw - if mkt { 10.0 } else { 7.0 }, cand, raw, off: e.side * (s.c[e.c] - px) / s.c[e.c] * 1e4, v0, hz: [ret(s, f, px, e.side, 12), ret(s, f, px, e.side, 144)] });
+    }
+    (out, missed)
+}
+/// 같은 방식 무작위: 무작위 봉 r · 시장가 = r+1 시가 · 지정가 = 실제 거래 거리(off) 하나를 뽑아 종가r 기준 · 같은 대기·체결·H 청산 · 엄격 비용 → 실제 평균의 분위
+fn rnd2(s: &S, z: &Z, sel: &[&T2], mkt: bool, lo: usize, hi: usize, rng: &mut Rng) -> f64 {
+    let real = mean(&sel.iter().map(|t| t.net).collect::<Vec<_>>());
+    let nl = sel.iter().filter(|t| t.side > 0.0).count();
+    let mut below = 0;
+    for _ in 0..NR {
+        let (mut v, mut tries) = (vec![], 0);
+        while v.len() < sel.len() && tries < sel.len() * 50 {
+            tries += 1;
+            let r = lo + rng.next(hi - lo);
+            let side = if v.len() < nl { 1.0 } else { -1.0 };
+            if !s.c[r].is_finite() { continue }
+            let ent = if mkt { Ent::Mkt } else { Ent::Lim(s.c[r] * (1.0 - side * sel[rng.next(sel.len())].off / 1e4)) };
+            let Some((f, px)) = fill(s, z, r, side, ent) else { continue };
+            let x = ret(s, f, px, side, H);
+            if x.is_finite() { v.push(x - if mkt { 10.0 } else { 7.0 }) }
+        }
+        if mean(&v) < real { below += 1 }
+    }
+    100.0 * below as f64 / NR as f64
+}
+/// 신호: S1 = 가격 꼭지 확정 · S2 = S1 ∩ T+C+O+ · 구조(HL/LH) · CVD 선행
+fn t_plus(s: &S, z: &Z, c: usize, side: f64) -> bool { z.vw[c].is_some_and(|vw| side * (s.c[c] - vw) > 0.0) }
+fn tco(s: &S, z: &Z, c: usize, side: f64) -> bool { t_plus(s, z, c, side) && z.leg_cvd[c] as f64 == side && z.leg_oi[c] == 1 }
+fn r2_cells(s: &S, z: &Z) -> Vec<(&'static str, Vec<Ev>)> {
+    let p = &z.price;
+    let s1: Vec<(usize, Pv)> = p.iter().copied().enumerate().collect();
+    let side = |q: &Pv| if q.hi { -1.0 } else { 1.0 };
+    let ev = |sel: &dyn Fn(usize, &Pv) -> bool, ent: &dyn Fn(&Pv) -> Ent| -> Vec<Ev> { s1.iter().filter(|(k, q)| sel(*k, q)).map(|(_, q)| Ev { c: q.c, side: side(q), ent: ent(q) }).collect() };
+    let half = |q: &Pv| Ent::Lim(s.c[q.c] - side(q) * 0.5 * (s.c[q.c] - q.y).abs());
+    let hl = |k: usize, q: &Pv| k >= 2 && if q.hi { q.y < p[k - 2].y } else { q.y > p[k - 2].y };
+    let all = |_: usize, _: &Pv| true;
+    let s2 = |_: usize, q: &Pv| tco(s, z, q.c, side(q));
+    vec![
+        ("기준 S1·V0 시장가", ev(&all, &|_| Ent::Mkt)),
+        ("기준 S2·V0 시장가", ev(&s2, &|_| Ent::Mkt)),
+        ("R2-1 S1·50% 되돌림 지정가", ev(&all, &half)),
+        ("R2-2 S1·VWMA 지정가(T+)", ev(&|_, q| t_plus(s, z, q.c, side(q)), &|_| Ent::Vwma)),
+        ("R2-3 S1·HL/LH 구조 시장가", ev(&hl, &|_| Ent::Mkt)),
+        ("R2-4 S2·50% 되돌림 지정가", ev(&s2, &half)),
+        ("R2-5 S2·VWMA 지정가", ev(&s2, &|_| Ent::Vwma)),
+        ("R2-6 S2·HL/LH 구조 시장가", ev(&|k, q| s2(k, q) && hl(k, q), &|_| Ent::Mkt)),
+        ("R2-7 CVD 선행 시장가", z.pv_cvd.iter().filter(|q| z.leg_price[q.c] as f64 == -side(q)).map(|q| Ev { c: q.c, side: side(q), ent: Ent::Mkt }).collect()),
+    ]
+}
+struct V2 { m: [f64; 3], cand: [f64; 3], p: f64, q: f64, btc: f64, btc_cand: f64 }
+fn r2(a: &[String]) {
+    let dir = &a[0];
+    let mut md = String::new();
+    let mut rng = Rng(0x2545f4914f6cdd1d);
+    writeln!(md, "# zzentry r2 원 출력 (사전등록 docs/prereg/zigzag_entry_timing_r2_20261209.md · 6cbe7e82) · 팔 B 동일 가중 · 청산 = 진입 봉 + {H} 봉 종가\n").unwrap();
+    let mut res: HashMap<(&str, &str), ([f64; 3], [f64; 3], f64, f64)> = HashMap::new();
+    for sym in SYMS {
+        let s = load(&format!("{dir}/b5_{sym}.txt"));
+        let z = zigs(&s, Arm::B);
+        let idx = |t: i64| s.t.partition_point(|x| *x < t);
+        writeln!(md, "## {sym}\n").unwrap();
+        for (cn, evs) in r2_cells(&s, &z) {
+            let mkt = !matches!(evs.first().map(|e| e.ent), Some(Ent::Lim(_)) | Some(Ent::Vwma));
+            writeln!(md, "### {cn}\n\n| 구간 | 사건 | 체결(률) | 롱/숏 | 승률 | 엄격 평균 bp | 95% | p | 후보 평균(건) | 무작위 분위 | 진입가 개선 bp | 체결 건 V0 | 놓친 건 V0(건) | 롱만 | 숏만 | 모델−롱 | 모델−숏 | 1h·12h 비용 전 | MDD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+            let r = res.entry((sym, cn)).or_insert(([f64::NAN; 3], [f64::NAN; 3], f64::NAN, f64::NAN));
+            for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+                let (lo, hi) = (idx(*t0), idx(*t1));
+                let days: Vec<i64> = (t0 / DAY..t1 / DAY).collect();
+                let pe: Vec<Ev> = evs.iter().copied().filter(|e| e.c >= lo && e.c < hi).collect();
+                let (pt, missed) = eval(&s, &z, &pe);
+                let sel: Vec<&T2> = pt.iter().collect();
+                if sel.is_empty() { writeln!(md, "| {pn} | {} | 0 | | | | | | | | | | | | | | | | |", pe.len()).unwrap(); continue }
+                let net: Vec<f64> = sel.iter().map(|t| t.net).collect();
+                let (m, ci, p) = boot(&sel.iter().map(|t| (s.t[t.c] / DAY, t.net)).collect::<Vec<_>>(), &days, &mut rng);
+                let cand: Vec<f64> = sel.iter().filter_map(|t| t.cand).collect();
+                let q = rnd2(&s, &z, &sel, mkt, lo, hi, &mut rng);
+                let nl = sel.iter().filter(|t| t.side > 0.0).count();
+                let sm = |sd: f64| mean(&sel.iter().filter(|t| t.side == sd).map(|t| t.net).collect::<Vec<_>>());
+                let hz = |k: usize| fmt(mean(&sel.iter().map(|t| t.hz[k]).filter(|x| x.is_finite()).collect::<Vec<_>>()));
+                writeln!(md, "| {pn} | {} | {} ({:.0}%) | {nl}/{} | {:.0}% | {} | [{}, {}] | {p:.3} | {} ({}) | {q:.0} | {} | {} | {} ({}) | {} | {} | {} | {} | {} · {} | {:.0} |",
+                    pe.len(), sel.len(), 100.0 * sel.len() as f64 / pe.len() as f64, sel.len() - nl, 100.0 * net.iter().filter(|x| **x > 0.0).count() as f64 / net.len() as f64,
+                    fmt(m), fmt(ci[0]), fmt(ci[1]), fmt(mean(&cand)), cand.len(), fmt(mean(&sel.iter().map(|t| t.off).collect::<Vec<_>>())),
+                    fmt(mean(&sel.iter().map(|t| t.v0).filter(|x| x.is_finite()).collect::<Vec<_>>())), fmt(mean(&missed)), missed.len(), fmt(sm(1.0)), fmt(sm(-1.0)),
+                    fmt(mean(&sel.iter().map(|t| t.raw * (1.0 - t.side)).collect::<Vec<_>>())), fmt(mean(&sel.iter().map(|t| t.raw * (1.0 + t.side)).collect::<Vec<_>>())),
+                    hz(0), hz(1), mdd(&net)).unwrap();
+                r.0[pi] = m; r.1[pi] = mean(&cand);
+                if pi == 0 { r.2 = p; r.3 = q; }
+            }
+            writeln!(md).unwrap();
+        }
+    }
+    // 판정: 누적 Holm(R1 9 + R2 7)
+    let cells: Vec<&str> = r2_cells(&load(&format!("{dir}/b5_ETHUSDT.txt")), &zigs(&load(&format!("{dir}/b5_ETHUSDT.txt")), Arm::B)).iter().map(|c| c.0).filter(|c| c.starts_with("R2")).collect();
+    let mut ps: Vec<(Option<&str>, f64)> = R1_P.iter().map(|p| (None, *p)).chain(cells.iter().map(|c| (Some(*c), res[&("ETHUSDT", *c)].2))).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm: Vec<&str> = vec![];
+    for (j, (c, p)) in ps.iter().enumerate() { if *p <= 0.05 / (ps.len() - j) as f64 { if let Some(c) = c { holm.push(c) } } else { break } }
+    writeln!(md, "## 판정 (누적 Holm {}칸)\n\n| 칸 | ETH 학습 | p | Holm | 무작위 | 검증 | 시험 | BTC 학습 | 후보 ETH 학습·검증·시험 · BTC | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|", ps.len()).unwrap();
+    for c in &cells {
+        let (e, b) = (&res[&("ETHUSDT", *c)], &res[&("BTCUSDT", *c)]);
+        let v = V2 { m: e.0, cand: e.1, p: e.2, q: e.3, btc: b.0[0], btc_cand: b.1[0] };
+        let h = holm.contains(c);
+        let strict = v.m[0] > 0.0 && h && v.q > 95.0 && v.m[1] > 0.0 && v.m[2] > 0.0 && v.btc > 0.0;
+        let cand = v.cand.iter().all(|x| *x > 0.0) && v.q >= 50.0 && v.btc_cand > 0.0;
+        writeln!(md, "| {c} | {} | {:.3} | {} | {:.0} | {} | {} | {} | {} · {} · {} · {} | {} | {} |", fmt(v.m[0]), v.p, if h { "생존" } else { "—" }, v.q, fmt(v.m[1]), fmt(v.m[2]), fmt(v.btc),
+            fmt(v.cand[0]), fmt(v.cand[1]), fmt(v.cand[2]), fmt(v.btc_cand), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{dir}/zzentry_r2.md"), &md).unwrap();
+    print!("{md}");
 }
