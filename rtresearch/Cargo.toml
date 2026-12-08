@@ -15,4 +15,5 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # 2026-11-29 tiltcheck: rtcore::tilt::Book 을 저장된 호가 원본으로 대조
 rtcore = { path = "../rtcore" }
-rtbase = { path = "../rtbase" } # 12-08 optfree: 날짜 변환(작업공간 크레이트)
+rtbase = { path = "../rtbase" }
+rtmodel = { path = "../rtmodel" } # 12-09 sr1: 화면 지지·저항 함수 level_at 그대로 # 12-08 optfree: 날짜 변환(작업공간 크레이트)
