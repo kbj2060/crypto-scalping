@@ -334,7 +334,8 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
                   x0, cx: x0 + (r - x0) / 2.0,
                   good: rgba(Col::Good, 1.0), bad: rgba(Col::Bad, 1.0), acc: rgba(Col::Accent, 1.0), amb: rgba(Col::Amber, 1.0), mu: rgba(Col::Muted, 1.0), tx: rgba(Col::Text, 1.0) };
     let ok = s.geo.is_some_and(|g| g.ok()) && !s.alt && s.coin_ok();
-    if !s.alt { line_row(pen, s, g, &fr); }
+    // 폰: 차트 위 줄은 안 그린다(아래 도구 줄에 LONG·SHORT·청산·관리가 있다 -- 같은 단추가 차트를 가린다) · 관리 판만
+    if !s.alt { if dock().is_none() { line_row(pen, s, g, &fr); } else if s.pop.is_some() { pen.over(|q| pop(q, s, Rect::NOTHING, s.price)); } }
     if !ok { status(pen, s, fr.e0 + svg_w / 2.0, fr.f0 + 10.0, now); return; }
     parked(pen, s, &fr);
     if let Some(o) = s.peg.as_ref().filter(|_| s.peg_shown()) { peg_tag(pen, s, &fr, o); }
@@ -762,6 +763,7 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
         (if short { "SHORT".into() } else { "LONG".into() }, if short { bad } else { good }, None, false), (format!("{} {}", ord::num_str(qty), s.unit()), tx, None, false),
         // 12-03 펜 메모 «박스 친 글 제거»: 손익(+$0.80)은 바로 위 MANAGE 단추에 같은 값이 있어 뺐다
         (format!("평단 {} · 청산가 {}", line_fmt(en), if liq > 0.0 { line_fmt(liq) } else { "없음".into() }), mu, None, false), ("│ 청산".into(), mu, None, false)];
+    if dock().is_some() && !(nz(&b["sl_price"]) > 0.0 && !truthy(&b["sl_off"])) { items.insert(3, ("손절 없음".into(), bad, None, false)); } // 폰: 차트 위 줄(거기 있던 경고)을 안 그린다
     for v in [25.0, 50.0, 100.0] { let arm = s.ep_arm == format!("close:{v}"); items.push((format!("{}%{}", ord::num_str(v), if arm { " 한 번 더" } else { "" }), bad, Some(A::Close(v)), arm)); } // arm = 폰 두 번 확인(데스크톱은 안 건다)
     if !(truthy(&b) && !truthy(&b["lines"])) {
         items.push(("│ 선".into(), mu, None, false));

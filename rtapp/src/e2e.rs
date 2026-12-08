@@ -437,6 +437,30 @@ fn wrong_note_add_and_memo_save() {
     r.until("메모 올림", 8.0, |r| r.posted("acct-notes") && r.posted("메모 시험"));
 }
 
+/// 청산: 아래 도구 줄 «청산·관리» → (잠금 풀림) → 관리 판 → 100% 한 번 = 안 나감 · 같은 단추 한 번 더 = 청산 올리기 한 번. 가짜 서버로만
+#[test]
+fn manage_button_closes_on_second_tap() {
+    let mut r = Rig::live(PORT, 0);
+    r.mouse = true;
+    r.until("계좌(포지션)", 8.0, |r| r.app.ph.chart.feed.acct.is_some());
+    let t = r.lay().tools.expect("도구 줄");
+    r.tap(pos2(t.max.x - 14.0 - 2.0 * (76.0 + 8.0) - 38.0, t.center().y));
+    r.frames(10);
+    assert!(r.app.ask.is_some() && !rtui::ord::on() && !r.asked("/api/manual-"), "잠긴 채: 지문을 기다린다");
+    r.app.pc_ord = true;
+    let hit = |k: &str| serde_json::from_str::<serde_json::Value>(&rtui::ordui::test_hits()).unwrap().as_array().unwrap().iter().find(|h| h[0] == k).map(|h| pos2((h[1].as_f64().unwrap() + h[3].as_f64().unwrap() / 2.0) as f32, (h[2].as_f64().unwrap() + h[4].as_f64().unwrap() / 2.0) as f32));
+    r.until("관리 판의 100% 단추", 8.0, |_| hit("Close(100.0)").is_some());
+    let at = hit("Close(100.0)").unwrap();
+    assert!(Rect::from_min_size(Pos2::ZERO, PORT).contains(at), "청산 단추가 화면 밖 {at:?}");
+    r.tap(at);
+    r.frames(20);
+    assert!(!r.posted("/api/manual-exit/submit"), "한 번 눌러서는 안 나간다");
+    r.tap(hit("Close(100.0)").expect("무장된 단추"));
+    r.until("청산 올림", 8.0, |r| r.posted("/api/manual-exit/submit"));
+    let n = r.log.lock().unwrap().iter().filter(|p| p.starts_with("POST /api/manual-exit/submit")).inspect(|p| assert!(p.contains("pct=100") && p.contains("side=LONG"), "{p}")).count();
+    assert_eq!(n, 1, "청산 올리기는 한 번");
+}
+
 /// 주문: 잠긴 채 LONG 을 눌러도 주문 주소는 하나도 안 간다 → 풀리면(시험 = 지문 대신 깃발) 주문 층이 켜져 선 도구가 열리고 미리보기를 묻는다 → «진입» = 올리기 한 번 · 앱이 뒤로 가면 층이 꺼진다
 /// 가짜 서버로만(127.0.0.1) -- 진짜 주문 서버에는 닿지 않는다
 #[test]

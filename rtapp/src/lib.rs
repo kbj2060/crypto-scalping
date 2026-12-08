@@ -42,14 +42,16 @@ impl App {
         // 앱이 뒤로 가면(초점 잃음) 다시 잠근다 -- 걸어 둔 손절·익절은 서버(rtorder)가 지킨다
         let focused = focused || self.pc_ord; // PC 창(캡처)은 초점이 없을 수 있다
         if !focused && rtui::ord::on() { guard("lock"); rtui::ord::disable(); }
-        if let Some(sd) = self.ph.want_side.take() { if rtui::ord::on() { rtui::ord::with(|s| s.toggle(sd, now)); } else { guard("ask"); self.ask = Some((sd, now)); } }
+        // MANAGE = 청산·관리 판(선 도구는 닫고) · 나머지 = 그 방향 선
+        let open = |sd: &str| { rtui::ord::with(|s| if sd == "MANAGE" { s.x(false); s.pm_click(); } else { s.toggle(sd, now) }); };
+        if let Some(sd) = self.ph.want_side.take() { if rtui::ord::on() { open(sd); } else { guard("ask"); self.ask = Some((sd, now)); } }
         // 주문 층은 계좌(주문 심볼·포지션·걸린 손절)를 봐야 열린다 -- 웹은 머리 칸이 10초마다 묻는다(feed.rs ACCT_POLL_MS) · 앱 풋프린트 탭엔 그 칸이 없어 켜진 동안 여기서
         // 계좌: 주문 층이 켜져 있으면 10초 · 아니면 20초(보유 종목 줄 -- 읽기만 · 계좌 탭도 잠금 없이 보는 값)
         if now - l.acct_at >= if rtui::ord::on() { 10_000.0 } else { 20_000.0 } { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); }
         if let Some((sd, t0)) = self.ask {
             if now - t0 > 60_000.0 { self.ask = None; }
             else if !rtui::ord::on() { if focused && (self.pc_ord || guard("get")) { rtui::ord::enable(&main.feed.asset, l.glue.api(), now, &serde_json::Value::Null); l.acct_at = 0.0; } }
-            else if rtui::ord::with(|s| s.geo.is_some_and(|g| g.ok()) && s.price > 0.0 && !s.acct.is_null()) == Some(true) { rtui::ord::with(|s| s.toggle(sd, now)); self.ask = None; } // 자리·지금가는 첫 그림 뒤 · 계좌는 답이 온 뒤에 생긴다
+            else if rtui::ord::with(|s| s.geo.is_some_and(|g| g.ok()) && s.price > 0.0 && !s.acct.is_null()) == Some(true) { open(sd); self.ask = None; } // 자리·지금가는 첫 그림 뒤 · 계좌는 답이 온 뒤에 생긴다
         }
         l.glue.inp(now);
         // 새 판(설계 §5): 있으면 머리 줄 칩 → 누르면 받기 → 다 받으면 시스템 설치 화면(취소하면 칩이 남아 다시 누를 수 있다)

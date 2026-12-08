@@ -338,7 +338,7 @@ impl Phone {
                     ui.painter().rect(b, 8.0, if on { rgba(Col::Line, 0.5) } else { Color32::TRANSPARENT }, Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
                     let mut x = b.left() + 10.0;
                     for g in gs { let s = g.size(); ui.painter().galley(pos2(x, b.center().y - s.y / 2.0), g, Color32::WHITE); x += s.x + 8.0; }
-                    if resp.clicked() && !on && let Some(a) = ASSETS.iter().find(|a| **a == c.a) { self.want_asset = Some(a); }
+                    if resp.clicked() { if on { if self.side.is_some() { self.set_view(0); self.want_side = Some("MANAGE"); } } else if let Some(a) = ASSETS.iter().find(|a| **a == c.a) { self.want_asset = Some(a); } } // 보는 종목 칩 = 청산·관리 판
                 }
             }));
         });
@@ -346,10 +346,14 @@ impl Phone {
     fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
         let off = self.side.is_none(); // 서버 연결 전 = 흐리게
         let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, off, "short");
-        let (b, _) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, off, "long");
-        if !(a || b) { return; }
+        let (b, x) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, off, "long");
+        // 청산·관리(웹 MANAGE): 보는 종목에 포지션이 있으면 늘 보인다 -- 전엔 차트 안 작은 글이라 잠금을 풀기 전에는 청산할 길이 안 보였다(12-08 사용자 «청산 기능까지 뺐다»)
+        let has = rtui::acct::chips(self.chart.feed.acct.as_ref(), &self.chart.feed.prices).iter().any(|c| c.a == self.chart.feed.asset);
+        let m = has && side_btn(ui, x - 8.0, row, "청산·관리", Col::Text, off, "manage").0;
+        if !(a || b || m) { return; }
         // 주문 = rtui 주문 층(차트 위 선 -- 웹과 같은 것). 잠겨 있으면 지문부터(lib.rs pump)
         if self.side.is_none() { self.note = Some("서버에 연결돼야 주문할 수 있습니다"); return; }
+        if m { self.set_view(0); self.want_side = Some("MANAGE"); return; }
         if self.view != 0 { self.note = Some("주문 선은 풋프린트 보기에서 엽니다"); return; }
         self.want_side = Some(if a { "SHORT" } else { "LONG" });
     }
