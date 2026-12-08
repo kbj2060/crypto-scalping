@@ -396,6 +396,7 @@ pub fn run_cli(a: &[String]) {
         Some("ind") => ind(&a[1..]),
         Some("exit") => exit_design(&a[1..]),
         Some("zl") => zl(&a[1..]),
+        Some("gap") => gap(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -454,6 +455,15 @@ pub fn selftest() {
         assert!(k == 2 && (v - r(104.8) + 10.0).abs() < 1e-6, "F1 대체 = 봉 48 시가 {sig:?} {k} {v}");
     }
     assert_eq!(zl_leg(&s, &z, &lg, 0, 40, 1.0, None, true).2, 0, "F1 4시간 전에 다리 끝 = 매매 없음");
+    // 사후 지그재그 선: 꼭지 (0, 100) · (4, 104) 사이 반 코사인 · 가운데 102 · 꼭지 밖은 NaN
+    let pl = post_line(&[Pv { c: 2, i: 0, y: 100.0, hi: false }, Pv { c: 6, i: 4, y: 104.0, hi: true }], 6);
+    assert!(pl[0] == 100.0 && (pl[2] - 102.0).abs() < 1e-9 && pl[4] == 104.0 && pl[5].is_nan(), "{pl:?}");
+    // 하루 IC: 완전 단조 = 1 · 부분 IC 는 통제 변수와 같은 순서면 0 근처
+    let x: Vec<f64> = (0..40).map(|i| i as f64).collect();
+    let y: Vec<f64> = x.iter().map(|v| v * v).collect();
+    assert!((day_ic(&x, &y, None) - 1.0).abs() < 1e-9 && !(day_ic(&x, &y, Some(&x)).abs() > 1e-6));
+    // 전체 순위 IC(날 묶음 합): 완전 단조 = 1
+    assert!((pooled_ic(&x.iter().map(|v| ((*v as i64) / 10, *v, v * v, -v)).collect::<Vec<_>>(), &mut Rng(7)).0 - 1.0).abs() < 1e-9);
     eprintln!("zzentry selftest ok");
 }
 
@@ -1355,4 +1365,201 @@ fn zl(a: &[String]) {
     }
     std::fs::write(&out, &md).unwrap();
     print!("{md}");
+}
+
+// ── 지그재그 − VWMA100 차이 기울기 (docs/prereg/zz_vwma_gap_slope_20261209.md · 140ad733) ──
+/// 화면 과거 모양: 확정 꼭지 (i, y) 사이 반 코사인 · 첫 꼭지 앞·마지막 꼭지 뒤 = NaN (미래 포함 -- 판정 안 함)
+fn post_line(p: &[Pv], n: usize) -> Vec<f64> {
+    let mut v = vec![f64::NAN; n];
+    for w in p.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        for t in a.i..=b.i.min(n - 1) { let u = if b.i > a.i { (t - a.i) as f64 / (b.i - a.i) as f64 } else { 1.0 }; v[t] = a.y + (b.y - a.y) * (1.0 - (std::f64::consts::PI * u).cos()) / 2.0 }
+    }
+    v
+}
+/// 하루 스피어만 IC · ctl 이 있으면 그 순위를 뺀 잔차 상관(부분 IC)
+fn day_ic(x: &[f64], y: &[f64], ctl: Option<&[f64]>) -> f64 {
+    use crate::optfree::{pearson, ranks};
+    let (rx, ry) = (ranks(x), ranks(y));
+    let Some(m) = ctl else { return pearson(&rx, &ry) };
+    let rm = ranks(m);
+    let res = |r: &[f64]| { let (mm, mr) = (mean(&rm), mean(r)); let (sxy, sxx) = rm.iter().zip(r).fold((0.0, 0.0), |a, (p, q)| (a.0 + (p - mm) * (q - mr), a.1 + (p - mm) * (p - mm))); let b = if sxx > 0.0 { sxy / sxx } else { 0.0 }; r.iter().zip(&rm).map(|(q, p)| q - mr - b * (p - mm)).collect::<Vec<_>>() };
+    pearson(&res(&rx), &res(&ry))
+}
+/// 보조(사후): 구간 전체 순위 상관(날 안 겹침 치우침 없음) · 날 묶음 합을 재표집 → (IC, 10%, 90%, 부분 IC, 10%, 90%) · 행 = (날, x, y, 통제 m)
+fn pooled_ic(rows: &[(i64, f64, f64, f64)], rng: &mut Rng) -> (f64, f64, f64, f64, f64, f64) {
+    use crate::optfree::ranks;
+    let (rx, ry, rm) = (ranks(&rows.iter().map(|r| r.1).collect::<Vec<_>>()), ranks(&rows.iter().map(|r| r.2).collect::<Vec<_>>()), ranks(&rows.iter().map(|r| r.3).collect::<Vec<_>>()));
+    let mut by: Vec<[f64; 10]> = vec![];
+    let mut last = i64::MIN;
+    for (k, r) in rows.iter().enumerate() {
+        if r.0 != last { by.push([0.0; 10]); last = r.0 }
+        let a = by.last_mut().unwrap();
+        let (x, y, m) = (rx[k], ry[k], rm[k]);
+        for (j, v) in [1.0, x, y, m, x * x, y * y, m * m, x * y, x * m, y * m].iter().enumerate() { a[j] += v }
+    }
+    let cor = |s: &[f64; 10]| {
+        let n = s[0];
+        let c = |a: usize, b: usize, aa: usize, bb: usize| (s[ab(a, b)] - s[a] * s[b] / n) / ((s[aa] - s[a] * s[a] / n) * (s[bb] - s[b] * s[b] / n)).sqrt();
+        fn ab(a: usize, b: usize) -> usize { match (a, b) { (1, 2) => 7, (1, 3) => 8, _ => 9 } }
+        let (xy, xm, ym) = (c(1, 2, 4, 5), c(1, 3, 4, 6), c(2, 3, 5, 6));
+        (xy, (xy - xm * ym) / ((1.0 - xm * xm) * (1.0 - ym * ym)).sqrt())
+    };
+    let tot = by.iter().fold([0.0; 10], |mut a, b| { for j in 0..10 { a[j] += b[j] } a });
+    let (e, ep) = cor(&tot);
+    let mut st: Vec<(f64, f64)> = (0..NB).map(|_| { let mut a = [0.0; 10]; for _ in 0..by.len() { let b = by[rng.next(by.len())]; for j in 0..10 { a[j] += b[j] } } cor(&a) }).collect();
+    let q = |v: &mut Vec<f64>, p: f64| { v.sort_by(f64::total_cmp); v[((v.len() as f64 - 1.0) * p).round() as usize] };
+    let (mut a, mut b): (Vec<f64>, Vec<f64>) = st.drain(..).unzip();
+    (e, q(&mut a, 0.10), q(&mut a, 0.90), ep, q(&mut b, 0.10), q(&mut b, 0.90))
+}
+/// 날 평균 IC · 재표집 → (평균, 10% 하한, 90% 상한, p(≤0), p(≥0))
+fn boot_ic(d: &[f64], rng: &mut Rng) -> (f64, f64, f64, f64, f64) {
+    let m = mean(d);
+    let mut st: Vec<f64> = (0..NB).map(|_| (0..d.len()).map(|_| d[rng.next(d.len())]).sum::<f64>() / d.len() as f64).collect();
+    st.sort_by(f64::total_cmp);
+    let q = |p: f64| st[((st.len() as f64 - 1.0) * p).round() as usize];
+    let f = |c: &dyn Fn(f64) -> bool| st.iter().filter(|x| c(**x)).count() as f64 / NB as f64;
+    (m, q(0.10), q(0.90), f(&|x| x <= 0.0), f(&|x| x >= 0.0))
+}
+fn gap(a: &[String]) {
+    let dir = &a[0];
+    let mut md = String::new();
+    let mut rng = Rng(0x1f83d9abfb41bd6b);
+    writeln!(md, "# zzentry gap 원 출력 (사전등록 docs/prereg/zz_vwma_gap_slope_20261209.md · 140ad733) · G = (Z − VWMA100)/VWMA100 bp · 지표 = G(t) − G(t−k) · 앞 = 종가 t → t+h\n").unwrap();
+    const VAR: [&str; 3] = ["사후 선(미래 포함 · 판정 안 함)", "실시간 끝값 = 종가", "7봉 평균선"];
+    let (ks, hs) = ([3usize, 12], [3usize, 12, 48]);
+    // (sym, 갈래, k, h) → [구간] (IC, 하한, 상한, p+, p−, 부분 IC, 부분 하한, 부분 상한)
+    let mut res: HashMap<(&str, usize, usize, usize), Vec<[f64; 8]>> = HashMap::new();
+    let mut pic: Option<(S, Vec<Pv>, Vec<Option<f64>>, [Vec<f64>; 3], Vec<[f64; 10]>)> = None;
+    for sym in SYMS {
+        let mut s = load(&format!("{dir}/b5_{sym}.txt"));
+        let n = s.c.len();
+        // 보조(사후 · 판정 아님): ZZ_NULL = 5분 수익률·거래량 짝을 섞은 무작위 걸음 → 통계 자체의 치우침 크기
+        if let Ok(seed) = std::env::var("ZZ_NULL") {
+            let mut r = Rng(seed.parse().unwrap());
+            let ix: Vec<usize> = (1..n).filter(|&t| s.c[t].is_finite() && s.c[t - 1].is_finite()).collect();
+            let mut pr: Vec<(f64, f64)> = ix.iter().map(|&t| ((s.c[t] / s.c[t - 1]).ln(), s.v[t])).collect();
+            for i in (1..pr.len()).rev() { pr.swap(i, r.next(i + 1)) }
+            for (&t, (lr, v)) in ix.iter().zip(pr) { s.c[t] = s.c[t - 1] * lr.exp(); s.v[t] = v; }
+            for t in 0..n { if s.c[t].is_finite() { s.o[t] = s.c[t]; s.h[t] = s.c[t]; s.l[t] = s.c[t]; } }
+        }
+        let raw = opt(&s.c);
+        let sm = smooth(&raw, &vec![1.0; n], N_AVG);
+        let pv = zz(&raw, &sm, N_AVG, |_, x| PCT * x);
+        let vw = vwma(&s.c, &s.v, VW);
+        let zl = [post_line(&pv, n), s.c.clone(), sm.iter().map(|x| x.unwrap_or(f64::NAN)).collect::<Vec<_>>()];
+        let g: Vec<Vec<f64>> = zl.iter().map(|z| (0..n).map(|t| vw[t].map_or(f64::NAN, |w| (z[t] - w) / w * 1e4)).collect()).collect();
+        let idx = |t: i64| s.t.partition_point(|x| *x < t);
+        writeln!(md, "## {sym} · 꼭지 {}\n\n| 갈래 | k | h | 구간 | 날 | IC | 90% | 부분 IC(모멘텀 뺌) | 90% | 모멘텀 IC | 적중 | 상위10% − 하위10% bp | 전체 IC(보조) | 90% | 전체 부분 IC | 90% |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|", pv.len()).unwrap();
+        let mut deciles = vec![];
+        for (vi, gv) in g.iter().enumerate() {
+            for &k in &ks {
+                for &h in &hs {
+                    let mut per = vec![];
+                    for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+                        let sk = std::env::var("ZZ_SKIP").map_or(0, |v| v.parse::<usize>().unwrap()); // 보조(사후): 앞 수익을 sk 봉 뒤부터 -- 종가 잡음(되튐) 몫 빼기
+                        let (lo, hi) = (idx(*t0).max(k), idx(*t1).min(n.saturating_sub(h + sk)));
+                        let mut byd: Vec<(i64, f64, f64, f64)> = (lo..hi).filter_map(|t| {
+                            let (x, y, m) = (gv[t] - gv[t - k], (s.c[t + sk + h] / s.c[t + sk] - 1.0) * 1e4, (s.c[t] / s.c[t - k] - 1.0) * 1e4);
+                            (x.is_finite() && y.is_finite() && m.is_finite()).then_some((s.t[t] / DAY, x, y, m))
+                        }).collect();
+                        byd.sort_by_key(|r| r.0);
+                        let (mut ic, mut pic_, mut mic) = (vec![], vec![], vec![]);
+                        for ch in byd.chunk_by(|a, b| a.0 == b.0).filter(|c| c.len() >= 30) {
+                            let (x, y, m): (Vec<f64>, Vec<f64>, Vec<f64>) = (ch.iter().map(|r| r.1).collect(), ch.iter().map(|r| r.2).collect(), ch.iter().map(|r| r.3).collect());
+                            ic.push(day_ic(&x, &y, None)); pic_.push(day_ic(&x, &y, Some(&m))); mic.push(day_ic(&m, &y, None));
+                        }
+                        let (ic, pic_, mic): (Vec<f64>, Vec<f64>, Vec<f64>) = (ic.into_iter().filter(|v| v.is_finite()).collect(), pic_.into_iter().filter(|v| v.is_finite()).collect(), mic.into_iter().filter(|v| v.is_finite()).collect());
+                        let b = boot_ic(&ic, &mut rng);
+                        let bp = boot_ic(&pic_, &mut rng);
+                        let hit = byd.iter().filter(|r| r.1 != 0.0 && r.2 != 0.0).map(|r| (r.1 > 0.0) == (r.2 > 0.0)).fold((0, 0), |a, e| (a.0 + e as usize, a.1 + 1));
+                        let mut xs: Vec<(f64, f64)> = byd.iter().map(|r| (r.1, r.2)).collect();
+                        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        let dec: Vec<f64> = (0..10).map(|q| mean(&xs[q * xs.len() / 10..(q + 1) * xs.len() / 10].iter().map(|r| r.1).collect::<Vec<_>>())).collect();
+                        if sym == "ETHUSDT" && pi == 0 && k == 12 && h == 12 { deciles.push(<[f64; 10]>::try_from(dec.as_slice()).unwrap()) }
+                        let pl = pooled_ic(&byd, &mut rng);
+                        writeln!(md, "| {} | {k} | {h} | {pn} | {} | {:+.4} | [{:+.4}, {:+.4}] | {:+.4} | [{:+.4}, {:+.4}] | {:+.4} | {:.1}% | {} | {:+.4} | [{:+.4}, {:+.4}] | {:+.4} | [{:+.4}, {:+.4}] |", VAR[vi], ic.len(), b.0, b.1, b.2, bp.0, bp.1, bp.2, mean(&mic),
+                            100.0 * hit.0 as f64 / hit.1.max(1) as f64, fmt(dec[9] - dec[0]), pl.0, pl.1, pl.2, pl.3, pl.4, pl.5).unwrap();
+                        per.push([b.0, b.1, b.2, b.3, b.4, bp.0, bp.1, bp.2]);
+                    }
+                    res.insert((sym, vi, k, h), per);
+                }
+            }
+        }
+        writeln!(md).unwrap();
+        if sym == "ETHUSDT" && !std::env::var("ZZ_HOLDOUT").is_ok() { pic = Some((s, pv, vw, [g[0].clone(), g[1].clone(), g[2].clone()], deciles)) }
+    }
+    // 판정: 실시간 두 갈래 12칸 · Holm 단측 α 0.10 (양쪽 방향 각각)
+    let mut cells: Vec<(usize, usize, usize)> = vec![];
+    for v in [1usize, 2] { for k in ks { for h in hs { cells.push((v, k, h)) } } }
+    let holm = |pi: usize| { let mut ps: Vec<(usize, f64)> = cells.iter().enumerate().map(|(j, c)| (j, res[&("ETHUSDT", c.0, c.1, c.2)][0][pi])).collect(); ps.sort_by(|a, b| a.1.total_cmp(&b.1)); let mut ok = vec![false; cells.len()]; for (j, (c, p)) in ps.iter().enumerate() { if *p <= 0.10 / (cells.len() - j) as f64 { ok[*c] = true } else { break } } ok };
+    let (hp, hn) = (holm(3), holm(4));
+    writeln!(md, "## 판정 (실시간 12칸 · Holm 단측 0.10)\n\n| 갈래 | k | h | ETH IC 학습 · 검증 · 시험 | p+ | BTC 학습 | 부분 IC ETH 학습 [하한] · 검증 · 시험 | 방향 상관 | 고유 정보 | 거꾸로 | 후보(부호 일치) |\n|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+    for (j, &(v, k, h)) in cells.iter().enumerate() {
+        let (e, b) = (&res[&("ETHUSDT", v, k, h)], &res[&("BTCUSDT", v, k, h)]);
+        let dir_ok = hp[j] && e[0][1] > 0.0 && e[1][0] > 0.0 && e[2][0] > 0.0 && b[0][0] > 0.0;
+        let own = dir_ok && e[0][6] > 0.0 && e[1][5] > 0.0 && e[2][5] > 0.0;
+        let rev = hn[j] && e[0][2] < 0.0 && e[1][0] < 0.0 && e[2][0] < 0.0 && b[0][0] < 0.0;
+        let sg = |x: f64| x.signum();
+        let cand = [e[0][0], e[1][0], e[2][0], b[0][0]].iter().all(|x| sg(*x) == sg(e[0][0]));
+        writeln!(md, "| {} | {k} | {h} | {:+.4} · {:+.4} · {:+.4} | {:.3} | {:+.4} | {:+.4} [{:+.4}] · {:+.4} · {:+.4} | {} | {} | {} | {} |", VAR[v], e[0][0], e[1][0], e[2][0], e[0][3], b[0][0], e[0][5], e[0][6], e[1][5], e[2][5],
+            if dir_ok { "✅" } else { "✗" }, if own { "✅" } else { "✗" }, if rev { "⚠️" } else { "—" }, if cand { format!("○ {}", if e[0][0] > 0.0 { "+" } else { "−" }) } else { "✗".into() }).unwrap();
+    }
+    let out = if std::env::var("ZZ_NULL").is_ok() { "zzentry_gap_null.md" } else if std::env::var("ZZ_SKIP").is_ok() { "zzentry_gap_skip1.md" } else { "zzentry_gap.md" };
+    std::fs::write(format!("{dir}/{out}"), &md).unwrap();
+    print!("{md}");
+    if std::env::var("ZZ_NULL").is_ok() || std::env::var("ZZ_SKIP").is_ok() { return }
+    if let Some((s, pv, vw, g, dec)) = pic { std::fs::write(format!("{dir}/zz_vwma_gap.svg"), gap_svg(&s, &pv, &vw, &g, &dec)).unwrap() }
+}
+/// 그림: ETH 마지막 3일(864봉) 가격·VWMA100·지그재그(사후 실선 · 마지막 확정 꼭지 뒤 = 화면 점선) · 차이 기울기(k 12) 세 갈래 · 학습 10분위별 앞 1시간 수익
+fn gap_svg(s: &S, pv: &[Pv], vw: &[Option<f64>], g: &[Vec<f64>; 3], dec: &[[f64; 10]]) -> String {
+    let n = s.c.len();
+    let (t0, w, x0) = (n - 864, 1800.0, 90.0);
+    let pw = w - x0 - 30.0;
+    let x = |t: usize| x0 + (t - t0) as f64 / 863.0 * pw;
+    let mut o = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='1500' font-family='Noto Sans KR, sans-serif' font-size='18'><rect width='100%' height='100%' fill='#fff'/>");
+    let path = |pts: Vec<(f64, f64)>, col: &str, lw: f64, dash: &str| { let mut d = String::new(); let mut pen = false; for (px, py) in pts { if py.is_finite() { d += &format!("{}{px:.1},{py:.1}", if pen { " L" } else { " M" }); pen = true } else { pen = false } } format!("<path d='{d}' fill='none' stroke='{col}' stroke-width='{lw}' {dash}/>") };
+    let axis = |o: &mut String, y0: f64, h: f64, lo: f64, hi: f64, unit: &str| { for k in 0..=4 { let v = lo + (hi - lo) * k as f64 / 4.0; let py = y0 + h - (v - lo) / (hi - lo) * h; *o += &format!("<line x1='{x0}' x2='{}' y1='{py:.1}' y2='{py:.1}' stroke='#e5e5e5'/><text x='{}' y='{:.1}' text-anchor='end' fill='#666' font-size='15'>{v:.1}{unit}</text>", x0 + pw, x0 - 6.0, py + 5.0) } };
+    // 1) 가격
+    let (y0, h) = (60.0, 560.0);
+    let (lo, hi) = (t0..n).fold((f64::MAX, f64::MIN), |a, t| (a.0.min(s.l[t]), a.1.max(s.h[t])));
+    let y = |v: f64| y0 + h - (v - lo) / (hi - lo) * h;
+    o += "<text x='90' y='38' font-size='24' font-weight='700'>ETH 5분봉 마지막 3일 — 가격 · VWMA100(주황) · 지그재그(파랑: 실선 = 꼭지 확정 뒤 그린 사후 선 · 점선 = 그 시점 화면 끝)</text>";
+    axis(&mut o, y0, h, lo, hi, "");
+    for t in t0..n { let (c0, c1) = (s.o[t], s.c[t]); let col = if c1 >= c0 { "#26a69a" } else { "#ef5350" }; o += &format!("<line x1='{0:.1}' x2='{0:.1}' y1='{1:.1}' y2='{2:.1}' stroke='{col}' stroke-width='1'/><rect x='{3:.1}' y='{4:.1}' width='1.4' height='{5:.1}' fill='{col}'/>", x(t), y(s.h[t]), y(s.l[t]), x(t) - 0.7, y(c0.max(c1)), (y(c0.min(c1)) - y(c0.max(c1))).max(0.8)) }
+    o += &path((t0..n).map(|t| (x(t), vw[t].map_or(f64::NAN, y))).collect(), "#f57c00", 2.5, "");
+    let pl = post_line(pv, n);
+    o += &path((t0..n).map(|t| (x(t), y(pl[t]))).collect(), "#1565c0", 3.0, "");
+    if let Some(lp) = pv.iter().rev().find(|p| p.i >= t0) { let lt = n - 1; o += &path(vec![(x(lp.i), y(lp.y)), (x(lt), y(s.c[lt]))], "#1565c0", 2.5, "stroke-dasharray='8 6'"); }
+    for p in pv.iter().filter(|p| p.i >= t0) { o += &format!("<circle cx='{:.1}' cy='{:.1}' r='5' fill='#1565c0'/>", x(p.i), y(p.y)); if p.c < n { o += &format!("<line x1='{0:.1}' x2='{0:.1}' y1='{1:.1}' y2='{2:.1}' stroke='#1565c0' stroke-dasharray='2 3' opacity='0.6'/>", x(p.c), y0, y0 + h) } }
+    // 2) 차이 기울기 k 12
+    let (y0, h) = (700.0, 380.0);
+    let sl: Vec<Vec<f64>> = g.iter().map(|gv| (t0..n).map(|t| gv[t] - gv[t - 12]).collect()).collect();
+    let m = sl.iter().flatten().filter(|v| v.is_finite()).fold(0.0f64, |a, v| a.max(v.abs()));
+    let y = |v: f64| y0 + h / 2.0 - v / m * h / 2.0;
+    o += &format!("<text x='90' y='{}' font-size='22' font-weight='700'>차이 G = (지그재그 − VWMA100)/VWMA100 의 1시간 기울기 G(t) − G(t−12) · bp</text>", y0 - 16.0);
+    axis(&mut o, y0, h, -m, m, "");
+    o += &format!("<line x1='{x0}' x2='{}' y1='{:.1}' y2='{:.1}' stroke='#999'/>", x0 + pw, y(0.0), y(0.0));
+    for (k, (col, nm)) in [("#90a4ae", "사후 선(미래 포함)"), ("#d81b60", "실시간 끝값 = 종가"), ("#2e7d32", "7봉 평균선")].iter().enumerate() {
+        o += &path((t0..n).map(|t| (x(t), y(sl[k][t - t0]))).collect(), col, if k == 0 { 3.5 } else { 2.0 }, "");
+        o += &format!("<rect x='{}' y='{}' width='26' height='6' fill='{col}'/><text x='{}' y='{}'>{nm}</text>", 110.0 + 330.0 * k as f64, y0 + h + 22.0, 142.0 + 330.0 * k as f64, y0 + h + 29.0);
+    }
+    // 3) 10분위 막대: ETH 학습 · k 12 · 앞 1시간 -- 왼쪽 = 세 갈래(사후 선 크기) · 오른쪽 = 실시간 두 갈래만 확대
+    let (y0, h) = (1180.0, 260.0);
+    o += &format!("<text x='90' y='{}' font-size='22' font-weight='700'>지표 10분위(왼쪽 = 가장 하락 기울기) → 다음 1시간 평균 수익 bp · ETH 학습 2024~25 · 오른쪽 = 실시간 두 갈래만 확대</text>", y0 - 16.0);
+    let half = (pw - 60.0) / 2.0;
+    for (xl, ks) in [(x0, vec![0usize, 1, 2]), (x0 + half + 60.0, vec![1, 2])] {
+        let m = ks.iter().flat_map(|&k| dec[k].iter()).fold(0.0f64, |a, v| a.max(v.abs())) * 1.15;
+        let y = |v: f64| y0 + h / 2.0 - v / m * h / 2.0;
+        for q in [-1.0, -0.5, 0.0, 0.5, 1.0] { let v = q * m / 1.15; o += &format!("<line x1='{xl}' x2='{}' y1='{:.1}' y2='{:.1}' stroke='#e5e5e5'/><text x='{}' y='{:.1}' text-anchor='end' fill='#666' font-size='15'>{v:+.1}</text>", xl + half, y(v), y(v), xl - 6.0, y(v) + 5.0) }
+        o += &format!("<line x1='{xl}' x2='{}' y1='{:.1}' y2='{:.1}' stroke='#999'/>", xl + half, y(0.0), y(0.0));
+        let bw = half / 10.0;
+        for (kk, &k) in ks.iter().enumerate() {
+            let col = ["#90a4ae", "#d81b60", "#2e7d32"][k];
+            let wd = (bw - 12.0) / ks.len() as f64;
+            for (q, v) in dec[k].iter().enumerate() { o += &format!("<rect x='{:.1}' y='{:.1}' width='{:.1}' height='{:.1}' fill='{col}'/>", xl + bw * q as f64 + 6.0 + kk as f64 * wd, y(v.max(0.0)), wd - 2.0, (y(0.0) - y(v.abs())).abs()) }
+        }
+        for q in 0..10 { o += &format!("<text x='{:.1}' y='{}' text-anchor='middle' fill='#666' font-size='14'>{}</text>", xl + bw * (q as f64 + 0.5), y0 + h + 20.0, q + 1) }
+    }
+    o + "</svg>"
 }
