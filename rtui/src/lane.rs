@@ -69,6 +69,7 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
     }
     for (k, i) in rib_col { let r = rows[i].as_ref().unwrap(); un.push((if r.delta >= 0.0 { Col::Good } else { Col::Bad }, match r.oi { None => 0.12, Some(o) if o >= 0.0 => 0.85, _ => 0.4 }, [k as f64, top, 1.0, rib])); }
     fg.extend(union(std::mem::take(&mut un), l));
+    let raw0 = fg.len(); // 지그재그 보기에서 흐리게 할 몫(CVD·거래대금·OI -- 리본은 그대로)
     // 11443-11467 CVD 캔들(11-23): 창 첫 봉부터 누적 · 시가 = 앞 봉까지 누적 · 종가 = 시가 + 마감 델타 · 꼬리 = 시가 + 봉 안 최고·최저 · 풋프린트 없는 봉은 건너뛰고 누적은 이어 감 · 축 = 보이는 누적 최저~최고(선형)
     let (lg, cx) = (12.0, |i: usize| g.x_at(i) + g.bw / 2.0);
     let lh = bot - chart_top - lg;
@@ -114,8 +115,22 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
         else { fg.push(rect(pts[0][0] - 1.0, pts[0][1] - 1.0, 2.0, 2.0, Col::Turnover, ta, 0.0)); }
     }
     let oi_tag = oi_line(g, rows, &cx, y0, lh, &mut fg, &mut svg);
+    let zz = crate::zz::cur();
+    if let Some([_, zk]) = zz { // 지표 팝업 «지그재그»(zz.rs): 원래 선·캔들은 흐리게 · 같은 축 위에 시리즈마다 지그재그(문턱 = 보이는 봉 평균 변동 × 레인 배수)
+        crate::zz::fade(&mut fg[raw0..], 0.25);
+        let cvd: Vec<Option<f64>> = dh.iter().map(|d| d.map(|d| d[1])).collect();
+        let turn: Vec<Option<f64>> = rows.iter().map(|r| r.as_ref().map(|r| r.turn)).collect();
+        let lv: Vec<Option<f64>> = rows.iter().map(|r| r.as_ref().and_then(|r| r.lvl)).collect();
+        let (lo, hi) = lv.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(*v), m.1.max(*v))); // oi_line 과 같은 축
+        let ya = |v: f64| y0 + 3.0 + (hi - v) / (hi - lo).max(1e-9) * (lh - 6.0);
+        for (v, c, y) in [(&cvd, Col::Ink, &yd as &dyn Fn(f64) -> f64), (&turn, Col::Turnover, &|t: f64| y0 + lh - 1.0 - t * u_sc), (&lv, Col::Amber, &ya)] {
+            let k = crate::zz::lane_thr(v, zk);
+            fg.extend(crate::zz::lines(v, |_, _| k, |i, x| [cx(i), y(x)], c, 1.8, l));
+        }
+    }
     // 11215-11216 범례(svg 10px · 두 tspan -- 겹 빈칸은 하나로 접힌다)
-    let (lx, ly, t1) = (g.ml + 4.0, chart_top + 9.0, if g.cw < 560.0 { "▮ CVD 캔들" } else { "▮ CVD 캔들 (창 시작부터 누적 · 시가 = 앞 봉 종가 · 꼬리 = 봉 안 최고·최저)" }); // 좁은 플롯(휴대폰 세로)은 풀이를 뺀다
+    let (lx, ly) = (g.ml + 4.0, chart_top + 9.0);
+    let t1: &str = &match zz { Some([p, k]) => format!("▮ 지그재그 (가격 {p}%·ATR · 레인 = 봉 평균 변동 ×{k} · 점선 = 미확정)"), None if g.cw < 560.0 => "▮ CVD 캔들".into(), None => "▮ CVD 캔들 (창 시작부터 누적 · 시가 = 앞 봉 종가 · 꼬리 = 봉 안 최고·최저)".into() }; // 좁은 플롯(휴대폰 세로)은 풀이를 뺀다
     svg.push(Prim::Text { x: lx, y: ly, s: t1.into(), size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400), y: ly, s: " ─ 거래대금".into(), size: 10.0, wt: 400, c: Col::Turnover, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     if !oi_tag.is_empty() { svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400) + measure(" ─ 거래대금", 10.0, 400), y: ly, s: oi_tag.into(), size: 10.0, wt: 700, c: Col::Amber, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
