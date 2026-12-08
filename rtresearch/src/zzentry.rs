@@ -385,6 +385,7 @@ pub fn run_cli(a: &[String]) {
         Some("run") => run(&a[1..]),
         Some("r2") => r2(&a[1..]),
         Some("r3") => r3(&a[1..]),
+        Some("r4") => r4(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -685,5 +686,105 @@ fn r3(a: &[String]) {
             fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
     std::fs::write(format!("{dir}/zzentry_r3.md"), &md).unwrap();
+    print!("{md}");
+}
+
+// ── 4라운드: 3% 다리당 1회 진입 · 타점 대조 = 같은 방향 다리 안 무작위 (docs/prereg/zigzag_entry_timing_r4_20261209.md) ──
+const R3_P: [f64; 6] = [0.110, 0.025, 0.735, 0.744, 0.713, 0.920];
+fn leg3_of(s: &S, z: &Z) -> Vec<i8> { let raw = opt(&s.c); legs(&zz(&raw, &smooth(&raw, &vec![1.0; s.c.len()], N_AVG), N_AVG, |i, x| z.ap[i].max(0.03) * x), s.c.len()) }
+/// 다리 구간 (a, b, s): 봉 a 에 s 로 확정 · 봉 b 에 바뀜(b = n 이면 끝까지)
+fn segs(leg3: &[i8]) -> Vec<(usize, usize, f64)> {
+    let n = leg3.len();
+    let st: Vec<usize> = (1..n).filter(|&t| leg3[t] != leg3[t - 1] && leg3[t] != 0).collect();
+    st.iter().enumerate().map(|(k, &a)| (a, st.get(k + 1).copied().unwrap_or(n), leg3[a] as f64)).collect()
+}
+/// 타점 대조: 같은 방향 다리 안 무작위 봉 r(leg3[r] = s) · r+1 시가 · 같은 청산
+fn rnd4(s: &S, z: &Z, leg3: &[i8], sel: &[&T3], lo: usize, hi: usize, rng: &mut Rng) -> f64 {
+    let real = mean(&sel.iter().map(|t| t.net).collect::<Vec<_>>());
+    let nl = sel.iter().filter(|t| t.side > 0.0).count();
+    let mut below = 0;
+    for _ in 0..NR {
+        let mut ev = vec![];
+        for k in 0..sel.len() {
+            let sd = if k < nl { 1.0 } else { -1.0 };
+            for _ in 0..1000 { let r = lo + rng.next(hi - lo); if leg3[r] as f64 == sd { ev.push((r, sd)); break } }
+        }
+        if mean(&eval3(s, z, leg3, &ev, Ex::Leg3).iter().map(|t| t.net).collect::<Vec<_>>()) < real { below += 1 }
+    }
+    100.0 * below as f64 / NR as f64
+}
+fn r4(a: &[String]) {
+    let dir = &a[0];
+    let mut md = String::new();
+    let mut rng = Rng(0xda942042e4dd58b5);
+    writeln!(md, "# zzentry r4 원 출력 (사전등록 docs/prereg/zigzag_entry_timing_r4_20261209.md · fa95b15d) · 팔 B · 3% 다리당 1회 · 청산 = 다리 꺾임 확정 다음 시가\n").unwrap();
+    let ld: Vec<(S, Z)> = SYMS.iter().map(|sym| { let s = load(&format!("{dir}/b5_{sym}.txt")); let z = zigs(&s, Arm::B); (s, z) }).collect();
+    let l3: Vec<Vec<i8>> = ld.iter().map(|(s, z)| leg3_of(s, z)).collect();
+    assert_eq!(ld[0].0.t, ld[1].0.t, "두 자산 봉 격자 같아야 함");
+    let names = ["R4-1 다리 확정 즉시", "R4-2 다리 안 첫 1% 눌림", "R4-3 첫 1% 눌림 ∩ CVD·OI", "R4-4 다리 안 VWMA 지정가", "R4-5 R4-2 ∩ 다른 자산 3% 다리 일치"];
+    let mut res: HashMap<(&str, &str), ([f64; 3], [f64; 3], f64, f64)> = HashMap::new();
+    for (ai, sym) in SYMS.iter().enumerate() {
+        let (s, z) = (&ld[ai].0, &ld[ai].1);
+        let (leg3, other) = (&l3[ai], &l3[1 - ai]);
+        let n = s.c.len();
+        let idx = |t: i64| s.t.partition_point(|x| *x < t);
+        writeln!(md, "## {sym}\n").unwrap();
+        let sg = segs(leg3);
+        let first = |a: usize, b: usize, sd: f64, ok: &dyn Fn(usize) -> bool| z.price.iter().find(|q| q.c >= a && q.c < b && (if q.hi { -1.0 } else { 1.0 }) == sd && ok(q.c)).map(|q| (q.c, sd));
+        let co = |c: usize, sd: f64| z.leg_cvd[c] as f64 == sd && z.leg_oi[c] == 1;
+        for (ci, cn) in names.iter().enumerate() {
+            // 거래 만들기
+            let tr: Vec<T3> = if ci == 3 {
+                sg.iter().filter_map(|&(a, b, sd)| {
+                    let f = (a + 1..b.min(n)).find(|&f| z.vw[f - 1].is_some_and(|v| sd * (s.c[f - 1] - v) > 0.0 && touch(s, f, sd, v)))?;
+                    let px = z.vw[f - 1].unwrap();
+                    let x = exit_at(s, z, leg3, Ex::Leg3, f, sd)?;
+                    let raw = sd * (s.o[x] / px - 1.0) * 1e4;
+                    Some(T3 { c: f - 1, f, x, side: sd, net: raw - 7.0, cand: Some(raw - 5.0), raw })
+                }).collect()
+            } else {
+                let ev: Vec<(usize, f64)> = sg.iter().filter_map(|&(a, b, sd)| match ci { 0 => Some((a, sd)), 1 => first(a, b, sd, &|_| true), 2 => first(a, b, sd, &|c| co(c, sd)), _ => first(a, b, sd, &|c| other[c] as f64 == sd) }).collect();
+                eval3(s, z, leg3, &ev, Ex::Leg3)
+            };
+            writeln!(md, "### {cn}\n\n| 구간 | 건수 | 롱/숏 | 승률 | 평균 bp | 95% | p | 후보 | 대조(가) 아무 봉 | 대조(나) 같은 다리 | 보유 h | 롱만 | 숏만 | 일 손익 | MDD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+            let r = res.entry((sym, cn)).or_insert(([f64::NAN; 3], [f64::NAN; 3], f64::NAN, f64::NAN));
+            for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+                let (lo, hi) = (idx(*t0), idx(*t1));
+                let days: Vec<i64> = (t0 / DAY..t1 / DAY).collect();
+                let sel: Vec<&T3> = tr.iter().filter(|t| t.c >= lo && t.c < hi).collect();
+                if sel.is_empty() { writeln!(md, "| {pn} | 0 | | | | | | | | | | | | | |").unwrap(); continue }
+                let net: Vec<f64> = sel.iter().map(|t| t.net).collect();
+                let (m, ci95, p) = boot(&sel.iter().map(|t| (s.t[t.c] / DAY, t.net)).collect::<Vec<_>>(), &days, &mut rng);
+                let qa = rnd3(s, z, leg3, &sel, Ex::Leg3, lo, hi, &mut rng);
+                let qb = rnd4(s, z, leg3, &sel, lo, hi, &mut rng);
+                let nl = sel.iter().filter(|t| t.side > 0.0).count();
+                let sm = |sd: f64| mean(&sel.iter().filter(|t| t.side == sd).map(|t| t.net).collect::<Vec<_>>());
+                writeln!(md, "| {pn} | {} | {nl}/{} | {:.0}% | {} | [{}, {}] | {p:.3} | {} | {qa:.0} | {qb:.0} | {:.1} | {} | {} | {} | {:.0} |",
+                    sel.len(), sel.len() - nl, 100.0 * net.iter().filter(|x| **x > 0.0).count() as f64 / net.len() as f64, fmt(m), fmt(ci95[0]), fmt(ci95[1]),
+                    fmt(mean(&sel.iter().filter_map(|t| t.cand).collect::<Vec<_>>())), mean(&sel.iter().map(|t| (t.x - t.f) as f64 / 12.0).collect::<Vec<_>>()),
+                    fmt(sm(1.0)), fmt(sm(-1.0)), fmt(net.iter().sum::<f64>() / days.len() as f64), mdd(&net)).unwrap();
+                r.0[pi] = m; r.1[pi] = mean(&sel.iter().filter_map(|t| t.cand).collect::<Vec<_>>());
+                if pi == 0 { r.2 = p; r.3 = if ci == 0 { qa } else { qb }; }
+            }
+            // 월별 순손익 합(bp)
+            let mut mon: BTreeMap<i64, f64> = BTreeMap::new();
+            for t in &tr { let (y, m, _) = rtbase::civil_from_days(s.t[t.c] / DAY); *mon.entry(y * 100 + m).or_default() += t.net; }
+            writeln!(md, "\n월별 합(bp): {}\n", mon.iter().filter(|(k, _)| **k >= 202401).map(|(k, v)| format!("{}-{:02} {:+.0}", k / 100 % 100, k % 100, v)).collect::<Vec<_>>().join(" · ")).unwrap();
+        }
+    }
+    let mut ps: Vec<(Option<&str>, f64)> = R1_P.iter().chain(R2_P.iter()).chain(R3_P.iter()).map(|p| (None, *p)).chain(names.iter().map(|c| (Some(*c), res[&("ETHUSDT", *c)].2))).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm: Vec<&str> = vec![];
+    for (j, (c, p)) in ps.iter().enumerate() { if *p <= 0.05 / (ps.len() - j) as f64 { if let Some(c) = c { holm.push(c) } } else { break } }
+    writeln!(md, "## 판정 (누적 Holm {}칸 · 무작위 = R4-1 대조(가) · 나머지 대조(나))\n\n| 칸 | ETH 학습 | p | Holm | 무작위 | 검증 | 시험 | BTC 학습 | 후보 ETH 학습·검증·시험 · BTC | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|", ps.len()).unwrap();
+    for c in &names {
+        let (e, b) = (&res[&("ETHUSDT", *c)], &res[&("BTCUSDT", *c)]);
+        let h = holm.contains(c);
+        let strict = e.0[0] > 0.0 && h && e.3 > 95.0 && e.0[1] > 0.0 && e.0[2] > 0.0 && b.0[0] > 0.0;
+        let cand = e.1.iter().all(|x| *x > 0.0) && e.3 >= 50.0 && b.1[0] > 0.0;
+        writeln!(md, "| {c} | {} | {:.3} | {} | {:.0} | {} | {} | {} | {} · {} · {} · {} | {} | {} |", fmt(e.0[0]), e.2, if h { "생존" } else { "—" }, e.3, fmt(e.0[1]), fmt(e.0[2]), fmt(b.0[0]),
+            fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{dir}/zzentry_r4.md"), &md).unwrap();
     print!("{md}");
 }
