@@ -23,8 +23,10 @@ const NR: usize = 200;
 const HZ: [usize; 3] = [12, 48, 144];
 fn day0(y: i64, m: i64, d: i64) -> i64 { rtbase::days_from_civil(y, m, d) * DAY }
 /// 구간(진입 시각): 학습(예열 2주 뺌) · 검증 · 시험
-fn periods() -> [(&'static str, i64, i64); 3] {
-    [("학습 24-01-15~25-12", day0(2024, 1, 15), day0(2026, 1, 1)), ("검증 26-01~05", day0(2026, 1, 1), day0(2026, 6, 1)), ("시험 26-06~12-06", day0(2026, 6, 1), day0(2026, 12, 7))]
+/// ZZ_HOLDOUT 이 있으면 2022~23 보류 구간 하나만(지표 타점 덧붙임 · e0871fb1)
+fn periods() -> Vec<(&'static str, i64, i64)> {
+    if std::env::var("ZZ_HOLDOUT").is_ok() { return vec![("보류 22-01-15~23-12", day0(2022, 1, 15), day0(2024, 1, 1))] }
+    vec![("학습 24-01-15~25-12", day0(2024, 1, 15), day0(2026, 1, 1)), ("검증 26-01~05", day0(2026, 1, 1), day0(2026, 6, 1)), ("시험 26-06~12-06", day0(2026, 6, 1), day0(2026, 12, 7))]
 }
 
 // ── build ────────────────────────────────────────────────────────────────────
@@ -41,6 +43,9 @@ fn ms_of(s: &str) -> i64 {
 }
 fn build(a: &[String]) {
     let (kl, met, total, out) = (&a[0], &a[1], &a[2], &a[3]);
+    // 선택: 시작·끝 해(끝 해 1월 1일 앞까지) -- 주면 chartind 용 m1l_<심볼>.txt 도 쓴다
+    let yr = |k: usize, d: i64| a.get(k).map_or(d, |y| day0(y.parse().unwrap(), 1, 1));
+    let (t_lo, t_hi) = (yr(4, day0(2024, 1, 1)), yr(5, day0(2026, 12, 7)));
     std::fs::create_dir_all(out).unwrap();
     for sym in SYMS {
         let mut files: Vec<String> = std::fs::read_dir(format!("{kl}/{sym}")).unwrap().filter_map(|e| e.ok()).map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.ends_with(".zip")).collect();
@@ -51,7 +56,7 @@ fn build(a: &[String]) {
                 if !l.as_bytes().first().is_some_and(u8::is_ascii_digit) { return }
                 let x: Vec<&str> = l.split(',').collect();
                 let t: i64 = x[0].parse().unwrap();
-                if t < day0(2024, 1, 1) || t >= day0(2026, 12, 7) { return }
+                if t < t_lo || t >= t_hi { return }
                 let p = |k: usize| x[k].parse::<f64>().unwrap();
                 m1.insert(t, [p(1), p(2), p(3), p(4), p(5), p(7), p(9)]);
             });
@@ -77,9 +82,10 @@ fn build(a: &[String]) {
             });
         }
         let mut s = String::new();
-        let mut t = day0(2024, 1, 1);
+        if a.len() > 4 { std::fs::write(format!("{out}/m1l_{sym}.txt"), m1.iter().map(|(t, r)| format!("{t} {} {} {} {} {}\n", r[0], r[1], r[2], r[3], r[4])).collect::<String>()).unwrap(); }
+        let mut t = t_lo;
         let (mut have, mut miss) = (0, 0);
-        while t < day0(2026, 12, 7) {
+        while t < t_hi {
             // 봉 t 의 OI = 라벨 ≤ t(봉 시작 시각) 중 마지막 · 1시간 넘게 낡았으면 없음
             let o = oi.range(..=t).next_back().filter(|(l, _)| t - **l <= 3_600_000).map_or(f64::NAN, |(_, v)| *v);
             match b5.get(&t) {
@@ -969,6 +975,7 @@ fn ind(a: &[String]) {
         for (j, &(a0, b0, _)) in sg.iter().enumerate() { for x in &mut seg_of[a0..b0] { *x = j } }
         writeln!(md, "## {sym}\n").unwrap();
         for (nm, c) in cfg {
+            if std::env::var("ZZ_ONLY").is_ok_and(|o| o != nm) { continue }
             let sigs = signals(c, &bs);
             // 알려진 시각 → 결정 봉(5분) = 그 시각 직전 봉 · 진입 = 다음 봉
             let ev: Vec<(usize, f64, f64)> = sigs.iter().filter_map(|&(t, d, zb, zt)| {
@@ -1001,6 +1008,7 @@ fn ind(a: &[String]) {
             res.insert((sym, format!("(나) {nm}")), r);
         }
     }
+    if std::env::var("ZZ_ONLY").is_ok() { std::fs::write(format!("{dir}/zzentry_ind.md"), &md).unwrap(); print!("{md}"); return }
     let names: Vec<String> = ["(가)", "(나)"].iter().flat_map(|g| cfg.iter().map(move |(nm, _)| format!("{g} {nm}"))).collect();
     let mut ps: Vec<(usize, f64)> = names.iter().enumerate().map(|(j, c)| (j, res[&("ETHUSDT", c.clone())].2)).map(|(j, p)| (j, if p.is_finite() { p } else { 1.0 })).collect();
     ps.sort_by(|a, b| a.1.total_cmp(&b.1));
