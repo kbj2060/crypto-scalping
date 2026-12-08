@@ -9824,6 +9824,7 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
       const edgeL = { top: FPW ? 2 : 0, bot: 0 };   // 11-16: 전체화면은 왼쪽 위 떠 있는 도구 막대(.ops-health-head)가 첫 줄을 덮는다 → 두 줄 내려 쌓기   // 왼쪽 위·아래 끝 꼬리표 쌓기(일봉 SMA50 → 1h·30m 스윙 순) · 아래 끝은 플롯 안에 겹친 레인(LANE_IN) 위
       const s50 = mcLine.sma50 && latestTrend?.ok && Array.isArray(latestTrend.sma50) ? latestTrend.sma50 : null;
       const lastClose50 = Number((candles[candles.length - 1] || {}).close);
+      const sN = Number(latestTrend?.sma_n) || 50;   // 12-08 자산별 일봉 SMA 길이(rtserve sma_days -- BTC 100)
       if (s50 && s50.length && lastClose50 > 0) {
         const at50 = (ms) => { let v = null; for (const e of s50) { if (e.t <= ms) v = e.v; else break; } return v; };
         const ent50 = (ms) => { let x = null; for (const e of s50) { if (e.t <= ms) x = e; else break; } return x; };
@@ -9832,7 +9833,7 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
         if (v50 > 0) {
           const up = (dc ?? lastClose50) > v50, S = lineSt("sma50", 1.6, "10 4", up ? "var(--good)" : "var(--bad)"), col = S.c;
           const dp = (ASSET_CONFIG[activeSnapshotAsset] || {}).dp ?? 1, side = up ? "롱 추세" : "숏 추세";
-          const tip = `일봉 SMA50 ${v50.toFixed(dp)} — 전날까지 완결 일봉 50개 평균. ${dc ? `전날 종가 ${dc.toFixed(dp)}` : "지금가"}가 ${up ? "위" : "아래"} = ${side}(${up ? "숏" : "롱"} 자제 참고 · 하루 동안 그대로). `
+          const tip = `일봉 SMA${sN} ${v50.toFixed(dp)} — 전날까지 완결 일봉 ${sN}개 평균. ${dc ? `전날 종가 ${dc.toFixed(dp)}` : "지금가"}가 ${up ? "위" : "아래"} = ${side}(${up ? "숏" : "롱"} 자제 참고 · 하루 동안 그대로). `
             + "우리 검정: 롱 추세일 때 잡은 숏이 평균적으로 더 나빴지만 유의하지는 않다(통과 후보) — 진입 신호가 아니라 거르개 참고.";
           const pts = [];
           vals.forEach((v, i) => {
@@ -9842,14 +9843,14 @@ function renderCandleSvg(svg, candles, entryPrice, currentPrice, riskLevels = []
           });
           pl(pts, { stroke: col, "stroke-opacity": 0.8, "stroke-width": S.w, "stroke-dasharray": S.d }, tip);
           const y50 = yAt(v50), above = y50 <= mt + 8, below = y50 >= plotBottom - 2;
-          if (fpBoard && svg.id === "candleSvgSnapshot") fpBoard.rows.push({ d: up ? 1 : -1, name: "일봉 추세", sub: `SMA50 ${up ? "위" : "아래"} · 오늘 내내`,
-            tip: `<b>일봉 추세 ${up ? "롱" : "숏"}</b><br>SMA50 ${v50.toFixed(dp)} · ${dc ? `전날 종가 ${dc.toFixed(dp)}` : "지금가"}가 ${up ? "위" : "아래"}<br>${up ? "숏" : "롱"} 자제 참고 · 하루 동안 그대로<br>롱 추세일 때 잡은 숏이 더 나빴으나 유의 아님(통과 후보)` });
+          if (fpBoard && svg.id === "candleSvgSnapshot") fpBoard.rows.push({ d: up ? 1 : -1, name: "일봉 추세", sub: `SMA${sN} ${up ? "위" : "아래"} · 오늘 내내`,
+            tip: `<b>일봉 추세 ${up ? "롱" : "숏"}</b><br>SMA${sN} ${v50.toFixed(dp)} · ${dc ? `전날 종가 ${dc.toFixed(dp)}` : "지금가"}가 ${up ? "위" : "아래"}<br>${up ? "숏" : "롱"} 자제 참고 · 하루 동안 그대로<br>롱 추세일 때 잡은 숏이 더 나빴으나 유의 아님(통과 후보)` });
           if (fpBoard && svg.id === "candleSvgSnapshot" && (above || below)) { /* 화면 밖 = 판의 줄이 대신 */ }
-          else if (!above && !below && gutOn) fpNotes.push({ val: v50, label: `SMA50·${up ? "롱" : "숏"}`, color: col });
+          else if (!above && !below && gutOn) fpNotes.push({ val: v50, label: `SMA${sN}·${up ? "롱" : "숏"}`, color: col });
           else {
             const t = mk(svg, "text", { class: "edge-l", x: ml + 4, y: (above ? mt + 11 + 13 * edgeL.top++ : below ? plotBottom - LANE_IN - 5 - 13 * edgeL.bot++ : y50 - 3).toFixed(1), "font-size": mobileChart ? 9 : 10, "font-weight": 700, fill: col,
                                         stroke: "var(--chart-bg)", "stroke-width": 4, "stroke-linejoin": "round", "paint-order": "stroke" });
-            t.textContent = `${above ? "↑ " : below ? "↓ " : ""}일봉 SMA50 ${v50.toFixed(dp)} · ${side}`;
+            t.textContent = `${above ? "↑ " : below ? "↓ " : ""}일봉 SMA${sN} ${v50.toFixed(dp)} · ${side}`;
             const tt = document.createElementNS(NS, "title"); tt.textContent = tip; t.appendChild(tt);   // textContent 가 지우므로 글 뒤에 단다
           }
         }

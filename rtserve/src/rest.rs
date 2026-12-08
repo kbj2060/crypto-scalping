@@ -41,7 +41,11 @@ const LOOKBACKS: [usize; 5] = [7, 14, 28, 56, 90];
 const F1_LOOKBACKS: [usize; 4] = [7, 14, 21, 28];
 
 /// trend_rule.trend_payload(22~68) -- 합은 파이썬 sum(왼쪽부터) · log·sqrt = libm(파이썬 math 와 같은 함수)
-pub fn trend_payload(c: &[f64], ct: &[i64]) -> V {
+pub fn trend_payload(c: &[f64], ct: &[i64]) -> V { trend_payload_n(c, ct, 50) }
+/// 12-08 자산별 튜닝(docs/experiments/chart_indicators_tuned_per_asset_20261208.md): 일봉 SMA 길이 -- BTC 100(시험 통과 후보) · 나머지 50
+pub fn sma_days(asset: &str) -> usize { if asset == "btc" { 100 } else { 50 } }
+/// trend_payload + «sma50» 칸 길이 sn(키 이름은 그대로 · 길이는 sma_n)
+pub fn trend_payload_n(c: &[f64], ct: &[i64], sn: usize) -> V {
     let n = c.len();
     let need = 90 + 2;
     if n < need || c.iter().any(|x| !(*x > 0.0)) {
@@ -69,20 +73,22 @@ pub fn trend_payload(c: &[f64], ct: &[i64]) -> V {
     let f1 = json!({"signal": (f1s > 0) as i64 - (f1s < 0) as i64,
         "ups": F1_LOOKBACKS.iter().filter(|&&l| cmp(c[n - 1], c[n - 1 - l]) > 0).count(),
         "downs": F1_LOOKBACKS.iter().filter(|&&l| cmp(c[n - 1], c[n - 1 - l]) < 0).count(), "votes": f1v});
-    let sma50: Vec<V> = (49.max(n - 14)..n).map(|i| json!({"t": ct[i], "v": round_nd(c[i - 49..=i].iter().fold(0.0, |a, x| a + x) / 50.0, 6), "c": c[i]})).collect();
-    json!({"ok": true, "signal": round_nd(signal, 1), "ups": ups, "n_votes": 5, "votes": votes, "close": c[n - 1], "asof_ms": ct[n - 1],
-        "vol_ann": round_nd(vol_ann, 4), "size": round_nd(size, 3), "age_days": age, "lookbacks": LOOKBACKS, "f1": f1, "sma50": sma50})
+    let sma50: Vec<V> = ((sn - 1).max(n - 14)..n).map(|i| json!({"t": ct[i], "v": round_nd(c[i + 1 - sn..=i].iter().fold(0.0, |a, x| a + x) / sn as f64, 6), "c": c[i]})).collect();
+    let mut out = json!({"ok": true, "signal": round_nd(signal, 1), "ups": ups, "n_votes": 5, "votes": votes, "close": c[n - 1], "asof_ms": ct[n - 1],
+        "vol_ann": round_nd(vol_ann, 4), "size": round_nd(size, 3), "age_days": age, "lookbacks": LOOKBACKS, "f1": f1, "sma50": sma50});
+    if sn != 50 { out["sma_n"] = json!(sn); } // 50 이면 원본 모양 그대로
+    out
 }
 
 fn api_trend(cfg: &Config, req: &Req) -> Resp {
     let asset = req.q("asset").filter(|a| !a.is_empty()).unwrap_or("eth").to_lowercase();
     let Some(sym) = market_symbol(&asset) else { return http_exc(400, Some("unsupported_asset"), &[]) };
-    let c = cfg.clone();
+    let (c, a) = (cfg.clone(), asset.clone());
     let r = cfg.swr.get(&format!("trend_{asset}_1d"), 300.0, 600.0, Arc::new(move || {
         let raw = klines(&c, &format!("symbol={sym}&interval=1d&limit=120"), "trend_upstream_error")?;
         let now_ms = (c.now)() * 1000.0;
         let done: Vec<&Value> = raw.iter().filter(|r| (r[6].as_i64().unwrap_or(i64::MAX) as f64) < now_ms).collect();
-        Ok(trend_payload(&done.iter().map(|r| f64_of(&r[4])).collect::<Vec<_>>(), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>()))
+        Ok(trend_payload_n(&done.iter().map(|r| f64_of(&r[4])).collect::<Vec<_>>(), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>(), sma_days(&a)))
     }));
     // 원본 except Exception → {"ok": False, "reason": f"{type}: {exc}"}
     Resp::json(&r.unwrap_or_else(|PyErr(m)| json!({"ok": false, "reason": m})))
@@ -194,13 +200,15 @@ fn api_cycle_path(cfg: &Config, req: &Req) -> Resp {
 // ───────────────────────── /api/swing-lines ─────────────────────────
 
 const SWING_N: usize = 50;
+/// 12-08 자산별 튜닝(docs/experiments/chart_indicators_tuned_per_asset_20261208.md): SOXL 1h N10 · 30m N20(시험 통과) · 나머지 50
+pub fn swing_n(asset: &str, tf: &str) -> usize { match (asset, tf) { ("soxl", "1h") => 10, ("soxl", "30m") => 20, _ => SWING_N } }
 
-/// swing_lines._pivots: 봉 p 가 앞뒤 50봉(양끝 포함) 최고(최저)와 같으면 참
-fn pivots(x: &[f64], high: bool) -> Vec<bool> {
+/// swing_lines._pivots: 봉 p 가 앞뒤 sn봉(양끝 포함) 최고(최저)와 같으면 참
+fn pivots(x: &[f64], high: bool, sn: usize) -> Vec<bool> {
     let n = x.len();
     let mut out = vec![false; n];
-    for p in SWING_N..n.saturating_sub(SWING_N) {
-        let w = &x[p - SWING_N..=p + SWING_N];
+    for p in sn..n.saturating_sub(sn) {
+        let w = &x[p - sn..=p + sn];
         let e = if high { w.iter().cloned().fold(f64::NEG_INFINITY, f64::max) } else { w.iter().cloned().fold(f64::INFINITY, f64::min) };
         out[p] = x[p] == e;
     }
@@ -208,12 +216,13 @@ fn pivots(x: &[f64], high: bool) -> Vec<bool> {
 }
 
 /// swing_lines.swing_state(25~44)
-pub fn swing_state(h: &[f64], l: &[f64], c: &[f64], t: &[i64]) -> V {
-    let (ph, pl) = (pivots(h, true), pivots(l, false));
+pub fn swing_state(h: &[f64], l: &[f64], c: &[f64], t: &[i64]) -> V { swing_state_n(h, l, c, t, SWING_N) }
+pub fn swing_state_n(h: &[f64], l: &[f64], c: &[f64], t: &[i64], sn: usize) -> V {
+    let (ph, pl) = (pivots(h, true, sn), pivots(l, false, sn));
     let (mut top, mut btm, mut trend, mut last): (Option<(f64, V)>, Option<(f64, V)>, i64, V) = (None, None, 0, V::Null);
     for i in 0..c.len() {
-        if i >= SWING_N {
-            let p = i - SWING_N;
+        if i >= sn {
+            let p = i - sn;
             if ph[p] {
                 top = Some((h[p], json!({"price": h[p], "pivot_t": t[p], "known_t": t[i]})));
             }
@@ -237,7 +246,7 @@ pub fn swing_state(h: &[f64], l: &[f64], c: &[f64], t: &[i64]) -> V {
 fn api_swing_lines(cfg: &Config, req: &Req) -> Resp {
     let asset = req.q("asset").filter(|a| !a.is_empty()).unwrap_or("eth").to_lowercase();
     let Some(sym) = market_symbol(&asset) else { return http_exc(400, Some("unsupported_asset"), &[]) };
-    let c = cfg.clone();
+    let (c, a) = (cfg.clone(), asset.clone());
     let r = cfg.swr.get(&format!("swing_{asset}"), 60.0, 600.0, Arc::new(move || {
         let mut out = serde_json::Map::new();
         out.insert("ok".into(), json!(true));
@@ -255,7 +264,7 @@ fn api_swing_lines(cfg: &Config, req: &Req) -> Resp {
             };
             let done: Vec<&Value> = raw.iter().filter(|r| (r[6].as_i64().unwrap_or(i64::MAX) as f64) < now_ms).collect();
             let col = |k: usize| done.iter().map(|r| f64_of(&r[k])).collect::<Vec<_>>();
-            out.insert(tf.into(), swing_state(&col(2), &col(3), &col(4), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>()));
+            out.insert(tf.into(), swing_state_n(&col(2), &col(3), &col(4), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>(), swing_n(&a, tf)));
         }
         if errs.len() == 2 {
             return Err(PyErr(format!("RuntimeError: {}", errs.join("; "))));

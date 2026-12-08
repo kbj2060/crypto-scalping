@@ -21,7 +21,35 @@ use std::rc::Rc;
 
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16) -> f64;
 const BG: Col = Col::Rgb(0x16, 0x1a, 0x22); // --bg
-pub const OB_ASSETS: [&str; 2] = ["eth", "btc"];
+/// 12-08 자산별 튜닝(docs/experiments/chart_indicators_tuned_per_asset_20261208.md · 사전등록 c15fd8e8): 시험 구간 «통과 후보» 이상인 칸만 바꿨다 ·
+/// 못 넘은 칸 = ETH·BTC 는 이전 값 · 나머지 자산은 끔. None = 그 자산에서 칩 끔.
+/// orb = (범위 분, 돌파 창 5분봉, 방향 ±1: −1 = 돌파 반대) · cci = (봉 초, n, ±문턱, 방향) · rsi = (봉 초, RSI 길이, 아래 문턱(위 = 100 − 아래), 추세 SMA(0 = 없음), 방향) ·
+/// rdiv = (봉 초, 스윙, 거리 봉, RSI 길이, 방향) · ob = (봉 초, N) · ob5 = 5분 N · fvg = 봉 초 · vwma = 길이
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Par { pub orb: [Option<(usize, usize, i8)>; 2], pub cci: Option<(i64, usize, f64, i8)>, pub rsi: Option<(i64, usize, f64, usize, i8)>,
+                 pub rdiv: Option<(i64, usize, usize, usize, i8)>, pub ob: Option<(i64, usize)>, pub ob5: Option<usize>, pub fvg: Option<i64>, pub vwma: usize }
+/// 12-08 이전 값(ETH·BTC · 원본 app.js 와 같음)
+pub const LEGACY: Par = Par { orb: [Some((30, 72, 1)), Some((60, 72, 1))], cci: Some((3600, 20, 100.0, 1)), rsi: Some((900, 2, 10.0, 200, 1)), rdiv: Some((900, 5, 60, 14, 1)),
+                              ob: Some((900, 50)), ob5: Some(50), fvg: Some(900), vwma: 100 };
+pub fn par(asset: &str) -> Par {
+    #[cfg(test)]
+    if TEST_LEGACY.with(|c| c.get()) { return match asset { "eth" | "btc" => LEGACY, "soxl" => Par { cci: LEGACY.cci, vwma: 100, ..Par::default() }, _ => Par { vwma: 100, ..Par::default() } }; }
+    let off = Par { vwma: 100, ..Par::default() };
+    match asset {
+        "eth" => Par { orb: [Some((45, 72, 1)), Some((60, 144, 1))], ob: Some((900, 10)), ob5: Some(10), ..LEGACY },
+        "btc" => Par { orb: [Some((45, 24, 1)), Some((60, 144, 1))], rsi: Some((300, 3, 10.0, 0, 1)), ob5: Some(20), ..LEGACY },
+        "soxl" => Par { orb: [Some((15, 144, -1)), None], cci: Some((7200, 14, 50.0, 1)), fvg: Some(300), vwma: 150, ..off },
+        "qqq" => Par { cci: Some((1800, 30, 150.0, -1)), rdiv: Some((900, 3, 60, 14, -1)), ob5: Some(10), ..off },
+        "spy" => Par { ob5: Some(10), fvg: Some(300), ..off },
+        _ => off,
+    }
+}
+#[cfg(test)]
+thread_local! { pub static TEST_LEGACY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// 봉 초 → «15m»·«2h»
+fn tf_name(sec: i64) -> String { if sec >= 3600 { format!("{}h", sec / 3600) } else { format!("{}m", sec / 60) } }
+/// 방향 −1(튜닝이 고른 «반대로») 칸 이름 꼬리
+fn rev(s: i8) -> &'static str { if s < 0 { " 반대" } else { "" } }
 
 // ── dirCalc (DIRCALC-BEGIN ~ END 그대로) ──
 /// 사건 하나 -- 없는 칸 = NaN(뉴욕 범위가 72봉 안에 안 뚫리면 d 0 · tk NaN)
@@ -68,58 +96,70 @@ fn ny_opens(t0: i64, t1: i64) -> Vec<i64> {
     out
 }
 /// dirCalc(c5, now) -- 마감 봉만
-pub fn dir_calc(c5: &[Candle], now: i64) -> Vec<Ev> {
+pub fn dir_calc(c5: &[Candle], now: i64, pr: &Par) -> Vec<Ev> {
     let mut ev = vec![];
     let b5 = bars(c5, 300);
     if b5.is_empty() { return ev; } // 원본은 t0 = 0 부터 날마다 돌지만 사건이 없다
     let idx = |t: i64| b5.binary_search_by_key(&t, |b| b.t).ok();
     for s0 in ny_opens(b5[0].t, now) {
         let Some(i0) = idx(s0) else { continue };
-        for l in [30usize, 60] {
+        for (slot, (l, win, sg)) in pr.orb.iter().enumerate().filter_map(|(j, x)| x.map(|x| (j, x))) {
             let m = l / 5;
             if i0 + m > b5.len() || b5[i0 + m - 1].t != s0 + (m as i64 - 1) * 300 { continue; }
             let (mut hi, mut lo) = (f64::NEG_INFINITY, f64::INFINITY);
             for b in &b5[i0..i0 + m] { hi = hi.max(b.h); lo = lo.min(b.l); }
             let w = hi - lo;
             if !(w > 0.0) { continue; }
-            let br = (i0 + m..(i0 + m + 72).min(b5.len())).find(|&j| b5[j].c > hi || b5[j].c < lo);
-            let mut e = Ev { k: if l == 30 { "orb30" } else { "orb60" }, s0: s0 as f64, l: l as f64, hi, lo, w, t_end: (s0 + l as i64 * 60 + 72 * 300) as f64, ..NO };
-            if let Some(j) = br { (e.d, e.t, e.tk, e.p, e.t_race) = (if b5[j].c > hi { 1 } else { -1 }, b5[j].t as f64, (b5[j].t + 300) as f64, b5[j].c, (b5[j].t + 73 * 300) as f64); }
+            let br = (i0 + m..(i0 + m + win).min(b5.len())).find(|&j| b5[j].c > hi || b5[j].c < lo);
+            let mut e = Ev { k: if slot == 0 { "orb30" } else { "orb60" }, s0: s0 as f64, l: l as f64, hi, lo, w, t_end: (s0 + l as i64 * 60 + win as i64 * 300) as f64, ..NO };
+            if let Some(j) = br { (e.d, e.t, e.tk, e.p, e.t_race) = (sg * if b5[j].c > hi { 1 } else { -1 }, b5[j].t as f64, (b5[j].t + 300) as f64, b5[j].c, (b5[j].t + 73 * 300) as f64); }
             ev.push(e);
         }
     }
-    let b60 = bars(c5, 3600);
-    let tp: Vec<f64> = b60.iter().map(|b| (b.h + b.l + b.c) / 3.0).collect();
-    let cci: Vec<f64> = (0..tp.len()).map(|i| {
-        if i < 19 { return f64::NAN; }
-        let mut m = 0.0; for v in &tp[i - 19..=i] { m += v / 20.0; }
-        let mut a = 0.0; for v in &tp[i - 19..=i] { a += (v - m).abs() / 20.0; }
-        if a > 0.0 { (tp[i] - m) / (0.015 * a) } else { f64::NAN }
-    }).collect();
-    for i in 40..b60.len() {
-        let d = if cross(&cci, i, 100.0) == 1 { 1 } else if cross(&cci, i, -100.0) == -1 { -1 } else { 0 };
-        if d != 0 { ev.push(Ev { k: "cci", d, t: b60[i].t as f64, tk: (b60[i].t + 3600) as f64, p: b60[i].c, bh: b60[i].h, bl: b60[i].l, ..NO }); }
+    if let Some((tf, n, th, sg)) = pr.cci {
+        let b60 = bars(c5, tf);
+        let nf = n as f64;
+        let tp: Vec<f64> = b60.iter().map(|b| (b.h + b.l + b.c) / 3.0).collect();
+        let cci: Vec<f64> = (0..tp.len()).map(|i| {
+            if i + 1 < n { return f64::NAN; }
+            let mut m = 0.0; for v in &tp[i + 1 - n..=i] { m += v / nf; }
+            let mut a = 0.0; for v in &tp[i + 1 - n..=i] { a += (v - m).abs() / nf; }
+            if a > 0.0 { (tp[i] - m) / (0.015 * a) } else { f64::NAN }
+        }).collect();
+        for i in 2 * n..b60.len() {
+            let d = if cross(&cci, i, th) == 1 { 1 } else if cross(&cci, i, -th) == -1 { -1 } else { 0 };
+            if d != 0 { ev.push(Ev { k: "cci", d: sg * d, t: b60[i].t as f64, tk: (b60[i].t + tf) as f64, p: b60[i].c, bh: b60[i].h, bl: b60[i].l, ..NO }); }
+        }
     }
-    let b15 = bars(c5, 900);
+    if let Some((tf, n, lo, sm, sg)) = pr.rsi {
+        let b15 = bars(c5, tf);
+        let c15: Vec<f64> = b15.iter().map(|b| b.c).collect();
+        let r2 = rsi(&c15, n);
+        for i in (4 * n).max(sm) + 50..b15.len() {
+            let tr = if sm > 0 {
+                let mut s = 0.0; for v in &c15[i + 1 - sm..=i] { s += v / sm as f64; }
+                let x = c15[i] - s;
+                if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 }
+            } else { 0 };
+            let (dn, up) = (cross(&r2, i, lo) == -1, cross(&r2, i, 100.0 - lo) == 1);
+            let d = if sm == 0 { if dn { 1 } else if up { -1 } else { 0 } } else if tr == 1 && dn { 1 } else if tr == -1 && up { -1 } else { 0 };
+            if d != 0 { ev.push(Ev { k: "rsi2", d: sg * d, t: b15[i].t as f64, tk: (b15[i].t + tf) as f64, p: c15[i], bh: b15[i].h, bl: b15[i].l, ..NO }); }
+        }
+    }
+    let Some((tf, pv, lb, rn, sg)) = pr.rdiv else { return ev };
+    let b15 = bars(c5, tf);
     let c15: Vec<f64> = b15.iter().map(|b| b.c).collect();
-    let (r2, r14) = (rsi(&c15, 2), rsi(&c15, 14));
-    for i in 250..b15.len() {
-        let mut s = 0.0; for v in &c15[i - 199..=i] { s += v / 200.0; }
-        let x = c15[i] - s;
-        let tr = if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 };
-        let d = if tr == 1 && cross(&r2, i, 10.0) == -1 { 1 } else if tr == -1 && cross(&r2, i, 90.0) == 1 { -1 } else { 0 };
-        if d != 0 { ev.push(Ev { k: "rsi2", d, t: b15[i].t as f64, tk: (b15[i].t + 900) as f64, p: c15[i], bh: b15[i].h, bl: b15[i].l, ..NO }); }
-    }
+    let r14 = rsi(&c15, rn);
     for hi_side in [true, false] {
         let x: Vec<f64> = b15.iter().map(|b| if hi_side { b.h } else { b.l }).collect();
-        let sg = if hi_side { 1.0 } else { -1.0 };
+        let sd = if hi_side { 1.0 } else { -1.0 };
         let mut q: Option<usize> = None;
-        let mut p = 5;
-        while p + 5 < b15.len() {
-            if (p - 5..=p + 5).all(|j| sg * (x[j] - x[p]) <= 0.0) {
-                if let Some(q) = q.filter(|&q| p >= 100 && p - q <= 60 && r14[p].is_finite() && r14[q].is_finite() && sg * (x[p] - x[q]) > 0.0 && sg * (r14[p] - r14[q]) < 0.0) {
-                    let kk = p + 5;
-                    ev.push(Ev { k: "rdiv", d: -sg as i8, t: b15[kk].t as f64, tk: (b15[kk].t + 900) as f64, p: c15[kk], bh: b15[kk].h, bl: b15[kk].l, tq: b15[q].t as f64, xq: x[q], tp: b15[p].t as f64, xp: x[p], ..NO });
+        let mut p = pv;
+        while p + pv < b15.len() {
+            if (p - pv..=p + pv).all(|j| sd * (x[j] - x[p]) <= 0.0) {
+                if let Some(q) = q.filter(|&q| p >= 100 && p - q <= lb && r14[p].is_finite() && r14[q].is_finite() && sd * (x[p] - x[q]) > 0.0 && sd * (r14[p] - r14[q]) < 0.0) {
+                    let kk = p + pv;
+                    ev.push(Ev { k: "rdiv", d: sg * -sd as i8, t: b15[kk].t as f64, tk: (b15[kk].t + tf) as f64, p: c15[kk], bh: b15[kk].h, bl: b15[kk].l, tq: b15[q].t as f64, xq: x[q], tp: b15[p].t as f64, xp: x[p], ..NO });
                 }
                 q = Some(p);
             }
@@ -256,9 +296,10 @@ pub fn build(i: &In, m: Measure) -> Out {
                 pts.push([cx(k), f1(g.y_at(v))]);
             }
             if pts.len() > 1 { o.lines.push(E::Poly { pts, c: dcol(if up { 1 } else { -1 }), a: 0.8, w: 1.6, dash: Some([10.0, 4.0]) }); }
-            o.rows.push(Row { d: if up { 1 } else { -1 }, name: "일봉 추세".into(), sub: format!("SMA50 {} · 오늘 내내", if up { "위" } else { "아래" }) });
+            let sn = i.trend.and_then(|t| t["sma_n"].as_u64()).unwrap_or(50); // 12-08 자산별 길이(rtserve sma_days · 없으면 50)
+            o.rows.push(Row { d: if up { 1 } else { -1 }, name: "일봉 추세".into(), sub: format!("SMA{sn} {} · 오늘 내내", if up { "위" } else { "아래" }) });
             let y50 = g.y_at(v50);
-            if y50 > mt + 8.0 && y50 < pb - 2.0 { o.notes.push((v50, format!("SMA50·{}", if up { "롱" } else { "숏" }), dcol(if up { 1 } else { -1 }))); }
+            if y50 > mt + 8.0 && y50 < pb - 2.0 { o.notes.push((v50, format!("SMA{sn}·{}", if up { "롱" } else { "숏" }), dcol(if up { 1 } else { -1 }))); }
         }
     }
     // ── 1h·30m 큰 스윙(/api/swing-lines) -- 판 있으면 이름은 판 «넘으면/깨면» 줄이 대신(차트 안 이름 = 꼬리표 칸 몫 · 안 옮김) ──
@@ -313,9 +354,10 @@ pub fn build(i: &In, m: Measure) -> Out {
 /// renderDirMarks -- 사건은 chartFull 로 · 보이는 창(과거로 옮기면 그 끝까지 알려진 것만)
 fn marks(i: &In, o: &mut Out, m: Measure) {
     let (g, bars) = (i.g, i.bars);
-    let on = |k: &str| crate::inp::line_on(k) && match k { "cci" => OB_ASSETS.contains(&i.asset) || i.asset == "soxl", _ => OB_ASSETS.contains(&i.asset) }; // dirOn(mcLine · DIRMK_ASSETS)
+    let pr = par(i.asset);
+    let on = |k: &str| crate::inp::line_on(k) && match k { "orb" => pr.orb.iter().any(Option::is_some), "cci" => pr.cci.is_some(), "rsi2" => pr.rsi.is_some(), _ => pr.rdiv.is_some() }; // dirOn(mcLine · 자산별 Par)
     if !(on("orb") || on("cci") || on("rsi2") || on("rdiv")) || i.c5.len() < 300 || !(g.y_max > g.y_min) { return; }
-    let ev = dir_memo(i.c5); // 원본 dirMemo
+    let ev = dir_memo(i.c5, &pr); // 원본 dirMemo
     let step = match i.tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
     let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
     let (ml, mt, cw, pb) = (g.ml, g.mt, g.cw, g.plot_bottom);
@@ -335,7 +377,7 @@ fn marks(i: &In, o: &mut Out, m: Measure) {
     let orbs: Vec<&Ev> = ev.iter().filter(|e| e.k.starts_with("orb") && e.s0 < tv1 && e.t_end.max(if e.t_race.is_nan() { 0.0 } else { e.t_race }) > tv0 && e.s0 + e.l * 60.0 <= tv1).collect();
     let orb_last = orbs.iter().map(|e| e.s0).fold(f64::NEG_INFINITY, f64::max);
     if on("orb") { for e in orbs {
-        let big = e.l == 60.0;
+        let big = e.l >= 60.0;
         let (x0, xm, x1) = (ml.max(x_t(e.s0)), x_t(e.s0 + e.l * 60.0), xr.min(x_t(e.t_end.min(tv1))));
         o.body.push(E::Rect { x: x0, y: y_p(e.hi), w: (x1 - x0).max(0.0), h: (y_p(e.lo) - y_p(e.hi)).max(1.0), rx: 0.0, fill: Col::Neutral, fa: if big { 0.05 } else { 0.04 }, stroke: Some((Col::Muted, 0.7)), dash: Some(if big { [6.0, 3.0] } else { [2.0, 3.0] }) });
         if xm > ml && xm < xr { o.body.push(E::Poly { pts: vec![[xm, y_p(e.hi)], [xm, y_p(e.lo)]], c: Col::Muted, a: 0.6, w: 1.0, dash: None }); }
@@ -359,18 +401,21 @@ fn marks(i: &In, o: &mut Out, m: Measure) {
         let (x, c, tgt, opp, xe) = (x_c(e.tk), dcol(e.d), e.p + e.d as f64 * e.w, e.p - e.d as f64 * e.w, xr.min(x_t(e.t_race.min(tv1))));
         for (v, op) in [(tgt, 0.75), (opp, 0.35)] { o.body.push(E::Poly { pts: vec![[x, y_p(v)], [xe, y_p(v)]], c, a: op, w: 1.0, dash: Some([3.0, 3.0]) }); }
         o.body.push(E::Tri { pts: tri_d(x, if e.d > 0 { y_p(e.lo) + 4.0 } else { y_p(e.hi) - 4.0 }, e.d), fill: c, stroke: Some((BG, 1.0)) });
-        if lab { o.rows.push(Row { d: e.d, name: format!("뉴욕 {}분 돌파", e.l), sub: ago(e.tk) }); }
+        let rv = rev(pr.orb[if e.k == "orb30" { 0 } else { 1 }].map_or(1, |x| x.2));
+        if lab { o.rows.push(Row { d: e.d, name: format!("뉴욕 {}분 돌파{rv}", e.l), sub: ago(e.tk) }); }
         if lab && y_p(tgt) > mt && y_p(tgt) < pb {
-            let nm = if narrow { format!("뉴욕 {}분", e.l) } else { format!("뉴욕 {}분 돌파", e.l) };
+            let nm = if narrow { format!("뉴욕 {}분{rv}", e.l) } else { format!("뉴욕 {}분 돌파{rv}", e.l) };
             pill(&mut o.marks, &pg, Some(&mut placed), ml.max(x) + 10.0, y_p(tgt), e.d, &nm, "목표선", Anchor::Start, narrow, false, m);
         }
     } }
-    for (k, short) in [("cci", "CCI 1h"), ("rsi2", "RSI2 눌림"), ("rdiv", "RSI 다이버전스")] {
+    let names = [("cci", pr.cci.map(|c| format!("CCI {}{}", tf_name(c.0), rev(c.3)))), ("rsi2", pr.rsi.map(|c| format!("RSI{} 눌림{}{}", c.1, if c.0 == 900 { String::new() } else { format!(" {}", tf_name(c.0)) }, rev(c.4)))),
+                 ("rdiv", pr.rdiv.map(|c| format!("RSI 다이버전스{}", rev(c.4))))];
+    for (k, short) in names.iter().filter_map(|(k, s)| s.as_deref().map(|s| (*k, s))) {
         if !on(k) { continue; }
         let vis: Vec<&Ev> = ev.iter().filter(|e| e.k == k && born(e)).collect();
         for (n, e) in vis.iter().enumerate() {
             let (x, y, c) = (x_c(e.tk), if e.d > 0 { y_p(e.bl) + 5.0 } else { y_p(e.bh) - 5.0 }, dcol(e.d));
-            if k == "rdiv" { o.body.push(E::Poly { pts: vec![[x_c(e.tq + 900.0), y_p(e.xq)], [x_c(e.tp + 900.0), y_p(e.xp)]], c, a: 0.8, w: 1.5, dash: None }); }
+            if k == "rdiv" { let tf = e.tk - e.t; o.body.push(E::Poly { pts: vec![[x_c(e.tq + tf), y_p(e.xq)], [x_c(e.tp + tf), y_p(e.xp)]], c, a: 0.8, w: 1.5, dash: None }); }
             o.body.push(E::Tri { pts: tri_d(x, y, e.d), fill: c, stroke: Some((BG, 1.0)) });
             if n != vis.len() - 1 { continue; } // 꼬리표·판 줄은 그 종류 가장 최근 것 하나
             o.rows.push(Row { d: e.d, name: short.into(), sub: ago(e.tk) });
@@ -487,18 +532,18 @@ fn more(i: &In, o: &mut Out) {
     }
     // --ma-*(styles.css 62~67 -- 밝은 테마는 draw.rs light_rgba 가 바꾼다 · 지표 칩 견본과 같은 색)
     let ma: [(&str, &str, f64, Col); 5] = [("ema5", "EMA 5", 1.2, Col::Rgb(0xe6, 0xd3, 0x6e)), ("ema20", "EMA 20", 1.4, Col::Rgb(0xf0, 0x8f, 0xc6)),
-        ("vwma", "VWMA 100", 1.6, Col::Rgb(0xd3, 0xc2, 0xff)), ("smma21", "SMMA 21", 1.4, Col::Rgb(0xc3, 0xe8, 0x8d)), ("smma50", "SMMA 50", 1.6, Col::Rgb(0x8e, 0xcb, 0xff))];
+        ("vwma", "VWMA", 1.6, Col::Rgb(0xd3, 0xc2, 0xff)), ("smma21", "SMMA 21", 1.4, Col::Rgb(0xc3, 0xe8, 0x8d)), ("smma50", "SMMA 50", 1.6, Col::Rgb(0x8e, 0xcb, 0xff))];
     for (k, nm, w, c) in ma {
         if !on(k) { continue; }
         let m = match k {
             "ema5" => ema(&tc, 5), "ema20" => ema(&tc, 20), "smma21" => smma(&tc, 21), "smma50" => smma(&tc, 50),
-            _ => vwma(&vwma_rows(&full, i.pre, i.tf_k), 100),
+            _ => vwma(&vwma_rows(&full, i.pre, i.tf_k), par(i.asset).vwma),
         };
         let pts: Vec<[f64; 2]> = bars.iter().enumerate().filter_map(|(q, b)| val_at(&m, b.time as f64).map(|v| [cx(q), f1(g.y_at(v))])).collect();
         if pts.len() > 1 { o.lines.push(E::Poly { pts, c, a: 0.85, w, dash: None }); }
         let Some(v) = bars.iter().rev().find_map(|b| val_at(&m, b.time as f64)) else { continue };
         let y = g.y_at(v);
-        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, nm.into(), c)); }
+        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, if k == "vwma" { format!("VWMA {}", par(i.asset).vwma) } else { nm.into() }, c)); }
     }
     // 주간·앵커 VWAP(/api/market-context profile -- 지금 값 하나라 가로선 · 위에서 아래 차례)
     if !on("wvwap") { return; }
@@ -756,23 +801,24 @@ fn veto(i: &In, o: &mut Out) {
 }
 
 // ── 오더블록(obFvgCalc · OB 만 -- FVG 는 기본 끔) ──
-const OB_N: usize = 50;
+const OB_N: usize = 50; // 화면 계산 문턱(c5 ≥ 4·50봉) · 존 N 은 Par
 const OB_LIFE: usize = 100;
 struct Bo { t: i64, o: f64, h: f64, l: f64, c: f64 }
 struct Ob { d: i8, t0: i64, tk: i64, k: usize, lo: f64, hi: f64, age: i64, ti: Option<usize>, res: Option<&'static str>, rt: i64 }
 /// dir_calc·ob_calc 는 c5(chartFull 5분봉)만 본다 -- 같은 c5(값까지)면 지난 결과(새 체결로 형성 봉이 바뀌거나 1주일·새 봉이 붙으면 다시 센다)
 #[derive(Default)]
-struct Memo { c5: Vec<Candle>, dir: Option<Rc<Vec<Ev>>>, ob: Vec<(i64, Rc<(Vec<Ob>, Vec<Bo>)>)> }
+struct Memo { c5: Vec<Candle>, par: Par, dir: Option<Rc<Vec<Ev>>>, ob: Vec<((i64, usize), Rc<(Vec<Ob>, Vec<Bo>)>)> }
 thread_local! { static MEMO: RefCell<Memo> = RefCell::new(Memo::default()); }
-fn memo<T>(c5: &[Candle], f: impl FnOnce(&mut Memo) -> T) -> T {
-    MEMO.with(|m| { let mut m = m.borrow_mut(); if m.c5 != c5 { *m = Memo { c5: c5.to_vec(), ..Default::default() }; } f(&mut m) })
+fn memo<T>(c5: &[Candle], pr: &Par, f: impl FnOnce(&mut Memo) -> T) -> T {
+    MEMO.with(|m| { let mut m = m.borrow_mut(); if m.c5 != c5 || m.par != *pr { *m = Memo { c5: c5.to_vec(), par: *pr, ..Default::default() }; } f(&mut m) })
 }
-fn dir_memo(c5: &[Candle]) -> Rc<Vec<Ev>> { memo(c5, |m| m.dir.get_or_insert_with(|| Rc::new(dir_calc(c5, c5[c5.len() - 1].time))).clone()) }
-fn ob_memo(c5: &[Candle], mm: i64) -> Rc<(Vec<Ob>, Vec<Bo>)> {
-    memo(c5, |m| match m.ob.iter().find(|e| e.0 == mm) { Some(e) => e.1.clone(), None => { let r = Rc::new(ob_calc(c5, mm)); m.ob.push((mm, r.clone())); r } })
+fn dir_memo(c5: &[Candle], pr: &Par) -> Rc<Vec<Ev>> { memo(c5, pr, |m| m.dir.get_or_insert_with(|| Rc::new(dir_calc(c5, c5[c5.len() - 1].time, pr))).clone()) }
+fn ob_memo(c5: &[Candle], mm: i64, n: usize) -> Rc<(Vec<Ob>, Vec<Bo>)> {
+    MEMO.with(|m| { let mut m = m.borrow_mut(); if m.c5 != c5 { *m = Memo { c5: c5.to_vec(), ..Default::default() }; }
+        match m.ob.iter().find(|e| e.0 == (mm, n)) { Some(e) => e.1.clone(), None => { let r = Rc::new(ob_calc(c5, mm, n)); m.ob.push(((mm, n), r.clone())); r } } })
 }
 /// 5분봉 → M초 봉(빠진 5분봉 묶음도 그대로 · 마지막 = 형성) · 앞뒤 50봉 큰 스윙을 종가로 깬 돌파의 출발 봉 = 오더블록 · 100봉 안 첫 닿음 → 깨짐(종가가 먼 끝 너머)/버팀(가까운 끝 ± ATR14)
-fn ob_calc(c5: &[Candle], m: i64) -> (Vec<Ob>, Vec<Bo>) {
+fn ob_calc(c5: &[Candle], m: i64, on: usize) -> (Vec<Ob>, Vec<Bo>) {
     let mut b: Vec<Bo> = vec![];
     for c in c5 {
         let t = c.time - c.time % m;
@@ -780,12 +826,12 @@ fn ob_calc(c5: &[Candle], m: i64) -> (Vec<Ob>, Vec<Bo>) {
     }
     let n = b.len();
     let closed = n.saturating_sub(1);
-    let piv = |p: usize, hi: bool| (p - OB_N..=p + OB_N).all(|j| if hi { b[j].h <= b[p].h } else { b[j].l >= b[p].l });
+    let piv = |p: usize, hi: bool| (p - on..=p + on).all(|j| if hi { b[j].h <= b[p].h } else { b[j].l >= b[p].l });
     let mut ob: Vec<Ob> = vec![];
     let (mut top, mut top_i, mut top_x, mut btm, mut btm_i, mut btm_x) = (0.0, 0usize, true, 0.0, 0usize, true);
     for t in 0..closed {
-        if t >= 2 * OB_N {
-            let p = t - OB_N;
+        if t >= 2 * on {
+            let p = t - on;
             if piv(p, true) { (top, top_i, top_x) = (b[p].h, p, false); }
             if piv(p, false) { (btm, btm_i, btm_x) = (b[p].l, p, false); }
         }
@@ -817,14 +863,14 @@ fn ob_calc(c5: &[Candle], m: i64) -> (Vec<Ob>, Vec<Bo>) {
 }
 struct Fvg { d: i8, t0: i64, tk: i64, lo: f64, hi: f64 }
 /// obFvgCalc 의 FVG 몫(15분봉만) -- 세 봉 갭(가운데 봉이 그 쪽 몸) · 생긴 뒤 100봉 안 · 아직 안 닿은(일부라도 메우면 뺌) 것
-fn fvg_calc(b: &[Bo]) -> Vec<Fvg> {
+fn fvg_calc(b: &[Bo], mm: i64) -> Vec<Fvg> {
     let (n, mut fv) = (b.len(), vec![]);
     let closed = n.saturating_sub(1);
     for i in 1..closed.saturating_sub(1) {
         let (a, m, c) = (&b[i - 1], &b[i], &b[i + 1]);
         let mut z = None;
-        if a.h < c.l && m.c > m.o { z = Some(Fvg { d: 1, t0: m.t, tk: c.t + 900, lo: a.h, hi: c.l }); }
-        if a.l > c.h && m.c < m.o { z = Some(Fvg { d: -1, t0: m.t, tk: c.t + 900, lo: c.h, hi: a.l }); }
+        if a.h < c.l && m.c > m.o { z = Some(Fvg { d: 1, t0: m.t, tk: c.t + mm, lo: a.h, hi: c.l }); }
+        if a.l > c.h && m.c < m.o { z = Some(Fvg { d: -1, t0: m.t, tk: c.t + mm, lo: c.h, hi: a.l }); }
         let Some(z) = z else { continue };
         let mut hit = closed as i64 - 1 - (i as i64 + 1) >= OB_LIFE as i64;
         let mut j = i + 2;
@@ -836,16 +882,18 @@ fn fvg_calc(b: &[Bo]) -> Vec<Fvg> {
 /// renderObFvg 의 오더블록 몫 -- 지금가 바로 아래·위 살아 있는 존(15분 · 5분 보기면 5분도) · 판 줄 · 닿고 판정 난 존은 2시간 알약
 fn obfvg(i: &In, o: &mut Out, m: Measure) {
     let (g, bars, c5) = (i.g, i.bars, i.c5);
-    let (ob_on, fvg_on) = (crate::inp::line_on("ob"), crate::inp::line_on("fvg"));
-    if !(ob_on || fvg_on) || !OB_ASSETS.contains(&i.asset) || !(g.y_max > g.y_min) || c5.len() < 4 * OB_N { return; }
+    let pr = par(i.asset);
+    let obs: Vec<(i64, usize)> = pr.ob.into_iter().chain(pr.ob5.filter(|_| i.tf_k == 1).map(|n| (300, n))).collect(); // 5분 존은 5분 보기에서만
+    let (ob_on, fvg_on) = (crate::inp::line_on("ob") && !obs.is_empty(), crate::inp::line_on("fvg") && pr.fvg.is_some());
+    if !(ob_on || fvg_on) || !(g.y_max > g.y_min) || c5.len() < 4 * OB_N { return; }
     let p = c5[c5.len() - 1].close;
     let (ml, mt, pb, slot, xr) = (g.ml, g.mt, g.plot_bottom, g.slot, g.ml + g.cw);
     let x_t = |t: f64| ml + (meas_idx(bars, t) + g.x0b) * slot;
     let y_p = |v: f64| mt + (g.y_max - v) * (pb - mt) / (g.y_max - g.y_min);
     let pg = Pg { ml, mt, cw: g.cw, pb };
     let mut placed: Vec<[f64; 4]> = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], 0.0]).chain([i.board]).collect(); // .edge-l·현재가 숫자 + 판 자리
-    if fvg_on { // FVG 15분(빗금 몸 · 빈 알약 · 판 줄) -- 지금가 바로 아래·위 하나씩
-        let fv = fvg_calc(&ob_memo(c5, 900).1);
+    if let Some(ftf) = pr.fvg.filter(|_| fvg_on) { // FVG(빗금 몸 · 빈 알약 · 판 줄) -- 지금가 바로 아래·위 하나씩
+        let fv = fvg_calc(&ob_memo(c5, ftf, OB_N).1, ftf);
         let below = fv.iter().filter(|z| z.hi < p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.hi > a.hi) { Some(z) } else { a });
         let above = fv.iter().filter(|z| z.lo > p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.lo < a.lo) { Some(z) } else { a });
         for z in [below, above].into_iter().flatten() {
@@ -860,10 +908,10 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
         }
     }
     if !ob_on { return; }
-    for mm in if i.tf_k == 1 { vec![900, 300] } else { vec![900] } {
-        let ob_b = ob_memo(c5, mm);
+    for (mm, on) in obs {
+        let ob_b = ob_memo(c5, mm, on);
         let (ob, b) = (&ob_b.0, &ob_b.1);
-        let (tf_n, big) = (if mm == 900 { "15m" } else { "5m" }, mm == 900);
+        let (tf_n, big) = (tf_name(mm), mm != 300);
         let live: Vec<&Ob> = ob.iter().filter(|z| z.ti.is_none() && z.age < OB_LIFE as i64).collect();
         let below = live.iter().filter(|z| z.hi < p).fold(None::<&&Ob>, |a, z| if a.is_none_or(|a| z.hi > a.hi) { Some(z) } else { a });
         let above = live.iter().filter(|z| z.lo > p).fold(None::<&&Ob>, |a, z| if a.is_none_or(|a| z.lo < a.lo) { Some(z) } else { a });
@@ -1050,7 +1098,8 @@ pub fn add_notes(mut sc: crate::fp::Scene) -> crate::fp::Scene {
 #[cfg(test)]
 mod t {
     use super::*;
-    fn fx(f: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
+    /// 정답지(원본 app.js) = 12-08 튜닝 전 값 -- 픽스처 읽는 시험은 이전 Par 로 본다
+    fn fx(f: &str) -> Value { TEST_LEGACY.with(|c| c.set(true)); serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     /// 정답지와 같은 지어낸 글 폭
     fn fw(s: &str, z: f64, wt: u16) -> f64 { s.encode_utf16().count() as f64 * z * 0.55 + wt as f64 / 1000.0 }
     fn candles(v: &Value) -> Vec<Candle> { serde_json::from_value(v.clone()).unwrap() }
@@ -1091,26 +1140,43 @@ mod t {
         }
     }
 
+    /// 12-08 자산별 Par: 방향 −1 은 같은 사건의 방향만 뒤집고 · 기본값 Par 는 이전 결과 그대로 · ORB 창은 t_end 에 반영
+    #[test]
+    fn par_sign_and_legacy() {
+        let c5 = candles(&fx("ovl_in.json")[0]["c5"]);
+        let now = c5[c5.len() - 1].time;
+        let pick = |p: &Par| dir_calc(&c5, now, p).into_iter().map(|e| (e.k, e.d, e.tk.to_bits(), e.t_end.to_bits())).collect::<Vec<_>>();
+        let f = Par { cci: Some((1800, 30, 150.0, 1)), rdiv: Some((900, 3, 60, 14, 1)), orb: [Some((15, 144, 1)), None], ..Par::default() };
+        let r = Par { cci: Some((1800, 30, 150.0, -1)), rdiv: Some((900, 3, 60, 14, -1)), orb: [Some((15, 144, -1)), None], ..Par::default() };
+        let (a, b) = (pick(&f), pick(&r));
+        assert!(!a.is_empty() && a.len() == b.len());
+        for (x, y) in a.iter().zip(&b) { assert_eq!((x.0, -x.1, x.2, x.3), (y.0, y.1, y.2, y.3)); }
+        assert!(a.iter().any(|e| e.0 == "cci") && a.iter().any(|e| e.0 == "orb30"));
+        TEST_LEGACY.with(|c| c.set(false));
+        assert_eq!(par("eth").cci, LEGACY.cci); // ETH CCI 는 튜닝 불통과 → 이전 값
+        assert!(par("spy").cci.is_none() && par("soxl").orb[0] == Some((15, 144, -1)));
+    }
+
     /// c5 기억: 형성 봉 종가가 바뀌거나 봉이 붙으면 다시 센다(같으면 같은 Rc)
     #[test]
     fn memo_follows_c5() {
         let c5 = candles(&fx("ovl_in.json")[0]["c5"]);
-        let ob = |c: &[Candle], mm| ob_memo(c, mm).0.iter().map(|z| (z.d, z.t0, z.tk, z.lo, z.hi, z.ti, z.res)).collect::<Vec<_>>();
-        let ob_fresh = |c: &[Candle], mm| ob_calc(c, mm).0.iter().map(|z| (z.d, z.t0, z.tk, z.lo, z.hi, z.ti, z.res)).collect::<Vec<_>>();
+        let ob = |c: &[Candle], mm| ob_memo(c, mm, 50).0.iter().map(|z| (z.d, z.t0, z.tk, z.lo, z.hi, z.ti, z.res)).collect::<Vec<_>>();
+        let ob_fresh = |c: &[Candle], mm| ob_calc(c, mm, 50).0.iter().map(|z| (z.d, z.t0, z.tk, z.lo, z.hi, z.ti, z.res)).collect::<Vec<_>>();
         let dbg = |v: &[Ev]| format!("{v:?}");
-        let a = dir_memo(&c5);
-        assert!(Rc::ptr_eq(&a, &dir_memo(&c5)));
+        let a = dir_memo(&c5, &LEGACY);
+        assert!(Rc::ptr_eq(&a, &dir_memo(&c5, &LEGACY)));
         let mut b5 = c5.clone();
         let n = b5.len();
         b5[n - 1].close = b5[n - 1].high + 50.0; // 형성 봉에 체결
         b5[n - 1].high = b5[n - 1].close;
-        assert_eq!(dbg(&dir_memo(&b5)), dbg(&dir_calc(&b5, b5[n - 1].time)));
+        assert_eq!(dbg(&dir_memo(&b5, &LEGACY)), dbg(&dir_calc(&b5, b5[n - 1].time, &LEGACY)));
         assert_eq!(ob(&b5, 300), ob_fresh(&b5, 300));
         let short = &c5[..n - 40]; // 봉 수가 바뀜
-        assert_eq!(dbg(&dir_memo(short)), dbg(&dir_calc(short, short[short.len() - 1].time)));
+        assert_eq!(dbg(&dir_memo(short, &LEGACY)), dbg(&dir_calc(short, short[short.len() - 1].time, &LEGACY)));
         assert_eq!((ob(short, 900), ob(short, 300)), (ob_fresh(short, 900), ob_fresh(short, 300)));
-        assert_eq!(dbg(&dir_memo(&c5)), dbg(&a));
-        assert_ne!(dbg(&a), dbg(&dir_calc(short, short[short.len() - 1].time)), "대조가 같은 결과면 이 시험은 아무것도 안 본다");
+        assert_eq!(dbg(&dir_memo(&c5, &LEGACY)), dbg(&a));
+        assert_ne!(dbg(&a), dbg(&dir_calc(short, short[short.len() - 1].time, &LEGACY)), "대조가 같은 결과면 이 시험은 아무것도 안 본다");
     }
 
     /// 정답지 = 원본 dirCalc · SMA50·스윙 조각 · renderDirMarks · dirPill 을 가짜 전역에서 돌린 것(compare/ovl_js.mjs) -- 사건 1e-9 · 판 줄·조건 같음 · svg 요소 차례·수·글·색 · 자리 1e-6
@@ -1125,7 +1191,7 @@ mod t {
             set_ext(Ext { wv: ["vwap_week", "avwap_hi", "avwap_lo"].map(|q| pf[q].as_f64().unwrap_or(0.0)), ..Default::default() });
             let pre: Vec<[f64; 3]> = serde_json::from_value(s["pre"].clone()).unwrap_or_default();
             // 사건
-            let ev = dir_calc(&c5, c5[c5.len() - 1].time);
+            let ev = dir_calc(&c5, c5[c5.len() - 1].time, &LEGACY);
             let je = d["ev"].as_array().unwrap();
             assert_eq!(ev.len(), je.len(), "입력 {k} 사건 수");
             for (a, b) in ev.iter().zip(je) {

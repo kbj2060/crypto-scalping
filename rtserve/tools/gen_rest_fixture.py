@@ -19,7 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from dashboard.trend_rule import trend_payload  # noqa: E402
-from dashboard.swing_lines import swing_state  # noqa: E402  (원본 모듈 그대로 · api_swing_lines 2762~2794 는 아래에 옮겨 적음)
+from dashboard.swing_lines import swing_state  # noqa: E402
+import dashboard.swing_lines as _swing_mod  # noqa: E402  12-08 자산별 N(rtserve rest.rs swing_n)
+SWING_N_BY = {("soxl", "1h"): 10, ("soxl", "30m"): 20}  # 12-08 자산별 튜닝 · 나머지 50
+SMA_DAYS = {"btc": 100}  # 12-08 자산별 튜닝(rtserve sma_days) · 나머지 50  (원본 모듈 그대로 · api_swing_lines 2762~2794 는 아래에 옮겨 적음)
 
 assert sys.version_info[:2] == (3, 11), sys.version
 OUT = ROOT / "rtserve" / "tests" / "fixtures" / "gen" / "rest" / "rest.json"
@@ -80,7 +83,14 @@ def api_trend(q):                                                               
         raw = fetch_binance_json(FAPI, {"symbol": MARKET_SYMBOLS[asset], "interval": "1d", "limit": 120}, error_reason="trend_upstream_error")
         now_ms = NOW * 1000
         done = [r for r in raw if int(r[6]) < now_ms]
-        return trend_payload([float(r[4]) for r in done], [int(r[6]) + 1 for r in done])
+        c, ct = [float(r[4]) for r in done], [int(r[6]) + 1 for r in done]
+        p = trend_payload(c, ct)
+        sn = SMA_DAYS.get(asset, 50)
+        if sn != 50 and p.get("ok"):  # 12-08: «sma50» 칸을 sn 일로 · sma_n 추가(rtserve trend_payload_n)
+            n = len(c)
+            p["sma50"] = [{"t": ct[i], "v": round(sum(c[i - sn + 1:i + 1]) / sn, 6), "c": c[i]} for i in range(max(sn - 1, n - 14), n)]
+            p["sma_n"] = sn
+        return p
     try:
         return swr_cached(f"trend_{asset}_1d", produce)
     except Exception as exc:  # noqa: BLE001
@@ -102,8 +112,10 @@ def api_swing_lines(q):                                                         
             except Exception as exc:  # noqa: BLE001
                 out[tf] = None; errs.append(f"{tf}: {type(exc).__name__}"); continue
             done = [r for r in raw if int(r[6]) < now_ms]
+            _swing_mod.N = SWING_N_BY.get((asset, tf), 50)
             out[tf] = swing_state([float(r[2]) for r in done], [float(r[3]) for r in done], [float(r[4]) for r in done],
                                   [int(r[6]) + 1 for r in done])
+            _swing_mod.N = 50
         if len(errs) == 2:
             raise RuntimeError("; ".join(errs))
         if errs:
