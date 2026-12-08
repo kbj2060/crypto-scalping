@@ -89,7 +89,7 @@ pub fn input(ui: &egui::Ui, now: f64) {
     if esc { ord::with(|s| s.esc()); }
     if eat { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. } | Event::PointerMoved(_)))); ui.ctx().request_repaint(); }
     let hov = ui.input(|i| i.pointer.hover_pos());
-    if let Some(a) = hov.and_then(at) { ui.ctx().set_cursor_icon(match a { A::LtTag(_) | A::AmTag(..) | A::DraftTag => egui::CursorIcon::ResizeVertical, A::Box => egui::CursorIcon::Default, _ => egui::CursorIcon::PointingHand }); }
+    if let Some(a) = hov.and_then(at) { crate::shield(ui.ctx()); ui.ctx().set_cursor_icon(match a { A::LtTag(_) | A::AmTag(..) | A::DraftTag => egui::CursorIcon::ResizeVertical, A::Box => egui::CursorIcon::Default, _ => egui::CursorIcon::PointingHand }); }
 }
 /// 키보드: Tab·Shift+Tab = 다음·앞 단추 · Enter·Space = 누름(click detail 0) · 슬라이더 = 화살표 한 눈금·Home·End -- 다른 입력칸(egui 글칸)에 초점이 있으면 손대지 않는다
 fn keys(ui: &egui::Ui, now: f64) {

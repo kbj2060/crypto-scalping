@@ -859,6 +859,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         }
         let hov = ui.input(|i| i.pointer.hover_pos());
         ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !inside(*pos), Event::MouseWheel { .. } => !hov.is_some_and(inside), _ => true }));
+        if hov.is_some_and(inside) { crate::shield(ui.ctx()); }
         if hov.is_some_and(|q| hit(q).is_some()) { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     }
     // 테마: 토큰(draw::rgba)·바탕

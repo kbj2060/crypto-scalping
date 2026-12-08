@@ -358,6 +358,7 @@ impl Page {
         if wide {
             let on_side = |q: Pos2| tab_r.contains(q) || (side && q.x as f64 >= dl);
             let hov = ui.input(|i| i.pointer.hover_pos());
+            if hov.is_some_and(on_side) { crate::shield(ui.ctx()); }
             ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !on_side(*pos), Event::MouseWheel { .. } => !hov.is_some_and(on_side), _ => true }));
         }
         // 12-03 시안 B(펜 메모 «차트 정중앙»): 2단 평소에도 오른쪽 칸 = 카드 오른쪽 끝 손잡이로 여는 서랍(전체화면 서랍과 같은 꼴 · 열림 기억 fpSide 공유)
@@ -365,6 +366,7 @@ impl Page {
         if let Some((tab, panel)) = drawer {
             let on = |q: Pos2| tab.contains(q) || panel.is_some_and(|r| r.contains(q));
             let hov = ui.input(|i| i.pointer.hover_pos());
+            if hov.is_some_and(on) { crate::shield(ui.ctx()); }
             ui.ctx().input_mut(|i| i.events.retain(|e| match e { Event::PointerButton { pos, .. } => !on(*pos), Event::MouseWheel { .. } => !hov.is_some_and(on), _ => true }));
         }
         let pt = crate::clock(); crate::prof_add(11, pt - p0);
@@ -505,7 +507,7 @@ impl Page {
                         if let Some(b) = crate::dirb::fold_btn() {
                             let r = Rect::from_min_size(ch.origin + vec2(b[0] as f32, b[1] as f32), vec2(b[2] as f32, b[3] as f32));
                             if press(ui, r).is_some() { crate::dirb::fold_flip(); ch.feed.dirty = true; }
-                            if ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q)) { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. }))); }
+                            if ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q)) { crate::shield(ui.ctx()); ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. }))); }
                         }
                         crate::dirb::fold_clear();
                         sc = ch.ui(ui, now);
