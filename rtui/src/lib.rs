@@ -47,6 +47,7 @@ pub mod srl;
 pub mod tabs;
 pub mod tick;
 pub mod view;
+pub mod zz;
 
 use eframe::egui::{self, Color32, Context, Event, MouseWheelUnit, PointerButton, Pos2, Rect, vec2};
 use std::cell::{Cell, RefCell};
@@ -440,6 +441,7 @@ impl Chart {
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let measure = |s: &str, z: f64, wt: u16| draw::measure(p, s, z, wt);
+        zz::set(inp::line_on("zz").then(|| ovl::par(&self.feed.asset).zz)); // 지그재그 켬 · 이 차트 코인의 예민도(지표 팝업 조절 칸)
         let mut sc = fp::prep(&inp, &win, &self.cfg, &measure)?;
         if m1.is_none() { // 5분 호가 요약(호가벽 점선 · ▲▼◆ -- 청산 원 뒤 · 시간축 앞 · 1m 봉엔 안 얹는다) -- ob5m.rs
             let liq_top: HashMap<u64, f64> = sc.groups.iter().find(|q| q.0 == "liq").map_or(HashMap::new(), |q| sc.prims[q.1..q.2].iter().filter_map(|p| if let fp::Prim::Circle { x, y, r, .. } = p { Some((x.to_bits(), y - r)) } else { None }).collect());

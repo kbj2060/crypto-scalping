@@ -30,11 +30,12 @@ const BG: Col = Col::Rgb(0x16, 0x1a, 0x22); // --bg
 pub struct Par { pub orb: [Option<(usize, usize, i8)>; 2], pub cci: Option<(i64, usize, f64, i8)>, pub rsi: Option<(i64, usize, f64, usize, i8)>,
                  pub rdiv: Option<(i64, usize, usize, usize, i8)>, pub ob: Option<(i64, usize)>, pub ob5: Option<usize>, pub fvg: Option<(i64, f64)>, pub vwma: usize,
                  pub ema: [usize; 2], pub smma: [usize; 2], pub bb: (usize, f64), pub sw: [(&'static str, usize, i8); 2], pub smad: usize, pub nt: &'static [&'static str],
-                 /** 추세 veto (5분봉 SMA 길이, ATR 배수) · VWAP 밴드 σ(안·바깥) · own = 사용자가 바꾼 전통 지표(TUNE 차례 비트 -- 미통과 꼬리 안 붙임) */ pub veto: (usize, f64), pub vb: [f64; 2], pub own: u16 }
+                 /** 추세 veto (5분봉 SMA 길이, ATR 배수) · VWAP 밴드 σ(안·바깥) · own = 사용자가 바꾼 전통 지표(TUNE 차례 비트 -- 미통과 꼬리 안 붙임) */ pub veto: (usize, f64), pub vb: [f64; 2], pub own: u16,
+                 /** 지그재그(zz.rs) (가격 꺾임 % · 레인 배수 = 봉 평균 변동 ×) -- 기본 = ML 정답지 1% · 5 */ pub zz: [f64; 2] }
 /// 12-08 이전 값(ETH·BTC · 원본 app.js 와 같음)
 pub const LEGACY: Par = Par { orb: [Some((30, 72, 1)), Some((60, 72, 1))], cci: Some((3600, 20, 100.0, 1)), rsi: Some((900, 2, 10.0, 200, 1)), rdiv: Some((900, 5, 60, 14, 1)),
                               ob: Some((900, 50)), ob5: Some(50), fvg: Some((900, 0.0)), vwma: 100, ema: [5, 20], smma: [21, 50], bb: (20, 2.0), sw: [("1h", 50, 1), ("30m", 50, 1)], smad: 50, nt: &[],
-                              veto: (144, 1.0), vb: [1.0, 2.0], own: 0 };
+                              veto: (144, 1.0), vb: [1.0, 2.0], own: 0, zz: [1.0, 5.0] };
 /// 12-08 사용자 «전통 지표는 트레이딩뷰처럼 직접 튜닝»: 지표 팝업에서 바꾼 값(자산별 · localStorage rtInd = {자산: {칩: [값]}}) 을 튜닝값 위에 덮는다
 pub fn par(asset: &str) -> Par {
     let mut p = par_base(asset);
@@ -47,24 +48,25 @@ pub fn par(asset: &str) -> Par {
     p
 }
 /// 전통 지표 값 칸(칩 키, 미통과 칸, [(이름, 최소, 최대, 한 칸)]) -- 한 칸 1 = 정수
-pub const TUNE: [(&str, &str, &[(&str, f64, f64, f64)]); 9] = [
+pub const TUNE: [(&str, &str, &[(&str, f64, f64, f64)]); 10] = [
     ("ema5", "ema_f", &[("길이", 1.0, 500.0, 1.0)]), ("ema20", "ema_s", &[("길이", 1.0, 500.0, 1.0)]), ("vwma", "vwma", &[("길이", 1.0, 500.0, 1.0)]),
     ("smma21", "smma_f", &[("길이", 1.0, 500.0, 1.0)]), ("smma50", "smma_s", &[("길이", 1.0, 500.0, 1.0)]),
     ("bb", "bb", &[("길이", 2.0, 500.0, 1.0), ("표준편차 배수", 0.1, 10.0, 0.1)]), ("veto", "", &[("SMA 길이 · 5분봉", 2.0, 1000.0, 1.0), ("ATR 배수", 0.1, 10.0, 0.1)]),
     ("sma50", "sma_d", &[("일 수", 2.0, 100.0, 1.0)]), ("vwap", "", &[("안쪽 밴드 σ", 0.1, 10.0, 0.1), ("바깥 밴드 σ", 0.1, 10.0, 0.1)]),
+    ("zz", "", &[("가격 꺾임 %", 0.1, 10.0, 0.1), ("레인 배수", 1.0, 100.0, 1.0)]),
 ];
 /// 칩 하나의 지금 값(TUNE 칸 차례)
 pub fn vals(p: &Par, k: &str) -> Vec<f64> {
     match k {
         "ema5" => vec![p.ema[0] as f64], "ema20" => vec![p.ema[1] as f64], "vwma" => vec![p.vwma as f64], "smma21" => vec![p.smma[0] as f64], "smma50" => vec![p.smma[1] as f64],
-        "bb" => vec![p.bb.0 as f64, p.bb.1], "veto" => vec![p.veto.0 as f64, p.veto.1], "sma50" => vec![p.smad as f64], "vwap" => p.vb.to_vec(), _ => vec![],
+        "bb" => vec![p.bb.0 as f64, p.bb.1], "veto" => vec![p.veto.0 as f64, p.veto.1], "sma50" => vec![p.smad as f64], "vwap" => p.vb.to_vec(), "zz" => p.zz.to_vec(), _ => vec![],
     }
 }
 fn set(p: &mut Par, k: &str, v: &[f64]) {
     let n = |x: f64| x.round() as usize;
     match k {
         "ema5" => p.ema[0] = n(v[0]), "ema20" => p.ema[1] = n(v[0]), "vwma" => p.vwma = n(v[0]), "smma21" => p.smma[0] = n(v[0]), "smma50" => p.smma[1] = n(v[0]),
-        "bb" => p.bb = (n(v[0]), v[1]), "veto" => p.veto = (n(v[0]), v[1]), "sma50" => p.smad = n(v[0]), "vwap" => p.vb = [v[0], v[1]], _ => {}
+        "bb" => p.bb = (n(v[0]), v[1]), "veto" => p.veto = (n(v[0]), v[1]), "sma50" => p.smad = n(v[0]), "vwap" => p.vb = [v[0], v[1]], "zz" => p.zz = [v[0], v[1]], _ => {}
     }
 }
 fn owned(p: &Par, slot: &str) -> bool { TUNE.iter().position(|t| t.1 == slot).is_some_and(|j| p.own & (1 << j) != 0) }
@@ -113,7 +115,7 @@ pub fn chip_name(asset: &str, key: &str, base: &str) -> String {
         "smma21" => format!("SMMA {}{}", pr.smma[0], all(&["smma_f"])), "smma50" => format!("SMMA {}{}", pr.smma[1], all(&["smma_s"])),
         "vwma" => format!("VWMA {}{}", pr.vwma, all(&["vwma"])), "bb" => format!("{}{}", bb_name(pr.bb), all(&["bb"])),
         "sma50" => format!("일봉 SMA{}{}", pr.smad, all(&["sma_d"])), "sw1h" => sw(0, "sw_h"), "sw30m" => sw(1, "sw_l"),
-        "veto" if pr.veto != LEGACY.veto => format!("추세 veto {}·{}", pr.veto.0, pr.veto.1), "vwap" if pr.vb != LEGACY.vb => format!("VWAP ±{}·{}σ", pr.vb[0], pr.vb[1]),
+        "veto" if pr.veto != LEGACY.veto => format!("추세 veto {}·{}", pr.veto.0, pr.veto.1), "vwap" if pr.vb != LEGACY.vb => format!("VWAP ±{}·{}σ", pr.vb[0], pr.vb[1]), "zz" if pr.zz != LEGACY.zz => format!("지그재그 {}%·×{}", pr.zz[0], pr.zz[1]),
         "ob" => format!("{base}{}", all(&["ob", "ob5"])), "fvg" => pr.fvg.map_or(base.into(), |f| format!("FVG {}{}", tf_name(f.0), all(&["fvg"]))),
         "orb" => format!("{base}{}", all(&["orb_s", "orb_l"])), "cci" => pr.cci.map_or(base.into(), |c| format!("CCI {}{}{}", tf_name(c.0), rev(c.3), all(&["cci"]))),
         "rsi2" => pr.rsi.map_or(base.into(), |c| format!("{}{}", rsi_name(c), all(&["rsi2"]))), "rdiv" => pr.rdiv.map_or(base.into(), |c| format!("RSI 다이버전스{}{}", rev(c.4), all(&["rdiv"]))),

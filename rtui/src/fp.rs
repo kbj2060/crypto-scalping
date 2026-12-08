@@ -259,7 +259,9 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         }
         rows
     }).collect();
-    let (fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense);
+    let (mut fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense);
+    let zz = crate::zz::cur(); // 지표 팝업 «지그재그»(zz.rs · lib.rs 가 넣음) -- 켜면 캔들·칸은 흐리게 + 가격 지그재그
+    let zz_price = if let Some([pct, _]) = zz { crate::zz::fade(&mut fg, 0.25); price_zz(&g, full, s0, pct / 100.0) } else { vec![] };
     let pill = pill(&g, inp.shown, real_y, cfg.dp, inp.pill_w, measure);
 
     // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 · 12-03 미완 경매 꺾쇠 11332 는 사용자 요청으로 뺌) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
@@ -272,7 +274,10 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
-    sc.add("stack", if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] });
+    let mut stack = if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] };
+    if zz.is_some() { crate::zz::fade(&mut stack, 0.25); }
+    sc.add("stack", stack);
+    sc.add("zz", zz_price);
     sc.add("lane", lane_fg);
     sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
     sc.add("svg", svg);
@@ -293,6 +298,20 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     sc.liq = candles.iter().map(|c| inp.liq.get(&c.time).cloned()).collect();
     (sc.candles, sc.bar_rows, sc.lane, sc.dt) = (candles, bar_rows, lane_rows, dt);
     Some(sc)
+}
+
+/// 가격 지그재그(zz.rs): 문턱 = max(pct, ATR14%) -- ML 정답지(build_wave3 --zigzag-reversal-pct 0.010 · --atr-window 14 · --atr-multiplier 1.0)와 같은 식 · pct 기본 1%(지표 팝업 조절 칸).
+/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기.
+fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64) -> Vec<Prim> {
+    let mut atr = 0.0;
+    let atr_pct: Vec<f64> = full.iter().enumerate().map(|(i, c)| { // _atr_pct: TR 의 ewm(span 14, adjust=False) ÷ 종가
+        let pc = if i == 0 { c.close } else { full[i - 1].close };
+        let tr = (c.high - c.low).max((c.high - pc).abs()).max((c.low - pc).abs());
+        atr = if i == 0 { tr } else { atr + (tr - atr) * 2.0 / 15.0 };
+        atr / c.close.max(1e-12)
+    }).collect();
+    let v: Vec<Option<f64>> = full.iter().map(|c| Some(c.close)).collect();
+    crate::zz::lines(&v, |i, s| atr_pct[i].max(pct) * s, |i, y| [g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0, g.y_at(y)], Col::Ink, 2.0, Clip::Plot)
 }
 
 /// 기하 8420-8603(데스크톱 넓은 화면 2단 · split 0 = 1단: 창 폭 < 1700 -- --fp-split 없음 · S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) + 세로 범위 8646-8689 + 행 크기 9040-9056
