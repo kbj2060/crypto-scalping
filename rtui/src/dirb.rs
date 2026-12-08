@@ -113,7 +113,9 @@ pub fn board(rows: &[Row], cond: &[Cond], r: Option<&Read>, tex: Option<&Tex>, f
         stripe(&mut v, l, y, i);
         v.push(E::Tri { cx: l + 19.0, cy: y + (RH - 2.0) / 2.0, d: q.d, c, r: 5.0 });
         t(&mut v, l + 32.0, y + 15.0, &q.name, 12.0, 700, Col::Text, false);
-        t(&mut v, l + W - 12.0, y + 15.0, &q.sub, 11.0, 550, Col::Muted, true);
+        // 12-08 «미통과» 꼬리로 이름이 길어져 존 값(«lo–hi 닿으면»)과 겹치면 «닿으면»을 뺀다(판 폭 W 고정)
+        let sub = if q.name.ends_with(" 미통과") && m(&q.name, 12.0, 700) + m(&q.sub, 11.0, 550) + 8.0 > W - 44.0 { q.sub.trim_end_matches(" 닿으면") } else { q.sub.as_str() };
+        t(&mut v, l + W - 12.0, y + 15.0, sub, 11.0, 550, Col::Muted, true);
     }
     let mut yc = t0 + head + rows.len() as f64 * RH + 4.0;
     if foot > 0.0 { v.push(E::Ln { x1: l + 10.0, x2: l + W - 10.0, y: yc }); }

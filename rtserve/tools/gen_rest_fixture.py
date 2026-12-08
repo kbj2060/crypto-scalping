@@ -22,7 +22,7 @@ from dashboard.trend_rule import trend_payload  # noqa: E402
 from dashboard.swing_lines import swing_state  # noqa: E402
 import dashboard.swing_lines as _swing_mod  # noqa: E402  12-08 자산별 N(rtserve rest.rs swing_n)
 SWING_N_BY = {("soxl", "1h"): 10, ("soxl", "30m"): 20}  # 12-08 자산별 튜닝 · 나머지 50
-SMA_DAYS = {"btc": 100}  # 12-08 자산별 튜닝(rtserve sma_days) · 나머지 50  (원본 모듈 그대로 · api_swing_lines 2762~2794 는 아래에 옮겨 적음)
+SMA_DAYS = {"btc": 100, "soxl": 30, "qqq": 20}  # 12-08 자산별 튜닝(rtserve sma_days) · 나머지 50  (원본 모듈 그대로 · api_swing_lines 2762~2794 는 아래에 옮겨 적음)
 
 assert sys.version_info[:2] == (3, 11), sys.version
 OUT = ROOT / "rtserve" / "tests" / "fixtures" / "gen" / "rest" / "rest.json"
