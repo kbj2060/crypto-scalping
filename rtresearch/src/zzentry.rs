@@ -407,6 +407,7 @@ pub fn run_cli(a: &[String]) {
         Some("radar") => radar(&a[1..]),
         Some("flowml") => flowml(&a[1..]),
         Some("dir4h") => dir4h(&a[1..]),
+        Some("rev4h") => rev4h(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -2381,5 +2382,87 @@ fn dir4h(a: &[String]) {
         e[4], e[5], e[6], e[8], e[9], e[10], b[4], if trade_strict { "**엄격 통과**" } else { "✗" },
         e[11], b[11], if trade_cand { "○ 후보" } else { "✗" }).unwrap();
     std::fs::write(format!("{dir}/zzentry_dir4h.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── rev4h: 무모델 4시간 되돌림 (docs/prereg/rev4h_rule_20261209.md) ──
+/// 칸 하나: 지난 k 봉 z 가 직전 90일 결정 봉 q·(1−q) 분위 밖이면 반대로 4시간
+/// → 구간별 (거래 (날, 순, 지정가, 항상롱, 항상숏, 방향))
+fn rev_trades(fl: &Fl, k: usize, q: f64, t0: i64) -> Vec<(i64, f64, Option<f64>, f64, f64, f64)> {
+    let s = &fl.s;
+    let n = s.c.len();
+    let mut hist: std::collections::VecDeque<(i64, f64)> = Default::default();
+    let mut out = vec![];
+    for t in k..n {
+        if (s.t[t] / 300_000 + 1) % 48 != 0 || s.t[t] < t0 { continue }
+        let z = (s.c[t] / s.c[t - k] - 1.0) / (fl.sd_r12[t] * (k as f64 / 12.0).sqrt());
+        if !z.is_finite() { continue }
+        while hist.front().is_some_and(|h| h.0 < s.t[t] - 90 * DAY) { hist.pop_front(); }
+        if hist.len() >= 180 {
+            let mut v: Vec<f64> = hist.iter().map(|h| h.1).collect();
+            v.sort_by(f64::total_cmp);
+            let (lo, hi) = (v[((v.len() - 1) as f64 * q) as usize], v[((v.len() - 1) as f64 * (1.0 - q)).ceil() as usize]);
+            let side = if z >= hi { -1.0 } else if z <= lo { 1.0 } else { 0.0 };
+            if side != 0.0 {
+                if let (Some(a), Some(l), Some(sv)) = (fl_trade(fl, t, side, FX::Hold(48)), fl_trade(fl, t, 1.0, FX::Hold(48)), fl_trade(fl, t, -1.0, FX::Hold(48))) {
+                    out.push((s.t[t] / DAY, a.0, a.1, l.0, sv.0, side));
+                }
+            }
+        }
+        hist.push_back((s.t[t], z));
+    }
+    out
+}
+
+fn rev4h(a: &[String]) {
+    let dir = &a[0];
+    let mut rng = Rng(0xa4093822299f31d0);
+    let mut md = String::from("# 무모델 4시간 되돌림 (사전등록 docs/prereg/rev4h_rule_20261209.md)\n\n\
+        UTC 4시간 경계 · 지난 k 봉 z 가 직전 90일 상·하위 q 밖이면 반대로 4시간 · 단위 bp/거래 · [2.5%, 97.5%] 날 블록 재표집\n\n\
+        | 자산 | 칸 | 구간 | 건수 (롱/숏) | 10bp 순익 | 양측 p | 규칙−롱 · 규칙−숏 | 무작위 분위 | 지정가(5bp) | 롱만 · 숏만 |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut main: BTreeMap<&str, [f64; 7]> = BTreeMap::new(); // 평균, 2.5, 97.5, −롱, −숏, 무작위, 지정가
+    let mut ics = String::new();
+    for sym in SYMS {
+        let fl = fl_of(load(&format!("{dir}/b5_{sym}.txt")));
+        let s = &fl.s;
+        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let (d0, d1) = (day0(2025, 8, 1), day0(2026, 12, 7));
+        for (vn, k, q) in [("주 4시간·10%", 48usize, 0.10), ("보조 4시간·5%", 48, 0.05), ("보조 4시간·20%", 48, 0.20), ("보조 1일·10%", 288, 0.10)] {
+            let tr = rev_trades(&fl, k, q, t0);
+            for (pn, a0, a1) in [("보류", t0, d0), ("발견", d0, d1)] {
+                let w: Vec<_> = tr.iter().filter(|v| v.0 * DAY >= a0 && v.0 * DAY < a1).collect();
+                if w.is_empty() { continue }
+                let days: Vec<i64> = { let mut d: Vec<i64> = (a0 / DAY..a1 / DAY).collect(); d.dedup(); d };
+                let (m, qq, p) = boot(&w.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(), &days, &mut rng);
+                let (ml, ms) = (m - mean(&w.iter().map(|v| v.3).collect::<Vec<_>>()), m - mean(&w.iter().map(|v| v.4).collect::<Vec<_>>()));
+                let rnd: Vec<f64> = (0..1000).map(|_| mean(&w.iter().map(|v| if rng.next(2) == 0 { v.3 } else { v.4 }).collect::<Vec<_>>())).collect();
+                let rq = 100.0 * rnd.iter().filter(|x| **x < m).count() as f64 / 1000.0;
+                let cand: Vec<f64> = w.iter().filter_map(|v| v.2).collect();
+                let (lg, sh): (Vec<f64>, Vec<f64>) = (w.iter().filter(|v| v.5 > 0.0).map(|v| v.1).collect(), w.iter().filter(|v| v.5 < 0.0).map(|v| v.1).collect());
+                writeln!(md, "| {sym} | {vn} | {pn} | {} ({}/{}) | {m:+.1} [{:+.1}, {:+.1}] | {p:.3} | {ml:+.1} · {ms:+.1} | {rq:.1} | {:+.1} ({}건) | {:+.1} · {:+.1} |",
+                    w.len(), lg.len(), sh.len(), qq[0], qq[1], mean(&cand), cand.len(), mean(&lg), mean(&sh)).unwrap();
+                if vn.starts_with("주") && pn == "보류" { main.insert(sym, [m, qq[0], qq[1], ml, ms, rq, mean(&cand)]); }
+            }
+        }
+        // 보조 판정: 보류 구간 3봉마다 z48 ↔ 4시간 앞 수익 IC
+        let n = s.c.len();
+        let rows: Vec<(i64, f64, f64, f64)> = (48..n.saturating_sub(48)).filter(|&t| t % 3 == 0 && s.t[t] >= t0 && s.t[t] < d0)
+            .map(|t| { let z = (s.c[t] / s.c[t - 48] - 1.0) / fl.sd_r12[t]; (s.t[t] / DAY, z, s.c[t + 48] / s.c[t] - 1.0, z) })
+            .filter(|r| r.1.is_finite() && r.2.is_finite()).collect();
+        let (e, _, st) = ic_boot(&rows, &mut rng);
+        let mut v: Vec<f64> = st.iter().map(|x| x.0).collect();
+        v.sort_by(f64::total_cmp);
+        writeln!(ics, "| {sym} | {e:+.4} | {:+.4} | {} |", v[((v.len() - 1) as f64 * 0.90).round() as usize], rows.len()).unwrap();
+        eprintln!("{sym} 끝");
+    }
+    let (e, b) = (main["ETHUSDT"], main["BTCUSDT"]);
+    let strict = e[1] > 0.0 && b[0] > 0.0 && e[3] > 0.0 && e[4] > 0.0 && e[5] >= 95.0;
+    let cand = (e[0] > 0.0 || e[6] > 0.0) && (b[0] > 0.0 || b[6] > 0.0) && e[3] > 0.0 && e[4] > 0.0;
+    writeln!(md, "\n## 보조 판정: 보류 구간 IC (z48 ↔ 4시간 앞 수익, 되돌림이면 90% 상한 < 0)\n\n| 자산 | IC | 90% 상한 | 행 |\n|---|---|---|---|\n{ics}\n\
+        ## 판정 (ETH 보류 · 주 칸)\n\n| 조건 | ETH | BTC |\n|---|---|---|\n\
+        | 10bp 순익 [2.5%, 97.5%] | {:+.1} [{:+.1}, {:+.1}] | {:+.1} |\n| 규칙−롱 · 규칙−숏 | {:+.1} · {:+.1} | {:+.1} · {:+.1} |\n| 무작위 분위 | {:.1} | {:.1} |\n| 지정가 | {:+.1} | {:+.1} |\n\n\
+        **엄격: {}** · **후보: {}**\n",
+        e[0], e[1], e[2], b[0], e[3], e[4], b[3], b[4], e[5], b[5], e[6], b[6], if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    std::fs::write(format!("{dir}/zzentry_rev4h.md"), &md).unwrap();
     println!("{md}");
 }
