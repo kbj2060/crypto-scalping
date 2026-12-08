@@ -126,7 +126,11 @@ impl Phone {
         ui.painter().rect_filled(full, 0.0, NIGHT);
         // 도구 줄은 풋프린트 탭 것 -- 나머지 탭은 그 자리까지 내용
         let body = Rect::from_min_max(l.chart.min, pos2(l.chart.max.x, l.nav.map_or(l.chart.max.y, |n| n.min.y)));
-        if self.tab == 0 { self.flow(ui, l.chart); } else if self.tabs.is_some() { self.shrunk(ui, body); } else { self.empty(ui, body); }
+        if self.tab == 0 {
+            self.flow(ui, l.chart);
+            // 주문 아래 판(rtui ordui · 차트 밖) 밑의 카드·밀기가 그 누르기·끌기를 같이 받지 않게 덮는다
+            if let Some(r) = rtui::ordui::sheet().filter(|_| self.view == 0) { ui.interact(r, ui.scope_id().with("ord-sheet"), Sense::click_and_drag()); }
+        } else if self.tabs.is_some() { self.shrunk(ui, body); } else { self.empty(ui, body); }
         self.bar(ui, &l, cpu_ms);
         if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0)), r.max.x - PAD); } }
         if let Some(r) = l.nav { self.nav(ui, r, bottom); }
@@ -172,6 +176,7 @@ impl Phone {
                 grab(ui, self.plot);
                 let (now, t, c) = (if self.side.is_some() { self.now } else { self.demo_now }, self.now, &mut self.chart);
                 (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, w as f64, chart_h as f64);
+                rtui::ordui::set_dock(Some(view)); // 폰: 주문 상자·관리 창 = 차트 밖 아래 판(도구 줄 바로 위)
                 rtui::ordui::input(ui, t); // 주문 층(켜져 있을 때만) -- 그 단추·꼬리표 위 누르기는 차트가 안 받는다(page.rs 와 같은 순서)
                 ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
                 rtui::ordui::paint(ui, c.origin, c.geo, w, r.intersect(view), t);
