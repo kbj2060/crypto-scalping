@@ -12,10 +12,10 @@ use std::io::{BufRead, BufReader};
 const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
 const NPL: usize = 20;
 const NB: usize = 2000;
-const WARM: usize = 250;
-const WR: usize = 100; // 경주 창(봉)
-const MIN: i64 = 60_000;
-const DAY: i64 = 86_400_000;
+pub(crate) const WARM: usize = 250;
+pub(crate) const WR: usize = 100; // 경주 창(봉)
+pub(crate) const MIN: i64 = 60_000;
+pub(crate) const DAY: i64 = 86_400_000;
 fn t0() -> i64 { rtbase::days_from_civil(2026, 4, 7) * DAY }
 fn t1() -> i64 { rtbase::days_from_civil(2026, 12, 7) * DAY }
 const CELLS_A: [&str; 10] = ["A_orb30", "A_orb60", "A_cci", "A_rsi2", "A_rdiv", "A_sw1h", "A_sw30m", "A_ob15", "A_ob5", "A_fvg"];
@@ -69,17 +69,18 @@ fn build(dir: &str, sym: &str) {
 }
 
 /// 1분 격자(빈 분 = 직전 종가로 채움 · 거래량 0) → (시각, 시, 고, 저, 종, 량)
-struct K { t: Vec<i64>, h: Vec<f64>, l: Vec<f64>, c: Vec<f64>, v: Vec<f64> }
-fn load(dir: &str, sym: &str) -> K {
-    let s = std::fs::read_to_string(format!("{dir}/m1_{sym}.txt")).unwrap();
+pub(crate) struct K { pub t: Vec<i64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub v: Vec<f64> }
+fn load(dir: &str, sym: &str) -> K { load_file(&format!("{dir}/m1_{sym}.txt"), t0(), t1()) }
+pub(crate) fn load_file(path: &str, t0: i64, t1: i64) -> K {
+    let s = std::fs::read_to_string(path).unwrap();
     let m: BTreeMap<i64, [f64; 5]> = s.lines().map(|l| { let v: Vec<f64> = l.split(' ').map(|x| x.parse().unwrap()).collect(); (v[0] as i64, [v[1], v[2], v[3], v[4], v[5]]) })
-        .filter(|(t, _)| *t >= t0() && *t < t1()).collect();
+        .filter(|(t, _)| *t >= t0 && *t < t1).collect();
     let first = *m.keys().next().unwrap();
     let start = first - first.rem_euclid(DAY);
     let mut k = K { t: vec![], h: vec![], l: vec![], c: vec![], v: vec![] };
     let mut last = m[&first][0];
     let mut t = start;
-    while t < t1() {
+    while t < t1 {
         let (h, l, c, v) = match m.get(&t) { Some(x) => (x[1], x[2], x[3], x[4]), None => (last, last, last, 0.0) };
         k.t.push(t); k.h.push(h); k.l.push(l); k.c.push(c); k.v.push(v);
         last = c; t += MIN;
@@ -87,7 +88,7 @@ fn load(dir: &str, sym: &str) -> K {
     k
 }
 /// ETH 연구 placebo: 1분 로그수익 부호를 무작위로 뒤집고 1분 안 위·아래 폭도 같이 뒤집는다(변동성 경로 보존)
-fn placebo(k: &K, seed: u64) -> K {
+pub(crate) fn placebo(k: &K, seed: u64) -> K {
     let mut rng = Rng(seed);
     let n = k.c.len();
     let (mut h, mut l, mut c) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
@@ -104,9 +105,9 @@ fn placebo(k: &K, seed: u64) -> K {
     K { t: k.t.clone(), h, l, c, v: k.v.clone() }
 }
 
-struct B { t: Vec<i64>, o: Vec<f64>, h: Vec<f64>, l: Vec<f64>, c: Vec<f64>, v: Vec<f64>, tpv: Vec<f64>, atr: Vec<f64>, ms: i64 }
+pub(crate) struct B { pub t: Vec<i64>, pub o: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub v: Vec<f64>, pub tpv: Vec<f64>, pub atr: Vec<f64>, pub ms: i64 }
 /// m분 봉(격자가 꽉 차 있어 모든 봉이 다 참) · 시가 = 직전 봉 종가 · ATR14 = 참범위 평균 · tpv = Σ(1분 전형가 × 량)
-fn bars(k: &K, m: usize) -> B {
+pub(crate) fn bars(k: &K, m: usize) -> B {
     let n = k.c.len() / m;
     let mut b = B { t: vec![], o: vec![], h: vec![], l: vec![], c: vec![], v: vec![], tpv: vec![], atr: vec![], ms: m as i64 * MIN };
     for j in 0..n {
@@ -124,7 +125,7 @@ fn bars(k: &K, m: usize) -> B {
 
 // ── 경주·존·구조(ETH 연구 함수 그대로) ────────────────────────────────────────
 /// 봉 s 종가 기준 s+1.. 에서 d 쪽 k·ATR 이 반대 k·ATR 보다 먼저면 1 · 같은 봉 동시·미결 0 · ATR 없으면 None
-fn race(b: &B, s: usize, d: i8, k: f64) -> Option<f64> {
+pub(crate) fn race(b: &B, s: usize, d: i8, k: f64) -> Option<f64> {
     let a = b.atr[s] * k;
     if !(a > 0.0) { return None }
     let r = b.c[s];
@@ -137,7 +138,7 @@ fn race(b: &B, s: usize, d: i8, k: f64) -> Option<f64> {
     Some(0.0)
 }
 /// hold_race: 존 [btm, top] 이 t0 에 알려짐 · d=+1 지지 · 첫 터치(t0+1..t0+100) → 이탈(먼 끝 너머 종가, 터치 봉부터) vs 목표(끝 ± 1 ATR, 터치 다음 봉부터)
-fn hold(b: &B, t0: usize, d: i8, btm: f64, top: f64) -> Option<f64> {
+pub(crate) fn hold(b: &B, t0: usize, d: i8, btm: f64, top: f64) -> Option<f64> {
     let n = b.c.len();
     let s = (t0 + 1..=(t0 + 100).min(n - 1)).find(|&j| (d == 1 && b.l[j] <= top) || (d == -1 && b.h[j] >= btm))?;
     let a = b.atr[s];
@@ -149,11 +150,11 @@ fn hold(b: &B, t0: usize, d: i8, btm: f64, top: f64) -> Option<f64> {
     Some(0.0)
 }
 /// pivots: 봉 p 가 앞뒤 N 안 최고(최저)
-fn pivots(x: &[f64], n: usize, high: bool) -> Vec<bool> {
+pub(crate) fn pivots(x: &[f64], n: usize, high: bool) -> Vec<bool> {
     (0..x.len()).map(|p| p >= n && p + n < x.len() && (p - n..=p + n).all(|j| if high { x[j] <= x[p] } else { x[j] >= x[p] })).collect()
 }
 /// LuxAlgo 식 인과 구조 → (돌파 봉, 방향, OB 아래, OB 위)
-fn structure(b: &B, n: usize) -> Vec<(usize, i8, f64, f64)> {
+pub(crate) fn structure(b: &B, n: usize) -> Vec<(usize, i8, f64, f64)> {
     let (ph, pl) = (pivots(&b.h, n, true), pivots(&b.l, n, false));
     let (h, l, c) = (&b.h, &b.l, &b.c);
     let mut ev = vec![];
@@ -179,7 +180,7 @@ fn structure(b: &B, n: usize) -> Vec<(usize, i8, f64, f64)> {
     ev
 }
 /// FVG → (알려진 봉 k = i+1, 방향, 아래, 위)
-fn fvgs(b: &B) -> Vec<(usize, i8, f64, f64)> {
+pub(crate) fn fvgs(b: &B) -> Vec<(usize, i8, f64, f64)> {
     let mut v = vec![];
     for i in 1..b.c.len().saturating_sub(1) {
         if b.h[i - 1] < b.l[i + 1] && b.c[i] > b.o[i] { v.push((i + 1, 1, b.h[i - 1], b.l[i + 1])) }
@@ -188,7 +189,7 @@ fn fvgs(b: &B) -> Vec<(usize, i8, f64, f64)> {
     v
 }
 /// dirRsi(Wilder · 첫 차분 0)
-fn rsi(c: &[f64], n: usize) -> Vec<f64> {
+pub(crate) fn rsi(c: &[f64], n: usize) -> Vec<f64> {
     let (mut up, mut dn, nf) = (0.0, 0.0, n as f64);
     (0..c.len()).map(|i| {
         let d = if i > 0 { c[i] - c[i - 1] } else { 0.0 };
@@ -198,11 +199,11 @@ fn rsi(c: &[f64], n: usize) -> Vec<f64> {
     }).collect()
 }
 /// a 가 선 b 를 봉 i 에서 위로 넘음 +1 · 아래로 −1
-fn cross(a: &[f64], b: &[f64], i: usize) -> i8 {
+pub(crate) fn cross(a: &[f64], b: &[f64], i: usize) -> i8 {
     let (d, dp) = (a[i] - b[i], a[i - 1] - b[i - 1]);
     if dp <= 0.0 && d > 0.0 { 1 } else if dp >= 0.0 && d < 0.0 { -1 } else { 0 }
 }
-fn ema(c: &[f64], n: usize, wilder: bool) -> Vec<f64> {
+pub(crate) fn ema(c: &[f64], n: usize, wilder: bool) -> Vec<f64> {
     let a = if wilder { 1.0 / n as f64 } else { 2.0 / (n as f64 + 1.0) };
     let mut out = vec![f64::NAN; c.len()];
     if c.len() < n { return out }
@@ -211,7 +212,7 @@ fn ema(c: &[f64], n: usize, wilder: bool) -> Vec<f64> {
     for i in n..c.len() { e += a * (c[i] - e); out[i] = e }
     out
 }
-fn sgn(x: f64) -> i8 { if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 } }
+pub(crate) fn sgn(x: f64) -> i8 { if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 } }
 
 /// 사건 하나: (칸, 알려진 시각 ms, 결과 0/1)
 type Ev = (&'static str, i64, f64);
@@ -348,14 +349,14 @@ fn events(k: &K, real: bool, seed: u64) -> Vec<Ev> {
 }
 
 // ── 판정 ─────────────────────────────────────────────────────────────────────
-fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len().max(1) as f64 }
-fn phi(z: f64) -> f64 { 0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2)) }
+pub(crate) fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len().max(1) as f64 }
+pub(crate) fn phi(z: f64) -> f64 { 0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2)) }
 fn erf(x: f64) -> f64 { // Abramowitz–Stegun 7.1.26 (|오차| < 1.5e-7)
     let t = 1.0 / (1.0 + 0.3275911 * x.abs());
     let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-x * x).exp();
     if x >= 0.0 { y } else { -y }
 }
-fn qtile(v: &mut Vec<f64>, p: f64) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * p).round() as usize] }
+pub(crate) fn qtile(v: &mut Vec<f64>, p: f64) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * p).round() as usize] }
 
 struct Row { cell: &'static str, n: usize, perday: f64, r: f64, p1: f64, diff: f64, lo: f64, p: f64, prev: f64, c: f64, cn: usize, d2: f64, lo2: f64, h1: f64, h2: f64, holm: bool, verdict: &'static str }
 
