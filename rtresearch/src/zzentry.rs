@@ -397,6 +397,7 @@ pub fn run_cli(a: &[String]) {
         Some("exit") => exit_design(&a[1..]),
         Some("zl") => zl(&a[1..]),
         Some("gap") => gap(&a[1..]),
+        Some("flow4") => flow4(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -464,6 +465,12 @@ pub fn selftest() {
     assert!((day_ic(&x, &y, None) - 1.0).abs() < 1e-9 && !(day_ic(&x, &y, Some(&x)).abs() > 1e-6));
     // 전체 순위 IC(날 묶음 합): 완전 단조 = 1
     assert!((pooled_ic(&x.iter().map(|v| ((*v as i64) / 10, *v, v * v, -v)).collect::<Vec<_>>(), &mut Rng(7)).0 - 1.0).abs() < 1e-9);
+    // flow4: 꼬리 창 표준편차 = 봉 t 포함 지난 w 개(NaN 뺌) · 충격 비대칭 = 매도 충격 0 이면 +1
+    let sd = roll_sd(&[1.0, f64::NAN, 3.0, 5.0], 2);
+    assert!(sd[0].is_nan() && sd[1].is_nan() && sd[2].is_nan() && (sd[3] - 2f64.sqrt()).abs() < 1e-12, "{sd:?}");
+    let a = asym(&[0.001, 0.002, 0.0, 0.0, 0.0, 0.0015], &[1.0, 2.0, -1.0, -2.0, -1.5, 1.5]);
+    assert!((a - 1.0).abs() < 1e-12, "{a}");
+    assert!(asym(&[0.001, 0.0], &[1.0, -1.0]).is_nan(), "한쪽 3봉 미만 = 없음");
     eprintln!("zzentry selftest ok");
 }
 
@@ -1562,4 +1569,267 @@ fn gap_svg(s: &S, pv: &[Pv], vw: &[Option<f64>], g: &[Vec<f64>; 3], dec: &[[f64;
         for q in 0..10 { o += &format!("<text x='{:.1}' y='{}' text-anchor='middle' fill='#666' font-size='14'>{}</text>", xl + bw * (q as f64 + 0.5), y0 + h + 20.0, q + 1) }
     }
     o + "</svg>"
+}
+
+// ── OI·CVD·가격·거래량 얽은 신호 4종 (docs/prereg/flow4_oi_cvd_entangled_20261209.md · e79869a1) ──
+const TW: usize = 2016;
+/// 봉 t 포함 지난 w 개 표본 표준편차(NaN 뺌 · 절반 미만이면 NaN)
+fn roll_sd(x: &[f64], w: usize) -> Vec<f64> {
+    let (mut s1, mut s2, mut k) = (0.0, 0.0, 0usize);
+    (0..x.len()).map(|t| {
+        if x[t].is_finite() { s1 += x[t]; s2 += x[t] * x[t]; k += 1 }
+        if t >= w && x[t - w].is_finite() { s1 -= x[t - w]; s2 -= x[t - w] * x[t - w]; k -= 1 }
+        if t + 1 < w || 2 * k < w || k < 2 { f64::NAN } else { ((s2 - s1 * s1 / k as f64) / (k as f64 - 1.0)).max(0.0).sqrt() }
+    }).collect()
+}
+fn roll_mean(x: &[f64], w: usize) -> Vec<f64> {
+    let (mut s1, mut k) = (0.0, 0usize);
+    (0..x.len()).map(|t| {
+        if x[t].is_finite() { s1 += x[t]; k += 1 }
+        if t >= w && x[t - w].is_finite() { s1 -= x[t - w]; k -= 1 }
+        if t + 1 < w || 2 * k < w { f64::NAN } else { s1 / k as f64 }
+    }).collect()
+}
+/// 지난 w 개의 q 분위 -- ponytail: 12봉(1시간)마다 다시 계산하고 그 사이는 앞 값(과거만 봄) · 매 봉 정확히 하려면 순서 통계 트리
+fn roll_q(x: &[f64], w: usize, q: f64) -> Vec<f64> {
+    let mut out = vec![f64::NAN; x.len()];
+    let mut cur = f64::NAN;
+    for t in 0..x.len() {
+        if t + 1 >= w && t % 12 == 0 {
+            let mut v: Vec<f64> = x[t + 1 - w..=t].iter().copied().filter(|v| v.is_finite()).collect();
+            cur = if 2 * v.len() < w { f64::NAN } else { let k = ((v.len() - 1) as f64 * q) as usize; *v.select_nth_unstable_by(k, f64::total_cmp).1 };
+        }
+        out[t] = cur;
+    }
+    out
+}
+/// 충격 비대칭 A = (λ+ − λ−)/(|λ+|+|λ−|) · λ± = 흐름 부호별 Σρx/Σx² · 각 쪽 3봉 미만이면 NaN
+fn asym(rho: &[f64], x: &[f64]) -> f64 {
+    let (mut a, mut b, mut na, mut c, mut d, mut nc) = (0.0, 0.0, 0, 0.0, 0.0, 0);
+    for (r, f) in rho.iter().zip(x) {
+        if !r.is_finite() || !f.is_finite() { return f64::NAN }
+        if *f > 0.0 { a += r * f; b += f * f; na += 1 } else if *f < 0.0 { c += r * f; d += f * f; nc += 1 }
+    }
+    if na < 3 || nc < 3 { return f64::NAN }
+    let (lp, lm) = (a / b, c / d);
+    if lp.abs() + lm.abs() == 0.0 { f64::NAN } else { (lp - lm) / (lp.abs() + lm.abs()) }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum FX { Hold(usize), Sq }
+struct Fl { s: S, f: Vec<f64>, r: [Vec<f64>; 3], sk: [Vec<f64>; 3], dk: [Vec<f64>; 2], vk: [Vec<f64>; 2], sd_r12: Vec<f64>, sd_d12: Vec<f64>, sd_d48: Vec<f64>, vb12: Vec<f64>, vb6: Vec<f64>, vbar: Vec<f64>, rq20: Vec<f64>, sq70: Vec<f64>, rng48: Vec<f64> }
+fn fl_of(s: S) -> Fl {
+    let n = s.c.len();
+    let f: Vec<f64> = (0..n).map(|t| 2.0 * s.tb[t] - s.v[t]).collect();
+    let back = |k: usize, g: &dyn Fn(usize) -> f64| -> Vec<f64> { (0..n).map(|t| if t < k { f64::NAN } else { g(t) }).collect() };
+    let ret = |k: usize| back(k, &|t| s.c[t] / s.c[t - k] - 1.0);
+    let sum = |x: &[f64], k: usize| -> Vec<f64> { (0..n).map(|t| if t + 1 < k { f64::NAN } else { x[t + 1 - k..=t].iter().sum() }).collect() };
+    let cvd = |k: usize| { let (a, b) = (sum(&f, k), sum(&s.v, k)); (0..n).map(|t| a[t] / b[t]).collect::<Vec<_>>() };
+    let doi = |k: usize| back(k, &|t| s.oi[t] / s.oi[t - k] - 1.0);
+    let (r6, r12, r48) = (ret(6), ret(12), ret(48));
+    let (d12, d48) = (doi(12), doi(48));
+    let (v6, v12) = (sum(&s.v, 6), sum(&s.v, 12));
+    let rng48: Vec<f64> = (0..n).map(|t| if t < 47 { f64::NAN } else { let w = t + 1 - 48..=t; (s.h[w.clone()].iter().copied().fold(f64::MIN, f64::max) - s.l[w].iter().copied().fold(f64::MAX, f64::min)) / s.c[t] }).collect();
+    let s48 = cvd(48);
+    let as48: Vec<f64> = s48.iter().map(|x| x.abs()).collect();
+    Fl { sd_r12: roll_sd(&r12, TW), sd_d12: roll_sd(&d12, TW), sd_d48: roll_sd(&d48, TW), vb12: roll_mean(&v12, TW), vb6: roll_mean(&v6, TW), vbar: roll_mean(&s.v, TW),
+        rq20: roll_q(&rng48, TW, 0.2), sq70: roll_q(&as48, TW, 0.7), rng48, r: [r6, r12, r48], sk: [cvd(6), cvd(12), s48], dk: [d12, d48], vk: [v6, v12], f, s }
+}
+/// 결정 봉 t · 방향 → (엄격 순, 후보 순, 보유 봉)
+fn fl_trade(fl: &Fl, t: usize, side: f64, ex: FX) -> Option<(f64, Option<f64>, usize)> {
+    let s = &fl.s;
+    let n = s.c.len();
+    let exit = |f: usize| -> usize { match ex { FX::Hold(h) => f + h, FX::Sq => (f + 6..(f + 144).min(n)).find(|&u| fl.dk[0][u] <= -fl.sd_d12[u] && fl.vk[0][u] < fl.vb6[u]).map_or(f + 144, |u| u + 1) } };
+    let f = t + 1;
+    let x = exit(f);
+    if x >= n || !s.o[f].is_finite() || !s.o[x].is_finite() { return None }
+    let net = side * (s.o[x] / s.o[f] - 1.0) * 1e4 - 10.0;
+    let cand = (t + 1..=(t + 3).min(n - 1)).find(|&g| touch(s, g, side, s.c[t])).and_then(|g| { let x2 = exit(g); (x2 < n && s.o[x2].is_finite()).then(|| side * (s.o[x2] / s.c[t] - 1.0) * 1e4 - 5.0) });
+    Some((net, cand, x - f))
+}
+/// 칸별 신호 (결정 봉, 방향)
+fn fl_cells(fl: &Fl) -> Vec<(&'static str, Vec<(usize, f64)>, FX, bool)> {
+    let s = &fl.s;
+    let n = s.c.len();
+    let ok = |x: f64| x.is_finite();
+    // 1. 사건
+    let (mut ev, mut last) = (vec![], [0usize; 2]);
+    for t in TW..n {
+        let (r, sd, v, vb, d, sdd) = (fl.r[1][t], fl.sd_r12[t], fl.vk[1][t], fl.vb12[t], fl.dk[0][t], fl.sd_d12[t]);
+        if ![r, sd, v, vb].iter().all(|x| ok(*x)) || r.abs() < 2.0 * sd || v < 1.5 * vb { continue }
+        let m = r.signum();
+        let k = (m > 0.0) as usize;
+        if last[k] != 0 && t < last[k] + 12 { continue }
+        last[k] = t;
+        let cls = if !ok(d) || !ok(sdd) { 'M' } else if d <= -sdd { 'F' } else if d >= sdd { 'N' } else { 'M' };
+        ev.push((t, m, cls));
+    }
+    let pick = |c: char, rev: bool| ev.iter().filter(|e| c == '*' || e.2 == c).map(|e| (e.0, if rev { -e.1 } else { e.1 })).collect::<Vec<_>>();
+    let fx: Vec<(usize, f64)> = ev.iter().filter(|e| e.2 == 'F').filter_map(|&(t0, m, _)| (t0 + 1..=(t0 + 72).min(n - 1)).find(|&t| ok(fl.sk[0][t]) && ok(fl.r[0][t]) && m * fl.sk[0][t] >= 0.05 && m * fl.r[0][t] <= 0.0).map(|t| (t, -m))).collect();
+    // 2. 충격 비대칭
+    let stream = |gate: bool| {
+        let (mut out, mut last) = (vec![], [0usize; 2]);
+        for t in TW..n {
+            let vb = fl.vbar[t];
+            if !ok(vb) || vb <= 0.0 { continue }
+            let rho: Vec<f64> = (t - 11..=t).map(|i| s.c[i] / s.c[i - 1] - 1.0).collect();
+            let x: Vec<f64> = (t - 11..=t).map(|i| fl.f[i] / vb).collect();
+            let a = asym(&rho, &x);
+            let s12 = fl.sk[1][t];
+            if !ok(a) || !ok(s12) { continue }
+            let side = if a >= 0.5 && s12 <= 0.0 { 1.0 } else if a <= -0.5 && s12 >= 0.0 { -1.0 } else { continue };
+            if gate && !(fl.dk[0][t] > 0.0) { continue }
+            let k = (side > 0.0) as usize;
+            if last[k] != 0 && t < last[k] + 12 { continue }
+            last[k] = t;
+            out.push((t, side));
+        }
+        out
+    };
+    // 3. 스퀴즈 상태 기계
+    let squeeze = |against: bool| {
+        let mut out = vec![];
+        let mut arm: Option<(usize, f64, f64, f64)> = None; // (만료 봉, 상자 위, 상자 아래, 군중 q)
+        for t in TW..n {
+            if let Some((until, hi, lo, q)) = arm {
+                if t > until { arm = None } else if ok(fl.vbar[t]) && s.v[t] >= 2.0 * fl.vbar[t] {
+                    let (dn, up) = (s.c[t] < lo, s.c[t] > hi);
+                    let brk = if against { (q > 0.0 && dn) || (q < 0.0 && up) } else { (q > 0.0 && up) || (q < 0.0 && dn) };
+                    if brk { out.push((t, if against { -q } else { q })); arm = None; continue }
+                }
+            }
+            let (rg, rq, d, sdd, sc, sq) = (fl.rng48[t], fl.rq20[t], fl.dk[1][t], fl.sd_d48[t], fl.sk[2][t], fl.sq70[t]);
+            if [rg, rq, d, sdd, sc, sq].iter().all(|x| ok(*x)) && rg <= rq && d >= sdd && sc.abs() >= sq && sc != 0.0 {
+                let w = t + 1 - 48..=t;
+                arm = Some((t + 48, s.h[w.clone()].iter().copied().fold(f64::MIN, f64::max), s.l[w].iter().copied().fold(f64::MAX, f64::min), sc.signum()));
+            }
+        }
+        out
+    };
+    let (sq_a, sq_w) = (squeeze(true), squeeze(false));
+    let (a0, a1) = (stream(false), stream(true));
+    vec![
+        ("1-F-48 털림 → 반대 4시간", pick('F', true), FX::Hold(48), true), ("1-F-144 털림 → 반대 12시간", pick('F', true), FX::Hold(144), true),
+        ("1-N-48 새 포지션 → 같은 쪽 4시간", pick('N', false), FX::Hold(48), true), ("1-N-144 새 포지션 → 같은 쪽 12시간", pick('N', false), FX::Hold(144), true),
+        ("1-FX-48 털림 + 소진 확인 → 반대 4시간", fx.clone(), FX::Hold(48), true), ("1-FX-144 털림 + 소진 확인 → 반대 12시간", fx, FX::Hold(144), true),
+        ("2-12 충격 비대칭 1시간", a0.clone(), FX::Hold(12), true), ("2-48 충격 비대칭 4시간", a0, FX::Hold(48), true),
+        ("2-OI-12 충격 비대칭 + OI↑ 1시간", a1.clone(), FX::Hold(12), true), ("2-OI-48 충격 비대칭 + OI↑ 4시간", a1, FX::Hold(48), true),
+        ("3-X 스퀴즈 군중 반대 점화 → 소진 청산", sq_a.clone(), FX::Sq, true), ("3-48 스퀴즈 군중 반대 점화 → 4시간", sq_a, FX::Hold(48), true),
+        ("보조 1-모든 사건 → 반대 12시간(OI 무시)", pick('*', true), FX::Hold(144), false), ("보조 1-모든 사건 → 같은 쪽 4시간(OI 무시)", pick('*', false), FX::Hold(48), false),
+        ("보조 1-M 사건 → 반대 12시간", pick('M', true), FX::Hold(144), false), ("보조 3-군중 같은 쪽 점화 → 소진 청산", sq_w, FX::Sq, false),
+    ]
+}
+/// 4. OI 국면별 구간 전체 IC 와 차 · 행 = (날, x, y, OI↑) → (IC↑, IC↓, ΔIC, 10%, 90%, p(≤0), p(≥0))
+fn regime_dic(rows: &[(i64, f64, f64, bool)], rng: &mut Rng) -> [f64; 7] {
+    use crate::optfree::ranks;
+    let mut agg: BTreeMap<i64, [[f64; 6]; 2]> = BTreeMap::new();
+    for g in [true, false] {
+        let sub: Vec<&(i64, f64, f64, bool)> = rows.iter().filter(|r| r.3 == g).collect();
+        let (rx, ry) = (ranks(&sub.iter().map(|r| r.1).collect::<Vec<_>>()), ranks(&sub.iter().map(|r| r.2).collect::<Vec<_>>()));
+        for (k, r) in sub.iter().enumerate() { let a = &mut agg.entry(r.0).or_insert([[0.0; 6]; 2])[g as usize]; for (j, v) in [1.0, rx[k], ry[k], rx[k] * rx[k], ry[k] * ry[k], rx[k] * ry[k]].iter().enumerate() { a[j] += v } }
+    }
+    let cor = |s: &[f64; 6]| { let n = s[0]; (s[5] - s[1] * s[2] / n) / ((s[3] - s[1] * s[1] / n) * (s[4] - s[2] * s[2] / n)).sqrt() };
+    let days: Vec<[[f64; 6]; 2]> = agg.into_values().collect();
+    let tot = |pick: &mut dyn FnMut() -> usize| { let mut a = [[0.0; 6]; 2]; for _ in 0..days.len() { let d = days[pick()]; for g in 0..2 { for j in 0..6 { a[g][j] += d[g][j] } } } a };
+    let mut i = 0;
+    let all = tot(&mut || { i += 1; i - 1 });
+    let (up, dn) = (cor(&all[1]), cor(&all[0]));
+    let mut st: Vec<f64> = (0..NB).map(|_| { let a = tot(&mut || rng.next(days.len())); cor(&a[1]) - cor(&a[0]) }).collect();
+    st.sort_by(f64::total_cmp);
+    let q = |p: f64| st[((st.len() as f64 - 1.0) * p).round() as usize];
+    let fr = |c: &dyn Fn(f64) -> bool| st.iter().filter(|x| c(**x)).count() as f64 / NB as f64;
+    [up, dn, up - dn, q(0.10), q(0.90), fr(&|x| x <= 0.0), fr(&|x| x >= 0.0)]
+}
+fn flow4(a: &[String]) {
+    let dir = &a[0];
+    let mut md = String::new();
+    let mut rng = Rng(0x9b05688c2b3e6c1f);
+    let hold = std::env::var("ZZ_HOLDOUT").is_ok();
+    writeln!(md, "# zzentry flow4 원 출력 (사전등록 docs/prereg/flow4_oi_cvd_entangled_20261209.md · e79869a1) · 엄격 10bp · 후보 = 종가 지정가 3봉 0 + 청산 5\n").unwrap();
+    let mut res: HashMap<(&str, String), ([f64; 3], [f64; 3], f64, f64)> = HashMap::new();
+    let mut pres: HashMap<(&str, usize), Vec<[f64; 7]>> = HashMap::new();
+    let mut names: Vec<String> = vec![];
+    const PC: [(usize, usize); 4] = [(12, 12), (12, 48), (48, 48), (48, 144)];
+    for sym in SYMS {
+        let fl = fl_of(load(&format!("{dir}/b5_{sym}.txt")));
+        let s = &fl.s;
+        let n = s.c.len();
+        writeln!(md, "## {sym}\n").unwrap();
+        for (cn, sig, ex, main) in fl_cells(&fl) {
+            if sym == "ETHUSDT" && main { names.push(cn.to_string()) }
+            if std::env::var("ZZ_ONLY").is_ok_and(|o| !o.split(';').any(|x| x == cn)) { continue }
+            let tr: Vec<(usize, f64, f64, Option<f64>, usize)> = sig.iter().filter_map(|&(t, sd)| fl_trade(&fl, t, sd, ex).map(|(v, c, h)| (t, sd, v, c, h))).collect();
+            let rows: Vec<(usize, f64, f64, Option<f64>)> = tr.iter().map(|t| (t.0, t.1, t.2, t.3)).collect();
+            let hold_h = mean(&tr.iter().map(|t| t.4 as f64 / 12.0).collect::<Vec<_>>());
+            let r = rep(&mut md, s, &format!("{cn} · 평균 보유 {hold_h:.1}h"), &rows, &mut |ks, lo, hi, rng| {
+                let real = mean(&ks.iter().map(|&k| rows[k].2).collect::<Vec<_>>());
+                let sides: Vec<f64> = ks.iter().map(|&k| rows[k].1).collect();
+                let lo = lo.max(TW);
+                let mut below = 0;
+                for _ in 0..NR {
+                    let v: Vec<f64> = sides.iter().filter_map(|&sd| (0..20).find_map(|_| fl_trade(&fl, lo + rng.next(hi - lo), sd, ex).map(|x| x.0))).collect();
+                    if mean(&v) < real { below += 1 }
+                }
+                100.0 * below as f64 / NR as f64
+            }, &mut rng);
+            res.insert((sym, cn.to_string()), r);
+        }
+        // 4. 예측
+        if std::env::var("ZZ_ONLY").is_ok_and(|o| !o.split(';').any(|x| x.starts_with("4-"))) { continue }
+        writeln!(md, "### 4. OI 국면별 모멘텀 IC (구간 전체 스피어만)\n\n| k | h | 구간 | 행 OI↑/OI↓ | IC OI↑ | IC OI↓ | ΔIC | 90% | p(≤0) | 상위10%−하위10% bp OI↑ · OI↓(보조) |\n|---|---|---|---|---|---|---|---|---|---|").unwrap();
+        let idx = |t: i64| s.t.partition_point(|x| *x < t);
+        for (pi, &(k, h)) in PC.iter().enumerate() {
+            let name = format!("4-k{k}-h{h}");
+            if std::env::var("ZZ_ONLY").is_ok_and(|o| !o.split(';').any(|x| x == name)) { continue }
+            let mut per = vec![];
+            for (pn, t0, t1) in periods() {
+                let (lo, hi) = (idx(t0).max(TW), idx(t1).min(n.saturating_sub(h)));
+                let rows: Vec<(i64, f64, f64, bool)> = (lo..hi).filter_map(|t| {
+                    let (x, y, d) = (s.c[t] / s.c[t - k] - 1.0, s.c[t + h] / s.c[t] - 1.0, s.oi[t] / s.oi[t - k] - 1.0);
+                    (x.is_finite() && y.is_finite() && d.is_finite() && d != 0.0).then_some((s.t[t] / DAY, x, y, d > 0.0))
+                }).collect();
+                let nu = rows.iter().filter(|r| r.3).count();
+                let v = regime_dic(&rows, &mut rng);
+                let spread = |g: bool| { let mut w: Vec<(f64, f64)> = rows.iter().filter(|r| r.3 == g).map(|r| (r.1, r.2 * 1e4)).collect(); w.sort_by(|a, b| a.0.total_cmp(&b.0)); let m = w.len() / 10; mean(&w[w.len() - m..].iter().map(|r| r.1).collect::<Vec<_>>()) - mean(&w[..m].iter().map(|r| r.1).collect::<Vec<_>>()) };
+                writeln!(md, "| {k} | {h} | {pn} | {nu}/{} | {:+.4} | {:+.4} | {:+.4} | [{:+.4}, {:+.4}] | {:.3} | {} · {} |", rows.len() - nu, v[0], v[1], v[2], v[3], v[4], v[5], fmt(spread(true)), fmt(spread(false))).unwrap();
+                per.push(v);
+            }
+            pres.insert((sym, pi), per);
+            writeln!(md).unwrap();
+        }
+        writeln!(md).unwrap();
+    }
+    let out = if hold { "zzentry_flow4_holdout.md" } else { "zzentry_flow4.md" };
+    if hold || std::env::var("ZZ_ONLY").is_ok() { std::fs::write(format!("{dir}/{out}"), &md).unwrap(); print!("{md}"); return }
+    let mut ps: Vec<(usize, f64)> = names.iter().enumerate().map(|(j, c)| (j, res[&("ETHUSDT", c.clone())].2)).map(|(j, p)| (j, if p.is_finite() { p } else { 1.0 })).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm = vec![false; names.len()];
+    for (j, (k, p)) in ps.iter().enumerate() { if *p <= 0.05 / (names.len() - j) as f64 { holm[*k] = true } else { break } }
+    writeln!(md, "## 판정 — 매매 (Holm {}칸)\n\n| 칸 | ETH 학습 | p | Holm | 대조 | 검증 | 시험 | BTC 학습 | 후보 ETH 학습·검증·시험 · BTC | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|", names.len()).unwrap();
+    for (j, c) in names.iter().enumerate() {
+        let (e, b) = (&res[&("ETHUSDT", c.clone())], &res[&("BTCUSDT", c.clone())]);
+        let strict = e.0[0] > 0.0 && holm[j] && e.3 > 95.0 && e.0[1] > 0.0 && e.0[2] > 0.0 && b.0[0] > 0.0;
+        let cand = e.1.iter().all(|x| *x > 0.0) && e.3 >= 50.0 && b.1[0] > 0.0;
+        writeln!(md, "| {c} | {} | {:.3} | {} | {:.0} | {} | {} | {} | {} · {} · {} · {} | {} | {} |", fmt(e.0[0]), e.2, if holm[j] { "생존" } else { "—" }, e.3, fmt(e.0[1]), fmt(e.0[2]), fmt(b.0[0]),
+            fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    let mut pp: Vec<(usize, f64)> = (0..PC.len()).map(|i| (i, pres[&("ETHUSDT", i)][0][5])).collect();
+    pp.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut ph = vec![false; PC.len()];
+    for (j, (k, p)) in pp.iter().enumerate() { if *p <= 0.10 / (PC.len() - j) as f64 { ph[*k] = true } else { break } }
+    let mut pn: Vec<(usize, f64)> = (0..PC.len()).map(|i| (i, pres[&("ETHUSDT", i)][0][6])).collect();
+    pn.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut nh = vec![false; PC.len()];
+    for (j, (k, p)) in pn.iter().enumerate() { if *p <= 0.10 / (PC.len() - j) as f64 { nh[*k] = true } else { break } }
+    writeln!(md, "\n## 판정 — 예측 (Holm 4칸 단측 0.10)\n\n| 칸 | ETH ΔIC 학습 [하한] · 검증 · 시험 | BTC 학습 | 부호 뒤집힘 | 엄격 | 거꾸로 | 후보 |\n|---|---|---|---|---|---|---|").unwrap();
+    for (i, &(k, h)) in PC.iter().enumerate() {
+        let (e, b) = (&pres[&("ETHUSDT", i)], &pres[&("BTCUSDT", i)]);
+        let strict = ph[i] && e[0][3] > 0.0 && e[1][2] > 0.0 && e[2][2] > 0.0 && b[0][2] > 0.0;
+        let rev = nh[i] && e[0][4] < 0.0 && e[1][2] < 0.0 && e[2][2] < 0.0 && b[0][2] < 0.0;
+        let flip = e.iter().all(|v| v[0] > 0.0 && v[1] < 0.0);
+        let cand = [e[0][2], e[1][2], e[2][2], b[0][2]].iter().all(|x| x.signum() == e[0][2].signum());
+        writeln!(md, "| 4-k{k}-h{h} | {:+.4} [{:+.4}] · {:+.4} · {:+.4} | {:+.4} | {} | {} | {} | {} |", e[0][2], e[0][3], e[1][2], e[2][2], b[0][2], if flip { "예" } else { "—" }, if strict { "✅" } else { "✗" }, if rev { "⚠️" } else { "—" },
+            if cand { format!("○ {}", if e[0][2] > 0.0 { "+" } else { "−" }) } else { "✗".into() }).unwrap();
+    }
+    std::fs::write(format!("{dir}/{out}"), &md).unwrap();
+    print!("{md}");
 }
