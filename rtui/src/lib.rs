@@ -421,7 +421,8 @@ impl Chart {
         let win = fp::Win { edge: self.view.edge(&full), panned: self.view.panned(), pan_y: self.view.pan_y };
         // 레인·OI 는 보이는 봉 시각으로만 찾는다(lane::rows · marks::liq) -- 그 시각 범위 밖 봉은 넣지 않는다(찾는 값 그대로)
         let (t0, t1) = fp::visible(full.len(), self.cfg.window, win.edge).map_or((1, 0), |(s0, s1)| full[s0..s1].iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.time), a.1.max(c.time))));
-        let vis = |t: i64| t >= t0 && t <= t1;
+        let zz_on = inp::line_on("zz"); // 지그재그는 받은 봉 전체로 꼭지를 찾는다(확대·축소에 안 바뀌게 -- lane.rs) → 레인·OI 를 거르지 않는다(보이는 봉 찾기는 그대로)
+        let vis = |t: i64| zz_on || (t >= t0 && t <= t1);
         // 8528 레인 = tfFpBars(fpBarsNow()) -- 서버 봉 그대로(형성 봉도 서버 값 · 30m/1h 면 dhl 없음)
         let tf_lane = if k > 1 { Some(view::tf_levels(&bars.iter().map(|b| (b.time, &b.levels)).collect(), bucket, k)) } else { None };
         let mut lane: HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)> = HashMap::new();

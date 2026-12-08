@@ -268,7 +268,8 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let candles = candles.to_vec();
     let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
     let dt = crate::profile::build(&g, &candles, by_time);
-    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
+    let zz_rows = if zz.is_some() { crate::lane::rows(&inp.lane, &inp.oi, full) } else { vec![] }; // 레인 지그재그 = 받은 봉 전체(확대·축소에 안 바뀌게)
+    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, (&zz_rows, s0), measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
     let (gp, gp2) = if cfg.phone { let (a, b, _) = prof_geo(&g, cfg.h_all); (Some(a), Some(b)) } else { (None, None) };
     let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };

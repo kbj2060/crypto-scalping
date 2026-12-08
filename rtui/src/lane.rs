@@ -34,7 +34,8 @@ pub fn qname(d: f64, oi: Option<f64>) -> &'static str {
 }
 
 /// (fg 캔버스 칠하기, svg 글자)
-pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Prim>, Vec<Prim>) {
+/// zz = (받은 봉 전체 행, 보이는 첫 봉 차례) -- 지그재그만 쓴다(꼭지·문턱이 보이는 창에 따라 바뀌지 않게)
+pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure: &dyn Fn(&str, f64, u16) -> f64) -> (Vec<Prim>, Vec<Prim>) {
     let (mut fg, mut svg) = (vec![], vec![]);
     if !rows.iter().any(Option::is_some) { return (fg, svg); } // 11160
     let l = Clip::Lane;
@@ -115,18 +116,26 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
         else { fg.push(rect(pts[0][0] - 1.0, pts[0][1] - 1.0, 2.0, 2.0, Col::Turnover, ta, 0.0)); }
     }
     let oi_tag = oi_line(g, rows, &cx, y0, lh, &mut fg, &mut svg);
+    let (zr, s0) = zz;
     let zz = crate::zz::cur();
     if let Some([_, zk, h]) = zz { // 지표 팝업 «지그재그»(zz.rs): 원래 선·캔들은 흐리게 · CVD·OI 를 ±h 봉 거래대금 가중으로 매끈하게 한 뒤 지그재그(문턱 = 그 보이는 봉 평균 변동 × 레인 배수) · 거래대금 자체 지그재그는 뺌(12-08 사용자)
         crate::zz::fade(&mut fg[raw0..], 0.25);
-        let cvd: Vec<Option<f64>> = dh.iter().map(|d| d.map(|d| d[1])).collect();
-        let w: Vec<f64> = rows.iter().map(|r| r.as_ref().map_or(0.0, |r| r.turn)).collect();
-        let lv: Vec<Option<f64>> = rows.iter().map(|r| r.as_ref().and_then(|r| r.lvl)).collect();
-        let (lo, hi) = lv.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(*v), m.1.max(*v))); // oi_line 과 같은 축
+        // CVD 누적은 받은 첫 봉부터 · 화면 축(보이는 첫 봉 앞까지 = 0)에 맞춰 보이는 첫 봉 앞 누적(base)을 뺀다
+        let (mut cum, mut base, mut cvd) = (0.0, 0.0, vec![]);
+        for (i, r) in zr.iter().enumerate() {
+            if i == s0 { base = cum; }
+            cvd.push(r.as_ref().map(|r| { cum += r.dhl.map_or(r.delta, |d| d[2]); cum }));
+        }
+        let cvd: Vec<Option<f64>> = cvd.into_iter().map(|v| v.map(|v| v - base)).collect();
+        let w: Vec<f64> = zr.iter().map(|r| r.as_ref().map_or(0.0, |r| r.turn)).collect();
+        let lv: Vec<Option<f64>> = zr.iter().map(|r| r.as_ref().and_then(|r| r.lvl)).collect();
+        let fx = |i: usize| g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0; // = cx(i − s0)
+        let (lo, hi) = rows.iter().flatten().filter_map(|r| r.lvl).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v))); // oi_line 과 같은 축
         let ya = |v: f64| y0 + 3.0 + (hi - v) / (hi - lo).max(1e-9) * (lh - 6.0);
         for (v, c, y) in [(&cvd, Col::Ink, &yd as &dyn Fn(f64) -> f64), (&lv, Col::Amber, &ya)] {
-            let k = crate::zz::lane_thr(v, zk); // 문턱은 원래 값의 봉 평균 변동 -- 매끈하게 한 값으로 재면 문턱도 같이 줄어 스무딩이 꼭지를 못 줄인다
+            let k = crate::zz::lane_thr(v, zk); // 문턱은 받은 봉 전체 원래 값의 봉 평균 변동 -- 매끈하게 한 값으로 재면 문턱도 같이 줄어 스무딩이 꼭지를 못 줄인다
             let v = crate::zz::smooth(v, &w, h as usize);
-            fg.extend(crate::zz::lines(&v, |_, _| k, |i, x| [cx(i), y(x)], c, 1.8, l));
+            fg.extend(crate::zz::lines(&v, |_, _| k, |i, x| [fx(i), y(x)], c, 1.8, l));
         }
     }
     // 11215-11216 범례(svg 10px · 두 tspan -- 겹 빈칸은 하나로 접힌다)
