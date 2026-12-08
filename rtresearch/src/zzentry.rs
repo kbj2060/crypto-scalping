@@ -386,6 +386,7 @@ pub fn run_cli(a: &[String]) {
         Some("r2") => r2(&a[1..]),
         Some("r3") => r3(&a[1..]),
         Some("r4") => r4(&a[1..]),
+        Some("r5") => r5(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -786,5 +787,135 @@ fn r4(a: &[String]) {
             fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
     std::fs::write(format!("{dir}/zzentry_r4.md"), &md).unwrap();
+    print!("{md}");
+}
+
+// ── 5라운드: 덜 밀리는 진입(MAE) · 1% 꼭지 손절 (docs/prereg/zigzag_entry_timing_r5_20261209.md) ──
+const R4_P: [f64; 5] = [0.443, 0.474, 0.130, 0.220, 0.474];
+struct T5 { c: usize, x: usize, side: f64, net: f64, stopped: bool, dist: f64, hold: usize }
+/// 진입 c+1 시가 · 손절 촉발값 l(롱: 저가 ≤ l 이면 min(시가, l)) 을 추세 청산보다 먼저 · 추세 청산 = 3% 다리 −s 확정 다음 시가 · 상한 7일
+fn trade5(s: &S, leg3: &[i8], c: usize, side: f64, l: f64) -> Option<T5> {
+    let (n, f) = (s.c.len(), c + 1);
+    if f >= n || !s.o[f].is_finite() { return None }
+    let e = s.o[f];
+    for t in f..(f + CAP7).min(n) {
+        if !s.c[t].is_finite() { continue }
+        if (side > 0.0 && s.l[t] <= l) || (side < 0.0 && s.h[t] >= l) {
+            let px = if side > 0.0 { s.o[t].min(l) } else { s.o[t].max(l) };
+            return Some(T5 { c, x: t, side, net: side * (px / e - 1.0) * 1e4 - 10.0, stopped: true, dist: side * (e - l) / e * 1e4, hold: t - f });
+        }
+        if leg3[t] as f64 == -side { return (t + 1 < n && s.o[t + 1].is_finite()).then(|| T5 { c, x: t + 1, side, net: side * (s.o[t + 1] / e - 1.0) * 1e4 - 10.0, stopped: false, dist: side * (e - l) / e * 1e4, hold: t + 1 - f }) }
+    }
+    let x = f + CAP7;
+    (x < n && s.o[x].is_finite()).then(|| T5 { c, x, side, net: side * (s.o[x] / e - 1.0) * 1e4 - 10.0, stopped: false, dist: side * (e - l) / e * 1e4, hold: CAP7 })
+}
+/// 진입(c+1 시가) 뒤 48봉 안 최대 역행(bp, 양수 = 밀림)
+fn mae48(s: &S, c: usize, side: f64) -> f64 {
+    let f = c + 1;
+    if f + 48 >= s.c.len() || !s.o[f].is_finite() { return f64::NAN }
+    let e = s.o[f];
+    (f..f + 48).filter(|&t| s.c[t].is_finite()).map(|t| if side > 0.0 { (e - s.l[t]) / e * 1e4 } else { (s.h[t] - e) / e * 1e4 }).fold(f64::NEG_INFINITY, f64::max)
+}
+fn rand_in_leg(leg3: &[i8], sd: f64, lo: usize, hi: usize, rng: &mut Rng) -> Option<usize> { (0..1000).map(|_| lo + rng.next(hi - lo)).find(|&r| leg3[r] as f64 == sd) }
+fn rnd5(s: &S, leg3: &[i8], sel: &[&T5], lo: usize, hi: usize, rng: &mut Rng) -> f64 {
+    let real = mean(&sel.iter().map(|t| t.net).collect::<Vec<_>>());
+    let nl = sel.iter().filter(|t| t.side > 0.0).count();
+    let mut below = 0;
+    for _ in 0..NR {
+        let v: Vec<f64> = (0..sel.len()).filter_map(|k| {
+            let sd = if k < nl { 1.0 } else { -1.0 };
+            let r = rand_in_leg(leg3, sd, lo, hi, rng)?;
+            let e = *s.o.get(r + 1)?;
+            trade5(s, leg3, r, sd, e * (1.0 - sd * sel[rng.next(sel.len())].dist / 1e4)).map(|t| t.net)
+        }).collect();
+        if mean(&v) < real { below += 1 }
+    }
+    100.0 * below as f64 / NR as f64
+}
+fn r5(a: &[String]) {
+    let dir = &a[0];
+    let mut md = String::new();
+    let mut rng = Rng(0x6a09e667f3bcc909);
+    writeln!(md, "# zzentry r5 원 출력 (사전등록 docs/prereg/zigzag_entry_timing_r5_20261209.md · b357348a) · 팔 B · 3% 다리 · 1% 꼭지 손절(5bp 너머)\n").unwrap();
+    let names = ["R5-2 첫 눌림 + 꼭지 손절", "R5-3 첫 눌림 ∩ CVD·OI + 꼭지 손절", "R5-4 모든 눌림 한 포지션 + 꼭지 손절", "R5-5 R5-4 ∩ CVD·OI"];
+    let mut res: HashMap<(&str, &str), ([f64; 3], [f64; 3], f64, f64)> = HashMap::new();
+    let mut mae_rows = vec![];
+    for sym in SYMS {
+        let s = load(&format!("{dir}/b5_{sym}.txt"));
+        let z = zigs(&s, Arm::B);
+        let leg3 = leg3_of(&s, &z);
+        let idx = |t: i64| s.t.partition_point(|x| *x < t);
+        let sg = segs(&leg3);
+        let co = |c: usize, sd: f64| z.leg_cvd[c] as f64 == sd && z.leg_oi[c] == 1;
+        let sd_of = |q: &Pv| if q.hi { -1.0 } else { 1.0 };
+        let trig = |q: &Pv| q.y * (1.0 - sd_of(q) * 5e-4);
+        writeln!(md, "## {sym}\n").unwrap();
+        // R5-1 MAE: 다리 안 첫 1% 눌림 vs 같은 다리 무작위(20배)
+        let firsts: Vec<(usize, f64)> = sg.iter().filter_map(|&(a, b, sd)| z.price.iter().find(|q| q.c >= a && q.c < b && sd_of(q) == sd).map(|q| (q.c, sd))).collect();
+        for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+            if sym == "BTCUSDT" && pi > 0 { break }
+            let (lo, hi) = (idx(*t0), idx(*t1));
+            let act: Vec<f64> = firsts.iter().filter(|e| e.0 >= lo && e.0 < hi).map(|&(c, sd)| mae48(&s, c, sd)).filter(|x| x.is_finite()).collect();
+            let nl = firsts.iter().filter(|e| e.0 >= lo && e.0 < hi && e.1 > 0.0).count();
+            let rnd: Vec<f64> = (0..act.len() * 20).filter_map(|k| { let sd = if k % act.len().max(1) < nl { 1.0 } else { -1.0 }; rand_in_leg(&leg3, sd, lo, hi.saturating_sub(50), &mut rng).map(|r| mae48(&s, r, sd)) }).filter(|x| x.is_finite()).collect();
+            let d0 = median(&act) - median(&rnd);
+            let mut bs: Vec<f64> = (0..NB).map(|_| median(&(0..act.len()).map(|_| act[rng.next(act.len())]).collect::<Vec<_>>()) - median(&(0..rnd.len()).map(|_| rnd[rng.next(rnd.len())]).collect::<Vec<_>>())).collect();
+            bs.sort_by(f64::total_cmp);
+            let up90 = bs[(NB as f64 * 0.9) as usize];
+            mae_rows.push(format!("| {sym} | {pn} | {} | {:.0} | {} | {:.0} | {} | {} |", act.len(), median(&act), rnd.len(), median(&rnd), fmt(d0), fmt(up90)));
+        }
+        for (ci, cn) in names.iter().enumerate() {
+            let ok = |q: &Pv| ci % 2 == 0 || co(q.c, sd_of(q));
+            let tr: Vec<T5> = if ci < 2 {
+                sg.iter().filter_map(|&(a, b, sd)| z.price.iter().find(|q| q.c >= a && q.c < b && sd_of(q) == sd && ok(q)).and_then(|q| trade5(&s, &leg3, q.c, sd, trig(q)))).collect()
+            } else {
+                let mut out: Vec<T5> = vec![];
+                let mut free = 0;
+                for q in &z.price {
+                    let sd = sd_of(q);
+                    if q.c < free || leg3[q.c] as f64 != sd || !ok(q) { continue }
+                    if let Some(t) = trade5(&s, &leg3, q.c, sd, trig(q)) { free = t.x + 1; out.push(t) }
+                }
+                out
+            };
+            writeln!(md, "### {cn}\n\n| 구간 | 건수 | 롱/숏 | 승률 | 평균 bp | 95% | p | 후보(지정가 진입 0) | 대조(같은 다리·같은 손절 거리) | 손절 비율 | 손절 거리 bp | 보유 h | 롱만 | 숏만 | 일 손익 | MDD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+            let r = res.entry((sym, cn)).or_insert(([f64::NAN; 3], [f64::NAN; 3], f64::NAN, f64::NAN));
+            for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+                let (lo, hi) = (idx(*t0), idx(*t1));
+                let days: Vec<i64> = (t0 / DAY..t1 / DAY).collect();
+                let sel: Vec<&T5> = tr.iter().filter(|t| t.c >= lo && t.c < hi).collect();
+                if sel.is_empty() { writeln!(md, "| {pn} | 0 | | | | | | | | | | | | | | |").unwrap(); continue }
+                let net: Vec<f64> = sel.iter().map(|t| t.net).collect();
+                let (m, c95, p) = boot(&sel.iter().map(|t| (s.t[t.c] / DAY, t.net)).collect::<Vec<_>>(), &days, &mut rng);
+                let q = rnd5(&s, &leg3, &sel, lo, hi, &mut rng);
+                // ponytail: 후보 = 진입 비용 5bp 만 뺌(지정가 진입 체결 시뮬 생략 · 손절·추세 청산은 시장가 그대로) -- 엄격보다 5bp 높은 상한
+                let cand = mean(&net) + 5.0;
+                let nl = sel.iter().filter(|t| t.side > 0.0).count();
+                let sm = |sd: f64| mean(&sel.iter().filter(|t| t.side == sd).map(|t| t.net).collect::<Vec<_>>());
+                writeln!(md, "| {pn} | {} | {nl}/{} | {:.0}% | {} | [{}, {}] | {p:.3} | {} | {q:.0} | {:.0}% | {:.0} | {:.1} | {} | {} | {} | {:.0} |",
+                    sel.len(), sel.len() - nl, 100.0 * net.iter().filter(|x| **x > 0.0).count() as f64 / net.len() as f64, fmt(m), fmt(c95[0]), fmt(c95[1]), fmt(cand),
+                    100.0 * sel.iter().filter(|t| t.stopped).count() as f64 / sel.len() as f64, median(&sel.iter().map(|t| t.dist).collect::<Vec<_>>()),
+                    mean(&sel.iter().map(|t| t.hold as f64 / 12.0).collect::<Vec<_>>()), fmt(sm(1.0)), fmt(sm(-1.0)), fmt(net.iter().sum::<f64>() / days.len() as f64), mdd(&net)).unwrap();
+                r.0[pi] = m; r.1[pi] = cand;
+                if pi == 0 { r.2 = p; r.3 = q; }
+            }
+            writeln!(md).unwrap();
+        }
+    }
+    writeln!(md, "## R5-1 MAE (48봉 안 최대 역행 중앙값 bp · 작을수록 덜 밀림) — 다리 안 첫 1% 눌림 vs 같은 다리 무작위\n\n| 자산 | 구간 | 눌림 건 | 눌림 MAE | 무작위 건 | 무작위 MAE | 차이 | 90% 상한 |\n|---|---|---|---|---|---|---|---|\n{}\n", mae_rows.join("\n")).unwrap();
+    let mut ps: Vec<(Option<&str>, f64)> = R1_P.iter().chain(R2_P.iter()).chain(R3_P.iter()).chain(R4_P.iter()).map(|p| (None, *p)).chain(names.iter().map(|c| (Some(*c), res[&("ETHUSDT", *c)].2))).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm: Vec<&str> = vec![];
+    for (j, (c, p)) in ps.iter().enumerate() { if *p <= 0.05 / (ps.len() - j) as f64 { if let Some(c) = c { holm.push(c) } } else { break } }
+    writeln!(md, "## 판정 (매매 칸 · 누적 Holm {}칸 + R5-1 1칸 = 32)\n\n| 칸 | ETH 학습 | p | Holm | 대조 분위 | 검증 | 시험 | BTC 학습 | 후보 ETH 학습·검증·시험 · BTC | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|", ps.len()).unwrap();
+    for c in &names {
+        let (e, b) = (&res[&("ETHUSDT", *c)], &res[&("BTCUSDT", *c)]);
+        let h = holm.contains(c);
+        let strict = e.0[0] > 0.0 && h && e.3 > 95.0 && e.0[1] > 0.0 && e.0[2] > 0.0 && b.0[0] > 0.0;
+        let cand = e.1.iter().all(|x| *x > 0.0) && e.3 >= 50.0 && b.1[0] > 0.0;
+        writeln!(md, "| {c} | {} | {:.3} | {} | {:.0} | {} | {} | {} | {} · {} · {} · {} | {} | {} |", fmt(e.0[0]), e.2, if h { "생존" } else { "—" }, e.3, fmt(e.0[1]), fmt(e.0[2]), fmt(b.0[0]),
+            fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{dir}/zzentry_r5.md"), &md).unwrap();
     print!("{md}");
 }
