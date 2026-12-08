@@ -84,12 +84,15 @@ pub fn trend_payload_n(c: &[f64], ct: &[i64], sn: usize) -> V {
 fn api_trend(cfg: &Config, req: &Req) -> Resp {
     let asset = req.q("asset").filter(|a| !a.is_empty()).unwrap_or("eth").to_lowercase();
     let Some(sym) = market_symbol(&asset) else { return http_exc(400, Some("unsupported_asset"), &[]) };
-    let (c, a) = (cfg.clone(), asset.clone());
-    let r = cfg.swr.get(&format!("trend_{asset}_1d"), 300.0, 600.0, Arc::new(move || {
+    // 12-08 rtui 지표 팝업에서 사용자가 바꾼 일봉 SMA 길이(&sma=N · 2..=100 · 일봉 120개 중 마감봉) -- 없으면 자산별 기본(sma_days)
+    let sn = match req.q("sma") { None => sma_days(&asset), Some(t) => match t.parse::<usize>() { Ok(n) if (2..=100).contains(&n) => n, _ => return http_exc(400, Some("bad_sma"), &[]) } };
+    let key = if sn == sma_days(&asset) { format!("trend_{asset}_1d") } else { format!("trend_{asset}_1d_s{sn}") };
+    let c = cfg.clone();
+    let r = cfg.swr.get(&key, 300.0, 600.0, Arc::new(move || {
         let raw = klines(&c, &format!("symbol={sym}&interval=1d&limit=120"), "trend_upstream_error")?;
         let now_ms = (c.now)() * 1000.0;
         let done: Vec<&Value> = raw.iter().filter(|r| (r[6].as_i64().unwrap_or(i64::MAX) as f64) < now_ms).collect();
-        Ok(trend_payload_n(&done.iter().map(|r| f64_of(&r[4])).collect::<Vec<_>>(), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>(), sma_days(&a)))
+        Ok(trend_payload_n(&done.iter().map(|r| f64_of(&r[4])).collect::<Vec<_>>(), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>(), sn))
     }));
     // 원본 except Exception → {"ok": False, "reason": f"{type}: {exc}"}
     Resp::json(&r.unwrap_or_else(|PyErr(m)| json!({"ok": false, "reason": m})))
