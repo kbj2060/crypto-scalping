@@ -22,7 +22,7 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
 
 /// 서버 연결: 접착 + 마지막 500ms 박자(웹 접착의 setInterval(tick, 500))
 struct Live { glue: glue::Glue, at: f64, /** 주문 층용 계좌를 마지막으로 물은 시각 */ acct_at: f64 }
-struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32, /** 지문을 기다리는 주문 방향 · 누른 시각 */ ask: Option<(&'static str, f64)>, /** PC 창·시험: 지문 대신(RTAPP_ORD 를 주고 띄웠을 때만 주문 층이 열린다) */ pc_ord: bool, /** 글 칸을 쓰는 동안 화면 키보드가 가진 글(지난 장) */ #[allow(dead_code)] ime: Option<String> }
+struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32, /** 지문을 기다리는 주문 방향 · 누른 시각 */ ask: Option<(&'static str, f64)>, /** PC 창·시험: 지문 대신(RTAPP_ORD 를 주고 띄웠을 때만 주문 층이 열린다) */ pc_ord: bool, /** 받은 새 판을 설치 화면에 못 넘겼다(칩 글) */ inst_fail: bool, /** 글 칸을 쓰는 동안 화면 키보드가 가진 글(지난 장) */ #[allow(dead_code)] ime: Option<String> }
 
 /// 화면 키보드의 글이 prev → cur 로 바뀌었을 때 글 칸에 줄 것: (지울 글자 수, 넣을 글). 한글 조합(ㅎ → 하 → 한)은 끝 글자가 바뀌므로 지우고 다시 넣는다
 #[allow(dead_code)]
@@ -54,8 +54,8 @@ impl App {
         // 새 판(설계 §5): 있으면 머리 줄 칩 → 누르면 받기 → 다 받으면 시스템 설치 화면(취소하면 칩이 남아 다시 누를 수 있다)
         l.glue.upd_check(now);
         if std::mem::take(&mut self.ph.want_upd) { l.glue.upd_get(data_dir()); }
-        if let glue::Upd::Ready(p) = &l.glue.upd { install(p); l.glue.upd = glue::Upd::New; }
-        self.ph.upd = match l.glue.upd { glue::Upd::New => Some("새 판 설치"), glue::Upd::Loading => Some("새 판 받는 중…"), glue::Upd::Fail => Some("받기 실패 · 다시"), _ => None };
+        if let glue::Upd::Ready(p) = &l.glue.upd { self.inst_fail = !install(p); l.glue.upd = glue::Upd::New; }
+        self.ph.upd = match l.glue.upd { glue::Upd::New if self.inst_fail => Some("설치 화면 실패 · 다시"), glue::Upd::New => Some("새 판 설치"), glue::Upd::Loading => Some("새 판 받는 중…"), glue::Upd::Fail => Some("받기 실패 · 다시"), _ => None };
         for ev in l.glue.poll() {
             match ev {
                 glue::Ev::Get { at, kind, body } => rtui::route(match at { 0 => &mut *main, 1..=3 => &mut side[at - 1], _ => &mut tabs[(at - 4).min(3)] }, &kind, body.as_deref(), now),
@@ -235,7 +235,7 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     rtui::ord::disable(); // 새 앱 = 잠긴 채(주문 층은 스레드 전역)
     rtui::ordui::set_pt(if cfg!(target_os = "android") { "touch" } else { "mouse" }); // 터치 규칙: 진입 두 번 확인 · 실주문 선은 0.25초 누른 뒤 끌기
-    App { ph, live, shot, frames: 0, ime: None, ask: None, pc_ord: cfg!(not(target_os = "android")) && std::env::var_os("RTAPP_ORD").is_some() }
+    App { ph, live, shot, frames: 0, ime: None, ask: None, inst_fail: false, pc_ord: cfg!(not(target_os = "android")) && std::env::var_os("RTAPP_ORD").is_some() }
 }
 
 /// 1단 · 휴대폰 기하(옆 기둥은 아래 칸 · 좌우 여백 0)
@@ -300,9 +300,9 @@ fn data_dir() -> std::path::PathBuf {
     std::env::temp_dir()
 }
 /// 받은 APK 를 시스템 설치 화면에 넘긴다: FileProvider 주소(manifest «dev.tradingroom.m0.apk») + Intent VIEW. 설치를 누르는 것은 사용자(안드로이드가 조용한 설치를 막는다)
-/// 실패는 조용히 넘긴다(칩이 남아 다시 누를 수 있다) · 폰 실기 확인 전
+/// 실패 = false → 칩 글이 «설치 화면 실패»(조용히 넘기면 눌러도 아무 일이 없어 보인다 -- 12-08) · 폰 실기 확인 전
 #[cfg(target_os = "android")]
-fn install(path: &std::path::Path) {
+fn install(path: &std::path::Path) -> bool {
     use jni::{JValue, jni_sig, jni_str, objects::JObject};
     fn go(env: &mut jni::Env, act: &JObject, path: &str) -> jni::errors::Result<()> {
         let p = env.new_string(path)?;
@@ -319,16 +319,17 @@ fn install(path: &std::path::Path) {
         env.call_method(act, jni_str!("startActivity"), jni_sig!("(Landroid/content/Intent;)V"), &[JValue::Object(&it)])?;
         Ok(())
     }
-    let Some(app) = APP.get() else { return };
+    let Some(app) = APP.get() else { return false };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+    vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
         let act = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        if go(env, &act, &path.to_string_lossy()).is_err() { env.exception_clear(); } // 걸린 예외를 두면 다음 JNI 호출에서 앱이 죽는다
-        Ok(())
-    });
+        let ok = go(env, &act, &path.to_string_lossy()).is_ok();
+        if !ok { env.exception_clear(); } // 걸린 예외를 두면 다음 JNI 호출에서 앱이 죽는다
+        Ok(ok)
+    }).unwrap_or(false)
 }
 #[cfg(not(target_os = "android"))]
-fn install(_: &std::path::Path) {}
+fn install(_: &std::path::Path) -> bool { true }
 
 fn options() -> eframe::NativeOptions {
     eframe::NativeOptions {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 새 판 APK(앱 files 폴더의 rtapp.apk)만 설치 화면에 내준다 -->
+<!-- 새 판 APK(앱 files 폴더의 rtapp.apk)를 설치 화면에 내준다. path 는 폴더여야 한다: 파일 이름을 적으면 getUriForFile 이 예외를 던져 설치 화면이 안 뜬다(12-08) -->
 <paths>
-    <files-path name="apk" path="rtapp.apk" />
+    <files-path name="apk" path="." />
 </paths>
