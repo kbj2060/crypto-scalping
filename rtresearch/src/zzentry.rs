@@ -173,7 +173,7 @@ fn vwma(c: &[f64], v: &[f64], n: usize) -> Vec<Option<f64>> {
 /// 팔: 평균 가중 (A = 거래량·거래대금 · B = 동일 · C = 평균 없음 n 1)
 #[derive(Clone, Copy, PartialEq)]
 enum Arm { A, B, C }
-struct Z { price: Vec<Pv>, cvd: Vec<Option<f64>>, leg_cvd: Vec<i8>, leg_oi: Vec<i8>, vw: Vec<Option<f64>>, pv_cvd: Vec<Pv>, leg_price: Vec<i8> }
+struct Z { price: Vec<Pv>, cvd: Vec<Option<f64>>, leg_cvd: Vec<i8>, leg_oi: Vec<i8>, vw: Vec<Option<f64>>, pv_cvd: Vec<Pv>, leg_price: Vec<i8>, ap: Vec<f64> }
 fn zigs(s: &S, arm: Arm) -> Z {
     let n = s.c.len();
     let (na, ones) = (if arm == Arm::C { 1 } else { N_AVG }, vec![1.0; n]);
@@ -195,7 +195,7 @@ fn zigs(s: &S, arm: Arm) -> Z {
     let lane = |v: &[Option<f64>]| { let k = lane_thr(v, LANE_K, LANE_N); zz(v, &smooth(v, wl, na), na, |i, _| k[i]) };
     let oi = opt(&s.oi);
     let pv_cvd = lane(&cvd);
-    Z { leg_cvd: legs(&pv_cvd, n), leg_oi: legs(&lane(&oi), n), cvd, leg_price: legs(&price, n), price, vw: vwma(&s.c, &s.v, VW), pv_cvd }
+    Z { leg_cvd: legs(&pv_cvd, n), leg_oi: legs(&lane(&oi), n), cvd, leg_price: legs(&price, n), price, vw: vwma(&s.c, &s.v, VW), pv_cvd, ap }
 }
 /// 한 거래
 #[derive(Clone)]
@@ -384,6 +384,7 @@ pub fn run_cli(a: &[String]) {
         Some("build") => build(&a[1..]),
         Some("run") => run(&a[1..]),
         Some("r2") => r2(&a[1..]),
+        Some("r3") => r3(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -559,5 +560,130 @@ fn r2(a: &[String]) {
             fmt(v.cand[0]), fmt(v.cand[1]), fmt(v.cand[2]), fmt(v.btc_cand), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
     std::fs::write(format!("{dir}/zzentry_r2.md"), &md).unwrap();
+    print!("{md}");
+}
+
+// ── 3라운드: 큰 추세 안 눌림 진입 + 추세 청산 (docs/prereg/zigzag_entry_timing_r3_20261209.md) ──
+const CAP7: usize = 2016;
+const R2_P: [f64; 7] = [0.204, 0.101, 0.470, 0.359, 0.329, 0.826, 0.000];
+#[derive(Clone, Copy, PartialEq)]
+enum Ex { Leg3, VwmaX, Fix(usize) }
+/// 청산 실행 봉(시가) x: 봉 f 부터 살펴 조건이 처음 맞는 봉 t → t+1 · 상한 f+CAP7
+fn exit_at(s: &S, z: &Z, leg3: &[i8], ex: Ex, f: usize, side: f64) -> Option<usize> {
+    let n = s.c.len();
+    let x = match ex {
+        Ex::Fix(h) => f + h,
+        _ => (f..(f + CAP7).min(n)).find(|&t| match ex { Ex::Leg3 => leg3[t] as f64 == -side, _ => z.vw[t].is_some_and(|v| side * (s.c[t] - v) < 0.0) }).map_or(f + CAP7, |t| t + 1),
+    };
+    (x < n && s.o[x].is_finite()).then_some(x)
+}
+struct T3 { c: usize, f: usize, x: usize, side: f64, net: f64, cand: Option<f64>, raw: f64 }
+fn eval3(s: &S, z: &Z, leg3: &[i8], evs: &[(usize, f64)], ex: Ex) -> Vec<T3> {
+    let n = s.c.len();
+    evs.iter().filter_map(|&(c, side)| {
+        let f = c + 1;
+        if f >= n || !s.o[f].is_finite() { return None }
+        let x = exit_at(s, z, leg3, ex, f, side)?;
+        let raw = side * (s.o[x] / s.o[f] - 1.0) * 1e4;
+        let cand = (c + 1..=(c + 3).min(n - 1)).find(|&g| touch(s, g, side, s.c[c])).and_then(|g| exit_at(s, z, leg3, ex, g, side).map(|x2| side * (s.o[x2] / s.c[c] - 1.0) * 1e4 - 5.0));
+        Some(T3 { c, f, x, side, net: raw - 10.0, cand, raw })
+    }).collect()
+}
+fn rnd3(s: &S, z: &Z, leg3: &[i8], sel: &[&T3], ex: Ex, lo: usize, hi: usize, rng: &mut Rng) -> f64 {
+    let real = mean(&sel.iter().map(|t| t.net).collect::<Vec<_>>());
+    let nl = sel.iter().filter(|t| t.side > 0.0).count();
+    let mut below = 0;
+    for _ in 0..NR {
+        let ev: Vec<(usize, f64)> = (0..sel.len()).map(|k| (lo + rng.next(hi - lo), if k < nl { 1.0 } else { -1.0 })).collect();
+        let v: Vec<f64> = eval3(s, z, leg3, &ev, ex).iter().map(|t| t.net).collect();
+        if mean(&v) < real { below += 1 }
+    }
+    100.0 * below as f64 / NR as f64
+}
+fn r3_cells(s: &S, z: &Z, leg3: &[i8]) -> Vec<(&'static str, Vec<(usize, f64)>, Ex)> {
+    let n = s.c.len();
+    let sd = |q: &Pv| if q.hi { -1.0 } else { 1.0 };
+    let piv: Vec<(usize, f64)> = z.price.iter().map(|q| (q.c, sd(q))).collect();
+    let co = |c: usize, side: f64| z.leg_cvd[c] as f64 == side && z.leg_oi[c] == 1;
+    let vtr = |c: usize, side: f64| c >= 12 && t_plus(s, z, c, side) && match (z.vw[c], z.vw[c - 12]) { (Some(a), Some(b)) => side * (a - b) > 0.0, _ => false };
+    let f = |p: &dyn Fn(usize, f64) -> bool| piv.iter().copied().filter(|&(c, sd)| p(c, sd)).collect::<Vec<_>>();
+    // 돌파: 마지막 확정 1% 고점(저점) 값 -- 봉 c 까지 확정된 것
+    let (mut hi_y, mut lo_y) = (vec![f64::NAN; n], vec![f64::NAN; n]);
+    let (mut h, mut l, mut k) = (f64::NAN, f64::NAN, 0);
+    for t in 0..n {
+        while k < z.price.len() && z.price[k].c <= t { if z.price[k].hi { h = z.price[k].y } else { l = z.price[k].y } k += 1; }
+        hi_y[t] = h; lo_y[t] = l;
+    }
+    let brk: Vec<(usize, f64)> = (1..n).filter_map(|c| {
+        if !s.c[c].is_finite() || !s.c[c - 1].is_finite() { return None }
+        let side = if s.c[c] > hi_y[c - 1] && s.c[c - 1] <= hi_y[c - 1] { 1.0 } else if s.c[c] < lo_y[c - 1] && s.c[c - 1] >= lo_y[c - 1] { -1.0 } else { return None };
+        co(c, side).then_some((c, side))
+    }).collect();
+    vec![
+        ("R3-1 3% 다리 안 1% 눌림 → 3% 꺾임 청산", f(&|c, sd| leg3[c] as f64 == sd), Ex::Leg3),
+        ("R3-2 R3-1 ∩ CVD·OI", f(&|c, sd| leg3[c] as f64 == sd && co(c, sd)), Ex::Leg3),
+        ("R3-3 VWMA 추세 안 1% 눌림 → VWMA 반대편 청산", f(&|c, sd| vtr(c, sd)), Ex::VwmaX),
+        ("R3-4 R3-3 ∩ CVD·OI", f(&|c, sd| vtr(c, sd) && co(c, sd)), Ex::VwmaX),
+        ("R3-5 1% 꼭지 돌파 ∩ CVD·OI → VWMA 반대편 청산", brk, Ex::VwmaX),
+        ("R3-6 S2 12시간", f(&|c, sd| tco(s, z, c, sd)), Ex::Fix(144)),
+    ]
+}
+fn r3(a: &[String]) {
+    let dir = &a[0];
+    let mut md = String::new();
+    let mut rng = Rng(0x853c49e6748fea9b);
+    writeln!(md, "# zzentry r3 원 출력 (사전등록 docs/prereg/zigzag_entry_timing_r3_20261209.md · 4f6e38ff) · 팔 B · 진입 c+1 시가 · 청산 신호 다음 봉 시가\n").unwrap();
+    let mut res: HashMap<(&str, &str), ([f64; 3], [f64; 3], f64, f64)> = HashMap::new();
+    let mut names = vec![];
+    for sym in SYMS {
+        let s = load(&format!("{dir}/b5_{sym}.txt"));
+        let z = zigs(&s, Arm::B);
+        let raw = opt(&s.c);
+        let leg3 = legs(&zz(&raw, &smooth(&raw, &vec![1.0; s.c.len()], N_AVG), N_AVG, |i, x| z.ap[i].max(0.03) * x), s.c.len());
+        let idx = |t: i64| s.t.partition_point(|x| *x < t);
+        writeln!(md, "## {sym} · 3% 다리 바뀜 {}\n", leg3.windows(2).filter(|w| w[0] != w[1]).count()).unwrap();
+        for (cn, evs, ex) in r3_cells(&s, &z, &leg3) {
+            if sym == "ETHUSDT" { names.push(cn) }
+            writeln!(md, "### {cn}\n\n| 구간 | 건수(/일) | 롱/숏 | 겹친 건 | 승률 | 평균 bp | 95% | p | 후보(건) | 무작위 | 보유 h | 롱만 | 숏만 | 모델−롱 | 모델−숏 | 일 손익 bp | MDD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+            let r = res.entry((sym, cn)).or_insert(([f64::NAN; 3], [f64::NAN; 3], f64::NAN, f64::NAN));
+            for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+                let (lo, hi) = (idx(*t0), idx(*t1));
+                let days: Vec<i64> = (t0 / DAY..t1 / DAY).collect();
+                let pe: Vec<(usize, f64)> = evs.iter().copied().filter(|e| e.0 >= lo && e.0 < hi).collect();
+                let tr = eval3(&s, &z, &leg3, &pe, ex);
+                let sel: Vec<&T3> = tr.iter().collect();
+                if sel.is_empty() { writeln!(md, "| {pn} | 0 | | | | | | | | | | | | | | | |").unwrap(); continue }
+                let net: Vec<f64> = sel.iter().map(|t| t.net).collect();
+                let (m, ci, p) = boot(&sel.iter().map(|t| (s.t[t.c] / DAY, t.net)).collect::<Vec<_>>(), &days, &mut rng);
+                let cand: Vec<f64> = sel.iter().filter_map(|t| t.cand).collect();
+                let q = rnd3(&s, &z, &leg3, &sel, ex, lo, hi, &mut rng);
+                let nl = sel.iter().filter(|t| t.side > 0.0).count();
+                let ov = sel.iter().enumerate().filter(|(k, t)| sel[..*k].iter().any(|u| u.side == t.side && u.x > t.f)).count();
+                let sm = |sd: f64| mean(&sel.iter().filter(|t| t.side == sd).map(|t| t.net).collect::<Vec<_>>());
+                writeln!(md, "| {pn} | {} ({:.2}) | {nl}/{} | {ov} | {:.0}% | {} | [{}, {}] | {p:.3} | {} ({}) | {q:.0} | {:.1} | {} | {} | {} | {} | {} | {:.0} |",
+                    sel.len(), sel.len() as f64 / days.len() as f64, sel.len() - nl, 100.0 * net.iter().filter(|x| **x > 0.0).count() as f64 / net.len() as f64,
+                    fmt(m), fmt(ci[0]), fmt(ci[1]), fmt(mean(&cand)), cand.len(), mean(&sel.iter().map(|t| (t.x - t.f) as f64 / 12.0).collect::<Vec<_>>()), fmt(sm(1.0)), fmt(sm(-1.0)),
+                    fmt(mean(&sel.iter().map(|t| t.raw * (1.0 - t.side)).collect::<Vec<_>>())), fmt(mean(&sel.iter().map(|t| t.raw * (1.0 + t.side)).collect::<Vec<_>>())),
+                    fmt(net.iter().sum::<f64>() / days.len() as f64), mdd(&net)).unwrap();
+                r.0[pi] = m; r.1[pi] = mean(&cand);
+                if pi == 0 { r.2 = p; r.3 = q; }
+            }
+            writeln!(md).unwrap();
+        }
+    }
+    let mut ps: Vec<(Option<&str>, f64)> = R1_P.iter().chain(R2_P.iter()).map(|p| (None, *p)).chain(names.iter().map(|c| (Some(*c), res[&("ETHUSDT", *c)].2))).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm: Vec<&str> = vec![];
+    for (j, (c, p)) in ps.iter().enumerate() { if *p <= 0.05 / (ps.len() - j) as f64 { if let Some(c) = c { holm.push(c) } } else { break } }
+    writeln!(md, "## 판정 (누적 Holm {}칸)\n\n| 칸 | ETH 학습 | p | Holm | 무작위 | 검증 | 시험 | BTC 학습 | 후보 ETH 학습·검증·시험 · BTC | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|", ps.len()).unwrap();
+    for c in &names {
+        let (e, b) = (&res[&("ETHUSDT", *c)], &res[&("BTCUSDT", *c)]);
+        let h = holm.contains(c);
+        let strict = e.0[0] > 0.0 && h && e.3 > 95.0 && e.0[1] > 0.0 && e.0[2] > 0.0 && b.0[0] > 0.0;
+        let cand = e.1.iter().all(|x| *x > 0.0) && e.3 >= 50.0 && b.1[0] > 0.0;
+        writeln!(md, "| {c} | {} | {:.3} | {} | {:.0} | {} | {} | {} | {} · {} · {} · {} | {} | {} |", fmt(e.0[0]), e.2, if h { "생존" } else { "—" }, e.3, fmt(e.0[1]), fmt(e.0[2]), fmt(b.0[0]),
+            fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{dir}/zzentry_r3.md"), &md).unwrap();
     print!("{md}");
 }
