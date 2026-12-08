@@ -43,16 +43,27 @@ pub fn pivots(v: &[Option<f64>], thr: impl Fn(usize, f64) -> f64) -> (Vec<(usize
     (out, match trend { 1 => Some(hi), -1 => Some(lo), _ => None })
 }
 
-/// 꼭지 → 선(확정 = 실선 · 마지막 확정 꼭지 → 진행 극값 → 마지막 값 = 점선) · xy(i, 값) = 화면 좌표
+/// 12-08 사용자 «스무딩 = 직선이 아니라 곡선»: 꼭지 사이를 반 코사인으로(꼭지에서 기울기 0 -- 고점·저점이 둥근 물결 · 꼭지를 넘치지 않는다) · 화면 3px 마다 한 점(조각당 64 상한)
+fn curve(p: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out = vec![p[0]];
+    for w in p.windows(2) {
+        let ([x0, y0], [x1, y1]) = (w[0], w[1]);
+        let n = ((x1 - x0).abs() / 3.0).ceil().clamp(1.0, 64.0) as usize;
+        out.extend((1..=n).map(|k| { let t = k as f64 / n as f64; [x0 + (x1 - x0) * t, y0 + (y1 - y0) * (1.0 - (std::f64::consts::PI * t).cos()) / 2.0] }));
+    }
+    out
+}
+
+/// 꼭지 → 곡선(확정 = 실선 · 마지막 확정 꼭지 → 진행 극값 → 마지막 값 = 점선) · xy(i, 값) = 화면 좌표
 pub fn lines(v: &[Option<f64>], thr: impl Fn(usize, f64) -> f64, xy: impl Fn(usize, f64) -> [f64; 2], c: Col, lw: f64, clip: Clip) -> Vec<Prim> {
     let (piv, ext) = pivots(v, thr);
     let Some(&last_piv) = piv.last() else { return vec![] };
     let mut out = vec![];
-    if piv.len() > 1 { out.push(Prim::Line { pts: piv.iter().map(|&(i, y)| xy(i, y)).collect(), c, a: 0.95, lw, dash: None, clip }); }
+    if piv.len() > 1 { out.push(Prim::Line { pts: curve(&piv.iter().map(|&(i, y)| xy(i, y)).collect::<Vec<_>>()), c, a: 0.95, lw, dash: None, clip }); }
     let last = v.iter().enumerate().rev().find_map(|(i, x)| x.filter(|x| x.is_finite()).map(|x| (i, x)));
     let mut tail = vec![xy(last_piv.0, last_piv.1)];
     for (i, y) in ext.into_iter().chain(last) { let p = xy(i, y); if *tail.last().unwrap() != p { tail.push(p); } }
-    if tail.len() > 1 { out.push(Prim::Line { pts: tail, c, a: 0.8, lw, dash: Some(4.0), clip }); }
+    if tail.len() > 1 { out.push(Prim::Line { pts: curve(&tail), c, a: 0.8, lw, dash: Some(4.0), clip }); }
     out
 }
 
@@ -86,10 +97,14 @@ mod t {
         assert_eq!(e, Some((7, 101.0)));
         // 문턱 3% 면 전체 폭 2.2% 라 꼭지가 없다(양성 대조 -- 문턱이 판정에 들어간다)
         assert_eq!(pivots(&v, |_, s| 0.03 * s), (vec![], None));
-        // 선: 확정 3점 실선 + 점선(99 → 101)
-        let l = lines(&v, |_, s| 0.01 * s, |i, y| [i as f64, y], Col::Ink, 2.0, Clip::Plot);
-        assert!(matches!(&l[0], Prim::Line { pts, dash: None, .. } if pts.len() == 3));
-        assert!(matches!(&l[1], Prim::Line { pts, dash: Some(_), .. } if pts == &vec![[5.0, 99.0], [7.0, 101.0]]));
+        // 선: 확정 3꼭지 실선 곡선 + 점선(99 → 101) -- 곡선은 꼭지를 지나고 · 꼭지 사이 값 범위를 넘지 않고 · 가운데에서 두 꼭지의 중간
+        let l = lines(&v, |_, s| 0.01 * s, |i, y| [i as f64 * 30.0, y], Col::Ink, 2.0, Clip::Plot);
+        let Prim::Line { pts, dash: None, .. } = &l[0] else { panic!() };
+        assert!(pts.len() > 3 && pts[0] == [0.0, 100.0] && pts.contains(&[60.0, 101.2]) && *pts.last().unwrap() == [150.0, 99.0]);
+        assert!(pts.iter().all(|p| (99.0..=101.2).contains(&p[1])));
+        assert!(pts.iter().any(|p| p[0] == 30.0 && (p[1] - 100.6).abs() < 1e-9));
+        let Prim::Line { pts, dash: Some(_), .. } = &l[1] else { panic!() };
+        assert!(pts[0] == [150.0, 99.0] && *pts.last().unwrap() == [210.0, 101.0]);
         assert_eq!(lane_thr(&[Some(0.0), Some(2.0), None, Some(1.0), Some(0.0)], 5.0), 7.5);
         // 스무딩: ±1 봉 거래량 가중(무게 3 인 봉 쪽으로 끌림) · 끝은 있는 봉만 · None 유지 · 무게 0 = 단순 평균 · h 0 = 그대로
         let s = smooth(&[Some(0.0), Some(4.0), Some(8.0), None], &[1.0, 1.0, 2.0, 5.0], 1);

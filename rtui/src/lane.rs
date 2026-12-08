@@ -131,7 +131,7 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], measure: &dyn Fn(&str, f64, u16) -> f
     }
     // 11215-11216 범례(svg 10px · 두 tspan -- 겹 빈칸은 하나로 접힌다)
     let (lx, ly) = (g.ml + 4.0, chart_top + 9.0);
-    let t1: &str = &match zz { Some([p, k, h]) => format!("▮ 지그재그 (가격 {p}%·ATR · 레인 = 봉 평균 변동 ×{k} · ±{h}봉 거래량 가중 스무딩 · 점선 = 미확정)"), None if g.cw < 560.0 => "▮ CVD 캔들".into(), None => "▮ CVD 캔들 (창 시작부터 누적 · 시가 = 앞 봉 종가 · 꼬리 = 봉 안 최고·최저)".into() }; // 좁은 플롯(휴대폰 세로)은 풀이를 뺀다
+    let t1: &str = &match zz { Some([p, k, h]) => format!("▮ 지그재그 (가격 {p}%·ATR · 레인 = 봉 평균 변동 ×{k} · ±{h}봉 거래량 가중 · 곡선 · 점선 = 미확정)"), None if g.cw < 560.0 => "▮ CVD 캔들".into(), None => "▮ CVD 캔들 (창 시작부터 누적 · 시가 = 앞 봉 종가 · 꼬리 = 봉 안 최고·최저)".into() }; // 좁은 플롯(휴대폰 세로)은 풀이를 뺀다
     svg.push(Prim::Text { x: lx, y: ly, s: t1.into(), size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400), y: ly, s: " ─ 거래대금".into(), size: 10.0, wt: 400, c: Col::Turnover, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
     if !oi_tag.is_empty() { svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400) + measure(" ─ 거래대금", 10.0, 400), y: ly, s: oi_tag.into(), size: 10.0, wt: 700, c: Col::Amber, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
