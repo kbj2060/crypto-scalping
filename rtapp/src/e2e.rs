@@ -156,10 +156,11 @@ impl Rig {
 fn demo_every_view_and_tab_draws() {
     let mut r = Rig::new(false, PORT, 0);
     assert!(!r.app.ph.chart.feed.candles.is_empty() && r.app.ph.tabs.is_none());
-    for v in 0..3 { r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..4 { r.app.ph.set_view(v); r.frames(3); }
     for t in 0..5 { r.app.ph.tab = t; r.frames(3); }
     r.size = vec2(915.0, 412.0);
-    for v in 0..3 { r.app.ph.tab = 0; r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..4 { r.app.ph.tab = 0; r.app.ph.set_view(v); r.frames(3); }
+    for i in [5, 4, 0, 1] { r.app.ph.set_tf(i); r.frames(3); } // 일봉·4시간봉·1분봉도 그려진다
 }
 
 // ───────────── 서버 연결
@@ -187,15 +188,36 @@ fn nav_switches_tabs_and_cards_fill() {
 fn view_and_timeframe_buttons() {
     let mut r = Rig::live(PORT, 0);
     let y = 66.0; // 머리 둘째 줄
-    let tfs = r.scan(y, 200.0, 400.0, |r| r.app.ph.chart.view.tf_k);
-    assert!([1, 6, 12].iter().all(|k| tfs.contains(k)), "봉 단추 셋(5m·30m·1h)이 다 눌려야: {tfs:?}");
+    // 봉: 단추 하나 → 여섯 칸 판(1m·5m·30m·1h·4h·1d) -- 고르면 판이 닫히고 그 봉이 된다
+    for i in [2usize, 3, 4, 5, 1, 0] {
+        r.tap(pos2(370.0, y));
+        assert!(r.app.ph.pick_tf, "봉 단추가 판을 열어야");
+        r.tap(pos2(14.0 + i as f32 * (344.0 / 6.0 + 8.0) + 28.0, 120.0));
+        assert!(!r.app.ph.pick_tf && r.app.ph.tf_now() == i, "봉 {i} 을 골랐는데 {}", r.app.ph.tf_now());
+    }
+    r.until("일봉·4시간봉·1분봉 자료를 물음", 8.0, |r| r.asked("/api/footprint-daily") && r.asked("/api/footprint-4h") && r.asked("tf=1m"));
+    r.app.ph.set_tf(1);
     let views = r.scan(y, 14.0, 200.0, |r| r.app.ph.view);
-    assert!((0..3).all(|v| views.contains(&v)), "보기 셋(풋프린트·청산·틱)이 다 눌려야: {views:?}");
+    assert!((0..4).all(|v| views.contains(&v)), "보기 넷(풋프린트·청산·틱·버블)이 다 눌려야: {views:?}");
+    // 지표·도구 판: 칩 → 판 → 맨 아래 줄 지표 칩들을 누르면 켠 지표 수가 바뀐다 · 밖을 누르면 닫힌다
+    r.app.ph.set_view(0);
+    r.frames(2);
+    let t = r.lay().tools.expect("도구 줄");
+    r.tap(pos2(t.min.x + 50.0, t.center().y));
+    assert!(r.app.ph.sheet, "지표·도구 칩이 판을 열어야");
+    let ns = r.scan(t.min.y - 36.0, 30.0, 380.0, |_| rtui::inp::with(|s| s.count()));
+    assert!(ns.len() >= 2 && r.app.ph.sheet, "지표 칩이 켜고 꺼져야: {ns:?}");
+    r.tap(pos2(200.0, 300.0));
+    assert!(!r.app.ph.sheet, "밖을 누르면 닫혀야");
     // 틱 보기: 칸 크기 단추
     r.app.ph.set_view(2);
     r.frames(2);
-    let sizes = r.scan(y, 150.0, 400.0, |r| r.app.ph.tick_n);
-    assert!(sizes.len() >= 3, "틱 크기 단추: {sizes:?}");
+    for i in [0usize, 4, 2] {
+        r.tap(pos2(370.0, y));
+        assert!(r.app.ph.pick_tf && r.app.ph.view == 2, "틱 크기 단추가 판을 열어야");
+        r.tap(pos2(14.0 + i as f32 * (352.0 / 5.0 + 8.0) + 28.0, 120.0));
+        assert!(!r.app.ph.pick_tf && r.app.ph.tick_n == rtui::tick::SIZES[i], "틱 크기 {i}: {}", r.app.ph.tick_n);
+    }
 }
 
 #[test]
@@ -224,7 +246,7 @@ fn fullscreen_rotates_and_back_returns() {
     r.tap(p);
     r.frames(2);
     assert!(r.app.ph.full && r.land(), "전체화면 = 가로: full {} size {:?}", r.app.ph.full, r.size);
-    for v in 0..3 { r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..4 { r.app.ph.set_view(v); r.frames(3); }
     r.app.ph.set_view(0);
     r.key(egui::Key::BrowserBack);
     r.frames(2);

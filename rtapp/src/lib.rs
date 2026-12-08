@@ -50,7 +50,7 @@ impl App {
         if now - l.acct_at >= if rtui::ord::on() { 10_000.0 } else { 20_000.0 } { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); }
         if let Some((sd, t0)) = self.ask {
             if now - t0 > 60_000.0 { self.ask = None; }
-            else if !rtui::ord::on() { if focused && (self.pc_ord || guard("get")) { rtui::ord::enable(&main.feed.asset, l.glue.api(), now, &serde_json::Value::Null); l.acct_at = 0.0; } }
+            else if !rtui::ord::on() { if focused && (self.pc_ord || guard("get")) { rtui::ord::enable(&main.feed.asset, l.glue.api(), now, &store_load()); l.acct_at = 0.0; } }
             else if rtui::ord::with(|s| s.geo.is_some_and(|g| g.ok()) && s.price > 0.0 && !s.acct.is_null()) == Some(true) { open(sd); self.ask = None; } // 자리·지금가는 첫 그림 뒤 · 계좌는 답이 온 뒤에 생긴다
         }
         l.glue.inp(now);
@@ -71,6 +71,7 @@ impl App {
         if now - l.at >= 500.0 {
             l.at = now;
             let w = main.view.want_week();
+            rtui::set_cur(rtui::slot::MAIN); // 1분봉(fp1m)은 제 카드 깃발일 때만 묻는다
             main.feed.tick(now, false, w);
             rtui::set_cur(rtui::slot::NONE);
             for s in side.iter_mut() { s.feed.tick(now, false, false); }
@@ -97,6 +98,7 @@ impl App {
             let (m, s, t) = live_cards(l, phone_cfg(), a);
             (self.ph.chart, self.ph.side, self.ph.tabs, self.ph.liqx, l.at) = (m, Some(s), Some(t), None, 0.0);
             self.ph.set_view(self.ph.view);
+            if rtui::fpd::on() { rtui::fpd::set_on(true, rtui::fpd::period(), a); } // 일봉·4시간봉도 새 종목으로(없는 종목이면 꺼진다 · rtui inp::switch 와 같다)
         }
     }
     /// 이번 장에 쌓인 할 일을 접착으로
@@ -105,8 +107,10 @@ impl App {
         for (i, t) in tabs.iter_mut().enumerate() { l.glue.exec(i + 4, std::mem::take(&mut t.feed.out), false); }
         l.glue.exec(0, std::mem::take(&mut self.ph.chart.feed.out), true);
         for (i, s) in side.iter_mut().enumerate() { l.glue.exec(i + 1, std::mem::take(&mut s.feed.out), i == 0); }
-        l.glue.ord(rtui::ord::take_out()); // 주문 층(켜져 있을 때만 할 일이 있다)
-        rtui::tick::take_out(); // 틱 주문 칸 기억(Store) -- ponytail: 앱 저장은 아직 없다
+        let o = rtui::ord::take_out(); // 주문 층(켜져 있을 때만 할 일이 있다)
+        store_put(&o); store_put(&std::mem::take(&mut l.glue.kept)); // 기억(Store): 주문 비중·접기 · 지표 켬
+        l.glue.ord(o);
+        rtui::tick::take_out(); // ponytail: 틱 주문 칸 기억(tickOrd2k)은 안 읽는다 -- 틱 보기 주문을 옮길 때 같이
     }
 }
 
@@ -235,7 +239,9 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
-    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, want_side: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL") };
+    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, want_side: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL"), pick_tf: env("RTAPP_TFPICK").is_some(), sheet: env("RTAPP_SHEET").is_some() };
+    if let Some(i) = env("RTAPP_TF") { ph.set_tf(i as usize); } // 캡처용: 봉 번호(phone.rs TFS)
+    rtui::inp::with(|s| s.init(&store_load())); // 지표 켬(mcLine) -- 웹 localStorage 몫
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));
     rtui::ord::disable(); // 새 앱 = 잠긴 채(주문 층은 스레드 전역)
     rtui::ordui::set_pt(if cfg!(target_os = "android") { "touch" } else { "mouse" }); // 터치 규칙: 진입 두 번 확인 · 실주문 선은 0.25초 누른 뒤 끌기
@@ -296,6 +302,19 @@ fn guard(op: &str) -> bool {
 #[cfg(not(target_os = "android"))]
 fn guard(_: &str) -> bool { false }
 
+/// 앱 저장(웹 localStorage 몫): 앱 files 폴더의 rtapp_store.json {이름: 글} -- rtui 가 내놓는 {"Store":{key,val}} 를 그대로 적는다(지표 켬 mcLine · 주문 비중 linePct · 접기 ltFold)
+/// 시험에서는 읽지도 쓰지도 않는다(시험끼리 섞인다)
+fn store_load() -> serde_json::Value {
+    if cfg!(test) { return serde_json::json!({}); }
+    std::fs::read_to_string(data_dir().join("rtapp_store.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}))
+}
+fn store_put(reqs: &[serde_json::Value]) {
+    let kv: Vec<(&str, &str)> = reqs.iter().filter_map(|r| Some((r["Store"]["key"].as_str()?, r["Store"]["val"].as_str()?))).collect();
+    if kv.is_empty() || cfg!(test) { return; }
+    let mut v = store_load();
+    for (k, x) in kv { v[k] = x.into(); }
+    let _ = std::fs::write(data_dir().join("rtapp_store.json"), v.to_string());
+}
 /// 받은 APK 를 두는 곳(안드로이드 = 앱 files 폴더 -- manifest 의 FileProvider 가 내주는 자리)
 fn data_dir() -> std::path::PathBuf {
     #[cfg(target_os = "android")]
