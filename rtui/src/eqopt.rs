@@ -145,6 +145,18 @@ fn tag(v: &mut Vec<Prim>, m: crate::opt::Measure, x: f64, y: f64, s: &str, c: Co
     w
 }
 
+/// 폭 w 에 맞춰 낱말 단위로 줄바꿈해 그린다 → 줄 수
+#[allow(clippy::too_many_arguments)]
+fn wrap(v: &mut Vec<Prim>, m: crate::opt::Measure, x: f64, y: f64, w: f64, s: &str, z: f64, wt: u16, c: Col, lh: f64) -> f64 {
+    let (mut line, mut n) = (String::new(), 0.0);
+    for word in s.split_inclusive(' ') {
+        if !line.is_empty() && m(&format!("{line}{word}"), z, wt, false) > w { tx(v, x, y + n * lh, line.trim_end(), z, wt, c, Anchor::Start); line.clear(); n += 1.0; }
+        line += word;
+    }
+    tx(v, x, y + n * lh, line.trim_end(), z, wt, c, Anchor::Start);
+    n + 1.0
+}
+
 /// B2 Option 카드(주식·ETF) -- opt::card 가 eqs::on 이면 여기로 온다.
 /// 격자: 머리(원천 줄) · A 타일 5 · 아래 = B 행사가별 감마(왼 .58) | C 만기별 예상 폭 · D IV 기간구조·스큐 · 뺀 것(오른쪽)
 pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::Out {
@@ -152,6 +164,8 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
     let now_s = (i.now / 1000.0) as i64;
     let px = i.price.filter(|p| *p > 0.0).or(i.candles.last().map(|c| c.1)).unwrap_or(0.0);
     let (x1, cw) = (17.0, w - 34.0);
+    let ph = crate::plain() && w <= 420.0; // 앱(폰 폭): 타일 → 감마 → 예상 폭 → 기간구조 → 뺀 것을 한 줄로 쌓는다(글은 줄이거나 줄바꿈)
+    let hx = if ph { x1 } else { 35.0 };
     let y0 = 72.0 + i.hd;
     rc(&mut v, x1, y0 - 1.0, cw, 1.0, Col::SoftLine, 1.0, 0.0);
     let hy = 42.5 + i.hd / 2.0 + 4.3;
@@ -162,13 +176,13 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
     match &ex.live {
         Some(l) => {
             let r = if l.ratio != 1.0 { format!(" · 선물 환산 ×{}", fx(l.ratio, 4)) } else { String::new() };
-            tx(&mut v, 35.0, hy, format!("{sym} 옵션 · Alpaca 지연(추정 시세) · {} 기준 · 미결제 = 전일 OCC 확정분(장중 고정 → 레벨은 하루 동안 거의 안 움직이고 가격만 움직인다){r}", hm(l.rec_ms)), 12.0, 400, Col::Muted, Anchor::Start);
+            tx(&mut v, hx, hy, if ph { format!("{sym} 옵션 · Alpaca 지연 · {} 기준{r}", hm(l.rec_ms)) } else { format!("{sym} 옵션 · Alpaca 지연(추정 시세) · {} 기준 · 미결제 = 전일 OCC 확정분(장중 고정 → 레벨은 하루 동안 거의 안 움직이고 가격만 움직인다){r}", hm(l.rec_ms)) }, 12.0, 400, Col::Muted, Anchor::Start);
         }
         None => {
             let last = o.filter(|o| o["src"].as_str().is_some_and(|s| s.starts_with("Alpaca"))).and_then(|o| crate::data::iso_ms(o["recorded_at_utc"].as_str()?));
             let head = match last { Some(t) => format!("{sym} 옵션 · Alpaca 끊김(마지막 {} {}) · ", md(eqs::ny((t / 1000.0) as i64).0), hm(t)), None => format!("{sym} 옵션 · 원천 기다리는 중 · ") };
-            tx(&mut v, 35.0, hy, head.as_str(), 12.0, 400, Col::Muted, Anchor::Start);
-            tag(&mut v, m, 35.0 + m(&head, 12.0, 400, false) + 4.0, hy - 11.5, "값은 전부 예시 — 실제 아님", Col::Amber);
+            tx(&mut v, hx, hy, head.as_str(), 12.0, 400, Col::Muted, Anchor::Start);
+            tag(&mut v, m, hx + m(&head, 12.0, 400, false) + 4.0, hy - 11.5, if ph { "예시 값" } else { "값은 전부 예시 — 실제 아님" }, Col::Amber);
         }
     }
     if px <= 0.0 {
@@ -183,50 +197,50 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
     let day = |dd: i64| if dd == d_now { "오늘".to_string() } else { md(dd) };
     // ── A: 타일 5 ──
     let (ty, th, gap) = (y0 + 12.0, 112.0, 14.0);
-    let tw = (cw - 4.0 * gap) / 5.0;
+    let tw = if ph { cw } else { (cw - 4.0 * gap) / 5.0 };
     let tile = |v: &mut Vec<Prim>, k: usize, title: &str| {
-        let x = x1 + k as f64 * (tw + gap);
+        let (x, ty) = if ph { (x1, ty + k as f64 * (th + gap)) } else { (x1 + k as f64 * (tw + gap), ty) };
         rc(v, x, ty, tw, th, Col::White, 0.035, 10.0);
         sr(v, x, ty, tw, th, Col::SoftLine, 1.0);
         tx(v, x + 14.0, ty + 22.0, title, 11.0, 400, Col::Muted, Anchor::Start);
-        x + 14.0
+        (x + 14.0, ty)
     };
     let long = ex.live.as_ref().map_or(px >= ex.flip, |l| l.long);
-    let x = tile(&mut v, 0, "감마 국면 · 순 GEX(1% 움직일 때)");
+    let (x, ty) = tile(&mut v, 0, "감마 국면 · 순 GEX(1% 움직일 때)");
     tx(&mut v, x, ty + 52.0, if long { "롱감마" } else { "숏감마" }, 24.0, 800, if long { Col::Good } else { Col::Amber }, Anchor::Start);
     let flip = if ex.flip.is_nan() { "플립 없음(±30% 안)".to_string() } else { format!("플립 {} ({})", pxs(ex.flip, st), pctx(ex.flip, px)) };
     let net = ex.live.as_ref().map_or_else(|| format!("{}$2.1B", if long { "+" } else { "−" }), |l| usd(l.net));
     mo(&mut v, x, ty + 74.0, format!("{flip} · 순 {net}/1%"), 11.5, 700, Col::Text, Anchor::Start);
     tag(&mut v, m, x, ty + 84.0, "후보 · SPX 일봉 고저폭 근거", Col::Good);
     let near = if exps.first().is_some_and(|e| e.1 == 0) { "0DTE" } else { "가까운 만기" }; // SOXL = 매일 만기 없음
-    let x = tile(&mut v, 1, &format!("오늘 예상 폭 · {near} 등가 스트래들"));
+    let (x, ty) = tile(&mut v, 1, &format!("오늘 예상 폭 · {near} 등가 스트래들"));
     tx(&mut v, x, ty + 52.0, format!("±{}%", fx(ex.em0 * 100.0, 2)), 24.0, 800, OPT, Anchor::Start);
     let c0 = eqs::rth_close().unwrap_or(ex.base);
     mo(&mut v, x, ty + 74.0, format!("{} ~ {}{}", fx(c0 * (1.0 - ex.em0), 1), fx(c0 * (1.0 + ex.em0), 1),
         real.map_or(String::new(), |r| format!(" · 실현 = 예상의 {}%", (r / ex.em0 * 100.0).round()))), 11.5, 700, Col::Text, Anchor::Start);
     tag(&mut v, m, x, ty + 84.0, "검증된 축 · 크기", Col::Good);
-    let x = tile(&mut v, 2, "주요 레벨(근처) · 거리");
+    let (x, ty) = tile(&mut v, 2, "주요 레벨(근처) · 거리");
     let maxg = ex.ks.iter().fold((0.0, 0.0), |a, k| if k.1 + k.2 > a.1 { (k.0, k.1 + k.2) } else { a }).0;
     let lvl = |p: f64| if p.is_nan() { "-".to_string() } else { format!("{} {}", pxs(p, st), pctx(p, px)) };
     mo(&mut v, x, ty + 50.0, format!("콜벽 {} · 플립 {}", lvl(ex.call_wall), lvl(ex.flip)), 12.0, 700, Col::Good, Anchor::Start);
     mo(&mut v, x, ty + 72.0, format!("풋벽 {} · 최대 감마 {}", lvl(ex.put_wall), pxs(maxg, st)), 12.0, 700, Col::Bad, Anchor::Start);
     tag(&mut v, m, x, ty + 84.0, "미검정 · 위치 참고", Col::Muted);
-    let x = tile(&mut v, 3, if exps.first().is_some_and(|e| e.1 == 0) { "0DTE 몫" } else { "가까운 만기 몫" });
+    let (x, ty) = tile(&mut v, 3, if exps.first().is_some_and(|e| e.1 == 0) { "0DTE 몫" } else { "가까운 만기 몫" });
     let shp = |v: Option<f64>| v.map_or("-".into(), |v| format!("{}%", (v * 100.0).round()));
     let (vs, gs) = ex.live.as_ref().map_or(("48%".into(), "31%".into()), |l| (shp(l.vol_share), shp(l.gam_share)));
     tx(&mut v, x, ty + 52.0, vs, 24.0, 800, Col::Text, Anchor::Start);
-    tx(&mut v, x, ty + 74.0, format!("{} 거래량 중 가까운 만기 · 감마의 {gs}가 만기 16:00 에 사라짐", if ex.live.is_some() { "마지막 거래일" } else { "오늘" }), 11.0, 400, Col::Text, Anchor::Start);
+    tx(&mut v, x, ty + 74.0, if ph { format!("가까운 만기 거래량 몫 · 감마의 {gs}가 만기에 사라짐") } else { format!("{} 거래량 중 가까운 만기 · 감마의 {gs}가 만기 16:00 에 사라짐", if ex.live.is_some() { "마지막 거래일" } else { "오늘" }) }, 11.0, 400, Col::Text, Anchor::Start);
     tag(&mut v, m, x, ty + 84.0, "서술용", Col::Muted);
-    let x = tile(&mut v, 4, "만기 일정 · 옵션 일정은 이 카드에만(뉴욕 시각)");
+    let (x, ty) = tile(&mut v, 4, "만기 일정 · 옵션 일정은 이 카드에만(뉴욕 시각)");
     for (k, (dd, kd)) in exps.iter().take(4).enumerate() {
         let s = match kd { 0 => format!("{} 16:00 0DTE 만기", day(*dd)), 3 => format!("{} 분기 만기(트리플 위칭)", day(*dd)), _ => format!("{} {} 만기", day(*dd), kind_ko(*kd)) };
         tx(&mut v, x, ty + 44.0 + k as f64 * 17.0, s, 11.5, 700, if *kd == 0 || *kd == 3 { Col::Amber } else { Col::Text }, Anchor::Start);
     }
     // ── 아래 줄 ──
     let by = ty + th + 20.0;
-    let bh = i.lad.max(560.0);
-    let lw = (cw * 0.58).floor();
-    let (rx, rw) = (x1 + lw + 20.0, cw - lw - 20.0);
+    let bh = if ph { 540.0 } else { i.lad.max(560.0) };
+    let lw = if ph { cw } else { (cw * 0.58).floor() };
+    let (rx, rw) = if ph { (x1, cw) } else { (x1 + lw + 20.0, cw - lw - 20.0) };
     let panel = |v: &mut Vec<Prim>, x: f64, y: f64, w: f64, h: f64| { rc(v, x, y, w, h, Col::White, 0.025, 10.0); sr(v, x, y, w, h, Col::SoftLine, 1.0); };
     // B 행사가별 감마
     panel(&mut v, x1, by, lw, bh);
@@ -240,8 +254,9 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
         tx(&mut v, cx + 9.0, by + 27.0, *s, 11.0, 700, if k == on { OPT } else { Col::Muted }, Anchor::Start);
         cx += sw + 6.0;
     }
-    tx(&mut v, cx + 8.0, by + 27.0, "채움 = 콜 · 테 = 풋 · 노란 선 = 가격별 순 GEX(가격이 거기 가면 국면이 어떻게 되나)", 11.0, 400, Col::Muted, Anchor::Start);
-    let (gy0, gy1) = (by + 62.0, by + bh - 40.0);
+    if ph { tx(&mut v, bx, by + 50.0, "채움 = 콜 · 테 = 풋 · 노란 선 = 가격별 순 GEX", 11.0, 400, Col::Muted, Anchor::Start); }
+    else { tx(&mut v, cx + 8.0, by + 27.0, "채움 = 콜 · 테 = 풋 · 노란 선 = 가격별 순 GEX(가격이 거기 가면 국면이 어떻게 되나)", 11.0, 400, Col::Muted, Anchor::Start); }
+    let (gy0, gy1) = if ph { (by + 86.0, by + bh - 54.0) } else { (by + 62.0, by + bh - 40.0) };
     let (ptop, pbot) = (ex.ks[0].0 + st / 2.0, ex.ks[ex.ks.len() - 1].0 - st / 2.0); // 가격 축(실제 행사가는 칸이 고르지 않을 수 있다)
     let rh = (gy1 - gy0) * st / (ptop - pbot);
     let every = (13.0 / rh).ceil().max(1.0) as i64; // 행사가 글자 솎기(실자료 SPY ±5% ≈ 70줄)
@@ -252,7 +267,7 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
     let nz = (nx0 + nx1) / 2.0;
     tx(&mut v, ax - 6.0, gy0 - 10.0, "← 풋 감마", 10.0, 400, Col::Muted, Anchor::End);
     tx(&mut v, ax + 6.0, gy0 - 10.0, "콜 감마 →", 10.0, 400, Col::Muted, Anchor::Start);
-    tx(&mut v, nz, gy0 - 10.0, "순 GEX: 숏감마 ← 0 → 롱감마", 10.0, 700, YEL, Anchor::Middle);
+    tx(&mut v, nz, gy0 - 10.0, if ph { "숏 ← 순 GEX → 롱" } else { "순 GEX: 숏감마 ← 0 → 롱감마" }, 10.0, 700, YEL, Anchor::Middle);
     let ya = |p: f64| gy0 + (ptop - p) / (ptop - pbot) * (gy1 - gy0);
     let mut curve = vec![];
     for (s, c, p, net) in &ex.ks {
@@ -272,39 +287,49 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
         v.push(hline(bx + lab_w, bx + bw, y, c, 0.7, dash, Clip::No));
         tx(&mut v, bx + bw, y - 4.0, s, 10.5, 700, c, Anchor::End);
     }
-    tx(&mut v, bx, by + bh - 14.0, "레벨은 «여기서 반응이 커지거나 줄 수 있는 자리»까지만 말한다 — 지지·저항·자석으로 읽지 않는다(ETH 행사가 자석 검정 표본외 동전 09-20)", 11.0, 400, Col::Muted, Anchor::Start);
+    if ph { wrap(&mut v, m, bx, by + bh - 30.0, bw, "레벨은 반응이 커지거나 줄 수 있는 자리까지만 말한다 — 지지·저항·자석으로 읽지 않는다", 10.5, 400, Col::Muted, 14.0); }
+    else { tx(&mut v, bx, by + bh - 14.0, "레벨은 «여기서 반응이 커지거나 줄 수 있는 자리»까지만 말한다 — 지지·저항·자석으로 읽지 않는다(ETH 행사가 자석 검정 표본외 동전 09-20)", 11.0, 400, Col::Muted, Anchor::Start); }
     // C 만기별 예상 폭
-    let ch = 204.0;
-    panel(&mut v, rx, by, rw, ch);
+    let (ch, cy) = if ph { (62.0 + 4.0 * 44.0, by + bh + 14.0) } else { (204.0, by) };
+    panel(&mut v, rx, cy, rw, ch);
     let (qx, qw) = (rx + 16.0, rw - 32.0);
-    tx(&mut v, qx, by + 27.0, "만기별 예상 폭", 13.0, 700, Col::Text, Anchor::Start);
-    tag(&mut v, m, qx + m("만기별 예상 폭", 13.0, 700, false) + 10.0, by + 15.0, "검증된 축 · 크기", Col::Good);
+    tx(&mut v, qx, cy + 27.0, "만기별 예상 폭", 13.0, 700, Col::Text, Anchor::Start);
+    tag(&mut v, m, qx + m("만기별 예상 폭", 13.0, 700, false) + 10.0, cy + 15.0, "검증된 축 · 크기", Col::Good);
     let colx = [qx, qx + qw * 0.40, qx + qw * 0.56, qx + qw * 0.75, qx + qw];
-    for (k, h) in ["만기", "남은 시간", "등가 IV", "예상 폭 ±1σ", "가격 범위"].iter().enumerate() { tx(&mut v, colx[k], by + 54.0, *h, 10.5, 400, Col::Muted, if k == 0 { Anchor::Start } else { Anchor::End }); }
-    rc(&mut v, qx, by + 61.0, qw, 1.0, Col::SoftLine, 1.0, 0.0);
+    if !ph { for (k, h) in ["만기", "남은 시간", "등가 IV", "예상 폭 ±1σ", "가격 범위"].iter().enumerate() { tx(&mut v, colx[k], cy + 54.0, *h, 10.5, 400, Col::Muted, if k == 0 { Anchor::Start } else { Anchor::End }); }
+    rc(&mut v, qx, cy + 61.0, qw, 1.0, Col::SoftLine, 1.0, 0.0); }
     let rows: Vec<(i64, u8, f64)> = match &ex.live {
         Some(l) => l.exps.iter().take(4).map(|&(t, iv)| { let dd = eqs::ny(t).0; (dd, exps.iter().find(|e| e.0 == dd && e.1 != 4).map_or(if wd(dd) == 5 { 1 } else { 5 }, |e| e.1), iv) }).collect(),
         None => exps.iter().filter(|e| e.1 != 4).take(4).enumerate().map(|(k, e)| (e.0, e.1, ex.ivs[k])).collect(),
     };
     for (k, &(dd, kd, iv)) in rows.iter().enumerate() {
         let (dd, kd) = (&dd, &kd);
-        let y = by + 84.0 + k as f64 * 29.0;
+        let y = cy + 84.0 + k as f64 * 29.0;
         let left = (eqs::utc(*dd, 960) - now_s) as f64 / 86400.0;
         let em = iv / 100.0 * (left.max(0.57) / 252.0).sqrt();
+        let lefts = if left < 1.0 { format!("{}h", fx(left * 24.0, 1)) } else { format!("{}일", fx(left, 1)) };
+        if ph { // 두 줄: 만기 · 예상 폭 / 남은 시간 · IV · 가격 범위
+            let y = cy + 64.0 + k as f64 * 44.0;
+            mo(&mut v, qx, y, format!("{} {}", day(*dd), kind_ko(*kd)), 12.0, 700, if *kd == 0 || *kd == 3 { Col::Amber } else { Col::Text }, Anchor::Start);
+            mo(&mut v, qx + qw, y, format!("±{}%", fx(em * 100.0, 2)), 12.0, 700, OPT, Anchor::End);
+            mo(&mut v, qx, y + 17.0, format!("남은 {lefts} · IV {} · {} ~ {}", fx(iv, 1), fx(px * (1.0 - em), 1), fx(px * (1.0 + em), 1)), 10.5, 400, Col::Muted, Anchor::Start);
+            continue;
+        }
         mo(&mut v, colx[0], y, format!("{} {}", day(*dd), kind_ko(*kd)), 11.5, 700, if *kd == 0 || *kd == 3 { Col::Amber } else { Col::Text }, Anchor::Start);
-        mo(&mut v, colx[1], y, if left < 1.0 { format!("{}h", fx(left * 24.0, 1)) } else { format!("{}일", fx(left, 1)) }, 11.5, 400, Col::Text, Anchor::End);
+        mo(&mut v, colx[1], y, lefts, 11.5, 400, Col::Text, Anchor::End);
         mo(&mut v, colx[2], y, fx(iv, 1), 11.5, 400, Col::Text, Anchor::End);
         mo(&mut v, colx[3], y, format!("±{}%", fx(em * 100.0, 2)), 11.5, 700, OPT, Anchor::End);
         mo(&mut v, colx[4], y, format!("{} ~ {}", fx(px * (1.0 - em), 1), fx(px * (1.0 + em), 1)), 11.5, 400, Col::Text, Anchor::End);
     }
     // D IV 기간구조 · 스큐
-    let (dy, dh) = (by + ch + 14.0, 214.0);
+    let (dy, dh) = (if ph { by + bh + 14.0 } else { by } + ch + 14.0, if ph { 296.0 } else { 214.0 });
     panel(&mut v, rx, dy, rw, dh);
     let dtw = m("IV 기간구조 · 스큐", 13.0, 700, false);
     tx(&mut v, qx, dy + 27.0, "IV 기간구조 · 스큐", 13.0, 700, Col::Text, Anchor::Start);
-    let tw2 = tag(&mut v, m, qx + dtw + 10.0, dy + 15.0, "기간구조 역전 = 후보(ETH 통과 · 주식 미검정)", Col::Amber);
-    tx(&mut v, qx + dtw + 18.0 + tw2, dy + 27.0, "Macro 에서 옮겨 옴(VIX·VIX3M 대신 이 종목 IV)", 10.5, 400, Col::Muted, Anchor::Start);
-    let (gx0, gx1, gyt, gyb) = (qx + 14.0, qx + qw * 0.56, dy + 72.0, dy + dh - 40.0);
+    if ph { tag(&mut v, m, qx, dy + 38.0, "기간구조 역전 = 후보(ETH 통과 · 주식 미검정)", Col::Amber); }
+    else { let tw2 = tag(&mut v, m, qx + dtw + 10.0, dy + 15.0, "기간구조 역전 = 후보(ETH 통과 · 주식 미검정)", Col::Amber);
+        tx(&mut v, qx + dtw + 18.0 + tw2, dy + 27.0, "Macro 에서 옮겨 옴(VIX·VIX3M 대신 이 종목 IV)", 10.5, 400, Col::Muted, Anchor::Start); }
+    let (gx0, gx1, gyt, gyb) = if ph { (qx + 14.0, qx + qw - 14.0, dy + 90.0, dy + 186.0) } else { (qx + 14.0, qx + qw * 0.56, dy + 72.0, dy + dh - 40.0) };
     let tdays = [0.0, 7.0, 30.0, 60.0];
     let ivt = if ex.live.is_some() { ex.ivs } else { [ex.ivs[0], ex.ivs[1], ex.ivs[2], ex.ivs[3] * 1.03] };
     let (ilo, ihi) = ivt.iter().fold((f64::MAX, f64::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
@@ -319,21 +344,32 @@ pub fn card(i: &crate::opt::In, w: f64, m: crate::opt::Measure) -> crate::opt::O
     }
     for (d, s) in tdays.iter().zip(["0D", "7D", "30D", "60D"]) { mo(&mut v, gxa(*d), gyb + 20.0, s, 10.0, 400, Col::Muted, Anchor::Middle); }
     if ex.live.is_none() { tx(&mut v, gx1, gyb + 6.0, "점선 = 5일 전", 10.0, 400, Col::Muted, Anchor::End); }
-    let sx = qx + qw * 0.62;
+    let (sx, dy) = if ph { (qx, dy + 158.0) } else { (qx + qw * 0.62, dy) }; // 폰: 글은 그림 아래
     let sl = ex.ivs[1] - ex.ivs[2];
     let sg = |x: f64| format!("{}{}", if x >= 0.0 { "+" } else { "−" }, fx(x.abs(), 1));
     tx(&mut v, sx, dy + 74.0, if sl <= 0.0 { "기울기 정상(콘탱고)" } else { "기울기 역전(백워데이션)" }, 12.5, 700, if sl <= 0.0 { Col::Good } else { Col::Amber }, Anchor::Start);
     mo(&mut v, sx, dy + 98.0, format!("7일−30일 {}pt", sg(sl)), 12.5, 700, Col::Text, Anchor::Start);
     let rr = match &ex.live { Some(l) => l.rr25.map_or("-".into(), |r| format!("{}pt", sg(-r))), None => "+4.2pt".into() };
     mo(&mut v, sx, dy + 122.0, format!("25Δ 풋−콜(7일) {rr}"), 12.5, 700, Col::Text, Anchor::Start);
-    tx(&mut v, sx, dy + 146.0, "역전되면 칸이 주황으로 바뀐다", 10.5, 400, Col::Muted, Anchor::Start);
+    if !ph { tx(&mut v, sx, dy + 146.0, "역전되면 칸이 주황으로 바뀐다", 10.5, 400, Col::Muted, Anchor::Start); }
+    let dy = if ph { dy - 158.0 } else { dy };
     // 뺀 것 · 이유
+    let out = [("풋/콜 비율의 방향 해석", " — 옵션 순매수 → 4시간 방향 IC −0.018, 불통과(10-25)"), ("«오늘 큰 체결» 방향", " — 체결 하나로 방향 추정은 미검정 → 크기 순위만"),
+                            ("국면 = 매매 신호", " — SPX 감마 국면 되돌림/추종 매매 −2.8bp/일, 불통과(10-06)"), ("낡은 값", " — 1거래일 넘은 자료는 숫자를 지우고 «원천 끊김 · 마지막 값 날짜»만")];
+    if ph { // 항목마다 제목 줄 + 풀이(줄바꿈) -- 판 높이 = 내용
+        let ey = dy + dh + 14.0;
+        let (mut t, mut y) = (vec![], ey + 54.0);
+        for (a, b) in out { tx(&mut t, qx, y, a, 11.5, 700, Col::Text, Anchor::Start); y += 16.0 + 14.0 * wrap(&mut t, m, qx, y + 16.0, qw, b.trim_start_matches(" — "), 10.5, 400, Col::Muted, 14.0) + 12.0; }
+        panel(&mut v, rx, ey, rw, y - ey);
+        tx(&mut v, qx, ey + 27.0, "이 카드에서 뺀 것 · 이유", 13.0, 700, Col::Text, Anchor::Start);
+        v.extend(t);
+        return crate::opt::Out { html: v, svgs: vec![], h: y + 17.0 };
+    }
     let (ey, eh) = (dy + dh + 14.0, bh - ch - dh - 28.0);
     if eh > 60.0 {
         panel(&mut v, rx, ey, rw, eh);
         tx(&mut v, qx, ey + 27.0, "이 카드에서 뺀 것 · 이유", 13.0, 700, Col::Text, Anchor::Start);
-        for (k, (a, b)) in [("풋/콜 비율의 방향 해석", " — 옵션 순매수 → 4시간 방향 IC −0.018, 불통과(10-25)"), ("«오늘 큰 체결» 방향", " — 체결 하나로 방향 추정은 미검정 → 크기 순위만"),
-                            ("국면 = 매매 신호", " — SPX 감마 국면 되돌림/추종 매매 −2.8bp/일, 불통과(10-06)"), ("낡은 값", " — 1거래일 넘은 자료는 숫자를 지우고 «원천 끊김 · 마지막 값 날짜»만")].iter().enumerate() {
+        for (k, (a, b)) in out.iter().enumerate() {
             let y = ey + 54.0 + k as f64 * 22.0;
             if y > ey + eh - 8.0 { break; }
             tx(&mut v, qx, y, *a, 11.5, 700, Col::Text, Anchor::Start);
@@ -430,6 +466,20 @@ mod t {
         let s = sample(36.73, "soxl");
         assert_eq!((s.step, s.base, s.call_wall, s.flip, s.put_wall), (0.5, 37.5, 40.5, 35.5, 33.0), "SOXL 레벨이 한 칸에 겹치지 않는다");
         assert!((s.em0 - 0.024).abs() < 1e-12);
+    }
+    #[test]
+    fn phone_card_keeps_text_inside() {
+        // 폰 폭(376)에서 왼쪽 맞춤 글이 카드 밖으로 안 나간다 -- 12-08 주식 옵션이 데스크톱 격자 그대로 눌려 글이 겹쳤다
+        let fw = |s: &str, z: f64, _: u16, _: bool| s.chars().map(|c| if c.is_ascii() { 0.62 } else { 1.0 }).sum::<f64>() * z;
+        let sm = std::collections::HashMap::new();
+        let i = crate::opt::In { asset: "soxl", now: u(2026, 12, 7, 15, 0) as f64 * 1000.0, tz: -540.0, price: Some(36.7), gex: None, smile: &sm, candles: &[], lad: 560.0, ck: 1.0, hd: 0.0, acct: None };
+        crate::set_plain(true);
+        let o = card(&i, 376.0, &fw);
+        crate::set_plain(false);
+        for p in &o.html {
+            if let Prim::Text { x, s, size, wt, anchor: Anchor::Start, .. } | Prim::Mono { x, s, size, wt, anchor: Anchor::Start, .. } = p { assert!(x + fw(s, *size, *wt, false) <= 376.0, "넘침: {s}"); }
+        }
+        assert!(o.h > card(&i, 1352.0, &fw).h + 800.0, "폰 = 아래로 쌓음");
     }
     #[test]
     fn real_from_alpaca_summary() {
