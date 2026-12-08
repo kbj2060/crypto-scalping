@@ -405,12 +405,14 @@ pub fn run_cli(a: &[String]) {
         Some("gap") => gap(&a[1..]),
         Some("flow4") => flow4(&a[1..]),
         Some("radar") => radar(&a[1..]),
+        Some("flowml") => flowml(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
 
 /// rtui zz.rs 시험과 같은 값 + 확정 봉 · 진입은 확정 봉 다음 · 봉 더하기 불변
 pub fn selftest() {
+    gb_selftest();
     let x = solve(vec![vec![2.0, 1.0], vec![1.0, 3.0]], vec![3.0, 5.0]);
     assert!((x[0] - 0.8).abs() < 1e-12 && (x[1] - 1.4).abs() < 1e-12);
     let v = [Some(100.0), Some(100.5), Some(101.2), None, Some(100.1), Some(99.0), Some(99.5), Some(101.0)];
@@ -1404,6 +1406,13 @@ fn day_ic(x: &[f64], y: &[f64], ctl: Option<&[f64]>) -> f64 {
 }
 /// 보조(사후): 구간 전체 순위 상관(날 안 겹침 치우침 없음) · 날 묶음 합을 재표집 → (IC, 10%, 90%, 부분 IC, 10%, 90%) · 행 = (날, x, y, 통제 m)
 fn pooled_ic(rows: &[(i64, f64, f64, f64)], rng: &mut Rng) -> (f64, f64, f64, f64, f64, f64) {
+    let (e, ep, mut st) = ic_boot(rows, rng);
+    let q = |v: &mut Vec<f64>, p: f64| { v.sort_by(f64::total_cmp); v[((v.len() as f64 - 1.0) * p).round() as usize] };
+    let (mut a, mut b): (Vec<f64>, Vec<f64>) = st.drain(..).unzip();
+    (e, q(&mut a, 0.10), q(&mut a, 0.90), ep, q(&mut b, 0.10), q(&mut b, 0.90))
+}
+/// 전체 순위 IC(x,y) · 부분 IC(x,y | m) 과 날 블록 재표집 2000개 -- 행은 날 순서로 정렬돼 있어야 함
+fn ic_boot(rows: &[(i64, f64, f64, f64)], rng: &mut Rng) -> (f64, f64, Vec<(f64, f64)>) {
     use crate::optfree::ranks;
     let (rx, ry, rm) = (ranks(&rows.iter().map(|r| r.1).collect::<Vec<_>>()), ranks(&rows.iter().map(|r| r.2).collect::<Vec<_>>()), ranks(&rows.iter().map(|r| r.3).collect::<Vec<_>>()));
     let mut by: Vec<[f64; 10]> = vec![];
@@ -1423,10 +1432,8 @@ fn pooled_ic(rows: &[(i64, f64, f64, f64)], rng: &mut Rng) -> (f64, f64, f64, f6
     };
     let tot = by.iter().fold([0.0; 10], |mut a, b| { for j in 0..10 { a[j] += b[j] } a });
     let (e, ep) = cor(&tot);
-    let mut st: Vec<(f64, f64)> = (0..NB).map(|_| { let mut a = [0.0; 10]; for _ in 0..by.len() { let b = by[rng.next(by.len())]; for j in 0..10 { a[j] += b[j] } } cor(&a) }).collect();
-    let q = |v: &mut Vec<f64>, p: f64| { v.sort_by(f64::total_cmp); v[((v.len() as f64 - 1.0) * p).round() as usize] };
-    let (mut a, mut b): (Vec<f64>, Vec<f64>) = st.drain(..).unzip();
-    (e, q(&mut a, 0.10), q(&mut a, 0.90), ep, q(&mut b, 0.10), q(&mut b, 0.90))
+    let st: Vec<(f64, f64)> = (0..NB).map(|_| { let mut a = [0.0; 10]; for _ in 0..by.len() { let b = by[rng.next(by.len())]; for j in 0..10 { a[j] += b[j] } } cor(&a) }).collect();
+    (e, ep, st)
 }
 /// 날 평균 IC · 재표집 → (평균, 10% 하한, 90% 상한, p(≤0), p(≥0))
 fn boot_ic(d: &[f64], rng: &mut Rng) -> (f64, f64, f64, f64, f64) {
@@ -1970,5 +1977,232 @@ fn radar(a: &[String]) {
         }
     }
     std::fs::write(format!("{dir}/radar_etf.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── flowml: OI·CVD·가격·거래량 ML 상호작용 (docs/prereg/flow_ml_interaction_20261209.md) ──
+const NBIN: usize = 32;
+const NF: usize = 15;
+const MINLEAF: f64 = 500.0;
+const LR: f64 = 0.05;
+const CK: [usize; 5] = [50, 100, 200, 400, 800];
+const FNAME: [&str; NF] = ["r6", "r12", "r48", "r144", "압축", "위치48", "cvd6", "cvd12", "cvd48", "oi12", "oi48", "oi144", "v6", "v12", "v1"];
+const PVF: [usize; 9] = [0, 1, 2, 3, 4, 5, 12, 13, 14]; // 가격·거래량만
+#[derive(Clone, Copy)]
+enum Nd { Sp(usize, u8, usize, usize), Lf(f64) }
+
+/// 학습 값의 분위 경계(최대 31개) -- 칸 0 = NaN, 1.. = 경계 기준 순서
+fn bin_cuts(col: &[f64]) -> Vec<f64> {
+    let mut v: Vec<f64> = col.iter().copied().filter(|x| x.is_finite()).collect();
+    if v.is_empty() { return vec![] }
+    v.sort_by(f64::total_cmp);
+    let mut c: Vec<f64> = (1..NBIN).map(|k| v[k * (v.len() - 1) / NBIN]).collect();
+    c.dedup();
+    c
+}
+fn bin_of(x: f64, c: &[f64]) -> u8 { if x.is_finite() { 1 + c.partition_point(|v| *v < x) as u8 } else { 0 } }
+
+/// 깊이 우선 회귀 나무(제곱 손실 · 잎 = 잔차 합 / (수 + 1))
+fn grow(xb: &[[u8; NF]], g: &[f64], idx: Vec<usize>, feats: &[usize], depth: usize, tr: &mut Vec<Nd>) -> usize {
+    let n = idx.len() as f64;
+    let gs: f64 = idx.iter().map(|&i| g[i]).sum();
+    let me = tr.len();
+    tr.push(Nd::Lf(gs / (n + 1.0)));
+    if depth == 0 { return me }
+    let parent = gs * gs / (n + 1.0);
+    let mut best: Option<(f64, usize, u8)> = None;
+    for &f in feats {
+        let (mut hs, mut hc) = ([0.0f64; NBIN + 1], [0.0f64; NBIN + 1]);
+        for &i in &idx { let b = xb[i][f] as usize; hs[b] += g[i]; hc[b] += 1.0 }
+        let (mut ls, mut lc) = (0.0, 0.0);
+        for b in 0..NBIN {
+            ls += hs[b]; lc += hc[b];
+            let (rs, rc) = (gs - ls, n - lc);
+            if lc < MINLEAF || rc < MINLEAF { continue }
+            let gain = ls * ls / (lc + 1.0) + rs * rs / (rc + 1.0) - parent;
+            if gain > best.map_or(1e-12, |x| x.0) { best = Some((gain, f, b as u8)) }
+        }
+    }
+    let Some((_, f, b)) = best else { return me };
+    let (l, r): (Vec<usize>, Vec<usize>) = idx.into_iter().partition(|&i| xb[i][f] <= b);
+    let li = grow(xb, g, l, feats, depth - 1, tr);
+    let ri = grow(xb, g, r, feats, depth - 1, tr);
+    tr[me] = Nd::Sp(f, b, li, ri);
+    me
+}
+fn pred_tree(tr: &[Nd], x: &[u8; NF]) -> f64 {
+    let mut k = 0;
+    loop { match tr[k] { Nd::Lf(v) => return v, Nd::Sp(f, b, l, r) => k = if x[f] <= b { l } else { r } } }
+}
+/// 부스팅 → (평가 집합별·체크포인트별 예측, 나무들)
+fn boost(xb: &[[u8; NF]], y: &[f64], feats: &[usize], depth: usize, ev: &[&[[u8; NF]]]) -> (Vec<Vec<Vec<f64>>>, Vec<Vec<Nd>>) {
+    let base = mean(y);
+    let mut p = vec![base; y.len()];
+    let mut ep: Vec<Vec<f64>> = ev.iter().map(|e| vec![base; e.len()]).collect();
+    let mut out: Vec<Vec<Vec<f64>>> = vec![vec![]; ev.len()];
+    let mut trees = vec![];
+    for m in 1..=CK[CK.len() - 1] {
+        let g: Vec<f64> = (0..y.len()).map(|i| y[i] - p[i]).collect();
+        let mut tr = vec![];
+        grow(xb, &g, (0..y.len()).collect(), feats, depth, &mut tr);
+        for i in 0..y.len() { p[i] += LR * pred_tree(&tr, &xb[i]) }
+        for (s, e) in ev.iter().enumerate() { for i in 0..e.len() { ep[s][i] += LR * pred_tree(&tr, &e[i]) } }
+        trees.push(tr);
+        if CK.contains(&m) { for s in 0..ev.len() { out[s].push(ep[s].clone()) } }
+    }
+    (out, trees)
+}
+fn spear(x: &[f64], y: &[f64]) -> f64 {
+    use crate::optfree::ranks;
+    let (a, b) = (ranks(x), ranks(y));
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
+    for (p, q) in a.iter().zip(&b) { sab += (p - ma) * (q - mb); saa += (p - ma).powi(2); sbb += (q - mb).powi(2) }
+    sab / (saa * sbb).sqrt()
+}
+fn gb_selftest() {
+    // 양성 대조: y = x1·x2 + 잡음 → 깊이 2 는 잡고 깊이 1(덧셈)은 못 잡아야
+    let mut rng = Rng(42);
+    let u = |r: &mut Rng| r.next(1_000_000) as f64 / 1e6 * 2.0 - 1.0;
+    let raw: Vec<(f64, f64, f64)> = (0..30000).map(|_| { let (a, b) = (u(&mut rng), u(&mut rng)); (a, b, a * b + 0.3 * u(&mut rng)) }).collect();
+    let (c1, c2) = (bin_cuts(&raw.iter().map(|r| r.0).collect::<Vec<_>>()), bin_cuts(&raw.iter().map(|r| r.1).collect::<Vec<_>>()));
+    let xb: Vec<[u8; NF]> = raw.iter().map(|r| { let mut x = [0u8; NF]; x[0] = bin_of(r.0, &c1); x[1] = bin_of(r.1, &c2); x }).collect();
+    let y: Vec<f64> = raw.iter().map(|r| r.2).collect();
+    let (tr, te) = (&xb[..20000], &xb[20000..]);
+    let ic = |d: usize| { let (o, _) = boost(tr, &y[..20000], &[0, 1], d, &[te]); spear(&o[0][2], &y[20000..]) };
+    let (i1, i2) = (ic(1), ic(2));
+    assert!(i2 > 0.6 && i1.abs() < 0.1, "부스팅 양성 대조 실패: 깊이1 {i1:.3} 깊이2 {i2:.3}");
+    assert_eq!(bin_of(f64::NAN, &c1), 0);
+}
+
+fn flowml(a: &[String]) {
+    let dir = &a[0];
+    let mut rng = Rng(0x243f6a8885a308d3);
+    let mut md = String::from("# OI·CVD·가격·거래량 ML 상호작용 탐색 (사전등록 docs/prereg/flow_ml_interaction_20261209.md)\n\n\
+        IC = 시험 전체 순위 상관(예측, 앞 h 봉 수익) · [10% 하한] · p = 날 재표집 중 ≤0 비율 · 부분 IC = 다른 모델 예측을 통제한 IC\n\n");
+    // (자산, h) → [P1 ic, p, P2 par, p, P3 par, p, 위약 분위, 매매 평균, 양측 p, val P1, val P2]
+    let mut res: BTreeMap<(&str, usize), [f64; 11]> = BTreeMap::new();
+    for sym in SYMS {
+        let s = load(&format!("{dir}/b5_{sym}.txt"));
+        let fl = fl_of(s);
+        let s = &fl.s;
+        let n = s.c.len();
+        let x: Vec<[f64; NF]> = (0..n).map(|t| {
+            let sr = fl.sd_r12[t];
+            let r144 = if t >= 144 { s.c[t] / s.c[t - 144] - 1.0 } else { f64::NAN };
+            let pos = if t >= 47 { let w = t + 1 - 48..=t; let (hi, lo) = (s.h[w.clone()].iter().copied().fold(f64::MIN, f64::max), s.l[w].iter().copied().fold(f64::MAX, f64::min)); (s.c[t] - lo) / (hi - lo) } else { f64::NAN };
+            let o144 = if t >= 144 { (s.oi[t] / s.oi[t - 144] - 1.0) / (fl.sd_d48[t] * 3f64.sqrt()) } else { f64::NAN };
+            [fl.r[0][t] / sr, fl.r[1][t] / sr, fl.r[2][t] / sr, r144 / sr, fl.rng48[t] / fl.rq20[t], pos,
+             fl.sk[0][t], fl.sk[1][t], fl.sk[2][t], fl.dk[0][t] / fl.sd_d12[t], fl.dk[1][t] / fl.sd_d48[t], o144,
+             fl.vk[0][t] / fl.vb6[t], fl.vk[1][t] / fl.vb12[t], s.v[t] / fl.vbar[t]]
+        }).collect();
+        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let (v0, e0, e1) = (day0(2026, 1, 1), day0(2026, 6, 1), day0(2026, 12, 7));
+        for h in [12usize, 48] {
+            let ok = |t: usize| t + h < n && s.c[t].is_finite() && s.c[t + h].is_finite() && fl.sd_r12[t].is_finite() && fl.sd_r12[t] > 0.0;
+            let pick = |a: i64, b: i64| -> Vec<usize> { (0..n).filter(|&t| t % 3 == 0 && ok(t) && s.t[t] >= a && s.t[t] < b && s.t[t + h] < b).collect() };
+            let (itr, iva, ite) = (pick(t0, v0), pick(v0, e0), pick(e0, e1));
+            let cuts: Vec<Vec<f64>> = (0..NF).map(|f| bin_cuts(&itr.iter().map(|&t| x[t][f]).collect::<Vec<_>>())).collect();
+            let xb = |ix: &[usize]| -> Vec<[u8; NF]> { ix.iter().map(|&t| { let mut b = [0u8; NF]; for f in 0..NF { b[f] = bin_of(x[t][f], &cuts[f]) } b }).collect() };
+            let (btr, bva, bte) = (xb(&itr), xb(&iva), xb(&ite));
+            let fwd = |ix: &[usize]| -> Vec<f64> { ix.iter().map(|&t| s.c[t + h] / s.c[t] - 1.0).collect() };
+            let (fva, fte) = (fwd(&iva), fwd(&ite));
+            let ytr: Vec<f64> = itr.iter().map(|&t| ((s.c[t + h] / s.c[t] - 1.0) / (fl.sd_r12[t] * (h as f64 / 12.0).sqrt())).clamp(-4.0, 4.0)).collect();
+            writeln!(md, "## {sym} h{h} ({}분)\n\n행: 학습 {} · 검증 {} · 시험 {} (3봉마다)\n\n| 모델 | 깊이 | 나무 50 · 100 · 200 · 400 · 800 검증 IC |\n|---|---|---|", h * 5, itr.len(), iva.len(), ite.len()).unwrap();
+            let all: Vec<usize> = (0..NF).collect();
+            // 모델별 고르기 → (검증 IC, 깊이, 나무, 검증 예측, 시험 예측, 나무들)
+            let mut sel = |nm: &str, feats: &[usize], depths: &[usize]| {
+                let mut best: (f64, usize, usize, Vec<f64>, Vec<f64>, Vec<Vec<Nd>>) = (f64::MIN, 0, 0, vec![], vec![], vec![]);
+                for &d in depths {
+                    let (o, trees) = boost(&btr, &ytr, feats, d, &[&bva, &bte]);
+                    let ics: Vec<f64> = (0..CK.len()).map(|k| spear(&o[0][k], &fva)).collect();
+                    writeln!(md, "| {nm} | {d} | {} |", ics.iter().map(|v| format!("{v:+.4}")).collect::<Vec<_>>().join(" · ")).unwrap();
+                    for k in 0..CK.len() { if ics[k] > best.0 { best = (ics[k], d, CK[k], o[0][k].clone(), o[1][k].clone(), trees[..CK[k]].to_vec()) } }
+                }
+                best
+            };
+            let full = sel("전체", &all, &[1, 2, 3, 4]);
+            let pv = sel("가격·거래량만", &PVF, &[1, 2, 3, 4]);
+            let add = sel("덧셈(깊이 1)", &all, &[1]);
+            writeln!(md, "\n고른 것: 전체 깊이 {} 나무 {} (검증 {:+.4}) · 가격·거래량만 깊이 {} 나무 {} ({:+.4}) · 덧셈 나무 {} ({:+.4})\n", full.1, full.2, full.0, pv.1, pv.2, pv.0, add.2, add.0).unwrap();
+            let day = |ix: &[usize]| -> Vec<i64> { ix.iter().map(|&t| s.t[t] / DAY).collect() };
+            let (dte, dva) = (day(&ite), day(&iva));
+            let rows = |d: &[i64], p: &[f64], y: &[f64], m: &[f64]| -> Vec<(i64, f64, f64, f64)> { (0..p.len()).map(|i| (d[i], p[i], y[i], m[i])).collect() };
+            let stat = |rows: &[(i64, f64, f64, f64)], rng: &mut Rng| {
+                let (e, ep, st) = ic_boot(rows, rng);
+                let lo = |v: Vec<f64>| { let mut v = v; v.sort_by(f64::total_cmp); (v[((v.len() - 1) as f64 * 0.10).round() as usize], v.iter().filter(|x| **x <= 0.0).count() as f64 / v.len() as f64) };
+                let (a, pa) = lo(st.iter().map(|x| x.0).collect());
+                let (b, pb) = lo(st.iter().map(|x| x.1).collect());
+                (e, a, pa, ep, b, pb)
+            };
+            let p12 = stat(&rows(&dte, &full.4, &fte, &pv.4), &mut rng);
+            let p3 = stat(&rows(&dte, &full.4, &fte, &add.4), &mut rng);
+            let v12 = stat(&rows(&dva, &full.3, &fva, &pv.3), &mut rng);
+            // 위약: 7일 이상 원형 이동
+            let nt = fte.len();
+            let real = spear(&full.4, &fte);
+            let lo_s = 7 * 96;
+            let pl: Vec<f64> = (0..200).map(|k| { let sh = lo_s + k * (nt - 2 * lo_s) / 200; let y2: Vec<f64> = (0..nt).map(|i| fte[(i + sh) % nt]).collect(); spear(&full.4, &y2) }).collect();
+            let plq = 100.0 * pl.iter().filter(|v| **v < real).count() as f64 / pl.len() as f64;
+            // 매매: 검증 예측 10·90% 분위 문턱
+            let mut vs = full.3.clone();
+            vs.sort_by(f64::total_cmp);
+            let (q10, q90) = (vs[vs.len() / 10], vs[vs.len() * 9 / 10]);
+            let (mut tr, mut lg, mut sh) = (vec![], vec![], vec![]);
+            for (i, &t) in ite.iter().enumerate() {
+                let side = if full.4[i] >= q90 { 1.0 } else if full.4[i] <= q10 { -1.0 } else { continue };
+                if let Some((net, _, _)) = fl_trade(&fl, t, side, FX::Hold(h)) { tr.push((dte[i], net)); if side > 0.0 { lg.push(net) } else { sh.push(net) } }
+            }
+            let mut ud = dte.clone(); ud.dedup();
+            let (tm, tq, tp) = boot(&tr, &ud, &mut rng);
+            // 10분위 평균 수익(bp)
+            let mut ord: Vec<usize> = (0..nt).collect();
+            ord.sort_by(|&a, &b| full.4[a].total_cmp(&full.4[b]));
+            let dec: Vec<String> = (0..10).map(|k| { let w = &ord[k * nt / 10..(k + 1) * nt / 10]; format!("{:+.1}", w.iter().map(|&i| fte[i]).sum::<f64>() / w.len() as f64 * 1e4) }).collect();
+            // 같은 나무 안 피쳐 짝(보조)
+            let mut pairs: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for tr in &full.5 {
+                let mut fs: Vec<usize> = tr.iter().filter_map(|nd| if let Nd::Sp(f, ..) = nd { Some(*f) } else { None }).collect();
+                fs.sort(); fs.dedup();
+                for i in 0..fs.len() { for j in i + 1..fs.len() { *pairs.entry((fs[i], fs[j])).or_default() += 1 } }
+            }
+            let mut pv2: Vec<((usize, usize), usize)> = pairs.into_iter().collect();
+            pv2.sort_by(|a, b| b.1.cmp(&a.1));
+            let top: Vec<String> = pv2.iter().take(8).map(|((a, b), c)| format!("{}×{} {c}", FNAME[*a], FNAME[*b])).collect();
+            writeln!(md, "| 판정 칸 | 값 |\n|---|---|\n\
+                | P1 시험 IC(전체) | {:+.4} [{:+.4}] p {:.3} · 검증 {:+.4} |\n\
+                | P2 OI·CVD 몫 = 부분 IC(전체 \\| 가격·거래량만) | {:+.4} [{:+.4}] p {:.3} · 검증 {:+.4} |\n\
+                | P3 상호작용 몫 = 부분 IC(전체 \\| 덧셈) | {:+.4} [{:+.4}] p {:.3} |\n\
+                | 가격·거래량만 시험 IC | {:+.4} |\n\
+                | 위약(7일+ 원형 이동 200) 분위 | {plq:.0} |\n\
+                | 매매 10분위 h봉 보유 10bp | {:+.1}bp [{:+.1}, {:+.1}] 양측 p {:.3} · {}건(롱 {} {:+.1} · 숏 {} {:+.1}) |\n\
+                | 시험 10분위 평균 앞 수익(bp, 낮음→높음) | {} |\n\
+                | 같은 나무 피쳐 짝 상위(보조) | {} |\n",
+                p12.0, p12.1, p12.2, v12.0, p12.3, p12.4, p12.5, v12.3, p3.3, p3.4, p3.5, spear(&pv.4, &fte),
+                tm, tq[0], tq[1], tp, tr.len(), lg.len(), mean(&lg), sh.len(), mean(&sh), dec.join(" · "), top.join(" · ")).unwrap();
+            res.insert((sym, h), [p12.0, p12.2, p12.3, p12.5, p3.3, p3.5, plq, tm, tp, v12.0, v12.3]);
+            eprintln!("{sym} h{h} 끝");
+        }
+    }
+    // 판정 (ETH 2칸 · Holm 2)
+    let holm = |ps: [f64; 2], a: f64| -> [bool; 2] { let (i, j) = if ps[0] <= ps[1] { (0, 1) } else { (1, 0) }; let mut o = [false; 2]; if ps[i] <= a / 2.0 { o[i] = true; if ps[j] <= a { o[j] = true } } o };
+    let e = |h: usize| res[&("ETHUSDT", h)];
+    let b = |h: usize| res[&("BTCUSDT", h)];
+    let (h1, h2, h3) = (holm([e(12)[1], e(48)[1]], 0.10), holm([e(12)[3], e(48)[3]], 0.10), holm([e(12)[5], e(48)[5]], 0.10));
+    let ht = holm([e(12)[8], e(48)[8]], 0.05);
+    writeln!(md, "## 판정 (ETH 2칸 · Holm 2)\n\n| 칸 | P1 | P2 OI·CVD 몫 | BTC P1·P2 | 위약 | 예측 엄격 | 예측 후보 | P3 상호작용 | 매매 | 매매 판정 |\n|---|---|---|---|---|---|---|---|---|---|").unwrap();
+    for (k, h) in [12usize, 48].iter().enumerate() {
+        let (x, y) = (e(*h), b(*h));
+        let btc = y[0] > 0.0 && y[2] > 0.0;
+        let strict = h1[k] && h2[k] && btc && x[6] >= 90.0;
+        let cand = x[0] > 0.0 && x[2] > 0.0 && x[9] > 0.0 && x[10] > 0.0 && btc;
+        let tstrict = ht[k] && x[7] > 0.0 && y[7] > 0.0;
+        let tcand = x[7] > 0.0 && y[7] > 0.0;
+        writeln!(md, "| h{h} | {:+.4} p {:.3} | {:+.4} p {:.3} | {:+.4} · {:+.4} | {:.0} | {} | {} | {:+.4} p {:.3} {} | {:+.1}bp p {:.3} · BTC {:+.1} | {} |",
+            x[0], x[1], x[2], x[3], y[0], y[2], x[6], if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" },
+            x[4], x[5], if h3[k] { "Holm 통과" } else { "✗" }, x[7], x[8], y[7], if tstrict { "**통과**" } else if tcand { "후보" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{dir}/zzentry_flowml.md"), &md).unwrap();
     println!("{md}");
 }
