@@ -268,7 +268,8 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let candles = candles.to_vec();
     let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
     let dt = crate::profile::build(&g, &candles, by_time);
-    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, measure);
+    let zz_rows = if zz.is_some() { crate::lane::rows(&inp.lane, &inp.oi, full) } else { vec![] }; // 레인 지그재그 = 받은 봉 전체(확대·축소에 안 바뀌게)
+    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, (&zz_rows, s0), measure);
     let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
     let (gp, gp2) = if cfg.phone { let (a, b, _) = prof_geo(&g, cfg.h_all); (Some(a), Some(b)) } else { (None, None) };
     let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
@@ -301,7 +302,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
 }
 
 /// 가격 지그재그(zz.rs): 문턱 = max(pct, ATR14%) -- ML 정답지(build_wave3 --zigzag-reversal-pct 0.010 · --atr-window 14 · --atr-multiplier 1.0)와 같은 식 · pct 기본 1%(지표 팝업 조절 칸).
-/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기. 종가는 ±h 봉 거래량 가중 평균으로 매끈하게(zz::smooth) · ATR 은 원래 봉.
+/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기. 꼭지는 지난 h 봉 거래량 가중 평균(zz::smooth) 위에서 찾고 자리는 실제 종가 · ATR 은 원래 봉(그 봉까지).
 fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64, h: usize) -> Vec<Prim> {
     let mut atr = 0.0;
     let atr_pct: Vec<f64> = full.iter().enumerate().map(|(i, c)| { // _atr_pct: TR 의 ewm(span 14, adjust=False) ÷ 종가
@@ -311,8 +312,8 @@ fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64, h: usize) -> Vec<Prim
         atr / c.close.max(1e-12)
     }).collect();
     let v: Vec<Option<f64>> = full.iter().map(|c| Some(c.close)).collect();
-    let v = crate::zz::smooth(&v, &full.iter().map(|c| c.volume).collect::<Vec<_>>(), h);
-    crate::zz::lines(&v, |i, s| atr_pct[i].max(pct) * s, |i, y| [g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0, g.y_at(y)], Col::Ink, 2.0, Clip::Plot)
+    let s = crate::zz::smooth(&v, &full.iter().map(|c| c.volume).collect::<Vec<_>>(), h);
+    crate::zz::lines(&v, &s, h, |i, s| atr_pct[i].max(pct) * s, |i, y| [g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0, g.y_at(y)], Col::Ink, 2.0, Clip::Plot)
 }
 
 /// 기하 8420-8603(데스크톱 넓은 화면 2단 · split 0 = 1단: 창 폭 < 1700 -- --fp-split 없음 · S1_BELOW · FP_LIN 아님 · 호가 칸 BOOK_W) + 세로 범위 8646-8689 + 행 크기 9040-9056
