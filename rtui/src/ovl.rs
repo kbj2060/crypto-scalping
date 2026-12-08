@@ -21,29 +21,66 @@ use std::rc::Rc;
 
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16) -> f64;
 const BG: Col = Col::Rgb(0x16, 0x1a, 0x22); // --bg
-/// 12-08 자산별 튜닝(docs/experiments/chart_indicators_tuned_per_asset_20261208.md · 사전등록 c15fd8e8): 시험 구간 «통과 후보» 이상인 칸만 바꿨다 ·
-/// 못 넘은 칸 = ETH·BTC 는 이전 값 · 나머지 자산은 끔. None = 그 자산에서 칩 끔.
+/// 12-08 자산별 튜닝(docs/experiments/chart_indicators_tuned_per_asset_20261208.md · 사전등록 c15fd8e8 · tmp/fpx_20261208/chartune_params.txt).
+/// ETH = 통과 칸만 튜닝값 · 나머지는 이전 값(사용자가 잘 쓰는 설정 유지). BTC·SOXL·QQQ·SPY = 17칸 전부 튜닝값(12-08 사용자 «통과 안 해도 우선 반영 · 미통과는 태그»).
 /// orb = (범위 분, 돌파 창 5분봉, 방향 ±1: −1 = 돌파 반대) · cci = (봉 초, n, ±문턱, 방향) · rsi = (봉 초, RSI 길이, 아래 문턱(위 = 100 − 아래), 추세 SMA(0 = 없음), 방향) ·
-/// rdiv = (봉 초, 스윙, 거리 봉, RSI 길이, 방향) · ob = (봉 초, N) · ob5 = 5분 N · fvg = 봉 초 · vwma = 길이
+/// rdiv = (봉 초, 스윙, 거리 봉, RSI 길이, 방향) · ob = (봉 초, N) · ob5 = 5분 N · fvg = (봉 초, 갭 ≥ ATR14 배) · ema·smma = (빠른, 느린) · bb = (n, σ) ·
+/// sw = (tf, 피벗 N, 방향) 큰·작은 스윙(rtserve /api/swing-lines?sw= 로 계산) · smad = 일봉 SMA 길이(이름만 · 선은 rtserve sma_days) · nt = 시험 미통과 칸(이름에 «미통과»)
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Par { pub orb: [Option<(usize, usize, i8)>; 2], pub cci: Option<(i64, usize, f64, i8)>, pub rsi: Option<(i64, usize, f64, usize, i8)>,
-                 pub rdiv: Option<(i64, usize, usize, usize, i8)>, pub ob: Option<(i64, usize)>, pub ob5: Option<usize>, pub fvg: Option<i64>, pub vwma: usize }
+                 pub rdiv: Option<(i64, usize, usize, usize, i8)>, pub ob: Option<(i64, usize)>, pub ob5: Option<usize>, pub fvg: Option<(i64, f64)>, pub vwma: usize,
+                 pub ema: [usize; 2], pub smma: [usize; 2], pub bb: (usize, f64), pub sw: [(&'static str, usize, i8); 2], pub smad: usize, pub nt: &'static [&'static str] }
 /// 12-08 이전 값(ETH·BTC · 원본 app.js 와 같음)
 pub const LEGACY: Par = Par { orb: [Some((30, 72, 1)), Some((60, 72, 1))], cci: Some((3600, 20, 100.0, 1)), rsi: Some((900, 2, 10.0, 200, 1)), rdiv: Some((900, 5, 60, 14, 1)),
-                              ob: Some((900, 50)), ob5: Some(50), fvg: Some(900), vwma: 100 };
+                              ob: Some((900, 50)), ob5: Some(50), fvg: Some((900, 0.0)), vwma: 100, ema: [5, 20], smma: [21, 50], bb: (20, 2.0), sw: [("1h", 50, 1), ("30m", 50, 1)], smad: 50, nt: &[] };
 pub fn par(asset: &str) -> Par {
     #[cfg(test)]
-    if TEST_LEGACY.with(|c| c.get()) { return match asset { "eth" | "btc" => LEGACY, "soxl" => Par { cci: LEGACY.cci, vwma: 100, ..Par::default() }, _ => Par { vwma: 100, ..Par::default() } }; }
-    let off = Par { vwma: 100, ..Par::default() };
+    if TEST_LEGACY.with(|c| c.get()) { return match asset { "eth" | "btc" => LEGACY, "soxl" => Par { cci: LEGACY.cci, ..OFF }, _ => OFF }; }
     match asset {
         "eth" => Par { orb: [Some((45, 72, 1)), Some((60, 144, 1))], ob: Some((900, 10)), ob5: Some(10), ..LEGACY },
-        "btc" => Par { orb: [Some((45, 24, 1)), Some((60, 144, 1))], rsi: Some((300, 3, 10.0, 0, 1)), ob5: Some(20), ..LEGACY },
-        "soxl" => Par { orb: [Some((15, 144, -1)), None], cci: Some((7200, 14, 50.0, 1)), fvg: Some(300), vwma: 150, ..off },
-        "qqq" => Par { cci: Some((1800, 30, 150.0, -1)), rdiv: Some((900, 3, 60, 14, -1)), ob5: Some(10), ..off },
-        "spy" => Par { ob5: Some(10), fvg: Some(300), ..off },
-        _ => off,
+        "btc" => Par { orb: [Some((45, 24, 1)), Some((60, 144, 1))], cci: Some((900, 14, 50.0, 1)), rsi: Some((300, 3, 10.0, 0, 1)), rdiv: Some((300, 3, 60, 14, 1)),
+                       ob: Some((900, 10)), ob5: Some(20), fvg: Some((900, 0.25)), vwma: 20, ema: [5, 15], smma: [10, 50], bb: (20, 3.0), sw: [("2h", 20, 1), ("30m", 100, 1)], smad: 100,
+                       nt: &["cci", "rdiv", "sw_h", "sw_l", "ob", "fvg", "ema_f", "ema_s", "smma_f", "smma_s", "vwma", "bb"] },
+        "soxl" => Par { orb: [Some((15, 144, -1)), Some((60, 72, 1))], cci: Some((7200, 14, 50.0, 1)), rsi: Some((900, 5, 25.0, 50, 1)), rdiv: Some((1800, 5, 30, 7, -1)),
+                        ob: Some((900, 10)), ob5: Some(30), fvg: Some((300, 0.0)), vwma: 150, ema: [3, 50], smma: [21, 50], bb: (20, 3.0), sw: [("1h", 10, 1), ("30m", 20, 1)], smad: 30,
+                        nt: &["orb_l", "rsi2", "rdiv", "ob", "ob5", "ema_f", "ema_s", "smma_f", "smma_s", "bb", "sma_d"] },
+        "qqq" => Par { orb: [Some((30, 24, -1)), Some((60, 72, 1))], cci: Some((1800, 30, 150.0, -1)), rsi: Some((900, 3, 15.0, 100, 1)), rdiv: Some((900, 3, 60, 14, -1)),
+                       ob: Some((900, 30)), ob5: Some(10), fvg: Some((3600, 0.5)), vwma: 20, ema: [10, 89], smma: [30, 40], bb: (10, 1.5), sw: [("1h", 10, -1), ("15m", 20, -1)], smad: 20,
+                       nt: &["orb_s", "orb_l", "rsi2", "sw_h", "sw_l", "ob", "fvg", "ema_f", "ema_s", "smma_f", "smma_s", "vwma", "bb", "sma_d"] },
+        "spy" => Par { orb: [Some((20, 24, -1)), Some((60, 144, -1))], cci: Some((1800, 14, 200.0, -1)), rsi: Some((300, 2, 30.0, 0, 1)), rdiv: Some((1800, 3, 30, 14, -1)),
+                       ob: Some((1800, 10)), ob5: Some(10), fvg: Some((300, 0.0)), vwma: 100, ema: [3, 20], smma: [10, 100], bb: (10, 1.5), sw: [("1h", 10, -1), ("15m", 10, -1)], smad: 50,
+                       nt: &["orb_s", "orb_l", "cci", "rsi2", "rdiv", "sw_h", "sw_l", "ob", "ema_f", "ema_s", "smma_f", "smma_s", "bb"] },
+        _ => OFF,
     }
 }
+/// 방향 표식·존 칩 끔(선 길이 = 이전 값)
+const OFF: Par = Par { orb: [None; 2], cci: None, rsi: None, rdiv: None, ob: None, ob5: None, fvg: None, ..LEGACY };
+/// 시험 미통과 칸 꼬리(« 미통과» · 통과·이전 값 = 없음)
+pub fn nt(pr: &Par, slot: &str) -> &'static str { if pr.nt.contains(&slot) { " 미통과" } else { "" } }
+/// 지표 팝업 칩 이름(자산별 길이·tf · 칩 아래 칸이 전부 미통과면 꼬리) -- ETH = inp::CHIPS 이름 그대로
+pub fn chip_name(asset: &str, key: &str, base: &str) -> String {
+    let pr = par(asset);
+    let all = |ks: &[&str]| if ks.iter().all(|k| pr.nt.contains(k)) { " 미통과" } else { "" };
+    let sw = |j: usize, slot: &str| format!("{} 스윙{}{}", pr.sw[j].0, rev(pr.sw[j].2), all(&[slot]));
+    match key {
+        "ema5" => format!("EMA {}{}", pr.ema[0], all(&["ema_f"])), "ema20" => format!("EMA {}{}", pr.ema[1], all(&["ema_s"])),
+        "smma21" => format!("SMMA {}{}", pr.smma[0], all(&["smma_f"])), "smma50" => format!("SMMA {}{}", pr.smma[1], all(&["smma_s"])),
+        "vwma" => format!("VWMA {}{}", pr.vwma, all(&["vwma"])), "bb" => format!("{}{}", bb_name(pr.bb), all(&["bb"])),
+        "sma50" => format!("일봉 SMA{}{}", pr.smad, all(&["sma_d"])), "sw1h" => sw(0, "sw_h"), "sw30m" => sw(1, "sw_l"),
+        "ob" => format!("{base}{}", all(&["ob", "ob5"])), "fvg" => pr.fvg.map_or(base.into(), |f| format!("FVG {}{}", tf_name(f.0), all(&["fvg"]))),
+        "orb" => format!("{base}{}", all(&["orb_s", "orb_l"])), "cci" => pr.cci.map_or(base.into(), |c| format!("CCI {}{}{}", tf_name(c.0), rev(c.3), all(&["cci"]))),
+        "rsi2" => pr.rsi.map_or(base.into(), |c| format!("{}{}", rsi_name(c), all(&["rsi2"]))), "rdiv" => pr.rdiv.map_or(base.into(), |c| format!("RSI 다이버전스{}{}", rev(c.4), all(&["rdiv"]))),
+        _ => base.into(),
+    }
+}
+/// 스윙 요청 꼬리(«&sw=2h.20,30m.100» · 이전 값 1h·30m N50 이면 없음 = 원본 주소)
+fn sw_q(asset: &str) -> String {
+    let sw = par(asset).sw;
+    if sw.iter().zip(LEGACY.sw).all(|(a, b)| (a.0, a.1) == (b.0, b.1)) { return String::new(); }
+    format!("&sw={}.{},{}.{}", sw[0].0, sw[0].1, sw[1].0, sw[1].1)
+}
+fn bb_name((n, k): (usize, f64)) -> String { if (n, k) == (20, 2.0) { "볼린저".into() } else { format!("볼린저 {n}·{k}σ") } }
+fn rsi_name(c: (i64, usize, f64, usize, i8)) -> String { format!("RSI{} 눌림{}{}", c.1, if c.0 == 900 { String::new() } else { format!(" {}", tf_name(c.0)) }, rev(c.4)) }
 #[cfg(test)]
 thread_local! { pub static TEST_LEGACY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// 봉 초 → «15m»·«2h»
@@ -297,9 +334,10 @@ pub fn build(i: &In, m: Measure) -> Out {
             }
             if pts.len() > 1 { o.lines.push(E::Poly { pts, c: dcol(if up { 1 } else { -1 }), a: 0.8, w: 1.6, dash: Some([10.0, 4.0]) }); }
             let sn = i.trend.and_then(|t| t["sma_n"].as_u64()).unwrap_or(50); // 12-08 자산별 길이(rtserve sma_days · 없으면 50)
-            o.rows.push(Row { d: if up { 1 } else { -1 }, name: "일봉 추세".into(), sub: format!("SMA{sn} {} · 오늘 내내", if up { "위" } else { "아래" }) });
+            let sd_nt = nt(&par(i.asset), "sma_d");
+            o.rows.push(Row { d: if up { 1 } else { -1 }, name: format!("일봉 추세{sd_nt}"), sub: format!("SMA{sn} {} · 오늘 내내", if up { "위" } else { "아래" }) });
             let y50 = g.y_at(v50);
-            if y50 > mt + 8.0 && y50 < pb - 2.0 { o.notes.push((v50, format!("SMA{sn}·{}", if up { "롱" } else { "숏" }), dcol(if up { 1 } else { -1 }))); }
+            if y50 > mt + 8.0 && y50 < pb - 2.0 { o.notes.push((v50, format!("SMA{sn}·{}{sd_nt}", if up { "롱" } else { "숏" }), dcol(if up { 1 } else { -1 }))); }
         }
     }
     // ── 1h·30m 큰 스윙(/api/swing-lines) -- 판 있으면 이름은 판 «넘으면/깨면» 줄이 대신(차트 안 이름 = 꼬리표 칸 몫 · 안 옮김) ──
@@ -307,8 +345,11 @@ pub fn build(i: &In, m: Measure) -> Out {
         let px = if i.price > 0.0 { i.price } else { last.close };
         let idx_at = |ms: f64| bars.iter().position(|c| c.time as f64 * 1000.0 >= ms);
         let pg = Pg { ml, mt, cw, pb };
-        for (tf, w, dash) in [("1h", 1.5, [12.0, 4.0]), ("30m", 1.2, [4.0, 3.0])] {
-            if !crate::inp::line_on(if tf == "1h" { "sw1h" } else { "sw30m" }) { continue; }
+        let pr = par(i.asset);
+        for (j, (w, dash)) in [(1.5, [12.0, 4.0]), (1.2, [4.0, 3.0])].into_iter().enumerate() { // 큰·작은 스윙(자산별 tf · N 은 요청 sw= 로 서버가)
+            if !crate::inp::line_on(["sw1h", "sw30m"][j]) { continue; }
+            let (tf, _, sg) = pr.sw[j];
+            let tg = format!("{}{}", rev(sg), nt(&pr, ["sw_h", "sw_l"][j]));
             let st = &sw[tf];
             for (side, d) in [("hi", 1i8), ("lo", -1)] {
                 let lv = &st[side];
@@ -317,17 +358,17 @@ pub fn build(i: &In, m: Measure) -> Out {
                 let wait = !i.panned && px > 0.0 && if d > 0 { px > price } else { px < price };
                 let y = f1(g.y_at(price));
                 o.lines.push(E::Poly { pts: vec![[f1(ml.max(x_at(i0))), y], [ml + cw, y]], c: Col::Ink, a: if wait { 0.9 } else { 0.55 }, w, dash: Some(dash) });
-                o.cond.push(Cond { d, tf: tf.into(), v: to_fixed(price, i.dp), wait });
+                o.cond.push(Cond { d, tf: format!("{tf}{tg}"), v: to_fixed(price, i.dp), wait }); // d = 값 넘음/깨짐(반대 칸은 이름으로만)
                 let yr = g.y_at(price);
-                if yr > mt + 8.0 && yr < pb - 2.0 { o.notes.push((price, format!("{tf} 스윙 {}{}", if d > 0 { "고" } else { "저" }, if wait { "·마감 대기" } else { "" }), Col::Ink)); }
+                if yr > mt + 8.0 && yr < pb - 2.0 { o.notes.push((price, format!("{tf} 스윙 {}{tg}{}", if d > 0 { "고" } else { "저" }, if wait { "·마감 대기" } else { "" }), Col::Ink)); }
             }
             let lb = &st["last_break"];
             let (Some(t), Some(dir), Some(level)) = (lb["t"].as_f64(), lb["dir"].as_f64(), lb["level"].as_f64()) else { continue };
             let Some(ib) = idx_at(t).filter(|&k| k > 0) else { continue };
             let dir = dir as i8;
             let yb = g.y_at(level);
-            o.rows.push(Row { d: dir, name: format!("{tf} 구조 돌파"), sub: format!("{} 전", meas_dur(((last.time as f64 * 1000.0 - t) / 1000.0).max(0.0))) });
-            if yb > mt + 8.0 && yb < pb - 2.0 { pill(&mut o.pills, &pg, None, x_at(ib), yb + if dir > 0 { -14.0 } else { 14.0 }, dir, &format!("{tf} 돌파"), "", Anchor::Middle, false, false, m); }
+            o.rows.push(Row { d: sg * dir, name: format!("{tf} 구조 돌파{tg}"), sub: format!("{} 전", meas_dur(((last.time as f64 * 1000.0 - t) / 1000.0).max(0.0))) });
+            if yb > mt + 8.0 && yb < pb - 2.0 { pill(&mut o.pills, &pg, None, x_at(ib), yb + if dir > 0 { -14.0 } else { 14.0 }, sg * dir, &format!("{tf} 돌파{tg}"), "", Anchor::Middle, false, false, m); }
         }
     }
     // ④ HL 고래 실측 청산가(9997): 롱 = 아래 빨강 · 숏 = 위 초록 · 금액 큰 둘씩 · 점선 1 3 · 굵기 1.2 · .55 · 이름(CODE 10609) «HL 롱청산»
@@ -384,7 +425,8 @@ fn marks(i: &In, o: &mut Out, m: Measure) {
         let lab = e.s0 == orb_last;
         if e.tk.is_nan() || e.tk > tv1 { // 아직 안 뚫림 -- 이름만(OB 꼬리표 pill 모양)
             if lab && y_p(e.hi) > mt && y_p(e.hi) < pb {
-                let tag = if narrow { format!("뉴욕 {}분", e.l) } else { format!("뉴욕 개장 {}분 범위", e.l) };
+                let t_nt = nt(&pr, if e.k == "orb30" { "orb_s" } else { "orb_l" });
+                let tag = if narrow { format!("뉴욕 {}분{t_nt}", e.l) } else { format!("뉴욕 개장 {}분 범위{t_nt}", e.l) };
                 let (w, h) = (m(&tag, 11.0, 650) + 10.0, 17.0);
                 let l = (ml + 2.0).max((xr - 2.0 - w).min(x0 + 6.0 - 5.0));
                 let cl = |t: f64| (mt + 1.0).max((pb - 1.0 - h).min(t));
@@ -401,15 +443,16 @@ fn marks(i: &In, o: &mut Out, m: Measure) {
         let (x, c, tgt, opp, xe) = (x_c(e.tk), dcol(e.d), e.p + e.d as f64 * e.w, e.p - e.d as f64 * e.w, xr.min(x_t(e.t_race.min(tv1))));
         for (v, op) in [(tgt, 0.75), (opp, 0.35)] { o.body.push(E::Poly { pts: vec![[x, y_p(v)], [xe, y_p(v)]], c, a: op, w: 1.0, dash: Some([3.0, 3.0]) }); }
         o.body.push(E::Tri { pts: tri_d(x, if e.d > 0 { y_p(e.lo) + 4.0 } else { y_p(e.hi) - 4.0 }, e.d), fill: c, stroke: Some((BG, 1.0)) });
-        let rv = rev(pr.orb[if e.k == "orb30" { 0 } else { 1 }].map_or(1, |x| x.2));
+        let sl = if e.k == "orb30" { 0 } else { 1 };
+        let rv = format!("{}{}", rev(pr.orb[sl].map_or(1, |x| x.2)), nt(&pr, ["orb_s", "orb_l"][sl]));
         if lab { o.rows.push(Row { d: e.d, name: format!("뉴욕 {}분 돌파{rv}", e.l), sub: ago(e.tk) }); }
         if lab && y_p(tgt) > mt && y_p(tgt) < pb {
             let nm = if narrow { format!("뉴욕 {}분{rv}", e.l) } else { format!("뉴욕 {}분 돌파{rv}", e.l) };
             pill(&mut o.marks, &pg, Some(&mut placed), ml.max(x) + 10.0, y_p(tgt), e.d, &nm, "목표선", Anchor::Start, narrow, false, m);
         }
     } }
-    let names = [("cci", pr.cci.map(|c| format!("CCI {}{}", tf_name(c.0), rev(c.3)))), ("rsi2", pr.rsi.map(|c| format!("RSI{} 눌림{}{}", c.1, if c.0 == 900 { String::new() } else { format!(" {}", tf_name(c.0)) }, rev(c.4)))),
-                 ("rdiv", pr.rdiv.map(|c| format!("RSI 다이버전스{}", rev(c.4))))];
+    let names = [("cci", pr.cci.map(|c| format!("CCI {}{}{}", tf_name(c.0), rev(c.3), nt(&pr, "cci")))), ("rsi2", pr.rsi.map(|c| format!("{}{}", rsi_name(c), nt(&pr, "rsi2")))),
+                 ("rdiv", pr.rdiv.map(|c| format!("RSI 다이버전스{}{}", rev(c.4), nt(&pr, "rdiv"))))];
     for (k, short) in names.iter().filter_map(|(k, s)| s.as_deref().map(|s| (*k, s))) {
         if !on(k) { continue; }
         let vis: Vec<&Ev> = ev.iter().filter(|e| e.k == k && born(e)).collect();
@@ -523,27 +566,28 @@ fn more(i: &In, o: &mut Out) {
     let cx = |k: usize| f1(g.x_at(k) + g.bw / 2.0);
     let full = crate::view::tf_candles(i.c5, i.tf_k); // chartTfFull
     let tc: Vec<(f64, f64)> = full.iter().map(|c| (c.time as f64, c.close)).collect();
+    let pr = par(i.asset);
     if on("bb") {
-        let bb = bollinger(&tc, 20, 2.0);
+        let bb = bollinger(&tc, pr.bb.0, pr.bb.1);
         for j in [0, 2] {
             let pts: Vec<[f64; 2]> = bars.iter().enumerate().filter_map(|(k, c)| bb.binary_search_by(|e| e.0.total_cmp(&(c.time as f64))).ok().map(|q| [cx(k), f1(g.y_at(bb[q].1[j]))])).collect();
             if pts.len() > 1 { o.lines.push(E::Poly { pts, c: Col::Muted, a: 0.55, w: 1.0, dash: Some([3.0, 3.0]) }); }
         }
     }
     // --ma-*(styles.css 62~67 -- 밝은 테마는 draw.rs light_rgba 가 바꾼다 · 지표 칩 견본과 같은 색)
-    let ma: [(&str, &str, f64, Col); 5] = [("ema5", "EMA 5", 1.2, Col::Rgb(0xe6, 0xd3, 0x6e)), ("ema20", "EMA 20", 1.4, Col::Rgb(0xf0, 0x8f, 0xc6)),
-        ("vwma", "VWMA", 1.6, Col::Rgb(0xd3, 0xc2, 0xff)), ("smma21", "SMMA 21", 1.4, Col::Rgb(0xc3, 0xe8, 0x8d)), ("smma50", "SMMA 50", 1.6, Col::Rgb(0x8e, 0xcb, 0xff))];
-    for (k, nm, w, c) in ma {
+    let ma: [(&str, f64, Col); 5] = [("ema5", 1.2, Col::Rgb(0xe6, 0xd3, 0x6e)), ("ema20", 1.4, Col::Rgb(0xf0, 0x8f, 0xc6)),
+        ("vwma", 1.6, Col::Rgb(0xd3, 0xc2, 0xff)), ("smma21", 1.4, Col::Rgb(0xc3, 0xe8, 0x8d)), ("smma50", 1.6, Col::Rgb(0x8e, 0xcb, 0xff))];
+    for (k, w, c) in ma {
         if !on(k) { continue; }
         let m = match k {
-            "ema5" => ema(&tc, 5), "ema20" => ema(&tc, 20), "smma21" => smma(&tc, 21), "smma50" => smma(&tc, 50),
-            _ => vwma(&vwma_rows(&full, i.pre, i.tf_k), par(i.asset).vwma),
+            "ema5" => ema(&tc, pr.ema[0]), "ema20" => ema(&tc, pr.ema[1]), "smma21" => smma(&tc, pr.smma[0]), "smma50" => smma(&tc, pr.smma[1]),
+            _ => vwma(&vwma_rows(&full, i.pre, i.tf_k), pr.vwma),
         };
         let pts: Vec<[f64; 2]> = bars.iter().enumerate().filter_map(|(q, b)| val_at(&m, b.time as f64).map(|v| [cx(q), f1(g.y_at(v))])).collect();
         if pts.len() > 1 { o.lines.push(E::Poly { pts, c, a: 0.85, w, dash: None }); }
         let Some(v) = bars.iter().rev().find_map(|b| val_at(&m, b.time as f64)) else { continue };
         let y = g.y_at(v);
-        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, if k == "vwma" { format!("VWMA {}", par(i.asset).vwma) } else { nm.into() }, c)); }
+        if y > g.mt + 8.0 && y < g.plot_bottom - 2.0 { o.notes.push((v, chip_name(i.asset, k, ""), c)); } // 꼬리표 = 칩 이름(자산별 길이 · 미통과)
     }
     // 주간·앵커 VWAP(/api/market-context profile -- 지금 값 하나라 가로선 · 위에서 아래 차례)
     if !on("wvwap") { return; }
@@ -862,16 +906,18 @@ fn ob_calc(c5: &[Candle], m: i64, on: usize) -> (Vec<Ob>, Vec<Bo>) {
     (ob, b)
 }
 struct Fvg { d: i8, t0: i64, tk: i64, lo: f64, hi: f64 }
-/// obFvgCalc 의 FVG 몫(15분봉만) -- 세 봉 갭(가운데 봉이 그 쪽 몸) · 생긴 뒤 100봉 안 · 아직 안 닿은(일부라도 메우면 뺌) 것
-fn fvg_calc(b: &[Bo], mm: i64) -> Vec<Fvg> {
+/// obFvgCalc 의 FVG 몫 -- 세 봉 갭(가운데 봉이 그 쪽 몸) · 갭 ≥ gap × ATR14(알려진 봉 · 12-08 튜닝 · 0 = 문턱 없음) · 생긴 뒤 100봉 안 · 아직 안 닿은(일부라도 메우면 뺌) 것
+fn fvg_calc(b: &[Bo], mm: i64, gap: f64) -> Vec<Fvg> {
     let (n, mut fv) = (b.len(), vec![]);
+    let tr: Vec<f64> = (0..n).map(|i| if i > 0 { b[i].h.max(b[i - 1].c) - b[i].l.min(b[i - 1].c) } else { b[i].h - b[i].l }).collect();
+    let atr = |k: usize| if k >= 13 { tr[k - 13..=k].iter().sum::<f64>() / 14.0 } else { f64::NAN }; // rtresearch chartind B.atr 와 같은 정의
     let closed = n.saturating_sub(1);
     for i in 1..closed.saturating_sub(1) {
         let (a, m, c) = (&b[i - 1], &b[i], &b[i + 1]);
         let mut z = None;
         if a.h < c.l && m.c > m.o { z = Some(Fvg { d: 1, t0: m.t, tk: c.t + mm, lo: a.h, hi: c.l }); }
         if a.l > c.h && m.c < m.o { z = Some(Fvg { d: -1, t0: m.t, tk: c.t + mm, lo: c.h, hi: a.l }); }
-        let Some(z) = z else { continue };
+        let Some(z) = z.filter(|z| gap <= 0.0 || z.hi - z.lo >= gap * atr(i + 1)) else { continue };
         let mut hit = closed as i64 - 1 - (i as i64 + 1) >= OB_LIFE as i64;
         let mut j = i + 2;
         while !hit && j < n { hit = if z.d > 0 { b[j].l <= z.hi } else { b[j].h >= z.lo }; j += 1; }
@@ -883,7 +929,7 @@ fn fvg_calc(b: &[Bo], mm: i64) -> Vec<Fvg> {
 fn obfvg(i: &In, o: &mut Out, m: Measure) {
     let (g, bars, c5) = (i.g, i.bars, i.c5);
     let pr = par(i.asset);
-    let obs: Vec<(i64, usize)> = pr.ob.into_iter().chain(pr.ob5.filter(|_| i.tf_k == 1).map(|n| (300, n))).collect(); // 5분 존은 5분 보기에서만
+    let obs: Vec<(i64, usize)> = pr.ob.into_iter().chain(pr.ob5.filter(|_| i.tf_k == 1).map(|n| (300, n))).collect(); // 5분 존은 5분 보기에서만(ob 가 5분이 아니라서 겹치지 않음)
     let (ob_on, fvg_on) = (crate::inp::line_on("ob") && !obs.is_empty(), crate::inp::line_on("fvg") && pr.fvg.is_some());
     if !(ob_on || fvg_on) || !(g.y_max > g.y_min) || c5.len() < 4 * OB_N { return; }
     let p = c5[c5.len() - 1].close;
@@ -892,8 +938,8 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
     let y_p = |v: f64| mt + (g.y_max - v) * (pb - mt) / (g.y_max - g.y_min);
     let pg = Pg { ml, mt, cw: g.cw, pb };
     let mut placed: Vec<[f64; 4]> = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], 0.0]).chain([i.board]).collect(); // .edge-l·현재가 숫자 + 판 자리
-    if let Some(ftf) = pr.fvg.filter(|_| fvg_on) { // FVG(빗금 몸 · 빈 알약 · 판 줄) -- 지금가 바로 아래·위 하나씩
-        let fv = fvg_calc(&ob_memo(c5, ftf, OB_N).1, ftf);
+    if let Some((ftf, gap)) = pr.fvg.filter(|_| fvg_on) { // FVG(빗금 몸 · 빈 알약 · 판 줄) -- 지금가 바로 아래·위 하나씩
+        let fv = fvg_calc(&ob_memo(c5, ftf, OB_N).1, ftf, gap);
         let below = fv.iter().filter(|z| z.hi < p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.hi > a.hi) { Some(z) } else { a });
         let above = fv.iter().filter(|z| z.lo > p).fold(None::<&Fvg>, |a, z| if a.is_none_or(|a| z.lo < a.lo) { Some(z) } else { a });
         for z in [below, above].into_iter().flatten() {
@@ -902,13 +948,14 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
             o.ob_body.push(E::Hatch { x: x0, y: y0, w: (xr - x0).max(0.0), h: (y1 - y0).max(1.0), d: z.d });
             let right = x0 > ml + g.cw * 0.6;
             if !(z.hi >= g.y_min && z.lo <= g.y_max) { continue; }
-            let nm = format!("FVG {}", if z.d > 0 { "지지" } else { "저항" });
+            let nm = format!("FVG {}{}", if z.d > 0 { "지지" } else { "저항" }, nt(&pr, "fvg"));
             pill(&mut o.ob_marks, &pg, Some(&mut placed), if right { x0 - 8.0 } else { x0 + 8.0 }, (y0 + y1) / 2.0, z.d, &nm, "", if right { Anchor::End } else { Anchor::Start }, g.cw < 520.0, true, m);
             o.rows.push(Row { d: z.d, name: nm, sub: format!("{}–{} 닿으면", to_fixed(z.lo, i.dp), to_fixed(z.hi, i.dp)) });
         }
     }
     if !ob_on { return; }
     for (mm, on) in obs {
+        let ob_nt = nt(&pr, if mm == 300 { "ob5" } else { "ob" });
         let ob_b = ob_memo(c5, mm, on);
         let (ob, b) = (&ob_b.0, &ob_b.1);
         let (tf_n, big) = (tf_name(mm), mm != 300);
@@ -924,7 +971,7 @@ fn obfvg(i: &In, o: &mut Out, m: Measure) {
             if !(z.hi >= g.y_min && z.lo <= g.y_max) { continue; }
             let hl = (OB_LIFE as i64 - z.age) as f64 * mm as f64 / 3600.0;
             let left = if hl >= 1.0 { format!("{}시간", (hl + 0.5).floor()) } else { format!("{}분", ((hl * 60.0 + 0.5).floor()).max(5.0)) };
-            let nm = format!("{} OB {tf_n}", if z.d > 0 { "지지" } else { "저항" });
+            let nm = format!("{} OB {tf_n}{ob_nt}", if z.d > 0 { "지지" } else { "저항" });
             pill(&mut o.ob_marks, &pg, Some(&mut placed), x0 + 12.0, if big { y0 + 12.0 } else { y1 - 12.0 }, z.d, &nm, &left, Anchor::Start, g.cw < 520.0, !big, m);
             o.rows.push(Row { d: z.d, name: nm, sub: format!("{}–{} 닿으면", to_fixed(z.lo, i.dp), to_fixed(z.hi, i.dp)) });
         }
@@ -1031,7 +1078,7 @@ pub fn tick(now: f64, hidden: bool, asset: &str, api: &str, out: &mut Vec<Req>) 
     if hidden { return; }
     ST.with(|s| {
         let mut s = s.borrow_mut();
-        for (k, (kind, gap, on, path)) in [(Kind::OvlTrend, 60e3, true, format!("/api/trend?asset={asset}")), (Kind::OvlSwing, 60e3, true, format!("/api/swing-lines?asset={asset}")),
+        for (k, (kind, gap, on, path)) in [(Kind::OvlTrend, 60e3, true, format!("/api/trend?asset={asset}")), (Kind::OvlSwing, 60e3, true, format!("/api/swing-lines?asset={asset}{}", sw_q(asset))),
                                           (Kind::OvlSit, 1e3, asset == "eth", "/api/situation".into()),
                                           (Kind::LiqAll, 600e3, true, "/api/liq-tab?asset=all".into()),
                                           (Kind::OvlTex, 60e3, crate::dirb::TEX_ASSETS.contains(&asset), format!("/api/trend-tex?asset={asset}"))].into_iter().enumerate() {
@@ -1154,7 +1201,16 @@ mod t {
         assert!(a.iter().any(|e| e.0 == "cci") && a.iter().any(|e| e.0 == "orb30"));
         TEST_LEGACY.with(|c| c.set(false));
         assert_eq!(par("eth").cci, LEGACY.cci); // ETH CCI 는 튜닝 불통과 → 이전 값
-        assert!(par("spy").cci.is_none() && par("soxl").orb[0] == Some((15, 144, -1)));
+        assert!(par("spy").cci == Some((1800, 14, 200.0, -1)) && par("soxl").orb[0] == Some((15, 144, -1)));
+        // 미통과 꼬리: 통과 칸은 없음 · 미통과는 차트 이름·칩 이름 둘 다 · ETH 칩 이름 = 원본(CHIPS) 그대로
+        assert_eq!((nt(&par("spy"), "fvg"), nt(&par("spy"), "cci")), ("", " 미통과"));
+        assert_eq!(chip_name("spy", "cci", "CCI 1h"), "CCI 30m 반대 미통과");
+        assert_eq!(chip_name("btc", "ob", "오더블록"), "오더블록"); // ob5 는 후보 통과 → 칩 꼬리 없음
+        assert_eq!(chip_name("soxl", "ob", "오더블록"), "오더블록 미통과");
+        assert_eq!(chip_name("qqq", "sw30m", "30m 스윙"), "15m 스윙 반대 미통과");
+        for c in crate::inp::CHIPS { assert_eq!(chip_name("eth", c.1, c.2), c.2, "eth {}", c.1); }
+        assert_eq!((sw_q("eth"), sw_q("btc")), (String::new(), "&sw=2h.20,30m.100".to_string()));
+        assert!(LEGACY.nt.is_empty() && par("eth").nt.is_empty());
     }
 
     /// c5 기억: 형성 봉 종가가 바뀌거나 봉이 붙으면 다시 센다(같으면 같은 Rc)
@@ -1307,7 +1363,7 @@ mod t {
     fn poll() {
         let mut out = vec![];
         tick(1e6, false, "soxl", "", &mut out);
-        assert_eq!(out, vec![Req::Get { kind: Kind::OvlTrend, url: "/api/trend?asset=soxl".into() }, Req::Get { kind: Kind::OvlSwing, url: "/api/swing-lines?asset=soxl".into() },
+        assert_eq!(out, vec![Req::Get { kind: Kind::OvlTrend, url: "/api/trend?asset=soxl".into() }, Req::Get { kind: Kind::OvlSwing, url: "/api/swing-lines?asset=soxl&sw=1h.10,30m.20".into() },
                              Req::Get { kind: Kind::LiqAll, url: "/api/liq-tab?asset=all".into() }]);
         out.clear();
         tick(1e6 + 60e3, true, "eth", "", &mut out);

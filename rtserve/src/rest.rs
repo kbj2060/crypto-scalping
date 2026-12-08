@@ -43,7 +43,8 @@ const F1_LOOKBACKS: [usize; 4] = [7, 14, 21, 28];
 /// trend_rule.trend_payload(22~68) -- 합은 파이썬 sum(왼쪽부터) · log·sqrt = libm(파이썬 math 와 같은 함수)
 pub fn trend_payload(c: &[f64], ct: &[i64]) -> V { trend_payload_n(c, ct, 50) }
 /// 12-08 자산별 튜닝(docs/experiments/chart_indicators_tuned_per_asset_20261208.md): 일봉 SMA 길이 -- BTC 100(시험 통과 후보) · 나머지 50
-pub fn sma_days(asset: &str) -> usize { if asset == "btc" { 100 } else { 50 } }
+/// 12-08 사용자 «통과 안 해도 반영»: SOXL 30 · QQQ 20(둘 다 미통과 · rtui 칩 이름에 «미통과») -- rtui ovl::par smad 와 같게
+pub fn sma_days(asset: &str) -> usize { match asset { "btc" => 100, "soxl" => 30, "qqq" => 20, _ => 50 } }
 /// trend_payload + «sma50» 칸 길이 sn(키 이름은 그대로 · 길이는 sma_n)
 pub fn trend_payload_n(c: &[f64], ct: &[i64], sn: usize) -> V {
     let n = c.len();
@@ -243,16 +244,32 @@ pub fn swing_state_n(h: &[f64], l: &[f64], c: &[f64], t: &[i64], sn: usize) -> V
     json!({"hi": v(top), "lo": v(btm), "last_break": last, "trend": trend, "asof_t": t.last()})
 }
 
+/// «2h.20,30m.100» → [(tf, N)] -- 12-08 자산별 튜닝 스윙(rtui ovl::par sw) · tf 는 바이낸스 간격 5종 · N 1~200 · 최대 2개 · 틀리면 None
+pub fn parse_sw(q: &str) -> Option<Vec<(String, usize)>> {
+    let v: Vec<(String, usize)> = q.split(',').map(|x| {
+        let (tf, n) = x.split_once('.')?;
+        let n: usize = n.parse().ok().filter(|n| (1..=200).contains(n))?;
+        ["15m", "30m", "1h", "2h", "4h"].contains(&tf).then(|| (tf.to_string(), n))
+    }).collect::<Option<_>>()?;
+    (!v.is_empty() && v.len() <= 2 && (v.len() < 2 || v[0].0 != v[1].0)).then_some(v)
+}
+
 fn api_swing_lines(cfg: &Config, req: &Req) -> Resp {
     let asset = req.q("asset").filter(|a| !a.is_empty()).unwrap_or("eth").to_lowercase();
     let Some(sym) = market_symbol(&asset) else { return http_exc(400, Some("unsupported_asset"), &[]) };
-    let (c, a) = (cfg.clone(), asset.clone());
-    let r = cfg.swr.get(&format!("swing_{asset}"), 60.0, 600.0, Arc::new(move || {
+    let sws = match req.q("sw").filter(|q| !q.is_empty()) {
+        None => ["1h", "30m"].map(|tf| (tf.to_string(), swing_n(&asset, tf))).to_vec(),
+        Some(q) => match parse_sw(q) { Some(v) => v, None => return http_exc(400, Some("bad_sw"), &[]) },
+    };
+    let key = format!("swing_{asset}_{}", sws.iter().map(|(t, n)| format!("{t}.{n}")).collect::<Vec<_>>().join(","));
+    let c = cfg.clone();
+    let r = cfg.swr.get(&key, 60.0, 600.0, Arc::new(move || {
         let mut out = serde_json::Map::new();
         out.insert("ok".into(), json!(true));
         let now_ms = (c.now)() * 1000.0;
         let mut errs = Vec::new();
-        for tf in ["1h", "30m"] {
+        for (tf, sn) in &sws {
+            let (tf, sn) = (tf.as_str(), *sn);
             // 원본 except Exception → out[tf] = None · f"{tf}: {type(exc).__name__}" (한쪽 실패가 다른 쪽 선을 지우지 않게)
             let raw = match klines(&c, &format!("symbol={sym}&interval={tf}&limit=1000"), "swing_upstream_error") {
                 Ok(r) => r,
@@ -264,9 +281,9 @@ fn api_swing_lines(cfg: &Config, req: &Req) -> Resp {
             };
             let done: Vec<&Value> = raw.iter().filter(|r| (r[6].as_i64().unwrap_or(i64::MAX) as f64) < now_ms).collect();
             let col = |k: usize| done.iter().map(|r| f64_of(&r[k])).collect::<Vec<_>>();
-            out.insert(tf.into(), swing_state_n(&col(2), &col(3), &col(4), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>(), swing_n(&a, tf)));
+            out.insert(tf.into(), swing_state_n(&col(2), &col(3), &col(4), &done.iter().map(|r| r[6].as_i64().unwrap_or(0) + 1).collect::<Vec<_>>(), sn));
         }
-        if errs.len() == 2 {
+        if errs.len() == sws.len() {
             return Err(PyErr(format!("RuntimeError: {}", errs.join("; "))));
         }
         if !errs.is_empty() {
@@ -280,6 +297,13 @@ fn api_swing_lines(cfg: &Config, req: &Req) -> Resp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 스윙 sw= 입력 검사(신뢰 경계): 바이낸스 간격 5종 · N 1~200 · 2개까지 · 같은 tf 두 번 안 됨
+    #[test]
+    fn parse_sw_bounds() {
+        assert_eq!(parse_sw("2h.20,30m.100"), Some(vec![("2h".into(), 20), ("30m".into(), 100)]));
+        assert_eq!(parse_sw("15m.10"), Some(vec![("15m".into(), 10)]));
+        for bad in ["", "1h", "1h.0", "1h.201", "3h.10", "1h.10,1h.20", "1h.10,30m.10,15m.10", "1h.x", "../.10", "1h.10,"] { assert_eq!(parse_sw(bad), None, "{bad:?}"); }
+    }
     #[test]
     fn py_int_like_python() {
         use super::py_int;

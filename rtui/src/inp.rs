@@ -556,7 +556,8 @@ fn ind_btn(o: &mut Out, s: &St, row_x: f64, y: f64, m: Measure) -> (f64, f64, f6
 fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     let pv = &mut o.pops;
     let title = "이동평균·밴드 · VWAP · POC · 오더블록 · 스윙 · 방향 표식 — 눌러서 켜고 끄기";
-    let chip_w = |c: &Chip| m(c.2, 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 };
+    let nm = |c: &Chip| crate::ovl::chip_name(&s.active, c.1, c.2); // 12-08 자산별 길이·tf · 미통과 꼬리(ETH = c.2 그대로)
+    let chip_w = |c: &Chip| m(&nm(c), 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 };
     let rows: Vec<Vec<&Chip>> = (0..6).map(|g| CHIPS.iter().filter(|c| c.0 == g).collect()).collect();
     let rw = |r: &Vec<&Chip>| r.iter().map(|c| chip_w(c)).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
     let pw = 24.0 + rows.iter().map(rw).fold(m(title, 11.0, 400, false), f64::max);
@@ -579,7 +580,7 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
                 if dash { for q in 0..2 { bx(pv, tx + q as f64 * 7.0, cy + 12.0, 4.0, 2.0, sc, ka, 0.0); } } else { bx(pv, tx, cy + 11.5, 14.0, 3.0, sc, ka, 2.0); }
                 tx += 19.0;
             }
-            txt(pv, tx, cy + 7.0, c.2, 11.0, 600, if on { Col::Text } else { Col::Muted }, a);
+            txt(pv, tx, cy + 7.0, &nm(c), 11.0, 600, if on { Col::Text } else { Col::Muted }, a);
             o.hits.push(([cx, cy, w, 26.0], Hit::Chip(c.1)));
             cx += w + 4.0;
         }
