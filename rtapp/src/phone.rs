@@ -12,6 +12,7 @@ const HIT: f32 = 44.0;
 const BAR_H: f32 = 88.0; // 세로 머리 = 두 줄(코인 · 보기/봉)
 pub const VIEWS: [&str; 3] = ["풋프린트", "청산", "틱"];
 const TOOL_H: f32 = 56.0;
+const HELD_H: f32 = 36.0; // 보유 종목 줄(칩 높이 28)
 const NAV_H: f32 = 64.0;
 const PAD: f32 = 14.0;
 /// 볼 수 있는 코인(rtui::asset_cfg 차례 -- 웹 코인 탭과 같은 여덟)
@@ -127,6 +128,11 @@ impl Phone {
         // 도구 줄은 풋프린트 탭 것 -- 나머지 탭은 그 자리까지 내용
         let body = Rect::from_min_max(l.chart.min, pos2(l.chart.max.x, l.nav.map_or(l.chart.max.y, |n| n.min.y)));
         if self.tab == 0 {
+            // 보유 종목 줄(세로 화면 · 포지션이 있을 때만): 머리 줄 바로 아래 한 줄 -- 그만큼 차트가 내려간다
+            let held = if l.tools.is_some() { rtui::acct::chips(self.chart.feed.acct.as_ref(), &self.chart.feed.prices) } else { vec![] };
+            let hh = if held.is_empty() { 0.0 } else { HELD_H };
+            if !held.is_empty() { self.held(ui, Rect::from_min_size(l.chart.min, vec2(l.chart.width(), hh)), &held); }
+            let l = Lay { chart: Rect::from_min_max(l.chart.min + vec2(0.0, hh), l.chart.max), ..l };
             self.flow(ui, l.chart);
             // 주문 아래 판(rtui ordui · 차트 밖) 밑의 카드·밀기가 그 누르기·끌기를 같이 받지 않게 덮는다
             if let Some(r) = rtui::ordui::sheet().filter(|_| self.view == 0) { ui.interact(r, ui.scope_id().with("ord-sheet"), Sense::click_and_drag()); }
@@ -313,6 +319,29 @@ impl Phone {
         let (hit, x) = chip(ui, x + 8.0, row, &format!("{w}d"), false, "liqwin");
         if hit { rtui::liqcol::set_win(days[(days.iter().position(|&d| d == w).unwrap_or(0) + 1) % days.len()]); }
         x
+    }
+    /// 보유 종목 줄: 종목·방향 · 진입 비율(증거금 ÷ 잔고) · 수익률 · 손익 -- 웹 앱바 전광판(rtui acct::chips)과 같은 값 · 많으면 옆으로 민다 · 누르면 그 종목으로
+    fn held(&mut self, ui: &mut egui::Ui, row: Rect, cs: &[rtui::acct::Chip]) {
+        ui.painter().rect_filled(row, 0.0, NIGHT);
+        ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(PAD, 0.0))), |ui| {
+            ui.set_clip_rect(row);
+            egui::ScrollArea::horizontal().id_salt("held").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for c in cs {
+                    let (col, m) = (rgba(c.c, 1.0), rtui::draw::mono(12.0, 700));
+                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (c.ratio.clone(), m.clone(), rgba(Col::Muted, 1.0)), (c.pct.clone(), m.clone(), col), (Some(c.val.clone()), m, col)];
+                    let gs: Vec<_> = parts.into_iter().filter_map(|(s, f, k)| Some(ui.painter().layout_no_wrap(s?, f, k))).collect();
+                    let w = gs.iter().map(|g| g.size().x + 8.0).sum::<f32>() + 12.0;
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, row.height()), Sense::click());
+                    let b = r.shrink2(vec2(0.0, 4.0));
+                    let on = self.chart.feed.asset == c.a;
+                    ui.painter().rect(b, 8.0, if on { rgba(Col::Line, 0.5) } else { Color32::TRANSPARENT }, Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+                    let mut x = b.left() + 10.0;
+                    for g in gs { let s = g.size(); ui.painter().galley(pos2(x, b.center().y - s.y / 2.0), g, Color32::WHITE); x += s.x + 8.0; }
+                    if resp.clicked() && !on && let Some(a) = ASSETS.iter().find(|a| **a == c.a) { self.want_asset = Some(a); }
+                }
+            }));
+        });
     }
     fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
         let off = self.side.is_none(); // 서버 연결 전 = 흐리게

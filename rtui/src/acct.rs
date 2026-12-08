@@ -41,7 +41,8 @@ fn pnl(a: &Value, p: &Value, prices: &HashMap<String, f64>) -> f64 {
 
 /// a = 코인(소문자 -- 원본 .it data-a · 누르면 그 코인 탭)
 /// ratio = 진입 비율(증거금 ÷ 잔고 · head::margin_share) -- 12-07 펜 메모 «여기에 진입비율도»
-pub struct Chip { pub label: String, pub val: String, pub c: Col, pub a: String, pub ratio: Option<String> }
+/// pct = 수익률(마크 ÷ 진입 − 1 · 방향 반영 -- 둘 다 그 계약의 호가 통화) -- 폰 보유 줄(rtapp phone.rs)만 쓴다 · 데스크톱 칩은 안 그린다
+pub struct Chip { pub label: String, pub val: String, pub c: Col, pub a: String, pub ratio: Option<String>, pub pct: Option<String> }
 
 /// 3905 renderPnlTicker 의 칸 글자·색 -- 빈 목록 = 숨김. acct = /api/binance-account 응답(ok 인 것만 -- feed 가 거른다)
 pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
@@ -50,7 +51,9 @@ pub fn chips(acct: Option<&Value>, prices: &HashMap<String, f64>) -> Vec<Chip> {
         let u = pnl(a, p, prices);
         let s = p["symbol"].as_str().unwrap_or("");
         let abs = if u.is_finite() { to_fixed(u.abs(), 2) } else { "Infinity".into() };
-        Chip { ratio: crate::head::margin_share(a, p).map(crate::head::pct_s), a: coin(s).to_lowercase(), label: format!("{} {}", coin(s), if p["side"] == "LONG" { "롱" } else { "숏" }), val: format!("{}${abs}", if u >= 0.0 { "+" } else { "−" }), c: if u >= 0.0 { Col::Good } else { Col::Bad } }
+        let (en, mk) = (num(&p["entry_price"]), num(&p["mark_price"]));
+        let pct = (en > 0.0 && mk > 0.0).then(|| { let v = (mk - en) / en * 100.0 * if up(p) == "SHORT" { -1.0 } else { 1.0 }; format!("{}{}%", if v >= 0.0 { "+" } else { "−" }, to_fixed(v.abs(), 2)) });
+        Chip { pct, ratio: crate::head::margin_share(a, p).map(crate::head::pct_s), a: coin(s).to_lowercase(), label: format!("{} {}", coin(s), if p["side"] == "LONG" { "롱" } else { "숏" }), val: format!("{}${abs}", if u >= 0.0 { "+" } else { "−" }), c: if u >= 0.0 { Col::Good } else { Col::Bad } }
     }).collect()
 }
 

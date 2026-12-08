@@ -44,7 +44,8 @@ impl App {
         if !focused && rtui::ord::on() { guard("lock"); rtui::ord::disable(); }
         if let Some(sd) = self.ph.want_side.take() { if rtui::ord::on() { rtui::ord::with(|s| s.toggle(sd, now)); } else { guard("ask"); self.ask = Some((sd, now)); } }
         // 주문 층은 계좌(주문 심볼·포지션·걸린 손절)를 봐야 열린다 -- 웹은 머리 칸이 10초마다 묻는다(feed.rs ACCT_POLL_MS) · 앱 풋프린트 탭엔 그 칸이 없어 켜진 동안 여기서
-        if rtui::ord::on() && now - l.acct_at >= 10_000.0 { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); }
+        // 계좌: 주문 층이 켜져 있으면 10초 · 아니면 20초(보유 종목 줄 -- 읽기만 · 계좌 탭도 잠금 없이 보는 값)
+        if now - l.acct_at >= if rtui::ord::on() { 10_000.0 } else { 20_000.0 } { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); }
         if let Some((sd, t0)) = self.ask {
             if now - t0 > 60_000.0 { self.ask = None; }
             else if !rtui::ord::on() { if focused && (self.pc_ord || guard("get")) { rtui::ord::enable(&main.feed.asset, l.glue.api(), now, &serde_json::Value::Null); l.acct_at = 0.0; } }
