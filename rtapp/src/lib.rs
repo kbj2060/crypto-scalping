@@ -61,6 +61,8 @@ impl App {
         self.ph.upd = match l.glue.upd { glue::Upd::New if self.inst_fail => Some("설치 화면 실패 · 다시"), glue::Upd::New => Some("새 판 설치"), glue::Upd::Loading => Some("새 판 받는 중…"), glue::Upd::Fail => Some("받기 실패 · 다시"), _ => None };
         for ev in l.glue.poll() {
             match ev {
+                // 계좌를 못 받았으면 받아 둔 값을 지우지 않고 2초 뒤 다시(전엔 보유 줄·청산·관리 단추가 다음 20초 박자까지 사라졌다)
+                glue::Ev::Get { at: 0, kind, body: None } if kind == "Acct" => l.acct_at = l.acct_at.min(now - 18_000.0),
                 glue::Ev::Get { at, kind, body } => rtui::route(match at { 0 => &mut *main, 1..=3 => &mut side[at - 1], _ => &mut tabs[(at - 4).min(3)] }, &kind, body.as_deref(), now),
                 glue::Ev::Ws { at: 0, text } => main.feed.on_ws(&text, now),
                 glue::Ev::Ws { text, .. } => { side[0].feed.on_ws(&text, now); if text.starts_with("{\"s\":\"*\"") { side[2].feed.on_ws(&text, now); tabs[2].feed.on_ws(&text, now); } }
@@ -95,7 +97,8 @@ impl App {
         if let (Some(a), Some(l)) = (self.ph.want_asset.take(), self.live.as_mut()) {
             l.glue.reset();
             rtui::ord::with(|s| s.switch(a, now_ms()));
-            let (m, s, t) = live_cards(l, phone_cfg(), a);
+            let (mut m, s, t) = live_cards(l, phone_cfg(), a);
+            m.feed.acct = self.ph.chart.feed.acct.take(); // 계좌는 종목과 무관 -- 새 카드가 빈 채로 다음 박자(최대 20초)를 기다리지 않게 넘겨 준다
             (self.ph.chart, self.ph.side, self.ph.tabs, self.ph.liqx, l.at) = (m, Some(s), Some(t), None, 0.0);
             self.ph.set_view(self.ph.view);
             if rtui::fpd::on() { rtui::fpd::set_on(true, rtui::fpd::period(), a); } // 일봉·4시간봉도 새 종목으로(없는 종목이면 꺼진다 · rtui inp::switch 와 같다)
