@@ -267,6 +267,7 @@ fn asset_picker_switches_coin() {
     assert!(r.app.ph.pick);
     r.tap(pos2(200.0, 500.0)); // 판 밖
     assert!(!r.app.ph.pick, "밖을 누르면 닫힌다");
+    r.until("계좌", 8.0, |r| r.app.ph.chart.feed.acct.is_some());
     r.tap(pos2(30.0, 22.0));
     // 판: 머리 아래 46 · 네 칸 × 두 줄 -- 둘째 칸 = BTC
     let w = PORT.x - 28.0;
@@ -274,6 +275,7 @@ fn asset_picker_switches_coin() {
     r.tap(pos2(14.0 + cw * 1.5 + 8.0, 46.0 + 8.0 + 22.0));
     r.frames(2);
     assert_eq!(r.app.ph.chart.feed.asset, "btc", "BTC 로 바뀌어야");
+    assert!(r.app.ph.chart.feed.acct.is_some(), "종목을 바꿔도 계좌(보유 줄·청산·관리 단추)는 바로 남아 있어야");
     assert!(!r.app.ph.pick);
     r.until("새 코인 자료를 묻는다", 5.0, |r| r.asked("/api/footprint?asset=btc"));
     for t in [1, 2, 3, 4, 0] { let p = r.nav(t); r.tap(p); r.frames(5); } // 바꾼 뒤 모든 탭이 돈다
