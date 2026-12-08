@@ -7,6 +7,8 @@ cd "$(dirname "$0")"
 : "${RTAPP_API:?}" "${RTAPP_HDR:?}"
 # APK 안에 접속 Secret 이 있다 -- 인증 없이 열리는 자리면 올리지 않는다
 code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$RTAPP_API/rtweb/VERSION" || true)
+# 404 = 주소가 틀림(/rtweb 을 붙였거나 다른 호스트) -- 그대로 빌드하면 자료도 새 판도 못 받는 앱이 «새 판»으로 나간다(12-08)
+[[ "$code" != 404 ]] || { echo "RTAPP_API 가 틀립니다(맨 위 주소 · /rtweb 붙이지 않음) -- 올리지 않습니다" >&2; exit 1; }
 # ponytail: 집 IP 는 접근 제어를 그냥 지나므로 집 안에서는 늘 200 -- 바깥(폰 모바일 데이터)에서 로그인 화면을 눈으로 확인한 뒤 RTAPP_OPEN_OK=1. 바깥에서 찔러 볼 자리가 생기면 자동으로.
 if [[ "$code" == 200 && "${RTAPP_OPEN_OK:-}" != 1 ]]; then
   echo "인증 없이 $RTAPP_API/rtweb/ 이 열립니다 -- 올리지 않습니다" >&2
