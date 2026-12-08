@@ -70,6 +70,15 @@ pub(crate) fn slots() -> Vec<Slot> {
 // ── 사건 ─────────────────────────────────────────────────────────────────────
 /// (알려진 시각 ms · 주장 쪽 먼저 · 반대 쪽 먼저(존 = NaN))
 type E3 = (i64, f64, f64);
+// 12-09 지표 타점 연구(zzentry ind): 결과로 거르기 전 신호(알려진 시각 · 방향 · 존 아래·위)를 같은 gen 에서 받아 간다
+// ponytail: 신호 수집은 thread_local 통 -- gen 서명을 안 바꾸려고. gen 을 여러 곳에서 고치게 되면 반환값으로 올릴 것.
+thread_local! { static SIG: std::cell::RefCell<Option<Vec<(i64, i8, f64, f64)>>> = const { std::cell::RefCell::new(None) }; }
+fn sig(t: i64, d: i8, zb: f64, zt: f64) { SIG.with(|s| if let Some(v) = s.borrow_mut().as_mut() { v.push((t, d, zb, zt)) }) }
+pub(crate) fn signals(c: C, bs: &HashMap<usize, B>) -> Vec<(i64, i8, f64, f64)> {
+    SIG.with(|s| *s.borrow_mut() = Some(vec![]));
+    gen(c, bs, false, &mut Rng(1));
+    SIG.with(|s| s.borrow_mut().take().unwrap())
+}
 fn lvx(a: &[f64], i: usize, lv: f64) -> i8 { if a[i - 1] <= lv && a[i] > lv { 1 } else if a[i - 1] >= lv && a[i] < lv { -1 } else { 0 } }
 fn sma(c: &[f64], n: usize) -> Vec<f64> {
     let mut out = vec![f64::NAN; c.len()];
@@ -85,6 +94,7 @@ fn gen(c: C, bs: &HashMap<usize, B>, ctl: bool, rng: &mut Rng) -> Vec<E3> {
     let mut out: Vec<E3> = vec![];
     let push = |out: &mut Vec<E3>, i: usize, d: i8, k: f64| {
         if d == 0 || i < WARM || i + 1 >= n || !(b.atr[i] > 0.0) { return }
+        sig(tk(i), d, f64::NAN, f64::NAN);
         if let (Some(a), Some(z)) = (race(b, i, d, k), race(b, i, -d, k)) { out.push((tk(i), a, z)) }
     };
     let mom = |i: usize| sgn(b.c[i] - b.c[i - 20]);
@@ -104,6 +114,7 @@ fn gen(c: C, bs: &HashMap<usize, B>, ctl: bool, rng: &mut Rng) -> Vec<E3> {
                     if !(wd > 0.0) { continue }
                     let Some(j) = (i0 + m..(i0 + m + w).min(n)).find(|&j| b.c[j] > hi || b.c[j] < lo) else { continue };
                     let d = if b.c[j] > hi { 1 } else { -1 };
+                    if !ctl { sig(tk(j), d as i8, f64::NAN, f64::NAN) }
                     let r = b.c[j];
                     for q in j + 1..=(j + 72).min(n - 1) { // 결판만 → 반대 = 1 − 주장
                         let good = (d == 1 && b.h[q] >= r + wd) || (d == -1 && b.l[q] <= r - wd);
@@ -177,6 +188,7 @@ fn gen(c: C, bs: &HashMap<usize, B>, ctl: bool, rng: &mut Rng) -> Vec<E3> {
                     if !(hg > 0.0 && ((d == 1 && t2 < b.c[t]) || (d == -1 && b2 > b.c[t]))) { continue }
                     (b2, t2)
                 } else { (zb, zt) };
+                if !ctl { sig(tk(t), d, zb, zt) }
                 if let Some(y) = hold(b, t, d, zb, zt) { out.push((tk(t), y, f64::NAN)) }
             }
         }

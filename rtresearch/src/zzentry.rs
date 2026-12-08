@@ -387,6 +387,7 @@ pub fn run_cli(a: &[String]) {
         Some("r3") => r3(&a[1..]),
         Some("r4") => r4(&a[1..]),
         Some("r5") => r5(&a[1..]),
+        Some("ind") => ind(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -917,5 +918,102 @@ fn r5(a: &[String]) {
             fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
     std::fs::write(format!("{dir}/zzentry_r5.md"), &md).unwrap();
+    print!("{md}");
+}
+
+// ── 지표 17종 타점 (docs/prereg/indicator_entry_timing_20261209.md) ──
+/// 한 칸 표: rows = (결정 봉 c, 방향, 엄격 순 bp, 후보 순 bp) · ctl(고른 행 번호, lo, hi) = 대조 분위
+fn rep(md: &mut String, s: &S, cn: &str, rows: &[(usize, f64, f64, Option<f64>)], ctl: &mut dyn FnMut(&[usize], usize, usize, &mut Rng) -> f64, rng: &mut Rng) -> ([f64; 3], [f64; 3], f64, f64) {
+    let idx = |t: i64| s.t.partition_point(|x| *x < t);
+    let mut r = ([f64::NAN; 3], [f64::NAN; 3], f64::NAN, f64::NAN);
+    writeln!(md, "### {cn}\n\n| 구간 | 건수(/일) | 롱/숏 | 승률 | 평균 bp | 95% | p | 후보(건) | 대조 분위 | 롱만 | 숏만 | 일 손익 | MDD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+    for (pi, (pn, t0, t1)) in periods().iter().enumerate() {
+        let (lo, hi) = (idx(*t0), idx(*t1));
+        let days: Vec<i64> = (t0 / DAY..t1 / DAY).collect();
+        let ks: Vec<usize> = (0..rows.len()).filter(|&k| rows[k].0 >= lo && rows[k].0 < hi).collect();
+        if ks.is_empty() { writeln!(md, "| {pn} | 0 | | | | | | | | | | | |").unwrap(); continue }
+        let net: Vec<f64> = ks.iter().map(|&k| rows[k].2).collect();
+        let (m, c95, p) = boot(&ks.iter().map(|&k| (s.t[rows[k].0] / DAY, rows[k].2)).collect::<Vec<_>>(), &days, rng);
+        let cand: Vec<f64> = ks.iter().filter_map(|&k| rows[k].3).collect();
+        let q = ctl(&ks, lo, hi, rng);
+        let nl = ks.iter().filter(|&&k| rows[k].1 > 0.0).count();
+        let sm = |sd: f64| mean(&ks.iter().filter(|&&k| rows[k].1 == sd).map(|&k| rows[k].2).collect::<Vec<_>>());
+        writeln!(md, "| {pn} | {} ({:.2}) | {nl}/{} | {:.0}% | {} | [{}, {}] | {p:.3} | {} ({}) | {q:.0} | {} | {} | {} | {:.0} |", ks.len(), ks.len() as f64 / days.len() as f64, ks.len() - nl,
+            100.0 * net.iter().filter(|x| **x > 0.0).count() as f64 / net.len() as f64, fmt(m), fmt(c95[0]), fmt(c95[1]), fmt(mean(&cand)), cand.len(), fmt(sm(1.0)), fmt(sm(-1.0)), fmt(net.iter().sum::<f64>() / days.len() as f64), mdd(&net)).unwrap();
+        r.0[pi] = m; r.1[pi] = mean(&cand);
+        if pi == 0 { r.2 = p; r.3 = q; }
+    }
+    writeln!(md).unwrap();
+    r
+}
+fn ind(a: &[String]) {
+    use crate::chartune::{signals, C};
+    let (dir, m1) = (&a[0], &a[1]);
+    let mut md = String::new();
+    let mut rng = Rng(0x3c6ef372fe94f82b);
+    writeln!(md, "# zzentry ind 원 출력 (사전등록 docs/prereg/indicator_entry_timing_20261209.md · 8f4f29e2) · ETH 화면 값 · (가) 4시간 · (나) 3% 다리 안 첫 신호 → 다리 꺾임\n").unwrap();
+    let cfg: [(&str, C); 17] = [("ORB 45분·창 72", C::Orb(45, 72)), ("ORB 60분·창 144", C::Orb(60, 144)), ("CCI 1h n20 ±100", C::Cci(60, 20, 100.0)), ("RSI2 15m 10/90 SMA200", C::Rsi(15, 2, 10.0, 200)),
+        ("RSI 다이버전스 15m", C::Div(15, 5, 60, 14)), ("스윙 돌파 1h N50", C::Sw(60, 50)), ("스윙 돌파 30m N50", C::Sw(30, 50)), ("OB 15m N10", C::Ob(15, 10)), ("OB 5m N10", C::Ob(5, 10)),
+        ("FVG 15m", C::Fvg(15, 0.0)), ("EMA 5 교차", C::Ema(5)), ("EMA 20 교차", C::Ema(20)), ("SMMA 21 교차", C::Smma(21)), ("SMMA 50 교차", C::Smma(50)), ("VWMA 100 교차", C::Vwma(100)),
+        ("볼린저 20·2σ 되돌림", C::Bb(20, 2.0)), ("일봉 SMA 50 교차", C::Smad(50))];
+    let mut res: HashMap<(&str, String), ([f64; 3], [f64; 3], f64, f64)> = HashMap::new();
+    for sym in SYMS {
+        let s = load(&format!("{dir}/b5_{sym}.txt"));
+        let z = zigs(&s, Arm::B);
+        let leg3 = leg3_of(&s, &z);
+        let n = s.c.len();
+        let k = crate::chartind::load_file(&format!("{m1}/m1l_{sym}.txt"), s.t[0], s.t[n - 1] + M5);
+        let bs: HashMap<usize, crate::chartind::B> = [5usize, 15, 30, 60].iter().map(|&m| (m, crate::chartind::bars(&k, m))).collect();
+        let sg = segs(&leg3);
+        let mut seg_of = vec![usize::MAX; n];
+        for (j, &(a0, b0, _)) in sg.iter().enumerate() { for x in &mut seg_of[a0..b0] { *x = j } }
+        writeln!(md, "## {sym}\n").unwrap();
+        for (nm, c) in cfg {
+            let sigs = signals(c, &bs);
+            // 알려진 시각 → 결정 봉(5분) = 그 시각 직전 봉 · 진입 = 다음 봉
+            let ev: Vec<(usize, f64, f64)> = sigs.iter().filter_map(|&(t, d, zb, zt)| {
+                let e = s.t.partition_point(|x| *x < t);
+                (e >= 1 && e < n).then(|| (e - 1, d as f64, if zb.is_finite() { if d > 0 { zt } else { zb } } else { f64::NAN }))
+            }).collect();
+            let lim = ev.first().is_some_and(|e| e.2.is_finite());
+            // (가) 단독 · 4시간
+            let evs: Vec<Ev> = ev.iter().map(|&(c, sd, l)| Ev { c, side: sd, ent: if l.is_finite() { Ent::Lim(l) } else { Ent::Mkt } }).collect();
+            let (t2, _) = eval(&s, &z, &evs);
+            let rows: Vec<(usize, f64, f64, Option<f64>)> = t2.iter().map(|t| (t.c, t.side, t.net, t.cand)).collect();
+            let r = rep(&mut md, &s, &format!("(가) {nm} — 단독 4시간{}", if lim { " · 존 지정가" } else { "" }), &rows,
+                &mut |ks, lo, hi, rng| { let sel: Vec<&T2> = ks.iter().map(|&k| &t2[k]).collect(); rnd2(&s, &z, &sel, !lim, lo, hi, rng) }, &mut rng);
+            res.insert((sym, format!("(가) {nm}")), r);
+            // (나) 3% 다리 안 첫 신호 → 다리 꺾임
+            let mut seen = vec![false; sg.len()];
+            let first: Vec<(usize, f64, f64)> = ev.iter().copied().filter(|&(c, sd, _)| leg3[c] as f64 == sd && seg_of[c] != usize::MAX && !std::mem::replace(&mut seen[seg_of[c]], true)).collect();
+            let t3: Vec<T3> = if lim {
+                first.iter().filter_map(|&(c, sd, l)| {
+                    let end = sg[seg_of[c]].1.min(n);
+                    let f = (c + 1..(c + 1 + WAIT).min(end)).find(|&f| touch(&s, f, sd, l))?;
+                    let x = exit_at(&s, &z, &leg3, Ex::Leg3, f, sd)?;
+                    let raw = sd * (s.o[x] / l - 1.0) * 1e4;
+                    Some(T3 { c, f, x, side: sd, net: raw - 7.0, cand: Some(raw - 5.0), raw })
+                }).collect()
+            } else { eval3(&s, &z, &leg3, &first.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>(), Ex::Leg3) };
+            let rows: Vec<(usize, f64, f64, Option<f64>)> = t3.iter().map(|t| (t.c, t.side, t.net, t.cand)).collect();
+            let r = rep(&mut md, &s, &format!("(나) {nm} — 3% 다리 안 첫 신호{}", if lim { " · 존 지정가(대조는 시장가)" } else { "" }), &rows,
+                &mut |ks, lo, hi, rng| { let sel: Vec<&T3> = ks.iter().map(|&k| &t3[k]).collect(); rnd4(&s, &z, &leg3, &sel, lo, hi, rng) }, &mut rng);
+            res.insert((sym, format!("(나) {nm}")), r);
+        }
+    }
+    let names: Vec<String> = ["(가)", "(나)"].iter().flat_map(|g| cfg.iter().map(move |(nm, _)| format!("{g} {nm}"))).collect();
+    let mut ps: Vec<(usize, f64)> = names.iter().enumerate().map(|(j, c)| (j, res[&("ETHUSDT", c.clone())].2)).map(|(j, p)| (j, if p.is_finite() { p } else { 1.0 })).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm = vec![false; names.len()];
+    for (j, (k, p)) in ps.iter().enumerate() { if *p <= 0.05 / (names.len() - j) as f64 { holm[*k] = true } else { break } }
+    writeln!(md, "## 판정 (Holm {}칸)\n\n| 칸 | ETH 학습 | p | Holm | 대조 | 검증 | 시험 | BTC 학습 | 후보 ETH 학습·검증·시험 · BTC | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|", names.len()).unwrap();
+    for (j, c) in names.iter().enumerate() {
+        let (e, b) = (&res[&("ETHUSDT", c.clone())], &res[&("BTCUSDT", c.clone())]);
+        let strict = e.0[0] > 0.0 && holm[j] && e.3 > 95.0 && e.0[1] > 0.0 && e.0[2] > 0.0 && b.0[0] > 0.0;
+        let cand = e.1.iter().all(|x| *x > 0.0) && e.3 >= 50.0 && b.1[0] > 0.0;
+        writeln!(md, "| {c} | {} | {:.3} | {} | {:.0} | {} | {} | {} | {} · {} · {} · {} | {} | {} |", fmt(e.0[0]), e.2, if holm[j] { "생존" } else { "—" }, e.3, fmt(e.0[1]), fmt(e.0[2]), fmt(b.0[0]),
+            fmt(e.1[0]), fmt(e.1[1]), fmt(e.1[2]), fmt(b.1[0]), if strict { "✅" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{dir}/zzentry_ind.md"), &md).unwrap();
     print!("{md}");
 }
