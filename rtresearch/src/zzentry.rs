@@ -24,8 +24,14 @@ const HZ: [usize; 3] = [12, 48, 144];
 fn day0(y: i64, m: i64, d: i64) -> i64 { rtbase::days_from_civil(y, m, d) * DAY }
 /// 구간(진입 시각): 학습(예열 2주 뺌) · 검증 · 시험
 /// ZZ_HOLDOUT 이 있으면 2022~23 보류 구간 하나만(지표 타점 덧붙임 · e0871fb1)
+thread_local! { static ETF_ETH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 fn periods() -> Vec<(&'static str, i64, i64)> {
     if std::env::var("ZZ_HOLDOUT").is_ok() { return vec![("보류 22-01-15~23-12", day0(2022, 1, 15), day0(2024, 1, 1))] }
+    // ZZ_ETF: 학습 시작 = 그 자산 현물 ETF 거래 시작일(flow4 덧붙임 2 · 1b8325b6)
+    if std::env::var("ZZ_ETF").is_ok() {
+        let (nm, t0) = if ETF_ETH.with(|c| c.get()) { ("학습 ETF 24-07-23~25-12", day0(2024, 7, 23)) } else { ("학습 ETF 24-01-11~25-12", day0(2024, 1, 11)) };
+        return vec![(nm, t0, day0(2026, 1, 1)), ("검증 26-01~05", day0(2026, 1, 1), day0(2026, 6, 1)), ("시험 26-06~12-06", day0(2026, 6, 1), day0(2026, 12, 7))];
+    }
     vec![("학습 24-01-15~25-12", day0(2024, 1, 15), day0(2026, 1, 1)), ("검증 26-01~05", day0(2026, 1, 1), day0(2026, 6, 1)), ("시험 26-06~12-06", day0(2026, 6, 1), day0(2026, 12, 7))]
 }
 
@@ -1750,6 +1756,7 @@ fn flow4(a: &[String]) {
     let mut names: Vec<String> = vec![];
     const PC: [(usize, usize); 4] = [(12, 12), (12, 48), (48, 48), (48, 144)];
     for sym in SYMS {
+        ETF_ETH.with(|c| c.set(sym == "ETHUSDT"));
         let fl = fl_of(load(&format!("{dir}/b5_{sym}.txt")));
         let s = &fl.s;
         let n = s.c.len();
@@ -1798,7 +1805,7 @@ fn flow4(a: &[String]) {
         }
         writeln!(md).unwrap();
     }
-    let out = if hold { "zzentry_flow4_holdout.md" } else { "zzentry_flow4.md" };
+    let out = if hold { "zzentry_flow4_holdout.md" } else if std::env::var("ZZ_ETF").is_ok() { "zzentry_flow4_etf.md" } else { "zzentry_flow4.md" };
     if hold || std::env::var("ZZ_ONLY").is_ok() { std::fs::write(format!("{dir}/{out}"), &md).unwrap(); print!("{md}"); return }
     let mut ps: Vec<(usize, f64)> = names.iter().enumerate().map(|(j, c)| (j, res[&("ETHUSDT", c.clone())].2)).map(|(j, p)| (j, if p.is_finite() { p } else { 1.0 })).collect();
     ps.sort_by(|a, b| a.1.total_cmp(&b.1));
