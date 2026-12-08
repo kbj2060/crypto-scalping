@@ -1,24 +1,23 @@
 //! 지그재그 보기(12-08 사용자 «ML 정답지 만들 때 쓴 지그재그를 가격·CVD·거래대금·OI 에 · 바로 말고 단추로») -- 지표 팝업 칩 «지그재그»(inp.rs mcLine.zz · 기본 꺼짐).
 //! 꼭지 규칙 = scripts/build_wave3_action_labels_20260531.py::_zigzag_pivots 그대로: 진행 중 극값에서 문턱 이상 반대로 꺾여야 그 극값이 꼭지로 확정.
 //! 마지막 확정 꼭지 → 진행 중 극값 → 마지막 값 = 점선(다음 봉에 바뀔 수 있다 -- 확정은 늘 문턱만큼 늦다).
-//! 12-08 사용자 «거래대금 지그재그보다 다른 지그재그에 거래량 가중»: 꼭지는 지난 n 봉 거래량 가중 평균(smooth) 위에서 찾고 · 자리는 실제 값의 최고·최저(lines) -- 거래대금 자체 지그재그는 뺐다.
+//! 12-08 사용자 «거래대금 지그재그보다 다른 지그재그에 거래량 가중»: 꼭지는 지난 n 봉 평균(smooth · 12-08 A/B 뒤 동일 가중) 위에서 찾고 · 자리는 실제 값의 최고·최저(lines) -- 거래대금 자체 지그재그는 뺐다.
 //! 12-08 사용자 «만들어지는 봉 때문에 움직이는 건 괜찮지만 과거·미래 때문에 전체가 바뀌면 안 된다»: 봉 i 의 판정은 봉 i 까지의 값만 쓴다(평균 = 지난 봉만 · 레인 문턱 = 지난 LANE_N 봉) → 새 봉은 꼭지를 덧붙일 뿐 확정된 꼭지를 바꾸지 못한다(시험 t::add_bar_keeps_past).
 use crate::fp::{Clip, Col, Prim};
 
 thread_local! { static CUR: std::cell::Cell<Option<[f64; 3]>> = const { std::cell::Cell::new(None) }; }
-/// lib.rs 가 차트를 그리기 직전에: 칩이 켜졌으면 그 차트 코인의 (가격 꺾임 %, 레인 배수, 거래량 가중 봉 수 -- ovl::Par.zz · 지표 팝업 조절 칸) · 꺼졌으면 None
+/// lib.rs 가 차트를 그리기 직전에: 칩이 켜졌으면 그 차트 코인의 (가격 꺾임 %, 레인 배수, 평균 봉 수 -- ovl::Par.zz · 지표 팝업 조절 칸) · 꺼졌으면 None
 pub fn set(v: Option<[f64; 3]>) { CUR.with(|c| c.set(v)); }
 pub fn cur() -> Option<[f64; 3]> { CUR.with(|c| c.get()) }
 
-/// 봉 i 값 = 봉 i 까지 지난 n 봉(값 있는 봉만)의 거래량 가중 평균(VWMA) · 무게 합 0 이면 단순 평균 · 값 없는 봉은 그대로 None · n ≤ 1 이면 원래 값.
+/// 봉 i 값 = 봉 i 까지 지난 n 봉(값 있는 봉만)의 동일 가중 평균 · 값 없는 봉은 그대로 None · n ≤ 1 이면 원래 값.
+/// 12-08 A/B(docs/experiments/zigzag_vwma_entry_20261208.md): 거래량 가중은 ETH 에서 가짜 꼭지를 14% 더 만들어 «가중 빼기» 통과 → 동일 가중(사용자 «동일 가중으로 바꿔»).
 /// 지난 봉만 써서 뒤처진다(n 7 ≈ 3 봉) -- 꼭지 자리는 lines 가 실제 최고·최저로 옮긴다.
-pub fn smooth(v: &[Option<f64>], w: &[f64], n: usize) -> Vec<Option<f64>> {
+pub fn smooth(v: &[Option<f64>], n: usize) -> Vec<Option<f64>> {
     (0..v.len()).map(|i| {
         v[i]?;
-        let js = (i + 1).saturating_sub(n.max(1))..=i;
-        let (mut sw, mut sx, mut m, mut sp) = (0.0, 0.0, 0.0, 0.0);
-        for j in js { if let Some(x) = v[j].filter(|x| x.is_finite()) { let wj = w[j].max(0.0); sw += wj; sx += wj * x; m += 1.0; sp += x; } }
-        Some(if sw > 0.0 { sx / sw } else { sp / m })
+        let xs: Vec<f64> = v[(i + 1).saturating_sub(n.max(1))..=i].iter().flatten().copied().filter(|x| x.is_finite()).collect();
+        Some(xs.iter().sum::<f64>() / xs.len() as f64)
     }).collect()
 }
 
@@ -137,17 +136,16 @@ mod t {
         assert!(pts[0] == [150.0, 99.0] && *pts.last().unwrap() == [210.0, 101.0]);
         // 레인 문턱: 지난 2 봉 안 |Δ| 평균 × 5 (None 이웃 = 변동 없음 → 무한)
         assert_eq!(lane_thr(&[Some(0.0), Some(2.0), None, Some(1.0), Some(0.0)], 5.0, 2), vec![f64::INFINITY, 10.0, 10.0, f64::INFINITY, 5.0]);
-        // 평균: 지난 2 봉 거래량 가중(무게 2 인 봉 쪽으로 끌림) · 첫 봉은 저 혼자 · None 유지 · 무게 0 = 단순 평균 · n 1 = 그대로
-        assert_eq!(smooth(&[Some(0.0), Some(4.0), Some(8.0), None], &[1.0, 1.0, 2.0, 5.0], 2), vec![Some(0.0), Some(2.0), Some(20.0 / 3.0), None]);
-        assert_eq!(smooth(&[Some(1.0), Some(3.0)], &[0.0, 0.0], 2), vec![Some(1.0), Some(2.0)]);
-        assert_eq!(smooth(&v, &[1.0; 8], 1), v.to_vec());
+        // 평균: 지난 2 봉 동일 가중 · 첫 봉은 저 혼자 · None 유지(앞 봉이 None 이면 저 혼자) · n 1 = 그대로
+        assert_eq!(smooth(&[Some(0.0), Some(4.0), Some(8.0), None, Some(2.0)], 2), vec![Some(0.0), Some(2.0), Some(6.0), None, Some(2.0)]);
+        assert_eq!(smooth(&v, 1), v.to_vec());
     }
 
     /// 평균(n 3)이 뒤처져 평균 꼭지는 봉 3(102.67) · 진행 저점 봉 7(97.33) → 그리는 자리는 실제 고점 봉 2(106) · 실제 저점 봉 6(94) · 꼬리 끝 = 마지막 실제 값
     #[test]
     fn pivot_at_real_extreme() {
         let raw: Vec<Option<f64>> = [100.0, 101.0, 106.0, 101.0, 100.0, 99.0, 94.0, 99.0, 100.0].map(Some).to_vec();
-        let s = smooth(&raw, &[1.0; 9], 3);
+        let s = smooth(&raw, 3);
         assert_eq!(pivots(&s, |_, x| 0.02 * x).0.iter().map(|p| p.0).collect::<Vec<_>>(), vec![0, 3]);
         assert_eq!(placed(&raw, &s, 3, |_, x| 0.02 * x), (vec![(0, 100.0), (2, 106.0)], Some((6, 94.0))));
         let l = lines(&raw, &s, 3, |_, x| 0.02 * x, |i, y| [i as f64 * 30.0, y], Col::Ink, 2.0, Clip::Plot);
@@ -155,20 +153,20 @@ mod t {
         assert!(pts[0] == [60.0, 106.0] && pts.contains(&[180.0, 94.0]) && *pts.last().unwrap() == [240.0, 100.0]);
     }
 
-    /// 12-08 사용자 «과거·미래 때문에 전체가 바뀌면 안 된다»: 봉을 하나씩 더할 때(중간에 평소 10배 급등 봉 · 거래량 50배) 확정 꼭지는 덧붙기만 하고 바뀌지 않는다.
+    /// 12-08 사용자 «과거·미래 때문에 전체가 바뀌면 안 된다»: 봉을 하나씩 더할 때(중간에 평소 10배 급등 봉) 확정 꼭지는 덧붙기만 하고 바뀌지 않는다.
     /// 양성 대조: 예전 레인 문턱(전체 평균 × k)이면 같은 시험에서 과거 꼭지가 바뀐다.
     #[test]
     fn add_bar_keeps_past() {
         let (mut x, mut seed) = (100.0, 7u64);
         let mut rnd = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 11) as f64 / (1u64 << 53) as f64 };
-        let (mut raw, mut w) = (vec![], vec![]);
+        let mut raw = vec![];
         for i in 0..700 {
             x += (rnd() - 0.5) * 0.6 + if i == 400 { 25.0 } else { 0.0 };
             raw.push(if i % 97 == 50 { None } else { Some(x) });
-            w.push(if i == 400 { 50.0 } else { 0.5 + rnd() });
+            rnd(); // 예전 거래량 무게 자리 -- 같은 가격 경로 유지(대조군이 과거 꼭지를 바꾸는 경로)
         }
         let run = |t: usize, global: bool| {
-            let (r, s) = (&raw[..t], smooth(&raw[..t], &w[..t], 7));
+            let (r, s) = (&raw[..t], smooth(&raw[..t], 7));
             let k = if global { let g = lane_thr(r, 5.0, usize::MAX); vec![*g.last().unwrap(); t] } else { lane_thr(r, 5.0, LANE_N) };
             placed(r, &s, 7, |i, _| k[i]).0
         };

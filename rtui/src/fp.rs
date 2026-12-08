@@ -302,7 +302,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
 }
 
 /// 가격 지그재그(zz.rs): 문턱 = max(pct, ATR14%) -- ML 정답지(build_wave3 --zigzag-reversal-pct 0.010 · --atr-window 14 · --atr-multiplier 1.0)와 같은 식 · pct 기본 1%(지표 팝업 조절 칸).
-/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기. 꼭지는 지난 h 봉 거래량 가중 평균(zz::smooth) 위에서 찾고 자리는 실제 종가 · ATR 은 원래 봉(그 봉까지).
+/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기. 꼭지는 지난 h 봉 평균(zz::smooth) 위에서 찾고 자리는 실제 종가 · ATR 은 원래 봉(그 봉까지).
 fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64, h: usize) -> Vec<Prim> {
     let mut atr = 0.0;
     let atr_pct: Vec<f64> = full.iter().enumerate().map(|(i, c)| { // _atr_pct: TR 의 ewm(span 14, adjust=False) ÷ 종가
@@ -312,7 +312,7 @@ fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64, h: usize) -> Vec<Prim
         atr / c.close.max(1e-12)
     }).collect();
     let v: Vec<Option<f64>> = full.iter().map(|c| Some(c.close)).collect();
-    let s = crate::zz::smooth(&v, &full.iter().map(|c| c.volume).collect::<Vec<_>>(), h);
+    let s = crate::zz::smooth(&v, h);
     crate::zz::lines(&v, &s, h, |i, s| atr_pct[i].max(pct) * s, |i, y| [g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0, g.y_at(y)], Col::Ink, 2.0, Clip::Plot)
 }
 

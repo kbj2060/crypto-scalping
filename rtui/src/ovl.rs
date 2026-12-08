@@ -31,7 +31,7 @@ pub struct Par { pub orb: [Option<(usize, usize, i8)>; 2], pub cci: Option<(i64,
                  pub rdiv: Option<(i64, usize, usize, usize, i8)>, pub ob: Option<(i64, usize)>, pub ob5: Option<usize>, pub fvg: Option<(i64, f64)>, pub vwma: usize,
                  pub ema: [usize; 2], pub smma: [usize; 2], pub bb: (usize, f64), pub sw: [(&'static str, usize, i8); 2], pub smad: usize, pub nt: &'static [&'static str],
                  /** 추세 veto (5분봉 SMA 길이, ATR 배수) · VWAP 밴드 σ(안·바깥) · own = 사용자가 바꾼 전통 지표(TUNE 차례 비트 -- 미통과 꼬리 안 붙임) */ pub veto: (usize, f64), pub vb: [f64; 2], pub own: u16,
-                 /** 지그재그(zz.rs) (가격 꺾임 % · 레인 배수 = 봉 평균 변동 × · 지난 봉 수 거래량 가중 평균) -- 기본 = ML 정답지 1% · 5 · 7 봉 */ pub zz: [f64; 3] }
+                 /** 지그재그(zz.rs) (가격 꺾임 % · 레인 배수 = 봉 평균 변동 × · 지난 봉 수 평균) -- 기본 = ML 정답지 1% · 5 · 7 봉 */ pub zz: [f64; 3] }
 /// 12-08 이전 값(ETH·BTC · 원본 app.js 와 같음)
 pub const LEGACY: Par = Par { orb: [Some((30, 72, 1)), Some((60, 72, 1))], cci: Some((3600, 20, 100.0, 1)), rsi: Some((900, 2, 10.0, 200, 1)), rdiv: Some((900, 5, 60, 14, 1)),
                               ob: Some((900, 50)), ob5: Some(50), fvg: Some((900, 0.0)), vwma: 100, ema: [5, 20], smma: [21, 50], bb: (20, 2.0), sw: [("1h", 50, 1), ("30m", 50, 1)], smad: 50, nt: &[],
@@ -53,7 +53,7 @@ pub const TUNE: [(&str, &str, &[(&str, f64, f64, f64)]); 10] = [
     ("smma21", "smma_f", &[("길이", 1.0, 500.0, 1.0)]), ("smma50", "smma_s", &[("길이", 1.0, 500.0, 1.0)]),
     ("bb", "bb", &[("길이", 2.0, 500.0, 1.0), ("표준편차 배수", 0.1, 10.0, 0.1)]), ("veto", "", &[("SMA 길이 · 5분봉", 2.0, 1000.0, 1.0), ("ATR 배수", 0.1, 10.0, 0.1)]),
     ("sma50", "sma_d", &[("일 수", 2.0, 100.0, 1.0)]), ("vwap", "", &[("안쪽 밴드 σ", 0.1, 10.0, 0.1), ("바깥 밴드 σ", 0.1, 10.0, 0.1)]),
-    ("zz", "", &[("가격 꺾임 %", 0.1, 10.0, 0.1), ("레인 배수", 1.0, 100.0, 1.0), ("거래량 가중 봉 수", 1.0, 60.0, 1.0)]),
+    ("zz", "", &[("가격 꺾임 %", 0.1, 10.0, 0.1), ("레인 배수", 1.0, 100.0, 1.0), ("평균 봉 수", 1.0, 60.0, 1.0)]),
 ];
 /// 칩 하나의 지금 값(TUNE 칸 차례)
 pub fn vals(p: &Par, k: &str) -> Vec<f64> {
