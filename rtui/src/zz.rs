@@ -1,12 +1,25 @@
 //! 지그재그 보기(12-08 사용자 «ML 정답지 만들 때 쓴 지그재그를 가격·CVD·거래대금·OI 에 · 바로 말고 단추로») -- 지표 팝업 칩 «지그재그»(inp.rs mcLine.zz · 기본 꺼짐).
 //! 꼭지 규칙 = scripts/build_wave3_action_labels_20260531.py::_zigzag_pivots 그대로: 진행 중 극값에서 문턱 이상 반대로 꺾여야 그 극값이 꼭지로 확정.
 //! 마지막 확정 꼭지 → 진행 중 극값 → 마지막 값 = 점선(다음 봉에 바뀔 수 있다 -- 확정은 늘 문턱만큼 늦다).
+//! 12-08 사용자 «거래대금 지그재그보다 다른 지그재그에 거래량 가중 · 스무딩»: 꼭지 찾기 전에 값을 앞뒤 h 봉 거래량 가중 평균(smooth)으로 매끈하게 -- 거래대금 자체 지그재그는 뺐다.
 use crate::fp::{Clip, Col, Prim};
 
-thread_local! { static CUR: std::cell::Cell<Option<[f64; 2]>> = const { std::cell::Cell::new(None) }; }
-/// lib.rs 가 차트를 그리기 직전에: 칩이 켜졌으면 그 차트 코인의 (가격 꺾임 %, 레인 배수 -- ovl::Par.zz · 지표 팝업 조절 칸) · 꺼졌으면 None
-pub fn set(v: Option<[f64; 2]>) { CUR.with(|c| c.set(v)); }
-pub fn cur() -> Option<[f64; 2]> { CUR.with(|c| c.get()) }
+thread_local! { static CUR: std::cell::Cell<Option<[f64; 3]>> = const { std::cell::Cell::new(None) }; }
+/// lib.rs 가 차트를 그리기 직전에: 칩이 켜졌으면 그 차트 코인의 (가격 꺾임 %, 레인 배수, 스무딩 ±봉 -- ovl::Par.zz · 지표 팝업 조절 칸) · 꺼졌으면 None
+pub fn set(v: Option<[f64; 3]>) { CUR.with(|c| c.set(v)); }
+pub fn cur() -> Option<[f64; 3]> { CUR.with(|c| c.get()) }
+
+/// 봉 i 값 = 앞뒤 h 봉(값 있는 봉만)의 거래량 가중 평균 · 무게 합 0 이면 단순 평균 · 값 없는 봉은 그대로 None · h = 0 이면 원래 값.
+/// ponytail: 가운데 창이라 마지막 h 봉은 새 봉이 오면 바뀐다(지그재그 꼬리는 원래도 점선 = 미확정) -- 뒤처짐 없는 대신 실시간 신호로 쓰면 미래참조.
+pub fn smooth(v: &[Option<f64>], w: &[f64], h: usize) -> Vec<Option<f64>> {
+    (0..v.len()).map(|i| {
+        v[i]?;
+        let js = i.saturating_sub(h)..(i + h + 1).min(v.len());
+        let (mut sw, mut sx, mut n, mut sp) = (0.0, 0.0, 0.0, 0.0);
+        for j in js { if let Some(x) = v[j].filter(|x| x.is_finite()) { let wj = w[j].max(0.0); sw += wj; sx += wj * x; n += 1.0; sp += x; } }
+        Some(if sw > 0.0 { sx / sw } else { sp / n })
+    }).collect()
+}
 
 /// v = 값(None·NaN = 건너뜀) · thr(i, 작은 쪽 값) = 봉 i 에서 꺾임 문턱(값 단위) → (확정 꼭지 [(i, 값)], 진행 중 극값)
 /// 원본은 비율(큰/작은 − 1 ≥ t) -- 세 갈래 모두 «작은 쪽» 이 분모라 thr = t × 작은 쪽 이면 같은 판정이다.
@@ -78,5 +91,12 @@ mod t {
         assert!(matches!(&l[0], Prim::Line { pts, dash: None, .. } if pts.len() == 3));
         assert!(matches!(&l[1], Prim::Line { pts, dash: Some(_), .. } if pts == &vec![[5.0, 99.0], [7.0, 101.0]]));
         assert_eq!(lane_thr(&[Some(0.0), Some(2.0), None, Some(1.0), Some(0.0)], 5.0), 7.5);
+        // 스무딩: ±1 봉 거래량 가중(무게 3 인 봉 쪽으로 끌림) · 끝은 있는 봉만 · None 유지 · 무게 0 = 단순 평균 · h 0 = 그대로
+        let s = smooth(&[Some(0.0), Some(4.0), Some(8.0), None], &[1.0, 1.0, 2.0, 5.0], 1);
+        assert_eq!(s, vec![Some(2.0), Some(5.0), Some(20.0 / 3.0), None]);
+        assert_eq!(smooth(&[Some(1.0), Some(3.0)], &[0.0, 0.0], 1), vec![Some(2.0), Some(2.0)]);
+        assert_eq!(smooth(&v, &[1.0; 8], 0), v.to_vec());
+        // 양성 대조: 1% 문턱에서 꼭지 3개였던 v 가 ±2 봉 스무딩 뒤엔 꺾임이 줄어 꼭지가 줄어든다
+        assert!(pivots(&smooth(&v, &[1.0; 8], 2), |_, s| 0.01 * s).0.len() < 3);
     }
 }

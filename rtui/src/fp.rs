@@ -261,7 +261,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     }).collect();
     let (mut fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense);
     let zz = crate::zz::cur(); // 지표 팝업 «지그재그»(zz.rs · lib.rs 가 넣음) -- 켜면 캔들·칸은 흐리게 + 가격 지그재그
-    let zz_price = if let Some([pct, _]) = zz { crate::zz::fade(&mut fg, 0.25); price_zz(&g, full, s0, pct / 100.0) } else { vec![] };
+    let zz_price = if let Some([pct, _, h]) = zz { crate::zz::fade(&mut fg, 0.25); price_zz(&g, full, s0, pct / 100.0, h as usize) } else { vec![] };
     let pill = pill(&g, inp.shown, real_y, cfg.dp, inp.pill_w, measure);
 
     // 층 순서(app.js 그대로): bg 캔버스 → fg 캔버스(칸·캔들·델타·POC 선 → 스택 9769 → 레인 11158 → 청산 동그라미 11280 · 12-03 미완 경매 꺾쇠 11332 는 사용자 요청으로 뺌) → svg(시간축 → 프로파일 9299 → 레인 글자 → 알약 post)
@@ -301,8 +301,8 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
 }
 
 /// 가격 지그재그(zz.rs): 문턱 = max(pct, ATR14%) -- ML 정답지(build_wave3 --zigzag-reversal-pct 0.010 · --atr-window 14 · --atr-multiplier 1.0)와 같은 식 · pct 기본 1%(지표 팝업 조절 칸).
-/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기.
-fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64) -> Vec<Prim> {
+/// 받은 캔들 전체(full)로 꼭지를 찾아 창을 옮겨도 꼭지가 그대로다 · 창 밖은 Plot 자르기. 종가는 ±h 봉 거래량 가중 평균으로 매끈하게(zz::smooth) · ATR 은 원래 봉.
+fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64, h: usize) -> Vec<Prim> {
     let mut atr = 0.0;
     let atr_pct: Vec<f64> = full.iter().enumerate().map(|(i, c)| { // _atr_pct: TR 의 ewm(span 14, adjust=False) ÷ 종가
         let pc = if i == 0 { c.close } else { full[i - 1].close };
@@ -311,6 +311,7 @@ fn price_zz(g: &Geo, full: &[Candle], s0: usize, pct: f64) -> Vec<Prim> {
         atr / c.close.max(1e-12)
     }).collect();
     let v: Vec<Option<f64>> = full.iter().map(|c| Some(c.close)).collect();
+    let v = crate::zz::smooth(&v, &full.iter().map(|c| c.volume).collect::<Vec<_>>(), h);
     crate::zz::lines(&v, |i, s| atr_pct[i].max(pct) * s, |i, y| [g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0, g.y_at(y)], Col::Ink, 2.0, Clip::Plot)
 }
 
