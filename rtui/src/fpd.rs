@@ -489,7 +489,7 @@ impl St {
         }
         g.restore();
         g.halo(if gg.narrow { "체결·델타" } else { "체결 · 델타" }, x0, top + 2.0, "--muted");
-        if got < n { g.s.base = "bottom"; g.halo(&format!("칸 받는 중 {got}/{n}"), x0, bot - 2.0, "--muted"); g.s.base = "top"; }
+        if got < n { g.s.base = "bottom"; g.halo(&if gg.narrow { format!("{got}/{n}") } else { format!("칸 받는 중 {got}/{n}") }, x0, bot - 2.0, "--muted"); g.s.base = "top"; }
     }
 
     /// 642 xSeries -- (이름, 짧은 이름, 색, 점선, 종류, 묶음, 값)
@@ -997,7 +997,7 @@ impl Rib {
         h
     }
     /// 칸들(세로 줄 목록 · rb-q 면 늘어남)
-    fn cols(&self) -> Vec<(Vec<Row>, bool)> {
+    fn cols(&self, short: bool) -> Vec<(Vec<Row>, bool)> {
         let t = |s: &str| (s.to_string(), 10.5, 500u16, false, Col::Muted, 0.0);
         let tb = |v: i32| { let (s, c) = tag_w(v); (s.to_string(), 10.5, 700u16, false, c, 0.0) };
         let mut cols: Vec<(Vec<Row>, bool)> = vec![(vec![Row::Line(vec![t(&format!("롱·숏 우세 · 근거 롱 {} 숏 {} 중립 {}", self.up, self.dn, self.ne))], 13.125),
@@ -1009,7 +1009,7 @@ impl Rib {
             cols.push((vec![Row::Line(vec![t(&format!("펀딩 {fday} ")), (fmt_f(f.f1), 12.5, 700, true, tag_w(fs).1, -3.0), t(&tail), tb(f.v)], 13.125), Row::Svg], false));
         }
         if let Some(q) = &self.q {
-            let head = format!("사분면 {}봉{} · 꽉 찬 칸 = 새로 열림 · 빈 칸 = 정리 · 크기 = OI 변화 · 롱 {} 숏 {} {} ", q.n, if q.daily.len() > QN { format!("(칸 = 최근 {QN}봉)") } else { String::new() }, sgq(q.net_l), sgq(q.net_s), self.coin);
+            let head = if short { format!("사분면 {}봉 · 찬 칸 = 열림 · 빈 칸 = 정리 · 롱 {} 숏 {} {} ", q.n, sgq(q.net_l), sgq(q.net_s), self.coin) } else { format!("사분면 {}봉{} · 꽉 찬 칸 = 새로 열림 · 빈 칸 = 정리 · 크기 = OI 변화 · 롱 {} 숏 {} {} ", q.n, if q.daily.len() > QN { format!("(칸 = 최근 {QN}봉)") } else { String::new() }, sgq(q.net_l), sgq(q.net_s), self.coin) };
             cols.push((vec![Row::Line(vec![t(&head), tb(q.v)], 13.125), Row::Qd], true));
         }
         match &self.l {
@@ -1023,10 +1023,11 @@ impl Rib {
     }
     /// 그림(styles.css 2554-2573 · 1920 넓은 줄 -- 칸이 다 들어갈 때) -- 상자 왼쪽 위 기준 · w = #fpdRibbon 폭 · 반환 (그림, 높이)
     pub fn items(&self, w: f64, m: Measure) -> (Vec<It>, f64) {
-        let cols = self.cols();
+        let stack = w < 560.0; // 좁은 폭(폰): 칸을 아래로 쌓는다 -- 한 줄에 다 넣으면 글이 겹친다
+        let cols = self.cols(stack);
         let width = |ps: &[Piece]| ps.iter().map(|p| m(&p.0, p.1, p.2, p.3)).sum::<f64>();
         // 펀딩 svg = 머리 글 폭(150 이상)에 늘어난 높이(26/150) · 그 칸 폭 = 칸 높이 × 150/26(크로미움 세로 flex 의 svg 비율 몫 -- 잰 값으로 맞춤)
-        let svg_h = |c: &[Row]| match &c[0] { Row::Line(ps, _) => width(ps).max(150.0) * 26.0 / 150.0, _ => 26.0 };
+        let svg_h = |c: &[Row]| match &c[0] { Row::Line(ps, _) if !stack => width(ps).max(150.0) * 26.0 / 150.0, _ => 26.0 };
         let row_h = |r: &Row, c: &[Row]| match r { Row::Line(_, h) => *h, Row::Svg => svg_h(c), Row::Qd => 16.0, Row::Bal => 15.0 };
         let col_h = |c: &[Row]| c.iter().map(|r| row_h(r, c)).sum::<f64>() + 4.0 * (c.len() as f64 - 1.0);
         let col_w = |c: &[Row]| c.iter().map(|r| match r { Row::Line(ps, _) => width(ps), Row::Svg => col_h(c) * 150.0 / 26.0, Row::Qd => 0.0, Row::Bal => 220.0 }).fold(0f64, f64::max);
@@ -1034,12 +1035,12 @@ impl Rib {
         let pad = |i: usize| if i == 0 { 16.0 } else { 29.0 }; // 왼쪽 2(첫 칸) · 테 1 + 14 · 오른쪽 14
         let fixed_w: f64 = cols.iter().enumerate().filter(|(_, c)| !c.1).map(|(i, c)| col_w(&c.0) + pad(i)).sum();
         let mut v: Vec<It> = vec![];
-        let mut x = 0.0;
+        let (mut x, mut top) = (0.0, 0.0);
         for (i, (c, grow)) in cols.iter().enumerate() {
-            let cw = if *grow { w - fixed_w - pad(i) } else { col_w(c) };
-            if i > 0 { v.push(It::B { x, y: 0.0, w: 1.0, h: hh, c: Col::SoftLine, a: 1.0, rad: 0.0, k: false }); }
-            let cx = x + if i == 0 { 2.0 } else { 15.0 };
-            let mut y = (hh - col_h(c)) / 2.0;
+            let cw = if stack { w - 16.0 } else if *grow { w - fixed_w - pad(i) } else { col_w(c) };
+            if i > 0 && !stack { v.push(It::B { x, y: 0.0, w: 1.0, h: hh, c: Col::SoftLine, a: 1.0, rad: 0.0, k: false }); }
+            let cx = if stack { 8.0 } else { x + if i == 0 { 2.0 } else { 15.0 } };
+            let mut y = if stack { top } else { (hh - col_h(c)) / 2.0 };
             for r in c {
                 let rh = row_h(r, c);
                 match r {
@@ -1055,7 +1056,7 @@ impl Rib {
                         let q = self.q.as_ref().unwrap();
                         let mx = q.daily.iter().map(|r| r.2).fold(1f64, f64::max);
                         let mut qx = cx;
-                        for d in &q.daily[q.daily.len().saturating_sub(QN)..] {
+                        for d in &q.daily[q.daily.len().saturating_sub(if stack { QN.min(((w - 16.0) / 19.0) as usize) } else { QN })..] { // 폰: 폭에 들어가는 칸까지만(칸 ≤ 16 + 틈 3)
                             let s = cell_s(d.2, mx);
                             let (yy, (c, a)) = (y + (16.0 - s) / 2.0, if d.1 == "nl" || d.1 == "cv" { (Col::Good, 0.8) } else { (Col::Bad, 0.75) });
                             if d.1 == "nl" || d.1 == "ns" { v.push(It::B { x: qx, y: yy, w: s, h: s, c, a, rad: 3.0, k: true }); } else { v.push(It::O { x: qx, y: yy, w: s, h: s, lw: 1.5, c, a, rad: 3.0, k: true }); }
@@ -1080,8 +1081,9 @@ impl Rib {
                 y += rh + 4.0;
             }
             x += cw + pad(i);
+            top += col_h(c) + 9.0;
         }
-        (v, hh)
+        (v, if stack { top - 9.0 } else { hh })
     }
 }
 /// 범례 줄 그림(styles.css 2530-2537) -- 상자 왼쪽 위 기준
@@ -1246,7 +1248,8 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if st.pump(now, hidden, &api, &mut ch.feed.out) { 60 } else { 5000 })); // 미룬 받기(140·160ms) · 60초 갱신
         paint_ops(p, &ops, o);
         let all = [-1e5, -1e5, 2e5, 2e5];
-        let leg = legend_items(&st.leg, &m4);
+        let mut leg = legend_items(&st.leg, &m4);
+        leg.retain(|it| !matches!(it, It::T { x, s, size, wt, .. } if x + m4(s, *size, *wt, false) > w0)); // 좁은 폭: 넘치는 항목은 잘린 글 대신 뺀다
         crate::draw::paint(p, &crate::mt::prims(&leg, &m4), o0 + eframe::egui::vec2(0.0, LEG_Y as f32), all, all, 1.0);
         if let Some((ri, hh)) = st.rib.as_ref().map(|r| r.items(w0, &m4)) {
             crate::draw::paint(p, &crate::mt::prims(&ri, &m4), o0 + eframe::egui::vec2(0.0, RIB_Y as f32), all, all, 1.0);

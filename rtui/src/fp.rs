@@ -444,6 +444,7 @@ fn time_axis(g: &Geo, candles: &[Candle], tz_off_min: i64, one: bool, panned: bo
         let mut s = format!("{:02}:{:02}", t.rem_euclid(86_400) / 3600, t.rem_euclid(3600) / 60);
         if dated { let (m, d) = month_day(t.div_euclid(86_400)); s = format!("{m}/{d} {s}"); }
         let tw = measure(&s, 13.0, 700);
+        let x = if g.cw < 560.0 { x.min(g.ml + g.cw - 2.0 - tw / 2.0) } else { x }; // 좁은 플롯(폰): 마지막 글이 오른쪽 끝에서 잘리지 않게
         svg.push(Prim::Text { x: x.max(2.0 + tw / 2.0), y: ty, s, size: 13.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No });
     }
     svg
