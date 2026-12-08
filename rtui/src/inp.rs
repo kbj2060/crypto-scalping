@@ -43,7 +43,8 @@ const STOCK: [&str; 3] = ["soxl", "qqq", "spy"];
 
 /// 누르기 자리
 #[derive(Clone, Debug, PartialEq)]
-pub enum Hit { Ind, Chip(&'static str), Tab(&'static str), More, Pick(&'static str), Pin(&'static str), Theme, Bell, /** 전체화면 코인 이름(#fpCoinBtn) */ Coin, /** 선택 창 안(검색 칸·빈 곳 -- 누르면 안 닫힘 1827) */ PopIn }
+pub enum Hit { Ind, Chip(&'static str), Tab(&'static str), More, Pick(&'static str), Pin(&'static str), Theme, Bell, /** 전체화면 코인 이름(#fpCoinBtn) */ Coin, /** 선택 창 안(검색 칸·빈 곳 -- 누르면 안 닫힘 1827) */ PopIn,
+               /** 지표 팝업: 전통 지표 조절 칸 · 값 −/+(칩, 칸, 방향) · 튜닝값으로 · 빈 곳(안 닫힘) */ Gear(&'static str), Step(&'static str, usize, i8), Reset(&'static str), IndIn }
 
 #[derive(Default)]
 pub struct Push {
@@ -61,6 +62,7 @@ pub struct St {
     pub out: Vec<Value>,
     pub ui: bool,
     pub line: Value, pub ind: bool,
+    /** 전통 지표 사용자 값(localStorage rtInd = {자산: {칩: [값]}}) · 값 칸이 열린 칩 · 쓰는 중인 글(칩, 칸) */ pub tune: Value, pub edit: Option<&'static str>, pub tt: HashMap<(&'static str, usize), String>,
     pub active: String, pub pins: Vec<String>, pub pop: bool,
     pub light: bool,
     /** 차트 전체화면(localStorage fpWide -- page.rs 가 처음 장에 읽고 바꿀 때 적는다) */ pub fp_wide: bool,
@@ -103,6 +105,8 @@ impl St {
             for k in ["vwW", "vwD", "vwC"] { self.line.as_object_mut().unwrap().remove(k); }
         }
         if let Some(Value::Array(a)) = s["snapPins"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()) { self.pins = a.iter().map(js_str).collect(); }
+        if let Some(v) = s["rtInd"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(Value::is_object) { self.tune = v; }
+        crate::ovl::set_user(&self.tune); // 범위 검사는 ovl::par 가(저장값은 믿지 않는다)
         self.light = s["dashTheme"].as_str() == Some("light");
         self.fp_wide = s["fpWide"].as_str() == Some("1"); // 4121
         self.fp_side = s["fpSide"].as_str() == Some("1"); // 4092
@@ -122,6 +126,26 @@ impl St {
         let s = self.line.to_string();
         self.store("mcLine", s);
     }
+
+    /// 전통 지표 값 하나 바꾸기(지금 자산 · 범위·칸에 맞춤 · 튜닝값과 같아지면 지움) → ovl 에 알림 · 저장
+    pub fn tune_set(&mut self, k: &'static str, j: usize, v: f64) {
+        let Some(f) = tune_of(k).and_then(|t| t.2.get(j)) else { return };
+        if !v.is_finite() { return; }
+        let v = ((v.clamp(f.1, f.2) / f.3).round() * f.3 * 10.0).round() / 10.0;
+        let a = self.active.clone();
+        let mut cur = crate::ovl::vals(&crate::ovl::par(&a), k);
+        cur[j] = v;
+        if cur == crate::ovl::vals(&crate::ovl::par_base(&a), k) { return self.tune_reset(k); }
+        if !self.tune.is_object() { self.tune = json!({}); }
+        self.tune[&a][k] = json!(cur);
+        self.tune_save();
+    }
+    pub fn tune_reset(&mut self, k: &str) {
+        let a = self.active.clone();
+        if let Some(m) = self.tune.get_mut(&a).and_then(Value::as_object_mut) { m.remove(k); if m.is_empty() { self.tune.as_object_mut().unwrap().remove(&a); } }
+        self.tune_save();
+    }
+    fn tune_save(&mut self) { crate::ovl::set_user(&self.tune); let t = self.tune.to_string(); self.store("rtInd", t); }
 
     // ── 코인 ──
     pub fn pinned(&self, a: &str) -> bool { self.pins.iter().any(|p| p == a) }
@@ -478,9 +502,10 @@ fn ipill(v: &mut Vec<It>, m: Measure, x: f64, y: f64, s: &str, on: bool, bell: b
 type Chip = (u8, &'static str, &'static str, bool, Option<(Col, bool)>);
 
 /// 한 장의 그림 + 누르기 자리 + 상자(이 안의 누르기·휠은 차트가 안 받는다) -- x1 = 오른쪽 끝 · y = 줄 위 · sw = 화면 폭
-pub struct Out { pub items: Vec<It>, pub pops: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, pub boxes: Vec<[f64; 4]>, /** 선택 창 검색 칸 자리(열렸을 때) */ pub search: Option<[f64; 4]> }
+pub struct Out { pub items: Vec<It>, pub pops: Vec<It>, pub hits: Vec<([f64; 4], Hit)>, pub boxes: Vec<[f64; 4]>, /** 선택 창 검색 칸 자리(열렸을 때) */ pub search: Option<[f64; 4]>,
+                 /** 지표 값 글 칸(자리, 칩, 칸 차례) */ pub fields: Vec<([f64; 4], &'static str, usize)> }
 pub fn build(s: &St, x1: f64, y: f64, sw: f64, now: f64, tz: f64, m: Measure) -> Out {
-    let mut o = Out { items: vec![], pops: vec![], hits: vec![], boxes: vec![], search: None };
+    let mut o = Out { items: vec![], pops: vec![], hits: vec![], boxes: vec![], search: None, fields: vec![] };
     let (more_x, row_x) = top_row(&mut o, s, x1, y, now, tz, m);
     let (ind_x, iw, iy) = ind_btn(&mut o, s, row_x, y, m);
     if s.ind { ind_pop(&mut o, s, ind_x + iw, iy + 34.0 + 8.0, m); }
@@ -552,40 +577,123 @@ fn ind_btn(o: &mut Out, s: &St, row_x: f64, y: f64, m: Measure) -> (f64, f64, f6
     v.push(It::T { x: x + 43.0 + lw + 8.0 + (nb - m(&n, 11.0, 700, true)) / 2.0, y: y + 9.5, s: n, size: 11.0, wt: 700, mono: true, ls: 0.0, c: ic, a: 1.0, k: false });
     (x, iw, y)
 }
-/// 지표 팝업(.fp-ind-pop · 오른쪽 = 단추 오른쪽(right) · 위 py · 안쪽 12 · 묶음마다 한 줄 · 칩 높이 26 · 사이 4 · 줄 사이 8)
+/// 지표 팝업 줄(12-08 사용자 «전통 지표 / 규칙 지표 둘로 나눔 · 전통 지표는 트레이딩뷰처럼 직접 튜닝») -- 줄마다 칩 키
+const TRAD: [&[&str]; 3] = [&["ema5", "ema20", "vwma", "smma21", "smma50"], &["bb", "veto", "sma50", "poc"], &["vwap", "vsess", "wvwap"]];
+const RULE: [&[&str]; 2] = [&["ob", "fvg", "sw1h", "sw30m"], &["orb", "cci", "rsi2", "rdiv"]];
+/// 칩 오른쪽 값 조절 칸 폭 · 값 칸(−·글·+) 폭
+const GW: f64 = 24.0;
+const FW: [f64; 3] = [24.0, 58.0, 24.0];
+fn tune_of(k: &str) -> Option<&'static (&'static str, &'static str, &'static [(&'static str, f64, f64, f64)])> { crate::ovl::TUNE.iter().find(|t| t.0 == k) }
+/// 값 글(한 칸 1 = 정수 · 아니면 소수 한 자리)
+pub fn tune_fmt(step: f64, v: f64) -> String { if step >= 1.0 { format!("{}", v.round()) } else { format!("{v:.1}") } }
+/// 지표 팝업(.fp-ind-pop · 오른쪽 = 단추 오른쪽(right) · 위 py · 안쪽 12 · 묶음 머리 → 줄들 · 칩 높이 26 · 사이 4 · 줄 사이 8)
+///   전통 지표 칩 = 켜고 끄기 + 오른쪽 조절 칸(누르면 아래에 값 칸 -- 자산별 · 고친 값은 조절 칸이 강조색) · 규칙 지표 = 켜고 끄기만(값 = 자산별 튜닝값)
 fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     let pv = &mut o.pops;
-    let title = "이동평균·밴드 · VWAP · POC · 오더블록 · 스윙 · 방향 표식 — 눌러서 켜고 끄기";
+    let (pr, base) = (crate::ovl::par(&s.active), crate::ovl::par_base(&s.active));
+    let chip = |k: &str| CHIPS.iter().find(|c| c.1 == k).unwrap();
     let nm = |c: &Chip| crate::ovl::chip_name(&s.active, c.1, c.2); // 12-08 자산별 길이·tf · 미통과 꼬리(ETH = c.2 그대로)
-    let chip_w = |c: &Chip| m(&nm(c), 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 };
-    let rows: Vec<Vec<&Chip>> = (0..6).map(|g| CHIPS.iter().filter(|c| c.0 == g).collect()).collect();
-    let rw = |r: &Vec<&Chip>| r.iter().map(|c| chip_w(c)).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
-    let pw = 24.0 + rows.iter().map(rw).fold(m(title, 11.0, 400, false), f64::max);
-    let ph = 24.0 + 14.0 + 8.0 + rows.len() as f64 * (26.0 + 8.0) - 8.0;
+    let chip_w = |c: &Chip| m(&nm(c), 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 } + if tune_of(c.1).is_some() { GW } else { 0.0 };
+    let rw = |r: &[&str]| r.iter().map(|k| chip_w(chip(k))).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
+    let heads = [("전통 지표", "누르면 켜고 끄기 · 오른쪽 조절 칸 = 값 바꾸기"), ("규칙 지표", "자산별 튜닝값 고정")];
+    let head_w = |h: &(&str, &str)| m(h.0, 11.0, 700, false) + 8.0 + m(h.1, 11.0, 400, false);
+    // 값 칸(열린 칩 하나): 제목 줄 + 칸 줄(이름 · − 값 + · 튜닝값)
+    let ed = s.edit.and_then(|k| tune_of(k).map(|t| (k, t.2, crate::ovl::vals(&base, k))));
+    let own = |k: &str| crate::ovl::TUNE.iter().position(|t| t.0 == k).is_some_and(|j| pr.own & (1 << j) != 0);
+    let def_s = |f: &(&str, f64, f64, f64), v: f64| format!("튜닝값 {}", tune_fmt(f.3, v));
+    let ew = ed.as_ref().map_or(0.0, |(k, fs, bv)| {
+        let row = fs.iter().zip(bv).map(|(f, v)| m(f.0, 11.0, 400, false) + 8.0 + FW.iter().sum::<f64>() + 4.0 + 8.0 + m(&def_s(f, *v), 11.0, 400, false)).sum::<f64>() + 20.0 * (fs.len() as f64 - 1.0);
+        24.0 + row.max(m(&format!("{} 값", nm(chip(k))), 12.0, 700, false) + 16.0 + m("튜닝값으로", 11.0, 600, false) + 20.0)
+    });
+    const EH: f64 = 76.0;
+    // 맨 아래 설명 줄(이 자산에 «*» 칸이 하나라도 있을 때만 -- ETH 는 없음)
+    let foot = (!pr.nt.is_empty()).then_some(("*", "= 시험 미통과(검정 문턱을 못 넘었지만 튜닝값으로 표시)"));
+    let pw = 24.0 + TRAD.iter().chain(RULE.iter()).map(|r| rw(r)).chain(heads.iter().map(head_w)).chain(foot.iter().map(head_w)).fold(ew, f64::max);
+    let ph = 12.0 + (14.0 + 8.0) + TRAD.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 4.0 + 1.0 + 12.0 + (14.0 + 8.0) + RULE.len() as f64 * 34.0 - 8.0 + if foot.is_some() { 8.0 + 14.0 } else { 0.0 } + 12.0;
     let px = (right - pw).max(8.0);
     bx(pv, px, py, pw, ph, Col::Rgb(0x23, 0x28, 0x31), 1.0, 12.0);
     ol(pv, px, py, pw, ph, Col::Line, 1.0, 12.0);
-    txt(pv, px + 12.0, py + 12.0, title, 11.0, 400, Col::Muted, 1.0);
-    let mut cy = py + 12.0 + 14.0 + 8.0;
-    for r in &rows {
-        let mut cx = px + 12.0;
-        for c in r {
-            let (w, on, dis) = (chip_w(c), s.on(c.1), s.disabled(c.1));
-            let a = if dis { 0.4 } else { 1.0 };
-            if on { bx(pv, cx, cy, w, 26.0, Col::Text, 0.07 * a, 999.0); }
-            ol(pv, cx, cy, w, 26.0, if on { Col::Text } else { Col::Line }, if on { 0.22 * a } else { a }, 999.0);
-            let mut tx = cx + 9.0;
-            if let Some((sc, dash)) = c.4 {
-                let ka = if on { 1.0 } else { 0.35 } * a;
-                if dash { for q in 0..2 { bx(pv, tx + q as f64 * 7.0, cy + 12.0, 4.0, 2.0, sc, ka, 0.0); } } else { bx(pv, tx, cy + 11.5, 14.0, 3.0, sc, ka, 2.0); }
-                tx += 19.0;
+    let mut cy = py + 12.0;
+    for (sec, rows) in [TRAD.as_slice(), RULE.as_slice()].into_iter().enumerate() {
+        if sec == 1 { bx(pv, px + 12.0, cy + 4.0, pw - 24.0, 1.0, Col::Line, 1.0, 0.0); cy += 4.0 + 1.0 + 12.0; } // 칸막이(위 줄 아래 12 · 선 · 12)
+        let h = heads[sec];
+        txt(pv, px + 12.0, cy, h.0, 11.0, 700, Col::Text, 1.0);
+        txt(pv, px + 12.0 + m(h.0, 11.0, 700, false) + 8.0, cy, h.1, 11.0, 400, Col::Muted, 1.0);
+        cy += 14.0 + 8.0;
+        for r in rows {
+            let mut cx = px + 12.0;
+            for k in r.iter() {
+                let c = chip(k);
+                let (w, on, dis) = (chip_w(c), s.on(c.1), s.disabled(c.1));
+                let a = if dis { 0.4 } else { 1.0 };
+                if on { bx(pv, cx, cy, w, 26.0, Col::Text, 0.07 * a, 999.0); }
+                ol(pv, cx, cy, w, 26.0, if on { Col::Text } else { Col::Line }, if on { 0.22 * a } else { a }, 999.0);
+                let mut tx = cx + 9.0;
+                if let Some((sc, dash)) = c.4 {
+                    let ka = if on { 1.0 } else { 0.35 } * a;
+                    if dash { for q in 0..2 { bx(pv, tx + q as f64 * 7.0, cy + 12.0, 4.0, 2.0, sc, ka, 0.0); } } else { bx(pv, tx, cy + 11.5, 14.0, 3.0, sc, ka, 2.0); }
+                    tx += 19.0;
+                }
+                txt(pv, tx, cy + 7.0, &nm(c), 11.0, 600, if on { Col::Text } else { Col::Muted }, a);
+                if tune_of(c.1).is_some() {
+                    // 조절 칸: 칸막이 + 슬라이더 두 줄(손잡이) -- 열림·고친 값 = 강조색
+                    let gx = cx + w - GW;
+                    let (open, mine) = (s.edit == Some(c.1), own(c.1));
+                    if open { bx(pv, gx, cy, GW, 26.0, Col::Accent, 0.16, 13.0); }
+                    bx(pv, gx, cy + 6.0, 1.0, 14.0, Col::Line, 1.0, 0.0);
+                    let ic = if open || mine { Col::Accent } else { Col::Muted };
+                    for (ly, kx) in [(cy + 10.0, gx + 9.0), (cy + 16.0, gx + 14.0)] { bx(pv, gx + 6.0, ly, 12.0, 1.4, ic, 0.9, 0.0); bx(pv, kx - 2.0, ly - 1.8, 5.0, 5.0, ic, 1.0, 2.5); }
+                    o.hits.push(([gx, cy, GW, 26.0], Hit::Gear(c.1)));
+                    o.hits.push(([cx, cy, w - GW, 26.0], Hit::Chip(c.1)));
+                } else { o.hits.push(([cx, cy, w, 26.0], Hit::Chip(c.1))); }
+                cx += w + 4.0;
             }
-            txt(pv, tx, cy + 7.0, &nm(c), 11.0, 600, if on { Col::Text } else { Col::Muted }, a);
-            o.hits.push(([cx, cy, w, 26.0], Hit::Chip(c.1)));
-            cx += w + 4.0;
+            cy += 26.0 + 8.0;
         }
-        cy += 26.0 + 8.0;
+        // 값 칸(전통 지표 줄 아래)
+        if let (0, Some((k, fs, bv))) = (sec, &ed) {
+            let (ex, ey, ewd) = (px + 12.0, cy, pw - 24.0);
+            bx(pv, ex, ey, ewd, EH, Col::White, 0.035, 10.0);
+            ol(pv, ex, ey, ewd, EH, Col::Accent, 0.35, 10.0);
+            txt(pv, ex + 12.0, ey + 11.0, &format!("{} 값", nm(chip(k))), 12.0, 700, Col::Text, 1.0);
+            txt(pv, ex + 12.0 + m(&format!("{} 값", nm(chip(k))), 12.0, 700, false) + 10.0, ey + 12.0, &s.active.to_uppercase(), 11.0, 600, Col::Muted, 1.0);
+            if own(k) {
+                let rw2 = m("튜닝값으로", 11.0, 600, false) + 20.0;
+                let rx = ex + ewd - 10.0 - rw2;
+                ol(pv, rx, ey + 7.0, rw2, 22.0, Col::Line, 1.0, 999.0);
+                txt(pv, rx + 10.0, ey + 11.5, "튜닝값으로", 11.0, 600, Col::Text, 1.0);
+                o.hits.push(([rx, ey + 7.0, rw2, 22.0], Hit::Reset(k)));
+            }
+            let cur = crate::ovl::vals(&pr, k);
+            let mut fx = ex + 12.0;
+            let fy = ey + 38.0;
+            for (j, (f, v)) in fs.iter().zip(bv).enumerate() {
+                txt(pv, fx, fy + 7.5, f.0, 11.0, 400, Col::Muted, 1.0);
+                fx += m(f.0, 11.0, 400, false) + 8.0;
+                for (q, d) in [(0usize, -1i8), (2, 1)] {
+                    let bxx = fx + FW[..q].iter().sum::<f64>() + if q == 2 { 4.0 } else { 0.0 };
+                    let at_end = if d < 0 { cur[j] <= f.1 } else { cur[j] >= f.2 };
+                    bx(pv, bxx, fy, FW[q], 28.0, Col::White, 0.05, 6.0);
+                    txt(pv, bxx + 7.5, fy + 5.5, if d < 0 { "−" } else { "+" }, 13.0, 700, Col::Text, if at_end { 0.3 } else { 0.9 });
+                    o.hits.push(([bxx, fy, FW[q], 28.0], Hit::Step(k, j, d)));
+                }
+                let vx = fx + FW[0] + 2.0;
+                bx(pv, vx, fy, FW[1], 28.0, Col::Rgb(22, 26, 34), 1.0, 6.0);
+                ol(pv, vx, fy, FW[1], 28.0, if cur[j] != *v { Col::Accent } else { Col::Line }, if cur[j] != *v { 0.7 } else { 1.0 }, 6.0);
+                o.fields.push(([vx, fy, FW[1], 28.0], k, j));
+                fx += FW.iter().sum::<f64>() + 4.0 + 8.0;
+                let ds = def_s(f, *v);
+                txt(pv, fx, fy + 7.5, &ds, 11.0, 400, Col::Muted, 0.8);
+                fx += m(&ds, 11.0, 400, false) + 20.0;
+            }
+            cy += EH + 8.0;
+        }
     }
+    if let Some(f) = foot {
+        txt(pv, px + 12.0, cy, f.0, 11.0, 700, Col::Text, 1.0);
+        txt(pv, px + 12.0 + m(f.0, 11.0, 700, false) + 8.0, cy, f.1, 11.0, 400, Col::Muted, 1.0);
+    }
+    o.hits.push(([px, py, pw, ph], Hit::IndIn));
     o.boxes.push([px, py, pw, ph]);
 }
 /// 전체화면 코인 이름(.fp-coin-btn · 높이 34 · 안쪽 8|14 · 글 15px 800 등폭 자간 .14em · 사이 8 · 화살표 11 · 열리면 뒤집힘) -- 폭 = 41 + 글 → 선택 창 왼쪽 아래
@@ -666,11 +774,15 @@ fn asset_pop(o: &mut Out, s: &St, more_x: f64, coin: Option<[f64; 2]>, y0: f64, 
 /// 누르기 하나 → 상태(원본 처리기) · 코인을 바꾸면 Some(코인)
 pub fn press(s: &mut St, h: Option<Hit>, now: f64, api: &str) -> Option<&'static str> {
     // 바깥 누르기 = 팝업 닫기(6711 · 1826) -- 팝업 안·제 단추는 아님
-    if s.ind && !matches!(h, Some(Hit::Ind | Hit::Chip(_))) { s.ind = false; }
+    if s.ind && !matches!(h, Some(Hit::Ind | Hit::Chip(_) | Hit::Gear(_) | Hit::Step(..) | Hit::Reset(_) | Hit::IndIn)) { s.ind = false; s.edit = None; }
     if s.pop && !matches!(h, Some(Hit::More | Hit::Coin | Hit::Pick(_) | Hit::Pin(_) | Hit::PopIn)) { s.pop = false; }
     match h? {
         Hit::Ind => s.ind = !s.ind,
         Hit::Chip(k) => s.toggle(k),
+        Hit::Gear(k) => { s.edit = if s.edit == Some(k) { None } else { Some(k) }; s.tt.clear(); }
+        Hit::Step(k, j, d) => { let st = tune_of(k).map_or(1.0, |t| t.2[j].3); let v = crate::ovl::vals(&crate::ovl::par(&s.active), k)[j] + d as f64 * st; s.tune_set(k, j, v); s.tt.remove(&(k, j)); }
+        Hit::Reset(k) => { s.tune_reset(k); s.tt.clear(); }
+        Hit::IndIn => {}
         Hit::More | Hit::Coin => { s.pop = !s.pop; if s.pop { s.q.clear(); s.q_focus = true; } } // 1805 열 때 검색 비움 · 초점(마우스 기기)
         Hit::PopIn => {}
         Hit::Pin(a) => s.pin(a),
@@ -730,7 +842,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
             if let Some(a) = with(|s| press(s, hit(q), now, &api)) { switch(ch, a); }
             ui.ctx().request_repaint();
         }
-        if esc { with(|s| { s.ind = false; s.pop = false; }); }
+        if esc { with(|s| { s.ind = false; s.edit = None; s.pop = false; }); }
         // 1813 [ ] = 이전·다음 코인(보이는 탭 = 칩 차례 · 목록에만 있는 코인이면 처음·끝) -- 전체화면에서만 · 주문 확인·초안이 열려 있으면 안 바꾼다
         let br = ui.input(|i| if i.modifiers.ctrl || i.modifiers.alt || i.modifiers.command { 0 } else if i.key_pressed(egui::Key::CloseBracket) { 1 } else if i.key_pressed(egui::Key::OpenBracket) { -1 } else { 0 });
         if br != 0 && !crate::ord::busy() && !ui.ctx().memory(|m| m.focused().is_some()) { // 1814 글 쓰는 칸이면 무시
@@ -770,6 +882,23 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) {
         let changed = with(|s| { let c = s.q != q; s.q = q; c });
         if changed { ui.ctx().request_repaint(); }
         if let Some(a) = picked { if with(|s| { s.pop = false; s.pick(a) }) { switch(ch, a); } ui.ctx().request_repaint(); }
+    }
+    // 지표 값 글 칸: 쓰는 대로 맞으면 바로 반영(트레이딩뷰처럼 미리 보기) · 범위 밖·글자 = 반영 안 함 · 칸을 떠나면 지금 값으로 다시 씀 · Enter = 떠남
+    for (fr, k, j) in &out.fields {
+        let r = egui::Rect::from_min_size(egui::pos2(fr[0] as f32 + 4.0, fr[1] as f32 + 6.0), egui::vec2(fr[2] as f32 - 8.0, 18.0));
+        let Some(f) = tune_of(k).map(|t| t.2[*j]) else { continue };
+        let mut t = with(|s| s.tt.get(&(*k, *j)).cloned().unwrap_or_else(|| tune_fmt(f.3, crate::ovl::vals(&crate::ovl::par(&s.active), k)[*j])));
+        let mut done = false;
+        let mut changed = false;
+        ui.scope_builder(egui::UiBuilder::new().layer_id(p.layer_id()).max_rect(r), |ui| {
+            let te = egui::TextEdit::singleline(&mut t).frame(egui::Frame::NONE).font(crate::draw::fid(12.0, 600)).text_color(c32(Col::Text, 1.0)).desired_width(r.width())
+                .align(egui::Align2::CENTER_CENTER).char_limit(7).id_salt(("rtui_ind_val", *k, *j));
+            let resp = ui.add(te);
+            changed = resp.changed();
+            done = resp.lost_focus();
+        });
+        if changed { with(|s| { if let Ok(v) = t.trim().parse::<f64>() { if v >= f.1 && v <= f.2 { s.tune_set(k, *j, v); } } s.tt.insert((*k, *j), t.clone()); }); ui.ctx().request_repaint(); }
+        if done { with(|s| s.tt.remove(&(*k, *j))); ui.ctx().request_repaint(); }
     }
     if modal { nc_modal(ui.ctx(), now, tz, &api); }
 }
@@ -1201,11 +1330,45 @@ mod t {
         let bell = o.hits.iter().find(|h| h.1 == Hit::Bell).unwrap().0;
         assert!((bell[0] + bell[2] - 1912.0).abs() < 1e-9);
         for b in &o.boxes { assert!(b[0] >= 0.0 && b[0] + b[2] <= 1920.0 + 1e-9, "{b:?}"); }
+        assert_eq!(o.hits.iter().filter(|h| matches!(h.1, Hit::Gear(_))).count(), crate::ovl::TUNE.len()); // 전통 지표 중 값 있는 9칩만 조절 칸(POC·세션·주간 VWAP 없음)
+        s.edit = Some("bb");
+        let o = build(&s, 1912.0, 8.0, 1920.0, 0.0, -540.0, &m);
+        assert_eq!(o.fields.iter().map(|f| (f.1, f.2)).collect::<Vec<_>>(), vec![("bb", 0), ("bb", 1)]);
+        for f in &o.fields { assert!(o.boxes.iter().any(|b| f.0[0] >= b[0] && f.0[0] + f.0[2] <= b[0] + b[2] && f.0[1] >= b[1] && f.0[1] + f.0[3] <= b[1] + b[3]), "값 칸이 팝업 안 {f:?}"); }
+        press(&mut s, Some(Hit::IndIn), 0.0, "");
+        assert!(s.ind && s.edit == Some("bb"));
         // 팝업 안 누르기는 닫지 않는다 · 바깥 = 닫기
         press(&mut s, Some(Hit::Chip("fvg")), 0.0, "");
         assert!(s.ind && s.on("fvg"));
         press(&mut s, None, 0.0, "");
         assert!(!s.ind && !s.pop);
+    }
+
+    /// 전통 지표 사용자 값(12-08): 저장값 범위 검사 · −/+ · 튜닝값과 같아지면 지움 · 미통과 꼬리 없음 · 튜닝값으로 · 저장
+    #[test]
+    fn tune_user_values() {
+        let mut s = St::new();
+        s.init(&json!({"rtInd": r#"{"btc":{"ema5":[9999],"bb":[30,2.5]},"eth":"x"}"#}));
+        s.active = "btc".into();
+        let p = crate::ovl::par("btc");
+        assert_eq!((p.ema[0], p.bb), (5, (30, 2.5)), "범위 밖 9999 는 버림");
+        assert_eq!(crate::ovl::chip_name("btc", "bb", "볼린저"), "볼린저 30·2.5σ", "사용자 값 = 미통과 꼬리 없음");
+        assert_eq!(crate::ovl::chip_name("btc", "ema5", "EMA 5"), "EMA 5*");
+        press(&mut s, Some(Hit::Step("ema5", 0, 1)), 0.0, "");
+        assert_eq!(crate::ovl::par("btc").ema[0], 6);
+        assert_eq!(crate::ovl::chip_name("btc", "ema5", "EMA 5"), "EMA 6");
+        press(&mut s, Some(Hit::Step("ema5", 0, -1)), 0.0, "");
+        assert!(s.tune["btc"].get("ema5").is_none(), "튜닝값으로 돌아오면 지움");
+        s.tune_set("veto", 1, 1.5);
+        s.tune_set("vwap", 1, 0.0); // 최소 0.1 로
+        let p = crate::ovl::par("btc");
+        assert_eq!((p.veto, p.vb), ((144, 1.5), [1.0, 0.1]));
+        assert_eq!(crate::ovl::par("eth").veto, (144, 1.0), "자산별");
+        press(&mut s, Some(Hit::Reset("bb")), 0.0, "");
+        assert_eq!(crate::ovl::par("btc").bb, crate::ovl::par_base("btc").bb);
+        let st = take_store(&mut s);
+        let last: Value = serde_json::from_str(st.last().unwrap()["Store"]["val"].as_str().unwrap()).unwrap();
+        assert_eq!(last, json!({"btc": {"veto": [144.0, 1.5], "vwap": [1.0, 0.1]}, "eth": "x"}));
     }
 
     #[test]
@@ -1221,6 +1384,7 @@ mod t {
 /// 시험(compare/inp_e2e.py): 누르기 이름(Ind · Chip:fvg · Tab:sol · More · Pick:sol · Pin:btc · Theme · Bell)
 pub fn hit_name(h: &Hit) -> String {
     match h { Hit::Ind => "Ind".into(), Hit::Chip(k) => format!("Chip:{k}"), Hit::Tab(a) => format!("Tab:{a}"), Hit::More => "More".into(), Hit::Coin => "Coin".into(), Hit::PopIn => "PopIn".into(), Hit::Pick(a) => format!("Pick:{a}"),
+              Hit::Gear(k) => format!("Gear:{k}"), Hit::Step(k, j, d) => format!("Step:{k}.{j}.{d}"), Hit::Reset(k) => format!("Reset:{k}"), Hit::IndIn => "IndIn".into(),
               Hit::Pin(a) => format!("Pin:{a}"), Hit::Theme => "Theme".into(), Hit::Bell => "Bell".into() }
 }
 /// 시험: egui 위젯(알림 센터 모달 단추 · 오답 ✕) 대신 같은 처리기 -- toggle · test · local · wdel:ID (막힌 단추는 안 누른다)

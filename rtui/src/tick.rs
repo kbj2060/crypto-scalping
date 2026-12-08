@@ -253,13 +253,15 @@ impl St {
         let all = self.rows_of(n);
         let cs: Vec<(f64, f64)> = all.iter().map(|r| (r.v[0], r.v[6])).collect();
         let mut ls: Vec<(HashMap<u64, f64>, String, f64, Vec<f64>, f64)> = vec![];
-        for (k, nn, sm, wd) in IND {
+        let pr = crate::ovl::par(&self.asset); // 길이 = 5분 차트와 같은 자산별 튜닝값·사용자 값
+        for (k, _, sm, wd) in IND {
             if !inp.ind.contains(&k) { continue; }
+            let nn = match k { "ema5" => pr.ema[0], "ema20" => pr.ema[1], "smma21" => pr.smma[0], _ => pr.smma[1] };
             let m = if sm { crate::ovl::smma(&cs, nn) } else { crate::ovl::ema(&cs, nn) };
             ls.push((m.into_iter().map(|(t, x)| (t.to_bits(), x)).collect(), format!("--ma-{k}"), wd, vec![], 0.9));
         }
         if inp.ind.contains(&"bb") {
-            let bb = crate::ovl::bollinger(&cs, 20, 2.0);
+            let bb = crate::ovl::bollinger(&cs, pr.bb.0, pr.bb.1);
             for j in [0, 2] { ls.push((bb.iter().map(|(t, x)| (t.to_bits(), x[j])).collect(), muted.into(), 1.0, vec![3.0, 3.0], 0.55)); }
         }
         for (m, col, wd, dash, a) in ls {
