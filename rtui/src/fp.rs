@@ -291,7 +291,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     if zz.is_some() { crate::zz::fade(&mut stack, 0.25); }
     sc.add("stack", stack);
     sc.add("zz", zz_price);
-    sc.add("whale", crate::marks::whale(&sc.g, &candles, by_time, inp.whale_min));
+    sc.add("whale", crate::marks::whale(&sc.g, &candles, by_time, inp.whale_min, cfg.phone));
     sc.add("lane", lane_fg);
     sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
     sc.add("svg", svg);

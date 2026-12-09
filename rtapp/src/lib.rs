@@ -215,7 +215,7 @@ fn demo_chart(cfg: rtui::fp::Cfg) -> (rtui::Chart, f64, rtui::liqx::State) {
     f.mc = Some(fx(include_str!("../../rtui/compare/fixture/mc_in.json"))[0].clone());
     let d = fx(include_str!("../../rtui/compare/fixture/fc_in.json"))[0].clone();
     let get = |k: &str| Some(d[k].clone()).filter(|v| !v.is_null());
-    (f.fc, f.dirs, f.pred) = ([get("trend"), get("dir4h"), get("rb"), get("rr"), None], get("dirShort"), get("pred"));
+    (f.fc, f.dirs, f.pred) = ([get("trend"), get("dir4h"), get("rb"), get("rr"), None, None], get("dirShort"), get("pred"));
     if let Some(px) = d["price"].as_f64() { f.prices.insert(f.asset.clone(), px); }
     let demo_now = d["now"].as_f64().unwrap_or(0.0);
     // «청산» 보기·청산 기둥·틱 보기 합성 자료(같은 시험 입력)
