@@ -24,6 +24,8 @@ pub struct Input<'a> {
     pub liq: &'a HashMap<i64, crate::data::LiqBar>,
     /// 4418 pillW(글자 폭, 글자 수) -- 글자 수별로 본 가장 넓은 폭(4px 단위)을 기억하는 쪽(lib.rs Chart)
     pub pill_w: &'a dyn Fn(f64, usize) -> f64,
+    /// 시장별 고래 하한(footprint.whaleMinUsd · 0 = 모름 → 고래 버블 없음)
+    pub whale_min: f64,
 }
 
 /// 창(renderSnapshotChart 8266-8269): edge = chartPanEdge(소수 봉 인덱스, 배타) · panned = chartPanEnd != null · pan_y = chartPanY
@@ -289,6 +291,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     if zz.is_some() { crate::zz::fade(&mut stack, 0.25); }
     sc.add("stack", stack);
     sc.add("zz", zz_price);
+    sc.add("whale", crate::marks::whale(&sc.g, &candles, by_time, inp.whale_min));
     sc.add("lane", lane_fg);
     sc.add("liq", crate::marks::liq(&sc.g, &candles, &inp.lane, &liq_by, dense));
     sc.add("svg", svg);
