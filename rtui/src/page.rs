@@ -796,6 +796,12 @@ impl Page {
         drawn.push(("drawerTab", [tab.min.x as f64, tab.min.y as f64 + y, 29.0, 112.8]));
         if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         if hov && ui.input(|i| i.pointer.primary_clicked()) { self.set_side(!open); ui.ctx().request_repaint(); }
+        // 12-09 진단 DP6: Esc = 서랍 닫기 -- 다른 판(주문·보기 메뉴·코인·지표·알림)이 열려 있으면 그쪽이 먼저(이번 Esc 는 그 판만)
+        //   그 판들이 같은 장에서 먼저 Esc 로 닫히므로 지난 장 상태도 본다
+        thread_local! { static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        let busy = crate::tabs::pop_open() || crate::inp::with(|s| s.pop || s.ind || s.nc_open) || crate::ord::with(|s| s.pop.is_some() || s.tool.is_some() || s.draft.is_some()).unwrap_or(false);
+        let was = BUSY.with(|b| b.replace(busy));
+        if open && !busy && !was && ui.ctx().memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.set_side(false); ui.ctx().request_repaint(); }
     }
     fn set_wide(&mut self, on: bool) {
         self.wide = Some(on);

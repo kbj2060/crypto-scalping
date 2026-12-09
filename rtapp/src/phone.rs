@@ -11,7 +11,7 @@ pub const CHART_BG: Color32 = Color32::from_rgb(0x1e, 0x22, 0x29);
 const HIT: f32 = 44.0;
 const BAR_H: f32 = 88.0; // 세로 머리 = 두 줄(코인 · 보기/봉)
 pub const VIEWS: [&str; 4] = ["풋프린트", "청산", "틱", "버블"]; // 버블 = 웹 «체결 버블»(rtui bbm) -- 번호를 안 바꾸려고 끝에
-const TOOL_H: f32 = 56.0;
+const TOOL_H: f32 = 64.0; // 12-09 진단 M1: LONG·SHORT 48 을 줄 위쪽에(위 4 · 아래 탭 줄과 12)
 const HELD_H: f32 = 36.0; // 보유 종목 줄(칩 높이 28)
 const NAV_H: f32 = 64.0;
 const PAD: f32 = 14.0;
@@ -43,7 +43,7 @@ pub struct Phone { /** 전체화면(가로로 돌려 차트만) · 앱에 바라
     /** 나머지 탭 넷(매크로·뉴스·옵션·계좌) 카드 -- 서버 연결일 때만 */ pub tabs: Option<[rtui::Chart; 4]>, /** 탭 카드의 지난 장 높이 */ pub tab_h: [f32; 4], /** 지난 장에 쌓은 구역들(화면 상자 · 카드 자리 → 화면 변환 · 몇째 그림) -- 누르기를 카드 자리로 되돌린다 */ pub taps: Vec<(Rect, egui::emath::TSTransform, usize)>,
     pub chart: rtui::Chart, pub tab: usize, pub note: Option<&'static str>, /** 누른 주문 방향(lib.rs 가 지문 확인 뒤 주문 층에 넘기고 비운다) */ pub want_side: Option<&'static str>, pub plot: Rect, pub demo_now: f64, /** 새 판 알림 글(lib.rs 가 채운다) · 눌렀다(lib.rs 가 받아서 설치 화면으로 넘기고 비운다) */ pub upd: Option<&'static str>, pub want_upd: bool,
     /// 서버 연결(glue.rs)일 때: 아래 카드 셋(1초 수급 · 시장 맥락 · 예측)은 제 자료 줄을 가진 카드 · 지금 시각(ms) · 머리 줄 연결 꼬리표. 없으면 합성 자료
-    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 차트를 길게 눌러 캔들 정보를 보는 중 */ pub peek: bool, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32> }
+    pub side: Option<[rtui::Chart; 3]>, pub now: f64, pub tag: Option<(String, Col)>, /** 차트를 길게 눌러 캔들 정보를 보는 중 */ pub peek: bool, /** 보기(VIEWS) · 틱 보기에서 고른 칸 */ pub view: usize, pub tick_n: usize, /** 청산 보기 밖에서 맡아 두는 아랫줄 자료 */ pub liqx: Option<rtui::liqx::State>, /** 한 번 밀어 둘 자리(캡처용 · 쓰면 비운다) */ pub jump: Option<f32>, /** 열린 «?» 설명(제목) -- 아래에서 올라오는 판 */ pub help: Option<String> }
 
 /// 전체화면 단추 그림: 모서리 꺾쇠 넷(켜짐 = 안쪽으로 꺾인 꺾쇠 + 강조 테)
 fn full_icon(p: &Painter, b: Rect, on: bool) {
@@ -73,16 +73,20 @@ fn nav_icon(p: &Painter, c: Pos2, i: usize, col: Color32) {
 
 fn txt(p: &Painter, at: egui::Pos2, a: Align2, s: &str, size: f32, wt: u16, c: Color32) -> Rect { p.text(at, a, s, fid(size, wt), c) }
 fn tap(ui: &egui::Ui, r: Rect, id: &str) -> bool { ui.interact(r, ui.scope_id().with(id), Sense::click()).clicked() }
+/// 12-09 진단 M1: 누르는 자리 = 그 칸 폭 × 줄 높이(48 이 안 되면 위아래로 48 까지)
+fn hit48(x: egui::Rangef, row: Rect) -> Rect { Rect::from_x_y_ranges(x, row.y_range()).expand2(vec2(0.0, ((48.0 - row.height()) / 2.0).max(0.0))) }
+/// 줄 안 단추 가운데 높이: 줄이 56 넘게 높으면(도구 줄) 위에서 28 -- 아래 탭 줄과 떨어지게
+fn mid_y(row: Rect) -> f32 { row.min.y + (row.height() / 2.0).min(28.0) }
 
 /// 칩(DESIGN chip · chip-on): 보이는 높이 30 · 누르는 자리는 줄 높이 전체. 반환 = (눌림, 오른쪽 끝)
 fn chip(ui: &egui::Ui, x: f32, row: Rect, label: &str, on: bool, id: &str) -> (bool, f32) {
     let p = ui.painter();
     let w = p.layout_no_wrap(label.to_owned(), fid(12.5, 700), Color32::WHITE).size().x + 22.0;
-    let r = Rect::from_center_size(pos2(x + w / 2.0, row.center().y), vec2(w, 30.0));
+    let r = Rect::from_center_size(pos2(x + w / 2.0, mid_y(row)), vec2(w, 30.0));
     let (fill, line, ink) = if on { (rgba(Col::Amber, 0.13), rgba(Col::Amber, 0.45), rgba(Col::Amber, 1.0)) } else { (rgba(Col::Lift, 0.05), rgba(Col::Line, 1.0), rgba(Col::Muted, 1.0)) };
     p.rect(r, CornerRadius::same(7), fill, Stroke::new(1.0, line), StrokeKind::Inside);
     txt(p, r.center(), Align2::CENTER_CENTER, label, 12.5, 700, ink);
-    (tap(ui, Rect::from_x_y_ranges(r.x_range(), row.y_range()), id), r.max.x)
+    (tap(ui, hit48(r.x_range(), row), id), r.max.x)
 }
 
 /// 펼침 단추(지금 값 + 아래 화살표): 오른쪽 끝 x 에서 · 반환 = (눌림, 왼쪽 끝)
@@ -94,7 +98,7 @@ fn drop_btn(ui: &egui::Ui, right: f32, row: Rect, label: &str, on: bool, id: &st
     txt(p, pos2(b.min.x + 14.0, b.center().y), Align2::LEFT_CENTER, label, 12.5, 700, rgba(Col::Ink, 1.0));
     let c = pos2(b.max.x - 16.0, b.center().y + 1.0);
     p.add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)], rgba(Col::Muted, 1.0), Stroke::NONE));
-    (tap(ui, Rect::from_x_y_ranges(b.x_range(), row.y_range()), id), b.min.x)
+    (tap(ui, hit48(b.x_range(), row), id), b.min.x)
 }
 /// 고르기 판(한 줄 · 밖을 누르면 닫힌다 -- top 위는 그 판을 여는 단추 자리라 안 닫는다): 반환 = (고른 칸, 닫아야 하나)
 fn pick_row(ui: &egui::Ui, top: f32, labels: &[&str], on: Option<usize>, id: &'static str) -> (Option<usize>, bool) {
@@ -122,10 +126,11 @@ fn pick_row(ui: &egui::Ui, top: f32, labels: &[&str], on: Option<usize>, id: &'s
 fn side_btn(ui: &egui::Ui, right: f32, row: Rect, label: &str, c: Col, locked: bool, id: &str) -> (bool, f32) {
     let p = ui.painter();
     let k = if locked { 0.45 } else { 1.0 };
-    let r = Rect::from_min_max(pos2(right - 76.0, row.center().y - 19.0), pos2(right, row.center().y + 19.0));
-    p.rect(r, CornerRadius::same(19), rgba(Col::Lift, 0.04 * k), Stroke::new(1.0, rgba(c, 0.45 * k)), StrokeKind::Inside);
+    let (cy, hh) = (mid_y(row), (row.height() / 2.0).min(24.0)); // 12-09 진단 M1: 도구 줄 = 높이 48 · 가로 머리 줄(44) = 줄 높이
+    let r = Rect::from_min_max(pos2(right - 80.0, cy - hh), pos2(right, cy + hh));
+    p.rect(r, CornerRadius::same(hh as u8), rgba(Col::Lift, 0.04 * k), Stroke::new(1.0, rgba(c, 0.45 * k)), StrokeKind::Inside);
     txt(p, r.center(), Align2::CENTER_CENTER, label, 13.0, 800, rgba(c, k));
-    (tap(ui, Rect::from_x_y_ranges(r.x_range(), row.y_range()), id), r.min.x)
+    (tap(ui, hit48(r.x_range(), row), id), r.min.x)
 }
 
 /// 한 덩이 테 안에 칸 여럿(고른 칸만 밝은 면) -- x = 오른쪽 끝(from_right) 또는 왼쪽 끝. 반환 = (누른 칸, 반대쪽 끝 x)
@@ -141,7 +146,7 @@ fn seg(ui: &egui::Ui, x: f32, from_right: bool, row: Rect, labels: &[&str], on: 
         let cell = Rect::from_min_size(pos2(cx, b.min.y), vec2(ws[i], b.height()));
         if i == on { p.rect(cell.shrink(3.0), CornerRadius::same(7), rgba(Col::Accent, 0.16), Stroke::new(1.0, rgba(Col::Accent, 0.7)), StrokeKind::Inside); }
         txt(p, cell.center(), Align2::CENTER_CENTER, s, 12.5, 700, rgba(if i == on { Col::Ink } else { Col::Muted }, 1.0));
-        if tap(ui, Rect::from_x_y_ranges(cell.x_range(), row.y_range()), &format!("{id}{i}")) { hit = Some(i); }
+        if tap(ui, hit48(cell.x_range(), row), &format!("{id}{i}")) { hit = Some(i); }
         cx += ws[i];
     }
     (hit, if from_right { x0 } else { x0 + w })
@@ -159,6 +164,7 @@ fn grab(ui: &egui::Ui, plot: Rect) { if plot.is_positive() { ui.interact(plot, u
 impl Phone {
     pub fn ui(&mut self, ui: &mut egui::Ui, top: f32, bottom: f32, cpu_ms: Option<f32>) {
         let full = ui.ctx().content_rect();
+        let had_help = self.help.is_some(); // 이번 장에 연 판은 같은 누르기로 안 닫는다
         let l = lay(full, top, bottom);
         ui.painter().rect_filled(full, 0.0, NIGHT);
         // 도구 줄은 풋프린트 탭 것 -- 나머지 탭은 그 자리까지 내용
@@ -189,6 +195,28 @@ impl Phone {
             if close { self.pick_tf = false; }
         }
         if self.sheet && self.tab == 0 { self.tool_sheet(ui, &l); }
+        if self.help.is_some() { self.help_sheet(ui, had_help); }
+    }
+
+    /// «?» 설명 판(아래에서 · 화면 폭 · 높이 ≤ 화면 60%) -- 아무 데나 누르면 닫힌다(뒤로도)
+    fn help_sheet(&mut self, ui: &mut egui::Ui, had: bool) {
+        let Some(title) = self.help.clone() else { return };
+        let full = ui.ctx().content_rect();
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("help-sheet")));
+        p.rect_filled(full, 0.0, Color32::from_black_alpha(120));
+        let w = full.width() - 2.0 * PAD;
+        let mut job = egui::text::LayoutJob::simple(rtui::help::body(&title).unwrap_or("").to_owned(), fid(13.0, 400), rgba(Col::Text, 1.0), w - 24.0);
+        job.sections.iter_mut().for_each(|s| s.format.line_height = Some(13.0 * 1.6));
+        let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+        let h = (16.0 + 22.0 + 12.0 + g.size().y + 16.0 + 30.0).min(full.height() * 0.6);
+        let b = Rect::from_min_max(pos2(full.min.x, full.max.y - h), full.max);
+        p.rect(b, CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 }, Color32::from_rgb(0x23, 0x28, 0x31), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+        txt(&p, b.min + vec2(PAD + 12.0, 16.0), Align2::LEFT_TOP, &title, 15.0, 700, rgba(Col::Ink, 1.0));
+        txt(&p, pos2(b.max.x - PAD - 12.0, b.min.y + 16.0), Align2::RIGHT_TOP, "닫기", 13.0, 600, rgba(Col::Muted, 1.0));
+        let body = Rect::from_min_max(b.min + vec2(PAD + 12.0, 50.0), b.max - vec2(PAD, 30.0));
+        p.with_clip_rect(body).galley(body.min, g, Color32::WHITE);
+        ui.interact(full, egui::Id::new("help-sheet-cover"), Sense::click_and_drag()); // 뒤 카드·밀기가 같이 받지 않게
+        if had && ui.input(|i| i.pointer.any_click()) { self.help = None; }
     }
 
     /// 풋프린트 탭 = 모바일 대시보드와 같은 세로 흐름: 차트 → 아래 프로파일 칸(rtui fp::PROF_PANEL) → 1초 수급 → 시장 맥락 → 예측.
@@ -262,7 +290,7 @@ impl Phone {
     /// «청산» 보기: rtui 판 다섯(liqv.rs)을 한 줄로 쌓는다(원본 좁은 화면도 쌓기) -- 남은 매물 · 청산맵 · 오늘 누적 · 최대 고통 · 코인별
     fn liq_flow(&mut self, ui: &mut egui::Ui, w: f32, view: Rect) {
         use rtui::liqv::{self, P};
-        const HS: [(f64, f64); 5] = [(340.0, 26.0), (440.0, 26.0), (250.0, 18.0), (340.0, 26.0), (360.0, 18.0)];
+        const HS: [(f64, f64); 5] = [(354.0, 40.0), (454.0, 40.0), (250.0, 18.0), (354.0, 40.0), (360.0, 18.0)]; // 12-09 진단 P3: 기간 칩 판 머리 26 → 40(판 높이도 그만큼)
         let total: f64 = HS.iter().map(|h| h.0 + 1.0).sum::<f64>() + 1.0;
         let at = ui.allocate_exact_size(vec2(w, total as f32), Sense::hover()).0.min;
         let mut y = 1.0;
@@ -342,6 +370,7 @@ impl Phone {
 
     /// 폰 «뒤로» 한 번: 안쪽부터 하나만 닫는다. false = 닫을 것이 없다(앱이 뒤로 물러난다)
     pub fn back(&mut self) -> bool {
+        if self.help.take().is_some() { return true; }
         if self.pick_tf || self.sheet { (self.pick_tf, self.sheet) = (false, false); return true; }
         match back_of(self.pick, self.full, self.tab == 0 && self.view == 0) {
             Back::Pick => self.pick = false,
@@ -429,7 +458,7 @@ impl Phone {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for c in cs {
                     let (col, m) = (rgba(c.c, 1.0), rtui::draw::mono(12.0, 700));
-                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (c.ratio.clone(), m.clone(), rgba(Col::Muted, 1.0)), (c.pct.clone(), m.clone(), col), (Some(c.val.clone()), m, col)];
+                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (Some(c.val.clone()), m, col)]; // 12-09 진단 M3: 종목·손익만(비중·% 는 계좌 탭 -- 칩 둘이 한 줄에 들어가게)
                     let gs: Vec<_> = parts.into_iter().filter_map(|(s, f, k)| Some(ui.painter().layout_no_wrap(s?, f, k))).collect();
                     let w = gs.iter().map(|g| g.size().x + 8.0).sum::<f32>() + 12.0;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, row.height()), Sense::click());
@@ -448,10 +477,10 @@ impl Phone {
     fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
         let off = self.side.is_none(); // 서버 연결 전 = 흐리게
         let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, off, "short");
-        let (b, x) = side_btn(ui, x - 8.0, row, "LONG", Col::Good, off, "long");
+        let (b, x) = side_btn(ui, x - 12.0, row, "LONG", Col::Good, off, "long");
         // 청산·관리(웹 MANAGE): 보는 종목에 포지션이 있으면 늘 보인다 -- 전엔 차트 안 작은 글이라 잠금을 풀기 전에는 청산할 길이 안 보였다(12-08 사용자 «청산 기능까지 뺐다»)
         let has = rtui::acct::chips(self.chart.feed.acct.as_ref(), &self.chart.feed.prices).iter().any(|c| c.a == self.chart.feed.asset);
-        let m = has && side_btn(ui, x - 8.0, row, "청산·관리", Col::Text, off, "manage").0;
+        let m = has && side_btn(ui, x - 12.0, row, "청산·관리", Col::Text, off, "manage").0;
         if !(a || b || m) { return; }
         // 주문 = rtui 주문 층(차트 위 선 -- 웹과 같은 것). 잠겨 있으면 지문부터(lib.rs pump)
         if self.side.is_none() { self.note = Some("서버에 연결돼야 주문할 수 있습니다"); return; }
@@ -514,9 +543,13 @@ impl Phone {
         // 자리 재기용(개발): RTAPP_FULL=폭 → 카드 전체를 그 폭으로 한 구역(넓은 창에서 캡처해 구역 자리를 잰다)
         if let Some(w) = std::env::var("RTAPP_FULL").ok().and_then(|v| v.parse::<f32>().ok()) { (widths, slices) = (vec![w as f64], vec![(0, vec![[0.0, 0.0, w + 40.0, 1400.0]])]); }
         let ctx = ui.ctx().clone();
-        let tap = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }).filter(|q| r.contains(*q) && !self.pick)
+        rtui::help::phone_frame();
+        let tap = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None }).filter(|q| r.contains(*q) && !self.pick && self.help.is_none())
             // 구역 사이 틈(위아래 9)을 누른 것도 가까운 구역 것으로 본다 -- 낮은 칩의 누르는 자리가 구역 밖으로 넓어진다
             .and_then(|q| self.taps.iter().find(|t| t.0.contains(q)).or_else(|| self.taps.iter().find(|t| t.0.expand2(vec2(0.0, 9.0)).contains(q))).map(|t| (t.2, t.1.inverse() * q)));
+        // 12-09 진단 P1: «?» 를 누르면 아래 판으로 설명(데스크톱 팝업은 화면 밖 좌표라 못 뜬다) -- 그 누르기는 카드에 안 넘긴다
+        if let Some(t) = tap.and_then(|t| rtui::help::title_at(t.1)) { self.help = Some(t); }
+        let tap = tap.filter(|_| self.help.is_none());
         // 카드 그리기(폭마다 한 번) → 그 그림을 걷어 둔다
         let mut shots: Vec<Vec<(Rect, Rect, egui::Shape)>> = vec![]; // (카드가 건 자르기 상자 · 그림 테두리 · 그림)
         for (j, &w) in widths.iter().enumerate() {
@@ -629,7 +662,8 @@ fn tab_plan(i: usize, h: f32) -> (Vec<f64>, Vec<Slice>) {
         1 => (vec![380.0], vec![one(0, [-4.0, 30.0, 388.0, (h - 30.0).max(300.0)])]), // 뉴스: 카드가 폰 배치로 그린다(rtui news.rs body 의 plain 갈래 · 폭 = 요약 폭 380)
         // 옵션: 머리 · 지금(예상 폭) · 행사가 사다리 · 블록 거래 · 심리 · 실현 감마 · 만기 · 순매수 흐름 -- 글 칸은 폭 1352 그림(칸이 넓어 글이 덜 겹친다) · 그림 칸은 폭 1065 그림(덜 줄어든다)
         // 코인 = 카드가 폰 배치로 그린다(rtui opt.rs card 의 ph 갈래) -- 한 구역 · 주식(CBOE) 판은 아직 잘라 붙이기
-        2 if !rtui::opt::is_eq() => (vec![OPT_W as f64], vec![one(0, [9.0, 26.0, OPT_W - 18.0, (h - 26.0).max(300.0)])]),
+        // 12-09 진단 M4: 위 0~54 는 데스크톱 제목 자리(빈 띠) -- 묵은 값 경고(54~70)부터 자른다
+        2 if !rtui::opt::is_eq() => (vec![OPT_W as f64], vec![one(0, [9.0, 54.0, OPT_W - 18.0, (h - 54.0).max(300.0)])]),
         2 => (vec![1065.0, 1352.0], vec![one(0, [16.0, 28.0, 380.0, 34.0]), one(1, [14.0, 64.0, 350.0, 390.0]), one(0, [300.0, 66.0, 436.0, 650.0]), one(1, [936.0, 64.0, 404.0, 380.0]), one(1, [936.0, 514.0, 404.0, 200.0]),
             one(1, [14.0, 514.0, 350.0, 70.0]), one(0, [12.0, 724.0, 512.0, 232.0]), one(0, [542.0, 724.0, 566.0, 232.0])]),
         // 계좌: 카드가 폰 배치로 그린다(rtui acc.rs body 의 ph 갈래 · 폭 392 = 배율 1) -- 한 구역 · 메모·오답노트 글 칸은 그 아래(inputs)

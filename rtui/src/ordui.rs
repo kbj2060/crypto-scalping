@@ -835,13 +835,16 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
     }
     let f = fid(12.0, 700);
     let ws: Vec<f32> = items.iter().map(|it| pen.w(&it.0, &f) + if it.2.is_some() { 18.0 } else { 6.0 }).collect();
-    let w = ws.iter().sum::<f32>() + 6.0 * items.len() as f32 + 18.0;
+    // 묶음(│ 청산 · │ 선) 앞은 18 띄움: 청산 25·50·100(마우스 = 누르는 순간 청산)이 손절·익절 단추와 붙어 있었다
+    let gap = |it: &(String, Color32, Option<A>, bool)| if it.0.starts_with('│') { 18.0 } else { 6.0 };
+    let w = ws.iter().sum::<f32>() + items.iter().map(gap).sum::<f32>() + 18.0;
     let x0 = (tab.center().x - w / 2.0).max(8.0);
     let rr = Rect::from_min_size(pos2(x0, tab.bottom() + 8.0), vec2(w, 40.0));
     p.rect(rr, 10.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
     pen.hit(rr, A::Box);
     let mut x = x0 + 9.0;
     for (it, wd) in items.iter().zip(&ws) {
+        if it.0.starts_with('│') { x += 12.0; }
         let b = Rect::from_min_size(pos2(x, rr.top() + 7.0), vec2(*wd, 26.0));
         if let Some(a) = &it.2 { p.rect(b, 7.0, if it.3 { bad } else { Color32::TRANSPARENT }, Stroke::new(1.0, if matches!(a, A::Close(_)) { bad } else { rgba(Col::Line, 1.0) }), StrokeKind::Inside); pen.hit(b, a.clone()); }
         pen.t(b.center(), Align2::CENTER_CENTER, &it.0, f.clone(), if it.3 { rgba(Col::OnFill, 1.0) } else { it.1 });

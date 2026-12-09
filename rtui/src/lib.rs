@@ -512,6 +512,9 @@ impl Chart {
         let win = liqcol::win(); // fpLiqWin(기간 단추 liqcol::win_btns)
         let li = liqcol::In { tp: tps[0].as_ref(), maps: [maps[0].as_ref(), maps[1].as_ref(), maps[2].as_ref()], p, beta, mc, win };
         let (lv, info) = liqcol::draw(sc.cg(), &li, sc.g.current);
+        // 12-09 진단 D2: 축·금액 글이 곡선·막대보다 먼저 그려져 선이 글을 덮었다 -- 글만 맨 뒤로(그림 자체는 원본 그대로)
+        let (txt, mut lv): (Vec<_>, Vec<_>) = lv.into_iter().partition(|q| matches!(q, fp::Prim::Mono { .. } | fp::Prim::Text { .. }));
+        lv.extend(txt);
         sc.liqi = info;
         let (bv, bi) = book::draw_now(sc.cg());
         sc.booki = bi;
@@ -522,7 +525,9 @@ impl Chart {
         sc.insert_before("profile", "liqcol", lv);
         // 청산 밀도 층(bg 맨 아래 · 격자 앞) + 가격축 자(svg · 체결 기둥 왼쪽) -- 1일 지도 heatmap_history(app.js liquidationDensityHistory)
         if let Some(d) = f.fpl_maps[0].as_ref().filter(|_| show).and_then(liqcol::dens) {
-            let (bg, ruler) = liqcol::dens_draw(&sc.g, &sc.candles, &d, k, sc.g.current, sc.dp);
+            let (bg, mut ruler) = liqcol::dens_draw(&sc.g, &sc.candles, &d, k, sc.g.current, sc.dp);
+            // 12-09 진단 DP5: 파란 칸이 무엇인지 꼬리표가 없었다 -- 플롯 왼쪽 아래 한 줄
+            ruler.push(fp::Prim::Text { x: sc.g.ml + 8.0, y: sc.g.plot_bottom - 8.0, s: "청산맵 · 진한 칸 = 그 가격 청산 물량 많음(1일 지도)".into(), size: 11.0, wt: 600, c: fp::Col::Lev10, a: 0.9, anchor: fp::Anchor::Start, halo: true, clip: fp::Clip::No });
             sc.insert_before("bg", "dens", bg);
             sc.insert_before("lane_text", "ruler", ruler);
         }

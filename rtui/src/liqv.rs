@@ -67,13 +67,14 @@ pub fn head(w: f64, hh: f64, title: &str, tag: (&str, &str), right: Right, m: Me
         Right::Seg(bs) => {
             let bs: Vec<_> = bs.into_iter().filter(|b| !narrow || b.2.is_some()).collect();
             let bw: Vec<f64> = bs.iter().map(|b| m(&b.0, 11.0, 600, true) + 18.0).collect();
-            let (sw, y) = (4.0 + bw.iter().sum::<f64>() + (bs.len() as f64 - 1.0), (hh - 26.0) / 2.0);
-            v.push(It::B { x: w - sw, y, w: sw, h: 26.0, c: Col::White, a: 0.06, rad: 999.0, k: false });
+            let sh = if narrow { 40.0 } else { 26.0 }; // 12-09 진단 P3: 휴대폰 = 기간 칩 높이 40(손가락 자리 · 판 머리 높이 hh 도 40 으로 받는다)
+            let (sw, y) = (4.0 + bw.iter().sum::<f64>() + (bs.len() as f64 - 1.0), (hh - sh) / 2.0);
+            v.push(It::B { x: w - sw, y, w: sw, h: sh, c: Col::White, a: 0.06, rad: 999.0, k: false });
             let mut x = w - sw + 2.0;
             for (b, bw) in bs.iter().zip(bw) {
-                if b.1 { v.push(It::B { x, y: y + 2.0, w: bw, h: 22.0, c: Col::White, a: 0.16, rad: 999.0, k: false }); }
-                v.push(t(x + 9.0, y + 5.5, &b.0, 11.0, 600, true, if b.1 { Col::Text } else { Col::Muted }, false));
-                if let Some(h) = b.2 { hits.push(([x, y + 2.0, bw, 22.0], h, b.1)); }
+                if b.1 { v.push(It::B { x, y: y + 2.0, w: bw, h: sh - 4.0, c: Col::White, a: 0.16, rad: 999.0, k: false }); }
+                v.push(t(x + 9.0, y + (sh - 15.0) / 2.0, &b.0, 11.0, 600, true, if b.1 { Col::Text } else { Col::Muted }, false));
+                if let Some(h) = b.2 { hits.push(([x, y + 2.0, bw, sh - 4.0], h, b.1)); }
                 x += bw + 1.0;
             }
         }

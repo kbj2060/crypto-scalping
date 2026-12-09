@@ -916,9 +916,14 @@ fn nc_modal(ctx: &eframe::egui::Context, now: f64, tz: f64, api: &str) {
     });
     let mut act: Option<&str> = None;
     let muted = c32(Col::Muted, 1.0);
-    let r = egui::Modal::new(egui::Id::unique("rtui_nc")).show(ctx, |ui| {
+    // 판 바탕·글자색 = 화면 팔레트(egui 기본 밝은 판이 어두운 화면 위에 떠 초록·회색 글이 대비 2:1 이었다) · 글은 칸 폭에서 접음(오른쪽이 잘렸다)
+    let frame = egui::Frame::popup(&ctx.global_style()).fill(c32(Col::ChartBg, 1.0)).stroke(egui::Stroke::new(1.0, c32(Col::HoverLine, 1.0)));
+    let r = egui::Modal::new(egui::Id::unique("rtui_nc")).frame(frame).show(ctx, |ui| {
         ui.set_width(600.0);
         ui.style_mut().override_font_id = Some(f(13.0, "w400"));
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        *ui.visuals_mut() = if crate::draw::light() { egui::Visuals::light() } else { egui::Visuals::dark() }; // 단추·접기도 화면 테마
+        ui.visuals_mut().override_text_color = Some(c32(Col::Text, 1.0));
         ui.horizontal(|ui| { ui.label(RichText::new("알림").font(f(18.0, "w800"))); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| if ui.button("✕").clicked() { act = Some("close"); }); });
         egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.78).show(ui, |ui| {
             ui.label(RichText::new("판정 예정일").font(f(14.0, "w700")));
@@ -932,8 +937,11 @@ fn nc_modal(ctx: &eframe::egui::Context, now: f64, tz: f64, api: &str) {
                     ui.label(RichText::new(&v[4]).font(f(13.0, "w700")));
                     ui.label(RichText::new(&v[5]).color(muted).font(f(11.0, "w400")));
                 });
-                ui.label(RichText::new(&v[6]).font(f(12.0, "w400")));
-                if !v[7].is_empty() { ui.label(RichText::new(&v[7]).color(c32(Col::Good, 1.0)).font(f(12.0, "w400"))); }
+                // 설명·결과 원문은 접어 둔다(판정 이름·날짜만 훑게)
+                egui::CollapsingHeader::new(RichText::new("자세히").color(muted).font(f(12.0, "w400"))).id_salt(("rtui_nc_v", &v[4], &v[1])).show(ui, |ui| {
+                    ui.label(RichText::new(&v[6]).font(f(12.0, "w400")));
+                    if !v[7].is_empty() { ui.label(RichText::new(&v[7]).color(c32(Col::Good, 1.0)).font(f(12.0, "w400"))); }
+                });
                 ui.add_space(4.0);
             }
             ui.separator();
@@ -1010,9 +1018,10 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
         let (mut add, mut del) = (false, None);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rc(r)), |ui| {
             ui.style_mut().override_font_id = Some(f(13.0, "w400"));
+            if crate::plain() { ui.spacing_mut().interact_size.y = 44.0; } // 12-09 진단 P5: 휴대폰 = 글 칸·원인·추가 높이 44(손가락 자리)
             ui.horizontal(|ui| {
                 let tw = (r[2] as f32 - 110.0 - 70.0 - 12.0).max(120.0);
-                let e = ui.add(egui::TextEdit::singleline(&mut win).hint_text("틀린 점 한 줄 — 엔터로 추가").char_limit(300).desired_width(tw));
+                let e = ui.add(egui::TextEdit::singleline(&mut win).hint_text("틀린 점 한 줄 — 엔터로 추가").char_limit(300).desired_width(tw).min_size(egui::vec2(0.0, ui.spacing().interact_size.y)).vertical_align(egui::Align::Center));
                 if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { add = true; }
                 if crate::plain() && e.has_focus() { ui.scroll_to_rect(e.rect.translate(egui::vec2(0.0, -50.0)), Some(egui::Align::TOP)); }
                 egui::ComboBox::from_id_salt("rtui_wrong_tag").width(100.0).selected_text(if tag.is_empty() { "원인".to_string() } else { tag.clone() }).show_ui(ui, |ui| {

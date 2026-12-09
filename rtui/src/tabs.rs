@@ -65,7 +65,7 @@ pub fn build(view: &str, on: Option<Win>, pop: bool, m: Measure) -> Out {
     if pop {
         let pw = 88f64.max(10.0 + POP.iter().map(|q| tw(m, q.1, Some(q.0) == on) + 24.0).fold(0f64, f64::max));
         let (x, y) = (ww - pw, 38.0);
-        wv.push(It::B { x, y, w: pw, h: 124.0, c: Col::Rgb(46, 52, 62), a: 0.92, rad: 12.0, k: false }); // --panel-strong
+        wv.push(It::B { x, y, w: pw, h: 124.0, c: Col::Rgb(46, 52, 62), a: 1.0, rad: 12.0, k: false }); // --panel-strong(원본 .92 → 불투명: 아래 잠금 단추가 메뉴 위로 비쳤다 · 12-09 진단 DP3)
         wv.push(It::O { x, y, w: pw, h: 124.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 12.0, k: false });
         for (k, (w, s)) in POP.iter().enumerate() {
             let iy = y + 5.0 + k as f64 * 29.0;
@@ -189,7 +189,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64) -> bool {
                            els: vec![crate::mt::El::Path { segs: vec![vec![[2.5, a], [6.0, b], [9.5, a]]], c: if open { Col::Text } else { Col::Muted }, a: 1.0, sw: 1.8, dash: None, ns: false }] });
         }
         draw(&v, None, 0.0, 0.0, true); // 첫 그림도 그린다(트랙 바탕 없음)
-        let panel = |x: f64, w: f64| { let pv = vec![It::B { x, y: 40.0, w, h: 36.0, c: Col::Rgb(46, 52, 62), a: 0.92, rad: 18.0, k: false }, It::O { x, y: 40.0, w, h: 36.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 18.0, k: false }];
+        let panel = |x: f64, w: f64| { let pv = vec![It::B { x, y: 40.0, w, h: 36.0, c: Col::Rgb(46, 52, 62), a: 1.0, rad: 18.0, k: false }, It::O { x, y: 40.0, w, h: 36.0, lw: 1.0, c: Col::Line, a: 1.0, rad: 18.0, k: false }];
                                       crate::draw::paint(&p, &crate::mt::prims(&pv, &measure), o, all, all, 1.0); };
         if dd == 1 { panel(ddx(1), out.view_w + 4.0); draw(&out.view, out.thumbs[0], ddx(1) + 2.0, 42.0, false); }
         if dd == 2 { if let Some(w) = &out.win { panel(ddx(2), out.win_w + 4.0); draw(w, out.thumbs[1], ddx(2) + 2.0, 42.0, false); } }
@@ -241,7 +241,9 @@ mod t {
                 // svg(화살표)는 따로: 원본 d 가 상대 명령(l)이라 mt 의 svg 비교 꼴에 안 맞는다
                 let mut dd = d.clone();
                 let svgs: Vec<Value> = std::mem::take(dd["svgs"].as_array_mut().unwrap());
-                let plain: Vec<It> = items.iter().filter(|i| !matches!(i, It::S { .. })).cloned().collect();
+                // 12-09 진단 DP3: 펼침 판 바탕만 일부러 불투명(원본 .92) -- 대조는 원본 값으로 되돌려 본다
+                let plain: Vec<It> = items.iter().filter(|i| !matches!(i, It::S { .. })).cloned()
+                    .map(|i| match i { It::B { x, y, w, h, c: Col::Rgb(46, 52, 62), a, rad, k } if a == 1.0 => It::B { x, y, w, h, c: Col::Rgb(46, 52, 62), a: 0.92, rad, k }, o => o }).collect();
                 let (act, _) = actual(&plain, &m);
                 let (exp, _) = expected(&dd);
                 let (extra, miss, _) = pair(&act, &exp);
