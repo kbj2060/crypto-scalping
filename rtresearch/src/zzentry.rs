@@ -2481,17 +2481,31 @@ fn load_m1(path: &str) -> Vec<[f64; 5]> {
     v
 }
 #[derive(Clone, Copy)]
-struct SrP { buf: f64, tpoff: f64, maker: f64, taker: f64 }
+struct SrP { buf: f64, tpoff: f64, maker: f64, taker: f64, amb_opt: bool } // amb_opt: 진입 분 손절은 그 분 종가가 손절가 너머일 때만(낙관 · 보조)
 /// 거래 (날, 순 bp, 방향, 결과 0 손절·1 익절·2 시간, 무작위 걸음 적중 기대)
 type SrT = (i64, f64, f64, u8, f64);
-/// lv[j] = 정시 h0 + j시간의 (지지1, 저항1, 롱 손절 레벨, 숏 손절 레벨) -- 없으면 NaN
-fn sr_sim(m1: &[[f64; 5]], h0: i64, lv: &[(f64, f64, f64, f64)], t1: i64, p: SrP) -> Vec<SrT> {
+/// 정시 레벨 행 [현재가, S1, S2, S3, R1, R2, R3] → 주문 [아래 방아쇠 D, 위 방아쇠 U, D 손절, D 익절, U 손절, U 익절]
+/// mode "1"·"2" = 되돌림(D 에서 롱·U 에서 숏, 손절 레벨 1·2 밖) · "b1"·"b2" = 돌파(D 아래로 뚫리면 숏·U 위로 뚫리면 롱)
+fn sr_lv(x: [f64; 7], mode: &str, p: SrP) -> [f64; 6] {
+    let [_, s1, s2, s3, r1, r2, r3] = x;
+    let (b, t) = (p.buf, p.tpoff);
+    match mode {
+        "1" => [s1, r1, s1 * (1.0 - b), r1 * (1.0 - t), r1 * (1.0 + b), s1 * (1.0 + t)],
+        "2" => [s1, r1, s2 * (1.0 - b), r1 * (1.0 - t), r2 * (1.0 + b), s1 * (1.0 + t)],
+        "b1" => [s1 * (1.0 - b), r1 * (1.0 + b), s1 * (1.0 + b), s2 * (1.0 + t), r1 * (1.0 - b), r2 * (1.0 - t)],
+        "b2" => [s2 * (1.0 - b), r2 * (1.0 + b), s2 * (1.0 + b), s3 * (1.0 + t), r2 * (1.0 - b), r3 * (1.0 - t)],
+        _ => panic!("mode {mode}"),
+    }
+}
+/// lv[j] = 정시 h0 + j시간의 주문(sr_lv) -- 없으면 NaN · brk = 돌파(아래 방아쇠 = 숏 · 진입 시장가)
+fn sr_sim(m1: &[[f64; 5]], h0: i64, lv: &[[f64; 6]], t1: i64, p: SrP, brk: bool) -> Vec<SrT> {
     let mut out = vec![];
     let mut pos: Option<(f64, f64, f64, f64, i64)> = None; // 방향, 진입, 손절, 익절, 진입 시각
-    // 걸어 둔 지정가 (지지1 매수 여부, 저항1 매도 여부, 지지1, 저항1) -- 포지션 없을 때 정시에만 새로 건다 · 한쪽 체결되면 둘 다 취소
-    let mut armed: Option<(bool, bool, f64, f64, f64, f64)> = None;
+    // 걸어 둔 주문 (D 걸림, U 걸림, 행) -- 포지션 없을 때 정시에만 새로 건다 · 한쪽 체결되면 둘 다 취소
+    let mut armed: Option<(bool, bool, [f64; 6])> = None;
     let (mut cur_j, mut prev_c) = (usize::MAX, f64::NAN);
-    let fin = |side: f64, e: f64, x: f64, fe: f64, fx: f64| side * (x / e - 1.0) * 1e4 - fe - fx;
+    let fe = if brk { p.taker } else { p.maker };
+    let fin = |side: f64, e: f64, x: f64, fx: f64| side * (x / e - 1.0) * 1e4 - fe - fx;
     for k in m1 {
         let t = k[0] as i64;
         if t < h0 || t >= t1 { prev_c = k[4]; continue }
@@ -2500,9 +2514,10 @@ fn sr_sim(m1: &[[f64; 5]], h0: i64, lv: &[(f64, f64, f64, f64)], t1: i64, p: SrP
         if j != cur_j {
             cur_j = j;
             armed = None;
-            if pos.is_none() {
-                if let Some(&(s1, r1, sl_l, sl_s)) = lv.get(j) {
-                    if s1.is_finite() && r1.is_finite() && prev_c.is_finite() { armed = Some((prev_c > s1 && sl_l.is_finite(), prev_c < r1 && sl_s.is_finite(), s1, r1, sl_l, sl_s)) }
+            if pos.is_none() && prev_c.is_finite() {
+                if let Some(&r) = lv.get(j) {
+                    let ok = |a: usize, b: usize, c: usize| r[a].is_finite() && r[b].is_finite() && r[c].is_finite();
+                    armed = Some((prev_c > r[0] && ok(0, 2, 3), prev_c < r[1] && ok(1, 4, 5), r));
                 }
             }
         }
@@ -2513,62 +2528,83 @@ fn sr_sim(m1: &[[f64; 5]], h0: i64, lv: &[(f64, f64, f64, f64)], t1: i64, p: SrP
             let hit_sl = if sd > 0.0 { l <= sl } else { h >= sl };
             let hit_tp = if sd > 0.0 { h > tp } else { l < tp };
             let rw = ((e - sl).abs() / ((e - sl).abs() + (tp - e).abs())).abs();
-            if gap { out.push((day, fin(sd, e, o, p.maker, p.taker), sd, 0, rw)); pos = None }
-            else if hit_sl { out.push((day, fin(sd, e, sl, p.maker, p.taker), sd, 0, rw)); pos = None }
-            else if hit_tp { out.push((day, fin(sd, e, tp, p.maker, p.maker), sd, 1, rw)); pos = None }
-            else if t - te >= DAY { out.push((day, fin(sd, e, c, p.maker, p.taker), sd, 2, rw)); pos = None }
+            if gap { out.push((day, fin(sd, e, o, p.taker), sd, 0, rw)); pos = None }
+            else if hit_sl { out.push((day, fin(sd, e, sl, p.taker), sd, 0, rw)); pos = None }
+            else if hit_tp { out.push((day, fin(sd, e, tp, p.maker), sd, 1, rw)); pos = None }
+            else if t - te >= DAY { out.push((day, fin(sd, e, c, p.taker), sd, 2, rw)); pos = None }
             continue; // 청산한 분에는 새로 안 들어감
         }
-        let Some((al, ash, s1, r1, sl_l, sl_s)) = armed else { continue };
-        let (lg, st) = (al && l < s1, ash && h > r1);
-        if !lg && !st { continue }
+        let Some((ad, au, r)) = armed else { continue };
+        let (dn, up) = (ad && l < r[0], au && h > r[1]);
+        if !dn && !up { continue }
         armed = None;
-        if lg && st { continue } // 같은 분 양쪽(순서 모름) → 둘 다 취소·건너뜀
-        let (sd, e, sl, tp) = if lg { (1.0, s1.min(o), sl_l * (1.0 - p.buf), r1 * (1.0 - p.tpoff)) } else { (-1.0, r1.max(o), sl_s * (1.0 + p.buf), s1 * (1.0 + p.tpoff)) };
+        if dn && up { continue } // 같은 분 양쪽(순서 모름) → 둘 다 취소·건너뜀
+        let flip = if brk { -1.0 } else { 1.0 };
+        // 아래 방아쇠: 지정가 매수 관통(되돌림) 또는 스탑 매도(돌파) -- 둘 다 D 또는 이미 아래로 열렸으면 시가
+        let (sd, e, sl, tp) = if dn { (flip, r[0].min(o), r[2], r[3]) } else { (-flip, r[1].max(o), r[4], r[5]) };
         if sd * (tp - e) <= 0.0 { continue }
         let rw = (e - sl).abs() / ((e - sl).abs() + (tp - e).abs());
-        // 진입 분에 손절가도 닿으면 손절(나쁜 쪽)
-        // 스탑이 이미 지나 있으면(시가가 손절가 너머) 시가 체결
-        if (sd > 0.0 && l <= sl) || (sd < 0.0 && h >= sl) { let x = if sd * (o - sl) <= 0.0 { o } else { sl }; out.push((t / DAY, fin(sd, e, x, p.maker, p.taker), sd, 0, rw)); continue }
+        // 진입 분에 손절가도 닿으면 손절(나쁜 쪽, 결과 3) · 진입가가 이미 손절가 너머면 진입가
+        let amb = if p.amb_opt { sd * (c - sl) <= 0.0 } else { (sd > 0.0 && l <= sl) || (sd < 0.0 && h >= sl) };
+        if amb { let x = if sd * (e - sl) <= 0.0 { e } else { sl }; out.push((t / DAY, fin(sd, e, x, p.taker), sd, 3, rw)); continue }
         pos = Some((sd, e, sl, tp, t));
     }
     out
 }
 fn sr1_selftest() {
-    // 지지 100 · 저항 110: 분 1 저가 99.9 → 롱 100 · 분 2 고가 109.5 > 익절 109.945? 아님 · 분 3 고가 110 → 익절
+    let p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0, amb_opt: false };
+    let n = f64::NAN;
+    let lv = |s1: f64, s2: f64, r1: f64, r2: f64, m: &str| vec![sr_lv([n, s1, s2, n, r1, r2, n], m, p)];
+    let run = |m: &[[f64; 5]], l: &[[f64; 6]], brk: bool| sr_sim(m, 0, l, 3_600_000, p, brk);
+    // 지지 100 · 저항 110: 분 1 저가 99.95 → 롱 100 · 분 3 고가 110 → 익절 109.945
     let m1 = vec![[-60_000.0, 101.0, 101.0, 101.0, 101.0], [0.0, 101.0, 101.0, 100.5, 101.0], [60_000.0, 100.5, 100.6, 99.95, 100.2], [120_000.0, 100.2, 109.5, 100.1, 109.0], [180_000.0, 109.0, 110.0, 108.0, 109.9]];
-    let p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0 };
-    let tr = sr_sim(&m1, 0, &[(100.0, 110.0, 100.0, 110.0)], 3_600_000, p);
-    assert_eq!(tr.len(), 1);
-    assert!(tr[0].3 == 1 && (tr[0].1 - ((110.0 * 0.9995 / 100.0 - 1.0) * 1e4 - 4.0)).abs() < 1e-9);
+    let tr = run(&m1, &lv(100.0, n, 110.0, n, "1"), false);
+    assert!(tr.len() == 1 && tr[0].3 == 1 && (tr[0].1 - ((110.0 * 0.9995 / 100.0 - 1.0) * 1e4 - 4.0)).abs() < 1e-9);
     // 진입 분에 손절가(99.9)도 닿으면 손절
     let m2 = vec![[-60_000.0, 101.0, 101.0, 101.0, 101.0], [0.0, 100.5, 100.6, 99.8, 100.0]];
-    let tr2 = sr_sim(&m2, 0, &[(100.0, 110.0, 100.0, 110.0)], 3_600_000, p);
-    assert!(tr2.len() == 1 && tr2[0].3 == 0 && (tr2[0].1 - ((99.9 / 100.0 - 1.0) * 1e4 - 7.0)).abs() < 1e-9);
-    // 손절 뒤 같은 시간엔 다시 안 들어감(뚫린 레벨 아래 재진입 = 12-09 첫 실행 버그) · 다음 정시엔 다시 검
+    let tr2 = run(&m2, &lv(100.0, n, 110.0, n, "1"), false);
+    assert!(tr2.len() == 1 && tr2[0].3 == 3 && (tr2[0].1 - ((99.9 / 100.0 - 1.0) * 1e4 - 7.0)).abs() < 1e-9);
+    // 손절 뒤 같은 시간엔 다시 안 들어감(뚫린 레벨 아래 재진입 = 12-09 첫 실행 버그)
     let m3 = vec![[-60_000.0, 101.0, 101.0, 101.0, 101.0], [0.0, 100.5, 100.6, 99.8, 99.85], [60_000.0, 99.85, 99.9, 99.5, 99.6], [120_000.0, 99.6, 99.7, 99.4, 99.5]];
-    assert_eq!(sr_sim(&m3, 0, &[(100.0, 110.0, 100.0, 110.0)], 3_600_000, p).len(), 1);
+    assert_eq!(run(&m3, &lv(100.0, n, 110.0, n, "1"), false).len(), 1);
     // 정시에 이미 지지1 아래면 매수 안 검
     let m4 = vec![[-60_000.0, 99.0, 99.0, 99.0, 99.0], [0.0, 99.0, 99.2, 98.0, 98.5]];
-    assert!(sr_sim(&m4, 0, &[(100.0, 110.0, 100.0, 110.0)], 3_600_000, p).is_empty());
+    assert!(run(&m4, &lv(100.0, n, 110.0, n, "1"), false).is_empty());
     // 손절 = 지지2(95) 밖: 99.8 은 버티고 94.9 에서 손절 · 지지2 없으면 롱 안 검
     let m5 = vec![[-60_000.0, 101.0, 101.0, 101.0, 101.0], [0.0, 100.5, 100.6, 99.8, 100.0], [60_000.0, 100.0, 100.0, 94.0, 94.5]];
-    let t5 = sr_sim(&m5, 0, &[(100.0, 110.0, 95.0, 111.0)], 3_600_000, p);
+    let t5 = run(&m5, &lv(100.0, 95.0, 110.0, 111.0, "2"), false);
     assert!(t5.len() == 1 && t5[0].3 == 0 && (t5[0].1 - ((95.0 * 0.999 / 100.0 - 1.0) * 1e4 - 7.0)).abs() < 1e-9);
-    assert!(sr_sim(&m5, 0, &[(100.0, 110.0, f64::NAN, 111.0)], 3_600_000, p).is_empty());
+    assert!(run(&m5, &lv(100.0, n, 110.0, 111.0, "2"), false).is_empty());
+    // 돌파 b1: 99.85 < 99.9 → 숏 99.9 시장가 · 손절 100.1 · 익절 95.0475 지정가 → 다음 분 94.9 에서 익절
+    let m6 = vec![[-60_000.0, 101.0, 101.0, 101.0, 101.0], [0.0, 100.0, 100.0, 99.85, 99.9], [60_000.0, 99.9, 99.95, 94.9, 95.0]];
+    let t6 = run(&m6, &lv(100.0, 95.0, 110.0, 115.0, "b1"), true);
+    assert!(t6.len() == 1 && t6[0].2 < 0.0 && t6[0].3 == 1 && (t6[0].1 - (-(95.0 * 1.0005 / 99.9 - 1.0) * 1e4 - 7.0)).abs() < 1e-9);
+    // 돌파 b1: 진입 분 고가 100.5 ≥ 손절 100.1 → 손절 100.1(시가 100.5 는 진입 전이라 아님 · 진입 5 + 손절 5) · 낙관판은 종가 99.9 라 유지
+    let m7 = vec![[-60_000.0, 101.0, 101.0, 101.0, 101.0], [0.0, 100.5, 100.5, 99.85, 99.9]];
+    let t7 = run(&m7, &lv(100.0, 95.0, 110.0, 115.0, "b1"), true);
+    assert!(t7.len() == 1 && t7[0].3 == 3 && (t7[0].1 - (-(100.1 / 99.9 - 1.0) * 1e4 - 10.0)).abs() < 1e-9);
+    assert!(sr_sim(&m7, 0, &lv(100.0, 95.0, 110.0, 115.0, "b1"), 3_600_000, SrP { amb_opt: true, ..p }, true).is_empty());
 }
 
 fn sr1(a: &[String]) {
     use rtmodel::regime_band::{level_at, Bar};
     let (bdir, mdir) = (&a[0], &a[1]);
     let mut rng = Rng(0x452821e638d01377);
-    let main_p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0 };
+    let main_p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0, amb_opt: false };
     let t1 = day0(2026, 12, 7);
-    let lvl2 = a.get(2).map(|x| x == "2").unwrap_or(false); // 손절 = 지지2·저항2 밖 (docs/prereg/sr2_stop_bounce_auto_20261209.md)
-    let mut md = String::from(if lvl2 { "# 지지1·저항1 되돌림 · 손절 지지2·저항2 밖 (사전등록 docs/prereg/sr2_stop_bounce_auto_20261209.md)\n\n" } else { "# 지지1·저항1 되돌림 자동매매 (사전등록 docs/prereg/sr1_bounce_auto_20261209.md)\n\n" });
-    md.push_str("\
-        레벨 = 화면 함수 level_at 매 정시 · 지정가 진입(관통) · 손절 레벨 밖 · 익절 반대 레벨 앞 · 24시간 · 1분봉 체결(애매하면 손절) · 수수료 지정 2bp·시장 5bp · 명목 1배 · 단위 bp/거래\n\n");
-    let mut res: BTreeMap<&str, [f64; 4]> = BTreeMap::new(); // 평균, 2.5, 97.5, 위약 분위
+    // 모드: 없음 = 되돌림 손절 레벨1 · "2" = 되돌림 손절 레벨2 · "b1"·"b2" = 돌파 (docs/prereg/sr_breakout_auto_20261209.md)
+    let mode = a.get(2).map(|x| x.as_str()).unwrap_or("1");
+    let brk = mode.starts_with('b');
+    let (title, out) = match mode {
+        "1" => ("# 지지1·저항1 되돌림 자동매매 (사전등록 docs/prereg/sr1_bounce_auto_20261209.md)", "sr1"),
+        "2" => ("# 지지1·저항1 되돌림 · 손절 지지2·저항2 밖 (사전등록 docs/prereg/sr2_stop_bounce_auto_20261209.md)", "sr2"),
+        "b1" => ("# S1·R1 돌파 방향 (사전등록 docs/prereg/sr_breakout_auto_20261209.md)", "srb1"),
+        _ => ("# S2·R2 돌파 방향 (사전등록 docs/prereg/sr_breakout_auto_20261209.md)", "srb2"),
+    };
+    let mut md = format!("{title}\n\n");
+    md.push_str(if brk { "레벨 = 화면 함수 level_at 매 정시 · 레벨 0.1% 밖 스탑 진입(시장가) · 손절 레벨 안 0.1% · 익절 다음 레벨 앞 · 24시간 · 1분봉 체결(애매하면 손절) · 수수료 지정 2bp·시장 5bp · 명목 1배 · 단위 bp/거래\n\n" } else { "\
+        레벨 = 화면 함수 level_at 매 정시 · 지정가 진입(관통) · 손절 레벨 밖 · 익절 반대 레벨 앞 · 24시간 · 1분봉 체결(애매하면 손절) · 수수료 지정 2bp·시장 5bp · 명목 1배 · 단위 bp/거래\n\n" });
+    let mut res: BTreeMap<&str, [f64; 5]> = BTreeMap::new(); // 평균, 2.5, 97.5, 위약 분위, 양측 p
     for sym in SYMS {
         let s = load(&format!("{bdir}/b5_{sym}.txt"));
         let bars: Vec<Bar> = (0..s.t.len()).filter(|&i| s.c[i].is_finite()).map(|i| Bar { t: s.t[i] / 1000, h: s.h[i], l: s.l[i], c: s.c[i], qv: s.qv[i], tb: s.tb[i] }).collect();
@@ -2576,18 +2612,18 @@ fn sr1(a: &[String]) {
         let m1 = load_m1(&format!("{mdir}/m1l_{sym}.txt"));
         let h0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
         let nh = ((t1 - h0) / 3_600_000) as usize;
-        let lv_full: Vec<(f64, f64, f64, f64, f64)> = (0..nh).map(|j| {
+        let lv_full: Vec<[f64; 7]> = (0..nh).map(|j| {
             let ts = (h0 + j as i64 * 3_600_000) / 1000;
             let k = bt.partition_point(|&x| x < ts);
-            if k < 300 { return (f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN) }
+            if k < 300 { return [f64::NAN; 7] }
             let (cp, sup, res) = level_at(&bars[k.saturating_sub(2700)..k], ts);
             let g = |v: &Vec<f64>, i: usize| v.get(i).copied().unwrap_or(f64::NAN);
-            (cp, g(&sup, 0), g(&res, 0), g(&sup, 1), g(&res, 1))
+            [cp, g(&sup, 0), g(&sup, 1), g(&sup, 2), g(&res, 0), g(&res, 1), g(&res, 2)]
         }).collect();
-        let pick = |x: (f64, f64, f64, f64, f64)| if lvl2 { (x.1, x.2, x.3, x.4) } else { (x.1, x.2, x.1, x.2) };
-        let lv: Vec<(f64, f64, f64, f64)> = lv_full.iter().map(|&x| pick(x)).collect();
-        let have = lv.iter().filter(|x| x.0.is_finite() && x.1.is_finite()).count();
-        let ds: Vec<(f64, f64)> = lv_full.iter().filter(|x| x.1.is_finite() && x.2.is_finite()).map(|x| ((x.0 - x.1) / x.0, (x.2 - x.0) / x.0)).collect();
+        let lv: Vec<[f64; 6]> = lv_full.iter().map(|&x| sr_lv(x, mode, main_p)).collect();
+        let ok1 = |x: &[f64; 7]| x[1].is_finite() && x[4].is_finite(); // 지지1·저항1 둘 다
+        let have = lv_full.iter().filter(|x| ok1(x)).count();
+        let ds: Vec<(f64, f64)> = lv_full.iter().filter(|x| ok1(x)).map(|x| ((x[0] - x[1]) / x[0], (x[4] - x[0]) / x[0])).collect();
         let med = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v[v.len() / 2] };
         writeln!(md, "## {sym}\n\n정시 {nh} 중 지지1·저항1 둘 다 있음 {have} · 현재가 대비 거리 중앙 지지1 {:.2}% · 저항1 {:.2}%\n", 100.0 * med(ds.iter().map(|x| x.0).collect()), 100.0 * med(ds.iter().map(|x| x.1).collect())).unwrap();
         let days: Vec<i64> = (h0 / DAY..t1 / DAY).collect();
@@ -2601,22 +2637,23 @@ fn sr1(a: &[String]) {
             for v in tr { eq *= 1.0 + v.1 / 1e4; pk = pk.max(eq); dd = dd.min(eq / pk - 1.0) }
             let lg: Vec<f64> = tr.iter().filter(|v| v.2 > 0.0).map(|v| v.1).collect();
             let sh: Vec<f64> = tr.iter().filter(|v| v.2 < 0.0).map(|v| v.1).collect();
-            (m, q, p, format!("{} | 익절 {:.1}% (무작위 걸음 기대 {:.1}%) · 시간 {} | 누적 {:+.1}% · 최대 낙폭 {:.1}% | 롱 {} {:+.1} · 숏 {} {:+.1}",
+            let e3 = if brk { format!(" · 진입 분 손절 {:.1}%", 100.0 * tr.iter().filter(|v| v.3 == 3).count() as f64 / n) } else { String::new() };
+            (m, q, p, format!("{} | 익절 {:.1}% (무작위 걸음 기대 {:.1}%) · 시간 {}{e3} | 누적 {:+.1}% · 최대 낙폭 {:.1}% | 롱 {} {:+.1} · 숏 {} {:+.1}",
                 tr.len(), 100.0 * win, 100.0 * rw, tm, 100.0 * (eq - 1.0), 100.0 * dd, lg.len(), mean(&lg), sh.len(), mean(&sh)))
         };
-        let tr = sr_sim(&m1, h0, &lv, t1, main_p);
+        let tr = sr_sim(&m1, h0, &lv, t1, main_p, brk);
         let (m, q, p, txt) = summary(&tr, &mut rng);
         // 위약: 거리만 다른 정시에서 빌린 가짜 레벨
-        let idx: Vec<usize> = (0..nh).filter(|&j| lv[j].0.is_finite() && lv[j].1.is_finite()).collect();
+        let idx: Vec<usize> = (0..nh).filter(|&j| ok1(&lv_full[j])).collect();
         let pl: Vec<f64> = (0..200).map(|_| {
-            let fake: Vec<(f64, f64, f64, f64)> = (0..nh).map(|j| {
-                if !(lv[j].0.is_finite() && lv[j].1.is_finite()) { return (f64::NAN, f64::NAN, f64::NAN, f64::NAN) }
+            let fake: Vec<[f64; 6]> = (0..nh).map(|j| {
+                if !ok1(&lv_full[j]) { return [f64::NAN; 6] }
                 let k = idx[rng.next(idx.len())];
-                let (cp, x) = (lv_full[j].0, lv_full[k]);
-                let f = |lvl: f64| cp * lvl / x.0; // 거리(비율)만 빌림
-                pick((cp, f(x.1), f(x.2), f(x.3), f(x.4)))
+                let (cp, x) = (lv_full[j][0], lv_full[k]);
+                let f = |lvl: f64| cp * lvl / x[0]; // 거리(비율)만 빌림
+                sr_lv([cp, f(x[1]), f(x[2]), f(x[3]), f(x[4]), f(x[5]), f(x[6])], mode, main_p)
             }).collect();
-            mean(&sr_sim(&m1, h0, &fake, t1, main_p).iter().map(|v| v.1).collect::<Vec<_>>())
+            mean(&sr_sim(&m1, h0, &fake, t1, main_p, brk).iter().map(|v| v.1).collect::<Vec<_>>())
         }).collect();
         let plq = 100.0 * pl.iter().filter(|v| **v < m).count() as f64 / pl.len() as f64;
         let mut ps = pl.clone(); ps.sort_by(f64::total_cmp);
@@ -2625,8 +2662,9 @@ fn sr1(a: &[String]) {
         // 보조 변형
         writeln!(md, "| 보조 판 | 평균 | 건수 · 적중 · 누적 |\n|---|---|---|").unwrap();
         for (nm, pp) in [("손절 여유 0.05%", SrP { buf: 0.0005, ..main_p }), ("손절 여유 0.2%", SrP { buf: 0.002, ..main_p }), ("손절 여유 0.3%", SrP { buf: 0.003, ..main_p }),
-                         ("익절 = 반대 레벨 그대로", SrP { tpoff: 0.0, ..main_p }), ("모두 시장가 5bp", SrP { maker: 5.0, ..main_p })] {
-            let t2 = sr_sim(&m1, h0, &lv, t1, pp);
+                         ("익절 = 반대 레벨 그대로", SrP { tpoff: 0.0, ..main_p }), ("모두 시장가 5bp", SrP { maker: 5.0, ..main_p }), ("진입 분 애매함 낙관(종가 기준)", SrP { amb_opt: true, ..main_p })].into_iter().filter(|(nm, _)| brk || !nm.starts_with("진입 분")) {
+            let lv2: Vec<[f64; 6]> = lv_full.iter().map(|&x| sr_lv(x, mode, pp)).collect();
+            let t2 = sr_sim(&m1, h0, &lv2, t1, pp, brk);
             let (m2, _, _, x2) = summary(&t2, &mut rng);
             writeln!(md, "| {nm} | {m2:+.1} | {x2} |").unwrap();
         }
@@ -2638,14 +2676,15 @@ fn sr1(a: &[String]) {
             if !w.is_empty() { writeln!(md, "| {nm} | {:+.1} | {} |", mean(&w), w.len()).unwrap() }
         }
         md.push('\n');
-        res.insert(sym, [m, q[0], q[1], plq]);
+        res.insert(sym, [m, q[0], q[1], plq, p]);
         eprintln!("{sym} 끝");
     }
     let (e, b) = (res["ETHUSDT"], res["BTCUSDT"]);
-    let strict = e[1] > 0.0 && b[0] > 0.0 && e[3] >= 95.0;
+    // 돌파 판은 주 판정 2칸(b1·b2) 본페로니: 양측 p < .025 · 위약 ≥ 97.5분위
+    let strict = if brk { e[0] > 0.0 && e[4] < 0.025 && b[0] > 0.0 && e[3] >= 97.5 } else { e[1] > 0.0 && b[0] > 0.0 && e[3] >= 95.0 };
     let cand = e[0] > 0.0 && b[0] > 0.0 && e[3] >= 90.0;
     writeln!(md, "## 판정 (ETH · BTC 재현 조건)\n\n| | ETH | BTC |\n|---|---|---|\n| 평균 bp [2.5, 97.5] | {:+.1} [{:+.1}, {:+.1}] | {:+.1} [{:+.1}, {:+.1}] |\n| 위약 분위 | {:.1} | {:.1} |\n\n**엄격: {}** · **후보: {}**",
         e[0], e[1], e[2], b[0], b[1], b[2], e[3], b[3], if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
-    std::fs::write(format!("{bdir}/zzentry_sr{}.md", if lvl2 { 2 } else { 1 }), &md).unwrap();
+    std::fs::write(format!("{bdir}/zzentry_{out}.md"), &md).unwrap();
     println!("{md}");
 }
