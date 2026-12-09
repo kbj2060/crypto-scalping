@@ -49,7 +49,6 @@ const RAIL_W: f64 = 72.0;
 const RAIL: [(&str, usize); 5] = [("풋프린트", 0), ("매크로", 1), ("뉴스", 2), ("옵션", 3), ("계좌", 4)];
 /// 머리 잠금·전체화면 단추(페이지 px · 40×40 동그라미)
 const LOCK: [f64; 2] = [743.3, 87.0];
-const WIDE: [f64; 2] = [801.3, 87.0];
 /// 카드 제목(.card-title) 왼쪽 · 위(카드 위에서) · 덧말(muted) 왼쪽
 const TITLE_X: f64 = 131.0;
 /// 원본 fitOn(app.js 3965) 밖 = 세로 창·폭 1200 미만: 1700×900 배치를 egui 확대 비율로 줄여 다 보이게(Page::ui 의 z)
@@ -240,8 +239,12 @@ fn page_boxes(drawn: &mut Vec<(&'static str, [f64; 4])>, l: &L, t: &[f64; 5], y:
     // 레일 단추(창에 고정 -- 페이지 px = 화면 + 흐름) · 잠금·전체화면(카드 머리)
     if !narrow && !wide { for (n, k) in ["rail0", "rail1", "rail2", "rail3", "rail4"].into_iter().enumerate() { drawn.push((k, [6.5, 18.0 + 63.0 * n as f64 + y, 58.0, 57.0])); } }
     if wide { drawn.push(("lock", [lock_x, 6.0 + y, 36.0, 34.0])); drawn.push(("wide", [lock_x + 44.0, 6.0 + y, 36.0, 34.0])); }
-    else { drawn.push(("lock", [lock_x, LOCK[1] + l.dy, 40.0, 40.0])); if !narrow { drawn.push(("wide", [lock_x + WIDE[0] - LOCK[0], WIDE[1] + l.dy, 40.0, 40.0])); } }
+    else if narrow { drawn.push(("lock", [lock_x, LOCK[1] + l.dy, 40.0, 40.0])); }
+    else { let by = bar_y(l); drawn.push(("lock", [lock_x, by, 36.0, 34.0])); drawn.push(("wide", [lock_x + 44.0, by, 36.0, 34.0])); }
 }
+/// 2단 카드 머리 납작 단추 넷(잠금·전체화면·구간 분석·청산맵 · 사이 44)의 위 = 주문 줄 가운데(차트 위 + ordui ROW_DY 24) − 17 · 폭 합
+fn bar_y(l: &L) -> f64 { l.chart[1] + 24.0 - 17.0 }
+const BAR_W: f64 = 3.0 * 44.0 + 36.0;
 impl Page {
     /// 전역 모듈 켜기(head·news·acc·inp·tabs) + 카드 열하나
     pub fn new(asset: &str, u: &feed::Urls, tz: i64, now: f64) -> Option<Self> {
@@ -459,9 +462,19 @@ impl Page {
             crate::ovl::set_wide(false);
             crate::tabs::place((tabs_x - l.chart[0]) as f32, (TABS[1] + l.dy - l.chart[1]) as f32);
             let lx = match crate::tabs::row_w() { w if w > 0.0 => tabs_x + w + 18.0, _ => LOCK[0] + l.x - X };
-            crate::head::set_min_x(if narrow { 0.0 } else { lx + WIDE[0] - LOCK[0] + 100.0 + 40.0 + 12.0 });
-            self.lock_btns(ui, p, off(lx, LOCK[1] + l.dy), (!narrow).then(|| off(lx + WIDE[0] - LOCK[0], WIDE[1] + l.dy)), false); // 전체화면 단추 = 2단만(FPW_MQ)
-            lx
+            if narrow {
+                crate::head::set_min_x(0.0);
+                self.lock_btns(ui, p, off(lx, LOCK[1] + l.dy), None, false);
+                lx
+            } else {
+                // 12-09 펜 메모 «박스 안 단추들을 줄여 아래 박스로 옮기고 주변 크기·컨셉에 맞게»: 잠금·전체화면·구간 분석·청산맵 = 주문 줄(LONG·SHORT·MANAGE) 왼쪽 같은 높이 ·
+                //   그 줄과 같은 꼴 = 전체화면 도구 줄의 납작 단추(36×34 · 바탕 없음 · 바닥 실선) -- 머리 포지션 덩이는 보기·봉 줄 바로 오른쪽부터 놓일 수 있다
+                let (bx, by) = (lx - 60.0, bar_y(l));
+                crate::head::set_min_x(lx + 12.0);
+                p.rect_filled(Rect::from_min_size(off(bx - 8.0, by + 34.0), vec2(BAR_W as f32 + 12.0, 1.0)), 0.0, crate::draw::rgba(crate::fp::Col::Line, 1.0));
+                self.lock_btns(ui, p, off(bx, by), Some(off(bx + 44.0, by)), true);
+                bx
+            }
         };
         let row_y = if narrow { l.row[1] - l.chart[1] } else { l.row[1] - LOCK_Y - l.chart[1] + y };
         // 코인 탭 줄 = 앱바(화면 16 고정 · 1단은 흐름) · 지표 단추 = 카드 -- 전체화면: 앱바는 카드에 덮인다(코인 탭 줄은 화면 밖으로) · 지표 단추 = 화면 오른쪽 끝 − 36 · 위 6(실측 #fpLineSwitch)
@@ -661,7 +674,7 @@ impl Page {
                     else { [[(2.0, 6.0), (2.0, 2.0), (6.0, 2.0)], [(14.0, 6.0), (14.0, 2.0), (10.0, 2.0)], [(2.0, 10.0), (2.0, 14.0), (6.0, 14.0)], [(14.0, 10.0), (14.0, 14.0), (10.0, 14.0)]] };
                 for v in v { p.add(Shape::line(v.iter().map(|&(a, b)| q(a, b)).collect(), sk)); }
             }
-            if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+            if hov { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); crate::shield(ui.ctx()); ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::PointerButton { .. }))); } // 12-09 2단 단추 = 차트 상자 위쪽 안 -- 누르기는 뒤 차트로 안 간다
             if hov && ui.input(|i| i.pointer.primary_clicked()) {
                 match n { 0 => { self.lock = !self.lock; if self.lock { self.goal = Some(self.l.lock_y); } } 1 => self.set_wide(!wide_on), 2 => crate::rng::set(!crate::rng::on()), _ => crate::liqcol::set_shown(!crate::liqcol::shown()) }
             }

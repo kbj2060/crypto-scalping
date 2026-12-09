@@ -547,6 +547,7 @@ fn top_row(o: &mut Out, s: &St, x1: f64, y: f64, now: f64, tz: f64, m: Measure) 
     x -= 8.0;
     // 코인 칩 = 세그먼트(트랙 안쪽 3 · 칸 = 가장 넓은 칸 등폭 · 켜진 칸 조각)
     x -= trw;
+    if s.mid_at.is_none() { crate::head::set_tabs_l(x); }
     bx(v, x, y, trw, BH, Col::White, 0.035, 999.0);
     for (k, a) in chips.iter().enumerate() {
         let (cx, on) = (x + 3.0 + k as f64 * cw, *a == s.active);

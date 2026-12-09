@@ -477,7 +477,7 @@ impl Chart {
         self.view.y_per_px = g.y_span / g.ch.max(1.0); // 8690 chartYPerPx
         self.geo = Some(LastGeo { ml: g.ml, cw: g.cw, n: self.cfg.window.min(full.len() as f64), mt: g.mt, pb: g.plot_bottom, side_x: g.w - g.mr, ymin: g.y_min, ymax: g.y_max, cur: g.current }); // 8589 fpProfileSpan[1]
         // svg.onmousemove(10727) -- 끄는 중에도 호버는 그대로(지금 화면도 다시 그린 뒤 마지막 커서로 재생 8299)
-        let mut hv = ui.input(|i| i.pointer.hover_pos()).filter(|_| !quiet()).and_then(|pos| {
+        let mut hv = ui.input(|i| i.pointer.hover_pos()).filter(|_| !quiet() && !shielded(ui.ctx())).and_then(|pos| {
             let (mx, my) = ((pos.x - self.origin.x) as f64, (pos.y - self.origin.y) as f64);
             if mx < 0.0 || my < 0.0 || mx > self.cfg.w_all || my > self.cfg.h_all { return None; }
             Some(hover::hover(&sc, mx, my, [pos.x as f64, pos.y as f64], self.cfg.tz_off_min, &measure))
