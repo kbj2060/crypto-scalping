@@ -410,6 +410,7 @@ pub fn run_cli(a: &[String]) {
         Some("rev4h") => rev4h(&a[1..]),
         Some("sr1") => sr1(&a[1..]),
         Some("srflow") => srflow(&a[1..]),
+        Some("mfe4h") => mfe4h(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -417,6 +418,12 @@ pub fn run_cli(a: &[String]) {
 /// rtui zz.rs 시험과 같은 값 + 확정 봉 · 진입은 확정 봉 다음 · 봉 더하기 불변
 pub fn selftest() {
     sr1_selftest();
+    { // mfe_at: 봉 0 종가 100 · 봉 10 고가 103 · 봉 20 저가 98 → MFE_L 3% · MFE_S 2% · 봉 0 자기 고저는 안 셈
+      let z = |v: f64| vec![v; 49];
+      let mut m = S { t: (0..49).collect(), o: z(100.0), h: z(100.5), l: z(99.5), c: z(100.0), v: z(1.0), qv: z(1.0), tb: z(0.5), oi: z(1.0) };
+      m.h[10] = 103.0; m.l[20] = 98.0; m.h[0] = 200.0;
+      let (a, b) = mfe_at(&m, 0).unwrap();
+      assert!((a - 0.03).abs() < 1e-12 && (b - 0.02).abs() < 1e-12 && mfe_at(&m, 1).is_none()); }
     srflow_selftest();
     let pq = pref(&[1.0, f64::NAN, 3.0, 5.0]);
     assert!(wmean(&pq, 3, 2) == 4.0 && wmean(&pq, 2, 2).is_nan());
@@ -2838,5 +2845,112 @@ fn srflow(a: &[String]) {
         writeln!(md, "| {} | {:+.1} · {:.3} · {:.1} | {:+.1} | {} | {} |", flts[fi].0, e.0, e.1, e.2, b.0, if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
     std::fs::write(format!("{bdir}/zzentry_srflow.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── mfe4h: 4시간 안 최고 이익 예측 (docs/prereg/mfe4h_walkforward_20261209.md) ──
+/// (MFE_L, MFE_S) -- 봉 t+1..=t+48 고가·저가 vs c[t] (롱 MAE = MFE_S · 숏 MAE = MFE_L)
+fn mfe_at(s: &S, t: usize) -> Option<(f64, f64)> {
+    if t + 48 >= s.c.len() { return None }
+    let (mut hi, mut lo) = (f64::MIN, f64::MAX);
+    for k in t + 1..=t + 48 { if !(s.h[k].is_finite() && s.l[k].is_finite()) { return None } hi = hi.max(s.h[k]); lo = lo.min(s.l[k]) }
+    Some((hi / s.c[t] - 1.0, 1.0 - lo / s.c[t]))
+}
+
+fn mfe4h(a: &[String]) {
+    let dir = &a[0];
+    let mut rng = Rng(0xa4093822299f31d0);
+    let (fe, fb) = (fl_of(load(&format!("{dir}/b5_ETHUSDT.txt"))), fl_of(load(&format!("{dir}/b5_BTCUSDT.txt"))));
+    let mut md = String::from("# 4시간 안 최고 이익(MFE) 예측 — 매달 최근 1년 재학습 전진 (사전등록 docs/prereg/mfe4h_walkforward_20261209.md)\n\n\
+        15분마다 · 표적 ln(MFE+1bp) 롱·숏 각각 · 깊이 3·나무 200 · 전진 25-08~26-12-06 · IC = 전진 전체 순위 상관 [5% 하한 · 10% 하한] · 단위 bp\n\n");
+    let months: Vec<(i64, i64)> = (0..17).map(|k| {
+        let (y, m) = (2025 + (7 + k) / 12, (7 + k) % 12 + 1);
+        let (y2, m2) = (2025 + (8 + k) / 12, (8 + k) % 12 + 1);
+        (day0(y, m, 1), if (y, m) == (2026, 12) { day0(2026, 12, 7) } else { day0(y2, m2, 1) })
+    }).collect();
+    let lnm = |v: f64| (v + 1e-4).ln();
+    // 자산 → [P1 ic, 5%, 10%, 위약, P2 부분 ic, 5%, 10%, 위약]
+    let mut res: BTreeMap<&str, [f64; 8]> = BTreeMap::new();
+    for (sym, me, ot) in [("ETHUSDT", &fe, &fb), ("BTCUSDT", &fb, &fe)] {
+        let s = &me.s;
+        let n = s.c.len();
+        let x = feats4(me, ot);
+        let pr2 = pref(&(0..n).map(|i| if i == 0 { f64::NAN } else { (s.c[i] / s.c[i - 1]).ln().powi(2) }).collect::<Vec<_>>());
+        let sig48: Vec<f64> = (0..n).map(|t| wmean(&pr2, t, 48).sqrt()).collect();
+        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let mf: Vec<Option<(f64, f64)>> = (0..n).map(|t| if s.c[t].is_finite() && sig48[t].is_finite() { mfe_at(s, t) } else { None }).collect();
+        let tt: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && mf[t].is_some()).collect();
+        let all: Vec<usize> = (0..N4).collect();
+        let mut oos: Vec<(usize, f64, f64)> = vec![]; // t, 예측 ln L, 예측 ln S
+        for (m0, m1) in &months {
+            let tr: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= t0.max(m0 - 365 * DAY) && s.t[t + 48] < *m0).collect();
+            let ev: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1).collect();
+            let cuts: Vec<Vec<f64>> = (0..N4).map(|f| bin_cuts(&tr.iter().map(|&t| x[t][f]).collect::<Vec<_>>())).collect();
+            let xb = |ix: &[usize]| -> Vec<[u8; N4]> { ix.iter().map(|&t| { let mut b = [0u8; N4]; for f in 0..N4 { b[f] = bin_of(x[t][f], &cuts[f]) } b }).collect() };
+            let (btr, bev) = (xb(&tr), xb(&ev));
+            let yl: Vec<f64> = tr.iter().map(|&t| lnm(mf[t].unwrap().0)).collect();
+            let ys: Vec<f64> = tr.iter().map(|&t| lnm(mf[t].unwrap().1)).collect();
+            let (ol, _) = boost(&btr, &yl, &all, 3, &[200], &[&bev]);
+            let (os, _) = boost(&btr, &ys, &all, 3, &[200], &[&bev]);
+            for (i, &t) in ev.iter().enumerate() { oos.push((t, ol[0][0][i], os[0][0][i])) }
+        }
+        let nt = oos.len();
+        let (ml, ms): (Vec<f64>, Vec<f64>) = oos.iter().map(|&(t, ..)| mf[t].unwrap()).unzip();
+        let aa: Vec<f64> = (0..nt).map(|i| lnm(ml[i]) - lnm(ms[i])).collect();
+        let ah: Vec<f64> = oos.iter().map(|o| o.1 - o.2).collect();
+        let pl_: Vec<f64> = oos.iter().map(|o| o.1).collect();
+        let sg: Vec<f64> = oos.iter().map(|&(t, ..)| sig48[t]).collect();
+        let day: Vec<i64> = oos.iter().map(|&(t, ..)| s.t[t] / DAY).collect();
+        let q = |v: &mut Vec<f64>, p: f64| { v.sort_by(f64::total_cmp); v[((v.len() as f64 - 1.0) * p).round() as usize] };
+        let shifts = |k: usize| 672 + k * (nt - 1344) / 200;
+        // P1 비대칭
+        let r1: Vec<(i64, f64, f64, f64)> = (0..nt).map(|i| (day[i], ah[i], aa[i], sg[i])).collect();
+        let (e1, _, st1) = ic_boot(&r1, &mut rng);
+        let mut b1: Vec<f64> = st1.iter().map(|v| v.0).collect();
+        let pl1: Vec<f64> = (0..200).map(|k| spear(&ah, &(0..nt).map(|i| aa[(i + shifts(k)) % nt]).collect::<Vec<_>>())).collect();
+        let q1 = 100.0 * pl1.iter().filter(|v| **v < e1).count() as f64 / 200.0;
+        // P2 크기(σ48 통제)
+        let r2: Vec<(i64, f64, f64, f64)> = (0..nt).map(|i| (day[i], pl_[i], ml[i], sg[i])).collect();
+        let (raw2, e2, st2) = ic_boot(&r2, &mut rng);
+        let mut b2: Vec<f64> = st2.iter().map(|v| v.1).collect();
+        let pl2: Vec<f64> = (0..200).map(|k| day_ic(&pl_, &(0..nt).map(|i| ml[(i + shifts(k)) % nt]).collect::<Vec<_>>(), Some(&sg))).collect();
+        let q2 = 100.0 * pl2.iter().filter(|v| **v < e2).count() as f64 / 200.0;
+        let r = [e1, q(&mut b1, 0.05), q(&mut b1, 0.10), q1, e2, q(&mut b2, 0.05), q(&mut b2, 0.10), q2];
+        // 보조
+        let r48: Vec<f64> = oos.iter().map(|&(t, ..)| x[t][1]).collect();
+        let base_a = spear(&r48, &aa);
+        let base_sig = spear(&sg, &ml);
+        let ps_: Vec<f64> = oos.iter().map(|o| o.2).collect();
+        let (_, e2s, _) = ic_boot(&(0..nt).map(|i| (day[i], ps_[i], ms[i], sg[i])).collect::<Vec<_>>(), &mut rng);
+        // 쓰임새: 예측 큰 쪽 고르기
+        let (mut ch, mut ot_) = (vec![], vec![]);
+        for i in 0..nt { if ah[i] >= 0.0 { ch.push(ml[i]); ot_.push(ms[i]) } else { ch.push(ms[i]); ot_.push(ml[i]) } }
+        let tp_hit = (0..nt).filter(|&i| ml[i] >= pl_[i].exp() - 1e-4).count() as f64 / nt as f64;
+        let mut ord: Vec<usize> = (0..nt).collect();
+        ord.sort_by(|&a, &b| ah[a].total_cmp(&ah[b]));
+        let decs: Vec<String> = (0..10).map(|k| { let w = &ord[k * nt / 10..(k + 1) * nt / 10]; format!("{:+.3}", w.iter().map(|&i| aa[i]).sum::<f64>() / w.len() as f64) }).collect();
+        let dec_l: Vec<String> = (0..10).map(|k| { let w = &ord[k * nt / 10..(k + 1) * nt / 10]; format!("{:.0}/{:.0}", w.iter().map(|&i| ml[i]).sum::<f64>() / w.len() as f64 * 1e4, w.iter().map(|&i| ms[i]).sum::<f64>() / w.len() as f64 * 1e4) }).collect();
+        writeln!(md, "## {sym}\n\n| 항목 | 값 |\n|---|---|\n\
+            | **P1 비대칭 IC** (행 {nt}) | {:+.4} [5% {:+.4} · 10% {:+.4}] · 위약 {:.0}분위 |\n\
+            | **P2 MFE_L 부분 IC (σ48 통제)** | {:+.4} [5% {:+.4} · 10% {:+.4}] · 위약 {:.0}분위 |\n\
+            | 보조: MFE_L 원 IC 모델 · σ48 만 | {raw2:+.4} · {base_sig:+.4} |\n\
+            | 보조: MFE_S 부분 IC | {e2s:+.4} |\n\
+            | 보조: 기준선 r48 의 비대칭 IC (모델 없음) | {base_a:+.4} |\n\
+            | 쓰임새: 예측 큰 쪽 실제 MFE · 반대쪽 MFE (= 고른 쪽 MAE) | {:.1} · {:.1} bp (차 {:+.1}) |\n\
+            | 익절 = 예측 MFE_L 중앙에 둘 때 4시간 안 닿음 | {:.1}% (목표 50%) |\n\
+            | Â 10분위별 실제 A | {} |\n\
+            | Â 10분위별 실제 MFE_L/MFE_S (bp) | {} |\n",
+            r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], mean(&ch) * 1e4, mean(&ot_) * 1e4, (mean(&ch) - mean(&ot_)) * 1e4, 100.0 * tp_hit, decs.join(" · "), dec_l.join(" · ")).unwrap();
+        res.insert(sym, r);
+        eprintln!("{sym} 끝");
+    }
+    let (e, b) = (res["ETHUSDT"], res["BTCUSDT"]);
+    let v = |k: usize| (e[k + 1] > 0.0 && b[k] > 0.0 && e[k + 3] >= 90.0, e[k] > 0.0 && e[k + 2] > 0.0 && b[k] > 0.0);
+    let (p1, p2) = (v(0), v(4));
+    let g = |x: (bool, bool)| if x.0 { "**엄격 통과**" } else if x.1 { "○ 후보" } else { "✗" };
+    writeln!(md, "## 판정 (칸당 단측 95% · BTC 같은 부호 · 위약 ≥ 90)\n\n| 칸 | ETH | BTC | 판정 |\n|---|---|---|---|\n\
+        | P1 비대칭 | {:+.4} [5% {:+.4}] · 위약 {:.0} | {:+.4} | {} |\n| P2 크기(σ48 위) | {:+.4} [5% {:+.4}] · 위약 {:.0} | {:+.4} | {} |",
+        e[0], e[1], e[3], b[0], g(p1), e[4], e[5], e[7], b[4], g(p2)).unwrap();
+    std::fs::write(format!("{dir}/zzentry_mfe4h.md"), &md).unwrap();
     println!("{md}");
 }
