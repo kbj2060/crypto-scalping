@@ -1242,7 +1242,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
                     _ => {}
                 }
             }
-            if dbl && hover.is_some_and(inb) { let sp = st.def_span(w); st.set_view(Some(sp)); }
+            if dbl && hover.is_some_and(inb) && !crate::shielded(ui.ctx()) { let sp = st.def_span(w); st.set_view(Some(sp)); }
         }
         let ops = st.draw(w, h, ch.cfg.tz_off_min, &measure);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(if st.pump(now, hidden, &api, &mut ch.feed.out) { 60 } else { 5000 })); // 미룬 받기(140·160ms) · 60초 갱신

@@ -403,7 +403,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
                 _ => {}
             }
         }
-        if dbl && hover.is_some_and(inb) { st.reset_view(); }
+        if dbl && hover.is_some_and(inb) && !crate::shielded(ui.ctx()) { st.reset_view(); }
         st.poll(now, false, &ch.feed.asset.clone(), &ch.feed.urls.api, &mut ch.feed.out);
         let (ops, msg) = st.draw(w, h, ch.cfg.tz_off_min, None, &measure);
         crate::fpd::paint_ops(p, &ops, o);

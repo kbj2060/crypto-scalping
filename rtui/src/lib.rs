@@ -69,6 +69,11 @@ thread_local! { static PLAIN: Cell<bool> = const { Cell::new(false) }; }
 /// 앱(rtapp): 카드를 화면 밖 자리에 여러 폭으로 그릴 때 egui 입력 위젯(계좌 메모·오답노트 칸)은 안 만든다 -- 같은 위젯을 한 장에 두 번 만들면 egui 가 죽고, 화면 밖 위젯은 어차피 못 누른다
 pub fn set_plain(on: bool) { PLAIN.with(|c| c.set(on)); }
 pub(crate) fn plain() -> bool { PLAIN.with(|c| c.get()) }
+thread_local! { static SHIELD: Cell<Option<u64>> = const { Cell::new(None) }; }
+/// 팝업·서랍·주문 단추처럼 뒤 차트로 누르기를 안 넘기는 자리 위에 마우스가 있다(이번 장) -- 누르기 사건은 각자 지우지만 더블클릭은 포인터 상태라 이것으로 막는다
+pub(crate) fn shield(ctx: &Context) { SHIELD.with(|c| c.set(Some(ctx.cumulative_frame_nr()))); }
+/// 이번·지난 장에 가림막 위였다 = 뒤 차트는 더블클릭을 받지 않는다(그리는 차례와 무관하게)
+pub(crate) fn shielded(ctx: &Context) -> bool { SHIELD.with(|c| c.get()).is_some_and(|n| ctx.cumulative_frame_nr() <= n + 1) }
 /// 이번 장의 누르기 자리(화면 좌표) -- 앱이 넘긴 것이 있으면 그것
 pub(crate) fn click_at(ui: &eframe::egui::Ui) -> Option<eframe::egui::Pos2> { TAP.with(|c| c.get()).or_else(|| ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None })) }
 
@@ -293,7 +298,7 @@ impl Chart {
             };
             self.rem.event(e);
         }
-        if dbl && hover.is_some_and(inb) { self.rem.event(rem::Ev::Dbl); }
+        if dbl && hover.is_some_and(inb) && !shielded(ui.ctx()) { self.rem.event(rem::Ev::Dbl); }
         if hover.is_some_and(inb) { ui.ctx().set_cursor_icon(if self.rem.panning() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Crosshair }); }
         let all = [0.0, 0.0, w, top + h + 5.0 + 60.0];
         draw::paint(pa, &rem::ribbon(&k, w, &measure), o0, all, all, 1.0);
@@ -369,7 +374,7 @@ impl Chart {
             }
         }
         // 8012 더블클릭 = 칸 숫자가 들어가는 가장 넓은 창 · 실시간 + 빈 칸 2
-        if dbl && hover.is_some_and(plot) { self.view.fit_qty(g.cw); }
+        if dbl && hover.is_some_and(plot) && !shielded(ui.ctx()) { self.view.fit_qty(g.cw); }
     }
 
     /// 한 장: 입력 → 가공(prep) + 그리기 + 호버. now = Date.now() · 반환 = 그린 장면·호버(좌표 대조용)
@@ -697,6 +702,19 @@ mod web;
 #[cfg(test)]
 mod t {
     use super::*;
+    /// 가림막(팝업 등) 위에 있던 장과 그다음 장만 뒤 차트 더블클릭을 막는다
+    #[test]
+    fn shield_blocks_two_frames() {
+        let ctx = Context::default();
+        let step = || ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        assert!(!shielded(&ctx));
+        shield(&ctx);
+        assert!(shielded(&ctx));
+        step();
+        assert!(shielded(&ctx));
+        step();
+        assert!(!shielded(&ctx));
+    }
     /// 청산 byTs 기억: 받은 청산(꼬리·1주일)이나 tf 가 바뀌면 다시 만든다
     #[test]
     fn liq_memo_follows_input() {

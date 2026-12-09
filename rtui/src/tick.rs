@@ -573,7 +573,7 @@ pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe:
                 _ => {}
             }
         }
-        if let Some(q) = hover.filter(|_| dbl) { if let Some((n, _)) = cell_at(q) { st.home_cell(n); } else if on_band(q) { (st.band, st.band_end) = (None, None); } }
+        if let Some(q) = hover.filter(|_| dbl && !crate::shielded(ui.ctx())) { if let Some((n, _)) = cell_at(q) { st.home_cell(n); } else if on_band(q) { (st.band, st.band_end) = (None, None); } }
         let mut geo = HashMap::new();
         for (n, c) in &cs {
             let r = canvas(c);
