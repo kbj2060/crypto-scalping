@@ -754,7 +754,10 @@ impl St {
         if self.edit.as_ref().is_some_and(|e| e.cfm) { self.edit = None; } else if let Some(d) = self.draft.as_mut().filter(|d| d.cfm) { d.cfm = false; d.level = d.lv0.unwrap_or(d.level); }
         self.pop = None;
         if self.draft.as_ref().is_some_and(|d| !d.busy) { self.draft = None; }
+        self.drop_tool(); // 아직 안 세운 선 주문 판도 닫는다(전엔 Esc 뒤에도 남아 MANAGE 막대와 함께 떴다)
     }
+    /// 안 세운(placed 아님 · 보내는 중 아님) 선 주문 판 닫기 = ✕ 와 같은 길
+    fn drop_tool(&mut self) { if self.tool.as_ref().is_some_and(|t| !t.placed && !t.busy) { self.tool = self.parked.pop(); } }
 
     // ── 선 초안(977 lineDraftStart · 1022 renderLineDraft 처리기) ──
     fn draft_start(&mut self, key: &str, leg: &'static str) {
@@ -811,6 +814,7 @@ impl St {
         if self.pop.is_some() { self.pop = None; return; }
         let Some(p) = self.pos().cloned() else { return };
         if nz(&p["qty"]) == 0.0 || !self.coin_ok() { return; }
+        self.drop_tool(); // 주문 판은 하나만
         self.pop = Some(Self::pos_key(&p));
     }
     /// 청산 25·50·100(마우스 누름 = 바로 · 60ms 뒤 막대 닫음)

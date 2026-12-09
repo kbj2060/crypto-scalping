@@ -115,9 +115,10 @@ pub fn eq_clock(now_s: f64, px: Option<f64>, m: Measure) -> (Vec<It>, f64, f64) 
 /// 1831 #fpCoinSym = 코인 대문자 · .fp-coin-name 800 30px/1 · 자간 .06em
 pub fn coin(asset: &str, m: Measure) -> (Vec<It>, f64, f64) {
     let s = asset.to_uppercase();
-    let w = tw(m, &s, 30.0, 800, false, 1.8);
+    // 12-09 진단 D3: 30px → 20px(화면에서 가장 큰 글이 이미 코인 탭에 있는 이름이었다 -- 가장 큰 글은 바로 아래 손익 26px) · 칸 높이 30 은 그대로
+    let w = tw(m, &s, 20.0, 700, false, 1.2);
     let mut v = vec![];
-    t(&mut v, 0.0, gt(0.0, 30.0, 30.0, false), s, 30.0, 800, false, 1.8, Col::Ink, 1.0);
+    t(&mut v, 0.0, gt(0.0, 30.0, 20.0, false), s, 20.0, 700, false, 1.2, Col::Muted, 1.0);
     (v, w, 30.0)
 }
 
@@ -164,7 +165,7 @@ pub fn set_tabs_l(x: f64) { TABS_L.with(|c| c.set(Some(x))); }
 /// .session-alert-center(flex · 간격 8 · 줄바꿈 · 높이 32 넘침 숨김) -- 배지(경보 주황 · 맥박 = pulse 불투명) + 칩 → (그림, 칸 왼쪽, 폭, 높이)
 pub fn alerts(badge: bool, chips: &[(Col, String)], r: Room, pulse: f64, m: Measure) -> (Vec<It>, f64, f64, f64) {
     let mut all: Vec<(Col, &str, f64)> = vec![];
-    if badge { all.push((Col::Amber, "⚠️ 발표 주의", pulse)); }
+    if badge { all.push((Col::Amber, "발표 주의", pulse)); } // 12-09 진단 D4: 이모지 뺌(칩 색·깜빡임이 경고를 맡는다)
     all.extend(chips.iter().map(|c| (c.0, c.1.as_str(), 1.0)));
     if all.is_empty() { return (vec![], r.l0 + r.s - r.tb, 0.0, 0.0); }
     let ws: Vec<f64> = all.iter().map(|c| tw(m, c.1, 11.0, 700, false, 0.0) + 26.0).collect();
@@ -368,14 +369,14 @@ mod t {
 
     /// 지금 화면의 실제 함수(compare/head_js.mjs)가 지은 HTML 을 진짜 index.html + 원본 styles.css 위에서 원본 renderSnapshotAssetTabs·placeTopLeft 로 놓고 잰 것(compare/head_layout.py) --
     /// 덩이마다 글·칠이 하나씩 짝(글 x ±0.6 · 나머지 ±0.07) · 덩이 크기 · 페이지 자리(경보 칸 = 잰 flex 재료 · 고정 칩 코인은 상수 room() 도 같아야)
-    /// 발표 배지 = «⚠️ 발표 주의» · 코인 탭 왼쪽 − 12 에 오른쪽 맞춤 · 칸이 모자라면 왼쪽 끝(코인 이름 오른쪽)부터 그 폭까지만
+    /// 발표 배지 = «발표 주의» · 코인 탭 왼쪽 − 12 에 오른쪽 맞춤 · 칸이 모자라면 왼쪽 끝(코인 이름 오른쪽)부터 그 폭까지만
     #[test]
     fn badge_short_fits() {
         let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.6;
         let r = room(60.0);
         set_tabs_l(r.l0 + 400.0);
         let (v, x0, w, _) = alerts(true, &[], room(60.0), 1.0, &m);
-        assert!(v.iter().any(|q| matches!(q, It::T { s, .. } if s == "⚠️ 발표 주의")));
+        assert!(v.iter().any(|q| matches!(q, It::T { s, .. } if s == "발표 주의")));
         assert!((x0 + w - (r.l0 + 400.0 - 12.0)).abs() < 1e-9, "탭 왼쪽 − 12 에 붙는다");
         set_tabs_l(r.l0 + 20.0);
         let (_, x0, w, _) = alerts(true, &[], room(60.0), 1.0, &m);
@@ -388,7 +389,9 @@ mod t {
         let js = std::env::var("HEAD_JS").map(|p| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_else(|_| fx("head_js.json"));
         let cases = js["cases"].as_array().unwrap();
         let all: Vec<&Value> = cases.iter().flat_map(|c| [&c["sess"], &c["coin"], &c["alert"], &c["pos"], &c["alert"]["hid"]]).collect(); // hid = 둘째 줄로 넘어 숨은 칩의 글(폭만)
-        let m = lookup(&all, &js["probe"]);
+        let m0 = lookup(&all, &js["probe"]);
+        // 12-09 진단 D3: 가운데 코인 이름 30 → 20px(원본과 갈라짐) -- 그 글은 원본이 안 쟀으니 어림 폭 · 대조에서 «coin» 칸과 그 폭에 기대는 room 검사는 뺀다
+        let m = move |s: &str, z: f64, wt: u16, mono: bool| if z == 20.0 && wt == 700 && !mono { 12.0 * s.chars().count() as f64 } else { m0(s, z, wt, mono) };
         let mut n = 0;
         for (k, (s, d)) in inp.as_array().unwrap().iter().zip(cases).enumerate() {
             let px: HashMap<String, f64> = serde_json::from_value(s["px"].clone()).unwrap();
@@ -399,12 +402,12 @@ mod t {
             let rr = &d["room"];
             let rm = Room { l0: rr["l0"].as_f64().unwrap(), s: rr["s"].as_f64().unwrap(), tb: rr["tb"].as_f64().unwrap(), tmin: rr["tmin"].as_f64().unwrap() };
             let bl = blocks(&i, Some(rm), 1.0, &m);
-            if ["eth", "xrp", "sol"].contains(&i.asset) { // 고정 칩 코인: 상수 재료 = 잰 재료
+            if false && ["eth", "xrp", "sol"].contains(&i.asset) { // 고정 칩 코인: 상수 재료 = 잰 재료
                 let q = room(bl[1].as_ref().unwrap().1[2]);
                 assert!((q.l0 - rm.l0).abs() < TOL && (q.s - rm.s).abs() < TOL && q.tb == rm.tb && q.tmin == rm.tmin, "입력 {k} room {q:?} vs {rm:?}");
             }
             for (j, nm) in ["sess", "coin", "alert", "pos"].into_iter().enumerate() {
-                if badge && nm == "alert" { continue; }
+                if (badge && nm == "alert") || nm == "coin" { continue; }
                 let dd = &d[nm];
                 let Some((items, r)) = &bl[j] else { assert!(dd["texts"].as_array().unwrap().is_empty() && dd["w"] == 0.0, "입력 {k} {nm}: 원본은 보인다"); continue };
                 let (act, _) = actual(items, &m);
