@@ -409,6 +409,7 @@ pub fn run_cli(a: &[String]) {
         Some("dir4h") => dir4h(&a[1..]),
         Some("rev4h") => rev4h(&a[1..]),
         Some("sr1") => sr1(&a[1..]),
+        Some("srflow") => srflow(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -416,6 +417,7 @@ pub fn run_cli(a: &[String]) {
 /// rtui zz.rs 시험과 같은 값 + 확정 봉 · 진입은 확정 봉 다음 · 봉 더하기 불변
 pub fn selftest() {
     sr1_selftest();
+    srflow_selftest();
     let pq = pref(&[1.0, f64::NAN, 3.0, 5.0]);
     assert!(wmean(&pq, 3, 2) == 4.0 && wmean(&pq, 2, 2).is_nan());
     gb_selftest();
@@ -2471,10 +2473,12 @@ fn rev4h(a: &[String]) {
 
 // ── sr1: 지지1·저항1 되돌림 자동매매 (docs/prereg/sr1_bounce_auto_20261209.md) ──
 /// 1분봉 (t ms, o, h, l, c)
-fn load_m1(path: &str) -> Vec<[f64; 5]> {
-    let mut v: Vec<[f64; 5]> = std::fs::read_to_string(path).unwrap().lines().filter_map(|l| {
-        let x: Vec<f64> = l.split_whitespace().take(5).filter_map(|w| w.parse().ok()).collect();
-        (x.len() == 5).then(|| [x[0], x[1], x[2], x[3], x[4]])
+fn load_m1(path: &str) -> Vec<[f64; 5]> { load_mn::<5>(path) }
+/// 1분봉 앞 N 열 (m1t = t o h l c v 매수체결량)
+fn load_mn<const N: usize>(path: &str) -> Vec<[f64; N]> {
+    let mut v: Vec<[f64; N]> = std::fs::read_to_string(path).unwrap().lines().filter_map(|l| {
+        let x: Vec<f64> = l.split_whitespace().take(N).filter_map(|w| w.parse().ok()).collect();
+        (x.len() == N).then(|| std::array::from_fn(|i| x[i]))
     }).collect();
     v.sort_by(|a, b| a[0].total_cmp(&b[0]));
     v.dedup_by(|a, b| a[0] == b[0]);
@@ -2586,8 +2590,23 @@ fn sr1_selftest() {
     assert!(sr_sim(&m7, 0, &lv(100.0, 95.0, 110.0, 115.0, "b1"), 3_600_000, SrP { amb_opt: true, ..p }, true).is_empty());
 }
 
-fn sr1(a: &[String]) {
+/// 매 정시 화면 레벨 [현재가, S1, S2, S3, R1, R2, R3] (rtmodel level_at · 정시 이전 5분봉만)
+fn sr_levels(bdir: &str, sym: &str, h0: i64, nh: usize) -> Vec<[f64; 7]> {
     use rtmodel::regime_band::{level_at, Bar};
+    let s = load(&format!("{bdir}/b5_{sym}.txt"));
+    let bars: Vec<Bar> = (0..s.t.len()).filter(|&i| s.c[i].is_finite()).map(|i| Bar { t: s.t[i] / 1000, h: s.h[i], l: s.l[i], c: s.c[i], qv: s.qv[i], tb: s.tb[i] }).collect();
+    let bt: Vec<i64> = bars.iter().map(|b| b.t).collect();
+    (0..nh).map(|j| {
+        let ts = (h0 + j as i64 * 3_600_000) / 1000;
+        let k = bt.partition_point(|&x| x < ts);
+        if k < 300 { return [f64::NAN; 7] }
+        let (cp, sup, res) = level_at(&bars[k.saturating_sub(2700)..k], ts);
+        let g = |v: &Vec<f64>, i: usize| v.get(i).copied().unwrap_or(f64::NAN);
+        [cp, g(&sup, 0), g(&sup, 1), g(&sup, 2), g(&res, 0), g(&res, 1), g(&res, 2)]
+    }).collect()
+}
+
+fn sr1(a: &[String]) {
     let (bdir, mdir) = (&a[0], &a[1]);
     let mut rng = Rng(0x452821e638d01377);
     let main_p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0, amb_opt: false };
@@ -2606,20 +2625,10 @@ fn sr1(a: &[String]) {
         레벨 = 화면 함수 level_at 매 정시 · 지정가 진입(관통) · 손절 레벨 밖 · 익절 반대 레벨 앞 · 24시간 · 1분봉 체결(애매하면 손절) · 수수료 지정 2bp·시장 5bp · 명목 1배 · 단위 bp/거래\n\n" });
     let mut res: BTreeMap<&str, [f64; 5]> = BTreeMap::new(); // 평균, 2.5, 97.5, 위약 분위, 양측 p
     for sym in SYMS {
-        let s = load(&format!("{bdir}/b5_{sym}.txt"));
-        let bars: Vec<Bar> = (0..s.t.len()).filter(|&i| s.c[i].is_finite()).map(|i| Bar { t: s.t[i] / 1000, h: s.h[i], l: s.l[i], c: s.c[i], qv: s.qv[i], tb: s.tb[i] }).collect();
-        let bt: Vec<i64> = bars.iter().map(|b| b.t).collect();
         let m1 = load_m1(&format!("{mdir}/m1l_{sym}.txt"));
         let h0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
         let nh = ((t1 - h0) / 3_600_000) as usize;
-        let lv_full: Vec<[f64; 7]> = (0..nh).map(|j| {
-            let ts = (h0 + j as i64 * 3_600_000) / 1000;
-            let k = bt.partition_point(|&x| x < ts);
-            if k < 300 { return [f64::NAN; 7] }
-            let (cp, sup, res) = level_at(&bars[k.saturating_sub(2700)..k], ts);
-            let g = |v: &Vec<f64>, i: usize| v.get(i).copied().unwrap_or(f64::NAN);
-            [cp, g(&sup, 0), g(&sup, 1), g(&sup, 2), g(&res, 0), g(&res, 1), g(&res, 2)]
-        }).collect();
+        let lv_full = sr_levels(bdir, sym, h0, nh);
         let lv: Vec<[f64; 6]> = lv_full.iter().map(|&x| sr_lv(x, mode, main_p)).collect();
         let ok1 = |x: &[f64; 7]| x[1].is_finite() && x[4].is_finite(); // 지지1·저항1 둘 다
         let have = lv_full.iter().filter(|x| ok1(x)).count();
@@ -2686,5 +2695,148 @@ fn sr1(a: &[String]) {
     writeln!(md, "## 판정 (ETH · BTC 재현 조건)\n\n| | ETH | BTC |\n|---|---|---|\n| 평균 bp [2.5, 97.5] | {:+.1} [{:+.1}, {:+.1}] | {:+.1} [{:+.1}, {:+.1}] |\n| 위약 분위 | {:.1} | {:.1} |\n\n**엄격: {}** · **후보: {}**",
         e[0], e[1], e[2], b[0], b[1], b[2], e[3], b[3], if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     std::fs::write(format!("{bdir}/zzentry_{out}.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── srflow: 돌파 확정 + 거래량·CVD 거르개 (docs/prereg/sr_breakout_flowfilter_20261209.md) ──
+/// 돌파 사건 하나 = 독립 거래
+#[derive(Clone, Copy)]
+struct SrEv { day: i64, net: f64, fee: f64, sd: f64, out: u8, rw: f64, rv: f64, da: f64, ca: f64 }
+/// m = 1분봉 [t o h l c v 매수체결] · lv = sr_lv(.., "b1"|"b2", ..) · 시간당 첫 종가 돌파 → 다음 분 시가 진입
+fn srf_events(m: &[[f64; 7]], h0: i64, lv: &[[f64; 6]], t1: i64, p: SrP) -> Vec<SrEv> {
+    let mut out = vec![];
+    for (j, r) in lv.iter().enumerate() {
+        let ts = h0 + j as i64 * 3_600_000;
+        let a = m.partition_point(|x| (x[0] as i64) < ts);
+        if a < 61 || a >= m.len() { continue }
+        let prev_c = m[a - 1][4];
+        let fin3 = |k: usize| r[k].is_finite();
+        let (ad, au) = (prev_c > r[0] && fin3(0) && fin3(2) && fin3(3), prev_c < r[1] && fin3(1) && fin3(4) && fin3(5));
+        if !ad && !au { continue }
+        let mut i = a;
+        let ev = loop {
+            if i >= m.len() || m[i][0] as i64 >= ts + 3_600_000 || (m[i][0] as i64) >= t1 { break None }
+            let c = m[i][4];
+            if ad && c < r[0] { break Some(-1.0) }
+            if au && c > r[1] { break Some(1.0) }
+            i += 1;
+        };
+        let Some(sd) = ev else { continue };
+        if i + 1 >= m.len() || m[i + 1][0] - m[i][0] != 60_000.0 { continue }
+        let (sl, tp) = if sd < 0.0 { (r[2], r[3]) } else { (r[4], r[5]) };
+        let e = m[i + 1][1];
+        if sd * (e - sl) <= 0.0 || sd * (tp - e) <= 0.0 { continue }
+        // 거르개 재료: 분 i 까지만
+        let vm = mean(&m[i - 60..i].iter().map(|x| x[5]).collect::<Vec<_>>());
+        let rv = m[i][5] / vm;
+        let d = (2.0 * m[i][6] - m[i][5]) / m[i][5];
+        let (dn, vs) = m[i - 14..=i].iter().fold((0.0, 0.0), |(a, b), x| (a + 2.0 * x[6] - x[5], b + x[5]));
+        let rw = (e - sl).abs() / ((e - sl).abs() + (tp - e).abs());
+        let te = m[i + 1][0] as i64;
+        let mut res = None;
+        for (q, k) in m[i + 1..].iter().enumerate() {
+            let (o, h, l, c) = (k[1], k[2], k[3], k[4]);
+            if q > 0 && sd * (o - sl) <= 0.0 { res = Some((o, p.taker, 0)); break }
+            if (sd > 0.0 && l <= sl) || (sd < 0.0 && h >= sl) { res = Some((sl, p.taker, 0)); break }
+            if (sd > 0.0 && h > tp) || (sd < 0.0 && l < tp) { res = Some((tp, p.maker, 1)); break }
+            if k[0] as i64 - te >= DAY { res = Some((c, p.taker, 2)); break }
+        }
+        let Some((x, fx, oc)) = res else { continue };
+        let fee = p.taker + fx;
+        out.push(SrEv { day: te / DAY, net: sd * (x / e - 1.0) * 1e4 - fee, fee, sd, out: oc, rw, rv, da: sd * d, ca: sd * dn / vs });
+    }
+    out
+}
+fn srflow_selftest() {
+    let p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0, amb_opt: false };
+    let n = f64::NAN;
+    let lv = vec![sr_lv([n, 100.0, 95.0, n, 110.0, 115.0, n], "b1", p)];
+    // 61분 101 에서 쉼(거래량 1) · 정시 분 0 종가 99.8 < 99.9 (거래량 3, 매도 쏠림) → 분 1 시가 99.7 숏 · 분 2 저가 95 → 익절 95.0475
+    let mut m: Vec<[f64; 7]> = (0..61).map(|k| [(k as f64 - 61.0) * 60_000.0, 101.0, 101.0, 101.0, 101.0, 1.0, 0.5]).collect();
+    m.push([0.0, 101.0, 101.0, 99.7, 99.8, 3.0, 0.6]);
+    m.push([60_000.0, 99.7, 99.9, 99.5, 99.6, 1.0, 0.5]);
+    m.push([120_000.0, 99.6, 99.6, 95.0, 95.2, 1.0, 0.5]);
+    let ev = srf_events(&m, 0, &lv, 3_600_000, p);
+    assert!(ev.len() == 1 && ev[0].sd < 0.0 && ev[0].out == 1);
+    assert!((ev[0].net - (-(95.0 * 1.0005 / 99.7 - 1.0) * 1e4 - 7.0)).abs() < 1e-9);
+    assert!((ev[0].rv - 3.0).abs() < 1e-12 && (ev[0].da - 0.6).abs() < 1e-12); // d = (1.2−3)/3 = −0.6 → 숏 방향 +0.6
+    // 진입 분 고가 100.2 ≥ 손절 100.1 → 손절 100.1 (시가 진입 뒤라 애매함 없음)
+    m[62] = [60_000.0, 99.7, 100.2, 99.5, 99.6, 1.0, 0.5];
+    let ev2 = srf_events(&m, 0, &lv, 3_600_000, p);
+    assert!(ev2.len() == 1 && ev2[0].out == 0 && (ev2[0].net - (-(100.1 / 99.7 - 1.0) * 1e4 - 10.0)).abs() < 1e-9);
+}
+
+fn srflow(a: &[String]) {
+    let (bdir, mdir) = (&a[0], &a[1]);
+    let mut rng = Rng(0x13198a2e03707344);
+    let main_p = SrP { buf: 0.001, tpoff: 0.0005, maker: 2.0, taker: 5.0, amb_opt: false };
+    let t1 = day0(2026, 12, 7);
+    type Flt = (&'static str, fn(&SrEv) -> bool);
+    let flts: [Flt; 7] = [("무거르개", |_| true), ("**V** rv≥2", |e| e.rv >= 2.0), ("**C** 쏠림≥.2", |e| e.da >= 0.2), ("**VC**", |e| e.rv >= 2.0 && e.da >= 0.2),
+        ("보조 rv≥3", |e| e.rv >= 3.0), ("보조 쏠림≥.4", |e| e.da >= 0.4), ("보조 CVD15 돌파 방향", |e| e.ca > 0.0)];
+    let mut md = String::from("# S1·R1 돌파 확정 + 거래량·CVD 거르개 (사전등록 docs/prereg/sr_breakout_flowfilter_20261209.md)\n\n\
+        시간당 첫 1분 종가 돌파(레벨 0.1% 밖) → 다음 분 시가 시장가 · 손절 레벨 안 0.1% · 익절 다음 레벨 앞 · 24h · 사건별 독립 거래 · 시장 5bp·지정 2bp · 단위 bp/거래 · 위약 = 무거르개 사건에서 같은 건수 무작위 200\n\n");
+    let mut res: BTreeMap<(&str, usize), (f64, f64, f64)> = BTreeMap::new(); // (평균, p, 무작위 분위)
+    for sym in SYMS {
+        let m = load_mn::<7>(&format!("{mdir}/m1t_{sym}.txt"));
+        let h0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let nh = ((t1 - h0) / 3_600_000) as usize;
+        let lf = sr_levels(bdir, sym, h0, nh);
+        let days: Vec<i64> = (h0 / DAY..t1 / DAY).collect();
+        let row = |nm: &str, ev: &[SrEv], base: &[SrEv], rng: &mut Rng| -> (f64, f64, f64, String) {
+            if ev.len() < 20 { return (f64::NAN, f64::NAN, f64::NAN, format!("| {nm} | {} 건 — 너무 적음 |", ev.len())) }
+            let (mu, q, pv) = boot(&ev.iter().map(|e| (e.day, e.net)).collect::<Vec<_>>(), &days, rng);
+            let nf = ev.len() as f64;
+            let win = ev.iter().filter(|e| e.out == 1).count() as f64 / nf;
+            let rw = mean(&ev.iter().map(|e| e.rw).collect::<Vec<_>>());
+            let gross = mu + mean(&ev.iter().map(|e| e.fee).collect::<Vec<_>>());
+            let lg = mean(&ev.iter().filter(|e| e.sd > 0.0).map(|e| e.net).collect::<Vec<_>>());
+            let sh = mean(&ev.iter().filter(|e| e.sd < 0.0).map(|e| e.net).collect::<Vec<_>>());
+            let plq = if ev.len() < base.len() {
+                let pl: Vec<f64> = (0..200).map(|_| {
+                    let mut ix: Vec<usize> = (0..base.len()).collect();
+                    for k in 0..ev.len() { let r = k + rng.next(base.len() - k); ix.swap(k, r) }
+                    mean(&ix[..ev.len()].iter().map(|&k| base[k].net).collect::<Vec<_>>())
+                }).collect();
+                100.0 * pl.iter().filter(|v| **v < mu).count() as f64 / 200.0
+            } else { f64::NAN };
+            (mu, pv, plq, format!("| {nm} | {} | {mu:+.1} [{:+.1}, {:+.1}] · p {pv:.3} | {gross:+.1} | {:.1}% / {:.1}% | {lg:+.1} · {sh:+.1} | {plq:.1} |",
+                ev.len(), q[0], q[1], 100.0 * win, 100.0 * rw))
+        };
+        writeln!(md, "## {sym}\n").unwrap();
+        for (lab, mode, pp) in [("S1·R1 돌파 (주)", "b1", main_p), ("보조: S2·R2 돌파", "b2", main_p), ("보조: 손절 버퍼 0.2%", "b1", SrP { buf: 0.002, ..main_p }), ("보조: 손절 버퍼 0.3%", "b1", SrP { buf: 0.003, ..main_p })] {
+            let lv: Vec<[f64; 6]> = lf.iter().map(|&x| sr_lv(x, mode, pp)).collect();
+            let base = srf_events(&m, h0, &lv, t1, pp);
+            writeln!(md, "### {lab}\n\n| 거르개 | 건수 | 순익 [2.5, 97.5] · 양측 p | 비용 전 | 익절 적중 / 무작위 걸음 기대 | 롱 · 숏 | 무작위 같은 건수 분위 |\n|---|---|---|---|---|---|---|").unwrap();
+            let main = mode == "b1" && pp.buf == main_p.buf;
+            for (fi, (nm, f)) in flts.iter().enumerate() {
+                if !main && !(fi == 0 || fi == 3) { continue }
+                let ev: Vec<SrEv> = base.iter().copied().filter(|e| f(e)).collect();
+                let (mu, pv, plq, line) = row(nm, &ev, &base, &mut rng);
+                writeln!(md, "{line}").unwrap();
+                if main { res.insert((sym, fi), (mu, pv, plq)); }
+            }
+            if main {
+                let vc: Vec<&SrEv> = base.iter().filter(|e| e.rv >= 2.0 && e.da >= 0.2).collect();
+                write!(md, "\nVC 반기: ").unwrap();
+                for (nm, a0, a1) in [("24-H1", day0(2024, 1, 1), day0(2024, 7, 1)), ("24-H2", day0(2024, 7, 1), day0(2025, 1, 1)), ("25-H1", day0(2025, 1, 1), day0(2025, 7, 1)),
+                                     ("25-H2", day0(2025, 7, 1), day0(2026, 1, 1)), ("26-H1", day0(2026, 1, 1), day0(2026, 7, 1)), ("26-H2", day0(2026, 7, 1), t1)] {
+                    let w: Vec<f64> = vc.iter().filter(|e| e.day * DAY >= a0 && e.day * DAY < a1).map(|e| e.net).collect();
+                    if !w.is_empty() { write!(md, "{nm} {:+.1}({}) · ", mean(&w), w.len()).unwrap() }
+                }
+                md.push('\n');
+            }
+            md.push('\n');
+        }
+        eprintln!("{sym} 끝");
+    }
+    writeln!(md, "## 판정 (ETH 칸 · BTC 같은 부호 · 본페로니 p<.0167 · 무작위 ≥98.33분위)\n\n| 칸 | ETH 평균 · p · 분위 | BTC 평균 | 엄격 | 후보 |\n|---|---|---|---|---|").unwrap();
+    for fi in 1..4 {
+        let (e, b) = (res[&("ETHUSDT", fi)], res[&("BTCUSDT", fi)]);
+        let strict = e.0 > 0.0 && e.1 < 0.0167 && b.0 > 0.0 && e.2 >= 98.33;
+        let cand = e.0 > 0.0 && b.0 > 0.0 && e.2 >= 90.0;
+        writeln!(md, "| {} | {:+.1} · {:.3} · {:.1} | {:+.1} | {} | {} |", flts[fi].0, e.0, e.1, e.2, b.0, if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    std::fs::write(format!("{bdir}/zzentry_srflow.md"), &md).unwrap();
     println!("{md}");
 }
