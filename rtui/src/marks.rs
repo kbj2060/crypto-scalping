@@ -62,8 +62,9 @@ fn lv0(l: &[f64]) -> f64 { l.first().copied().filter(|x| !x.is_nan()).unwrap_or(
 /// 반지름 = 4·√(금액/문턱) 4~16px · 큰 것 먼저 그려 작은 것이 위 · 같은 칸 매수·매도는 겹쳐 그린다(반투명이라 둘 다 보임).
 pub const WHALE_K: f64 = 5.0;
 /// 12-10 칸 폭 맞춤: 화면 칸(row_size)이 넓을수록 한 칸에 모이는 체결이 늘어(SOXL 칸 ≈ 가격의 0.34% · ETH 0.16%) 문턱을 칸 폭에 비례해 올린다.
-/// 기준 2bp = 5종목 서버 4시간(12-10 01시) 봉당 버블 데스크톱 ETH 1.1 · BTC 1.9 · SOXL 1.2 · QQQ 0.1 · SPY 0.5(고치기 전 5.7 · 7.2 · 8.2 · 0.7 · 0.8)
-pub const WHALE_REF: f64 = 2e-4;
+/// 기준 5bp(12-10 사용자 «2bp 는 너무 줄였다 · 고치기 전 절반만»): 5종목 서버 4시간(12-10 01시 · 거래량 많은 날) 봉당 버블 데스크톱 ETH 3.2 · BTC 5.0 · SOXL 4.0 · QQQ 0.7 · SPY 0.8
+///   (고치기 전 5.7 · 7.2 · 8.2 · 0.7 · 0.8 · 2bp 1.1 · 1.9 · 1.2 · 0.1 · 0.5) · 휴대폰 ETH 1.9 · BTC 3.1 · SOXL 2.2
+pub const WHALE_REF: f64 = 5e-4;
 /// phone = 휴대폰 앱(봉 칸 ~10px): 반지름 2~7px(같은 문턱 · 데스크톱 크기는 그대로)
 pub fn whale(g: &Geo, candles: &[Candle], by_time: &BTreeMap<i64, &Vec<Vec<f64>>>, whale_min: f64, phone: bool) -> Vec<Prim> {
     if !(whale_min > 0.0) { return vec![]; }
@@ -109,7 +110,7 @@ mod tests {
         assert!((r - 8.0).abs() < 1e-9); // 4·√(2000/500)
         let Prim::Ring { r, .. } = whale(&g, &[c.clone()], &bt, 100.0, true)[1] else { panic!() };
         assert!((r - 4.0).abs() < 1e-9); // 휴대폰 = 2·√4
-        let wide = Geo { row_size: 0.08, ..g.clone() }; // 칸 폭 8bp = 기준 4배 → 문턱 $2,000: 합 $2,000 매수만 · 반지름 4
+        let wide = Geo { row_size: 0.2, ..g.clone() }; // 칸 폭 20bp = 기준 4배 → 문턱 $2,000: 합 $2,000 매수만 · 반지름 4
         let v = whale(&wide, &[c.clone()], &bt, 100.0, false);
         let Prim::Ring { r, .. } = v[1] else { panic!() };
         assert_eq!(v.len(), 2);
