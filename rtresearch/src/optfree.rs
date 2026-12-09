@@ -74,7 +74,7 @@ fn slope(x: &[f64], y: &[f64]) -> f64 {
 }
 pub(crate) fn ranks(v: &[f64]) -> Vec<f64> {
     let mut ix: Vec<usize> = (0..v.len()).collect();
-    ix.sort_by(|&a, &b| v[a].partial_cmp(&v[b]).unwrap());
+    ix.sort_by(|&a, &b| v[a].total_cmp(&v[b])); // NaN = 맨 뒤(전엔 panic) -- mfe4h 주식 σ48 결측
     let mut r = vec![0.0; v.len()];
     let mut i = 0;
     while i < ix.len() {

@@ -2905,7 +2905,7 @@ fn mfe_at(s: &S, t: usize) -> Option<(f64, f64)> {
     if t + 48 >= s.c.len() { return None }
     let (mut hi, mut lo) = (f64::MIN, f64::MAX);
     for k in t + 1..=t + 48 { if !(s.h[k].is_finite() && s.l[k].is_finite()) { return None } hi = hi.max(s.h[k]); lo = lo.min(s.l[k]) }
-    Some((hi / s.c[t] - 1.0, 1.0 - lo / s.c[t]))
+    Some(((hi / s.c[t] - 1.0).max(0.0), (1.0 - lo / s.c[t]).max(0.0))) // 0 아래 자름: 4시간 내내 고가 < 기준가면 ln(음수) = NaN → 그 달 예측 전부 NaN(주식에서 발생)
 }
 
 fn mfe4h(a: &[String]) {
@@ -2949,7 +2949,7 @@ fn mfe4h(a: &[String]) {
         }
         // m_mfeasym 사건(docs/prereg/mfe_rescore_all_20261209.md): 정시 · 이전 달까지 예측 비대칭 10·90% 분위 → 큰 쪽
         for &(t, a1, a2) in &oos {
-            if (s.t[t] / 300_000 + 1) % 12 != 0 { continue }
+            if (s.t[t] / 300_000) % 12 != 0 { continue } // 예측 행은 15분 간격(t%3) → 정시 시작 봉 · 결정 = 그 봉 마감(:05)
             let m0 = months.iter().find(|m| s.t[t] >= m.0 && s.t[t] < m.1).unwrap().0;
             let mut prior: Vec<f64> = oos.iter().filter(|o| s.t[o.0] < m0).map(|o| o.1 - o.2).collect();
             if prior.len() < 100 { continue }

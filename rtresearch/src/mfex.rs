@@ -78,7 +78,8 @@ fn metrics(raw: &str, sym: &str) -> [Vec<(i64, f64)>; 4] {
         zip_lines(&f, |l| {
             let w: Vec<&str> = l.split(',').collect();
             let Some(t) = ts_of(w[0]) else { return };
-            for (k, c) in [(0, 2), (1, 6), (2, 5), (3, 7)] { o[k].push((t, w[c].parse().unwrap_or(NAN))) }
+            // create_time X 행 = [X, X+5분) 구간 값(테이커 비로 실측 확인: 다음 5분 1분봉 비와 일치) → 알려지는 시각 X+5분
+            for (k, c) in [(0, 2), (1, 6), (2, 5), (3, 7)] { o[k].push((t + 5 * MIN, w[c].parse().unwrap_or(NAN))) }
         });
     }
     for s in &mut o { s.sort_by_key(|x| x.0) }
@@ -189,7 +190,7 @@ fn tick5(raw: &str, sym: &str) -> Vec<(i64, i8)> {
     let (mut p_long, mut p_short) = (false, false);
     let mut e100 = E::new(5, false);
     let (mut cnt, mut del, mut last_t, mut px) = (0usize, 0.0, 0i64, 0.0);
-    let (mut out, mut last_ev) = (vec![], [i64::MIN; 2]);
+    let (mut out, mut last_ev) = (vec![], [i64::MIN / 2; 2]); // MIN 이면 t − MIN 이 넘쳐 음수 → 영원히 안 걸림(첫 실행 0건)
     for f in files(&format!("{raw}/{sym}"), "-aggTrades-") {
         zip_lines(&f, |l| {
             let w: Vec<&str> = l.split(',').collect();
@@ -331,7 +332,7 @@ fn asset(sym: &str, five: &str, x: &str, raw: &str, ms: &BTreeMap<&str, M>, book
         let ch: Vec<(i64, f64)> = rows.windows(2).map(|w| (w[1].0, w[1].1 - w[0].1)).collect();
         put(sym, "x_dvol DVOL 1일 변화 분위 → 반대", decile(&ch, win, 20), -1);
     }
-    put(sym, "x_tick5 틱 차트 5개 정렬", tick5(raw, sym), 1);
+    if std::env::var("ZZ_NO_TICK").is_err() { put(sym, "x_tick5 틱 차트 5개 정렬", tick5(raw, sym), 1) }
 }
 
 pub fn run(a: &[String]) {
@@ -342,7 +343,7 @@ pub fn run(a: &[String]) {
     eprintln!("호가 {}", books.iter().map(|(s, b)| format!("{s} {}", b[0].len())).collect::<Vec<_>>().join(" · "));
     for sym in SYMS {
         if std::env::var("ZZ_ONLY").is_ok_and(|o| o != sym) { continue }
-        asset(sym, five, x, raw, &ms, &books);
+        if std::env::var("ZZ_TICK_ONLY").is_ok() { put(sym, "x_tick5 틱 차트 5개 정렬", tick5(raw, sym), 1) } else { asset(sym, five, x, raw, &ms, &books) }
         mflush();
         eprintln!("{sym} 끝");
     }
