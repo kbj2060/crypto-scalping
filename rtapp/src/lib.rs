@@ -21,7 +21,7 @@ pub fn pinch_wheel(zoom: f32) -> Option<Event> {
 }
 
 /// 서버 연결: 접착 + 마지막 500ms 박자(웹 접착의 setInterval(tick, 500))
-struct Live { glue: glue::Glue, at: f64, /** 주문 층용 계좌를 마지막으로 물은 시각 */ acct_at: f64 }
+struct Live { glue: glue::Glue, at: f64, /** 주문 층용 계좌를 마지막으로 물은 시각 */ acct_at: f64, /** 체결 번호 긴 대기(rtui feed::SeqWait · 12-10) */ seqw: rtui::feed::SeqWait }
 struct App { ph: phone::Phone, live: Option<Live>, shot: Option<String>, frames: u32, /** 지문을 기다리는 주문 방향 · 누른 시각 */ ask: Option<(&'static str, f64)>, /** PC 창·시험: 지문 대신(RTAPP_ORD 를 주고 띄웠을 때만 주문 층이 열린다) */ pc_ord: bool, /** 받은 새 판을 설치 화면에 못 넘겼다(칩 글) */ inst_fail: bool, /** 글 칸을 쓰는 동안 화면 키보드가 가진 글(지난 장) */ #[allow(dead_code)] ime: Option<String> }
 
 /// 화면 키보드의 글이 prev → cur 로 바뀌었을 때 글 칸에 줄 것: (지울 글자 수, 넣을 글). 한글 조합(ㅎ → 하 → 한)은 끝 글자가 바뀌므로 지우고 다시 넣는다
@@ -47,6 +47,7 @@ impl App {
         if let Some(sd) = self.ph.want_side.take() { if rtui::ord::on() { open(sd); } else { guard("ask"); self.ask = Some((sd, now)); } }
         // 주문 층은 계좌(주문 심볼·포지션·걸린 손절)를 봐야 열린다 -- 웹은 머리 칸이 10초마다 묻는다(feed.rs ACCT_POLL_MS) · 앱 풋프린트 탭엔 그 칸이 없어 켜진 동안 여기서
         // 계좌: 주문 층이 켜져 있으면 10초 · 아니면 20초(보유 종목 줄 -- 읽기만 · 계좌 탭도 잠금 없이 보는 값)
+        if let Some(u) = l.seqw.due(now) { l.glue.ord(vec![serde_json::json!({"Get": {"kind": "AcctSeq", "url": format!("{}{u}", l.glue.api())}})]); } // 체결이면 아래 계좌를 바로
         if now - l.acct_at >= if rtui::ord::on() { 10_000.0 } else { 20_000.0 } { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); }
         if let Some((sd, t0)) = self.ask {
             if now - t0 > 60_000.0 { self.ask = None; }
@@ -62,6 +63,7 @@ impl App {
         for ev in l.glue.poll() {
             match ev {
                 // 계좌를 못 받았으면 받아 둔 값을 지우지 않고 2초 뒤 다시(전엔 보유 줄·청산·관리 단추가 다음 20초 박자까지 사라졌다)
+                glue::Ev::Get { at: 0, kind, body } if kind == "AcctSeq" => if l.seqw.on(body.as_deref(), now) { l.acct_at = now; l.glue.ord(vec![serde_json::json!({"Get": {"kind": "Acct", "url": format!("{}/api/binance-account", l.glue.api())}})]); },
                 glue::Ev::Get { at: 0, kind, body: None } if kind == "Acct" => l.acct_at = l.acct_at.min(now - 18_000.0),
                 glue::Ev::Get { at, kind, body } => rtui::route(match at { 0 => &mut *main, 1..=3 => &mut side[at - 1], _ => &mut tabs[(at - 4).min(3)] }, &kind, body.as_deref(), now),
                 glue::Ev::Ws { at: 0, text } => main.feed.on_ws(&text, now),
@@ -237,7 +239,7 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     ctx.set_fonts(rtui::draw::fonts());
     rtui::draw::canvas_like(ctx);
     let cfg = phone_cfg();
-    let live = server.map(|c| Live { glue: glue::Glue::new(c, ctx.clone()), at: 0.0, acct_at: 0.0 });
+    let live = server.map(|c| Live { glue: glue::Glue::new(c, ctx.clone()), at: 0.0, acct_at: 0.0, seqw: Default::default() });
     let (chart, side, tabs, demo_now, x) = match &live { Some(l) => { let (m, s, t) = live_cards(l, cfg, &std::env::var("RTAPP_ASSET").unwrap_or("eth".into())); (m, Some(s), Some(t), 0.0, None) } None => { let (c, t, x) = demo_chart(cfg); (c, None, None, t, Some(x)) } };
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)

@@ -619,8 +619,8 @@ pub struct Events {
     pub clients: Mutex<Vec<tokio::sync::mpsc::Sender<Bytes>>>,
     /// (마지막 state 보기 · 마지막 tickers) -- 접속 즉시 보내는 첫 프레임의 원천
     pub latest: Mutex<(Value, Value)>,
-    /// rtorder /internal/acct 의 seq(마지막으로 읽은 값 · 못 읽으면 그대로)
-    pub acct_seq: Mutex<i64>,
+    /// rtorder /internal/acct 의 seq(마지막으로 읽은 값 · 못 읽으면 그대로) -- watch = /api/acct-seq 긴 대기가 바뀌는 순간 깨어난다(12-10)
+    pub acct_seq: tokio::sync::watch::Sender<i64>,
 }
 
 /// 원본 sse_state_view(1258): 화면이 읽는 세 블록만
@@ -675,17 +675,21 @@ impl Events {
         }
         latest.1 = Value::Object(tick);
         let payload = json!({"state": if changed { latest.0.clone() } else { Value::Null }, "tickers": latest.1, "assets": cfg.assets,
-                             "acct_seq": *self.acct_seq.lock().unwrap()}); // 원본 order_api.acct_seq() = rtorder /internal/acct 의 seq
+                             "acct_seq": *self.acct_seq.borrow()}); // 원본 order_api.acct_seq() = rtorder /internal/acct 의 seq
         rtbase::dumps(&payload, (",", ":"), false, None)
     }
 
-    /// 발행 루프: 1초마다 tick → 클라마다 칸 1개 큐(차 있으면 옛 것을 버리고 새 것)
+    /// 발행 루프: 1초마다 tick → 클라마다 칸 1개 큐(차 있으면 옛 것을 버리고 새 것) · 체결 번호는 0.2초마다 읽는다(12-10 손익절 체결 뒤 화면 선이 남던 것 -- /api/acct-seq)
     pub async fn run(self: Arc<Self>, cfg: Arc<Config>, live: Arc<Live>) {
         let mut last = None;
-        loop {
+        for n in 0u64.. {
             let c2 = cfg.clone();
             if let Ok(Some(seq)) = tokio::task::spawn_blocking(move || crate::order::acct_seq(&c2)).await {
-                *self.acct_seq.lock().unwrap() = seq;
+                self.acct_seq.send_if_modified(|v| std::mem::replace(v, seq) != seq);
+            }
+            if n % 5 != 0 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
             }
             let enc = self.tick(&cfg, &live, &mut last);
             let frame = Bytes::from(format!("data: {enc}\n\n"));
@@ -694,8 +698,18 @@ impl Events {
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => true, // ponytail: 원본은 옛 것을 버리고 새 것을 넣는다 -- 여기선 새 것을 버린다(다음 초에 다시 온다)
                 Err(_) => false,
             });
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    /// GET /api/acct-seq?after=N: 체결 번호가 N 과 달라지면 바로(아니면 15초에) {"seq": 지금 번호} -- 화면은 받자마자 계좌를 다시 묻고 또 건다.
+    /// 15초 = 웹 접착 fetch 20초 끊기·앱 ureq 20초 안쪽. after 없음·못 읽음 = 바로.
+    pub async fn acct_seq_wait(&self, after: Option<i64>) -> serde_json::Value {
+        let mut rx = self.acct_seq.subscribe();
+        if let Some(a) = after {
+            let _ = tokio::time::timeout(Duration::from_secs(15), rx.wait_for(|v| *v != a)).await;
+        }
+        json!({"seq": *rx.borrow()})
     }
 
     /// GET /api/events: 접속 즉시 {state, tickers, assets} · 그 뒤 발행 프레임 · 20초 조용하면 `: keepalive`
@@ -1322,5 +1336,22 @@ mod big_tests {
         assert_eq!(s.fp_big.get(&1200).map(|v| v.len()), Some(1));
         put_big(&mut s, &[BigRow(1, (1_200 + FP_KEEP * BAR_S) * 1000, 1.0, 1.0, false)]); // FP_KEEP 봉 앞은 버린다
         assert!(!s.fp_big.contains_key(&600) && s.fp_big.contains_key(&(1200 + FP_KEEP * BAR_S)));
+    }
+}
+
+#[cfg(test)]
+mod acct_seq_tests {
+    use super::*;
+    /// 다르면 바로 · 같으면 바뀌는 순간(15초 끝까지 안 기다림)
+    #[tokio::test]
+    async fn wait_returns_on_change() {
+        let ev = Arc::new(Events { clients: Mutex::new(vec![]), latest: Mutex::new((Value::Null, json!({}))), acct_seq: tokio::sync::watch::Sender::new(3) });
+        assert_eq!(ev.acct_seq_wait(None).await, json!({"seq": 3}));
+        assert_eq!(ev.acct_seq_wait(Some(2)).await, json!({"seq": 3}));
+        let e2 = ev.clone();
+        tokio::spawn(async move { tokio::time::sleep(Duration::from_millis(300)).await; e2.acct_seq.send_replace(4); });
+        let t0 = tokio::time::Instant::now();
+        assert_eq!(ev.acct_seq_wait(Some(3)).await, json!({"seq": 4}));
+        assert!((Duration::from_millis(300)..Duration::from_secs(2)).contains(&t0.elapsed()));
     }
 }

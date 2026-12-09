@@ -146,7 +146,27 @@ mod t {
         let gets: Vec<_> = f.out.iter().filter_map(|r| if let Req::Get { kind: Kind::Acct, url } = r { Some(url.as_str()) } else { None }).collect();
         assert_eq!(gets, ["/api/binance-account"; 2]);
         assert!(f.out.contains(&Req::WsOpen("/rt".into())) && f.out.contains(&Req::WsSend(r#"{"subscribe":[]}"#.into())));
-        assert!(!f.out.iter().any(|r| matches!(r, Req::Get { kind, .. } if *kind != Kind::Acct)));
+        assert!(!f.out.iter().any(|r| matches!(r, Req::Get { kind, .. } if *kind != Kind::Acct && *kind != Kind::AcctSeq)));
+        // 12-10 체결 번호 긴 대기: 답 기다리는 동안 하나만 · 첫 답은 기준 · 바뀌면 계좌를 바로 · 실패는 5초 쉼
+        let seqs = |f: &Feed| f.out.iter().filter_map(|r| if let Req::Get { kind: Kind::AcctSeq, url } = r { Some(url.clone()) } else { None }).collect::<Vec<_>>();
+        assert_eq!(seqs(&f), ["/api/acct-seq"]);
+        f.out.clear();
+        f.on_acct_seq(Some(r#"{"seq": 7}"#), 30_100.0);
+        assert!(f.out.is_empty());
+        f.tick(30_500.0, false, false);
+        assert_eq!(seqs(&f), ["/api/acct-seq?after=7"]);
+        f.out.clear();
+        f.on_acct_seq(Some(r#"{"seq": 8}"#), 31_000.0);
+        assert_eq!(f.out, vec![Req::Get { kind: Kind::Acct, url: "/api/binance-account".into() }]);
+        f.out.clear();
+        f.tick(31_500.0, false, false);
+        assert_eq!(seqs(&f), ["/api/acct-seq?after=8"]);
+        f.out.clear();
+        f.on_acct_seq(None, 32_000.0);
+        f.tick(36_000.0, false, false);
+        assert!(seqs(&f).is_empty());
+        f.tick(37_000.0, false, false);
+        assert_eq!(seqs(&f), ["/api/acct-seq?after=8"]);
         f.out.clear();
         f.on_ws(r#"{"s":"*","seq":5,"ex_ms":0,"rx_us":0,"tx_us":1,"type":"prices","rows":[["ethusdt",3000.5,1],["dogeusdt",1.0,1]]}"#, 0.0);
         f.on_ws(r#"{"s":"*","seq":6,"ex_ms":0,"rx_us":0,"tx_us":1,"type":"prices","rows":[["solusdt",150.0,1]]}"#, 0.0);

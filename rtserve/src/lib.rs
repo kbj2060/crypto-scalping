@@ -113,7 +113,7 @@ impl Config {
             write_lock: Arc::new(Mutex::new(())),
             timing_at: Arc::new(Mutex::new(None)),
             live: Arc::new(hub::Live::default()),
-            events: Arc::new(hub::Events { clients: Mutex::new(Vec::new()), latest: Mutex::new((serde_json::Value::Null, serde_json::json!({}))), acct_seq: Mutex::new(0) }),
+            events: Arc::new(hub::Events { clients: Mutex::new(Vec::new()), latest: Mutex::new((serde_json::Value::Null, serde_json::json!({}))), acct_seq: tokio::sync::watch::Sender::new(0) }),
             swr: Arc::new(swr::Swr::default()),
             rtorder: None,
             rest: String::new(), // 빈 값 = REST 꺼짐(모델 주소 · main 의 RTSERVE_REST 로 켠다)
@@ -812,6 +812,10 @@ pub async fn serve(listener: TcpListener, cfg: Config) -> std::io::Result<()> {
                     // SSE 둘은 끝나지 않는 응답 -- 블로킹 스레드로 보내지 않는다
                     if r.method == "GET" && r.path == "/api/events" {
                         return Ok(cfg.events.connect(&cfg));
+                    }
+                    if r.method == "GET" && r.path == "/api/acct-seq" {
+                        let v = cfg.events.acct_seq_wait(r.q("after").and_then(|a| a.parse().ok())).await;
+                        return Ok(to_hyper(Resp::json(&v)));
                     }
                     if r.method == "GET" && r.path == "/api/stream" {
                         return Ok(match hub::api_stream(cfg.clone(), cfg.live.clone(), &r) {
