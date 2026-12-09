@@ -38,6 +38,10 @@ pub struct Sym {
     pub fp1m: rtcore::proto::Fp1mView,
     /// 2026-11-29 호가 기울기 링(/api/tilt) -- (센 초, OBI-10, OBI-25, QI) · 최근 TILT_KEEP 개
     pub tilt: std::collections::VecDeque<(i64, f64, f64, Option<f64>)>,
+    /// 2026-12-10 풋프린트 «고래 주문 버블»: 코어 고래 주문(TickBars.big · 주문 하나 = 같은 가격 되묶음 · 명목 ≥ 고래 하한)을 첫 체결 봉별로 --
+    /// 봉 → [(가격, 수량, 매도)] · fp_big_next = 다음에 받을 번호. 코어 목록은 BIG_KEEP(2000 ≈ 6시간)뿐이라 여기서 FP_KEEP 봉(24시간)까지 든다.
+    pub fp_big: BTreeMap<i64, Vec<(f64, f64, bool)>>,
+    pub fp_big_next: i64,
 }
 
 /// 상황 카드 재료(코인마다 · 코어가 민 것) + 마지막 계산 결과. CTX.md «붙이는 쪽 사용법» 그대로.
@@ -125,6 +129,9 @@ impl Live {
                     put_micro(s, mc);
                 }
                 s.supply = Some(supply);
+                if let Some(t) = &tick {
+                    put_big(s, &t.big);
+                }
                 s.ticks = tick;
                 s.fp1m = Default::default();
                 if let Some(m) = fp1m {
@@ -153,6 +160,7 @@ impl Live {
             Event::TickBars(t) => {
                 let mut g = self.syms.lock().unwrap();
                 let s = g.entry(m.s.clone()).or_default();
+                put_big(s, &t.big);
                 match &mut s.ticks {
                     Some(o) => o.merge(t),
                     None => s.ticks = Some(t),
@@ -244,6 +252,24 @@ fn prune(s: &mut Supply1s) {
     s.okx_oi.retain(|r| r.0 > last_oi - SUPPLY_S - 5);
     let b = s.bybit_liq.last().map_or(0, |r| r.0);
     s.bybit_liq.retain(|r| r.0 > b - SUPPLY_S - 5);
+}
+
+/// 고래 주문을 봉별로 쌓는다(번호가 지난번보다 큰 것만 · 번호가 거꾸로 = 코어가 번호를 새로 시작 → 처음부터 받는다) · FP_KEEP 봉 앞은 버린다.
+/// ponytail: rtserve 를 다시 띄우면 코어 스냅숏의 최근 2000건(≈ 6시간)부터 -- 그 앞 봉은 버블 없음. 늘리려면 코어 BIG_KEEP.
+fn put_big(s: &mut Sym, rows: &[rtcore::proto::BigRow]) {
+    if rows.last().is_some_and(|r| r.0 + 1 < s.fp_big_next) {
+        s.fp_big_next = 0;
+    }
+    for r in rows {
+        if r.0 < s.fp_big_next {
+            continue;
+        }
+        s.fp_big.entry(r.1.div_euclid(1000).div_euclid(BAR_S) * BAR_S).or_default().push((r.2, r.3, r.4));
+        s.fp_big_next = r.0 + 1;
+    }
+    if let Some(&last) = s.fp_big.keys().next_back() {
+        s.fp_big = s.fp_big.split_off(&(last - (FP_KEEP - 1) * BAR_S));
+    }
 }
 
 /// proto.rs Footprint 받는 규칙: full 이면 통째로 · 칸은 가격으로 덮어쓰고 · dhl 통째로 · drop · barsExpected 넘으면 오래된 쪽부터
@@ -451,6 +477,12 @@ pub fn api_footprint(cfg: &Config, live: &Live, req: &Req) -> Resp {
             b.insert("levels".into(), Value::Array(levels));
             if let Some(d) = dhl {
                 b.insert("dhl".into(), json!([f(d[0]), f(d[1]), f(d[2])]));
+            }
+            // 2026-12-10 고래 주문 [가격, 명목 $, 매도 1/0] -- 화면이 «시장 고래 하한 × N» 으로 거른다(rtui marks::whale)
+            if let Some(v) = s.fp_big.get(t).filter(|v| !v.is_empty()) {
+                let dp = rtcore::footprint::spec(&sym).map_or(2, |x| x.1) as i32;
+                let k = 10f64.powi(dp);
+                b.insert("big".into(), Value::Array(v.iter().map(|&(px, q, sell)| json!([(px * k).round() / k, (px * q).round(), sell as u8])).collect()));
             }
             bars.push(Value::Object(b));
         }
@@ -1271,4 +1303,22 @@ pub fn api_situation(cfg: &Config, _: &Req) -> Resp {
         let vmb: Vec<(String, Value)> = cfg.flows().iter().map(|a| (a.to_string(), Value::Null)).collect(); // 원본 _coin_ctx 처음: vol_mult 키 없음 → None
         crate::ctx_x::situation_tick(None, 0, None, None, &s, &xin, &mut Default::default(), &vmb, None).0
     }))
+}
+
+#[cfg(test)]
+mod big_tests {
+    use super::*;
+    use rtcore::proto::BigRow;
+    #[test]
+    fn put_big_bars_numbers_and_reset() {
+        let mut s = Sym::default();
+        put_big(&mut s, &[BigRow(0, 600_500, 10.0, 2.0, false), BigRow(1, 899_999, 11.0, 3.0, true)]);
+        put_big(&mut s, &[BigRow(1, 899_999, 11.0, 3.0, true), BigRow(2, 900_000, 12.0, 1.0, false)]); // 겹친 번호는 건너뛴다
+        assert_eq!(s.fp_big.get(&600).map(|v| v.len()), Some(2));
+        assert_eq!(s.fp_big.get(&900), Some(&vec![(12.0, 1.0, false)]));
+        put_big(&mut s, &[BigRow(0, 1_200_000, 13.0, 1.0, true)]); // 번호가 거꾸로 = 코어가 새로 시작
+        assert_eq!(s.fp_big.get(&1200).map(|v| v.len()), Some(1));
+        put_big(&mut s, &[BigRow(1, (1_200 + FP_KEEP * BAR_S) * 1000, 1.0, 1.0, false)]); // FP_KEEP 봉 앞은 버린다
+        assert!(!s.fp_big.contains_key(&600) && s.fp_big.contains_key(&(1200 + FP_KEEP * BAR_S)));
+    }
 }
