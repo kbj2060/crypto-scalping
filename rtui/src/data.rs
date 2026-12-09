@@ -26,6 +26,9 @@ pub struct FpBar {
     /// 봉 안 누적 델타 [최저, 최고, 마감](서버 1초 체결 순서 -- 레인 꼬리)
     #[serde(default)]
     pub dhl: Option<Vec<f64>>,
+    /// 2026-12-10 고래 주문 [가격, 명목 $, 매도 1/0](rtserve hub put_big · 주문 하나 = 같은 가격 되묶음 · ≥ 고래 하한) -- 고래 버블(marks::whale)
+    #[serde(default)]
+    pub big: Vec<Vec<f64>>,
 }
 
 #[derive(Deserialize)]

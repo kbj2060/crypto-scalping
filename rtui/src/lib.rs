@@ -423,6 +423,9 @@ impl Chart {
         if let Some((tm, lv)) = &merged { by5.insert(*tm, lv); }
         let tf_cells = if k > 1 { Some(view::tf_levels(&by5, bucket, k)) } else { None };
         let by_time = match &tf_cells { Some(m) => m.iter().map(|(t, v)| (*t, v)).collect(), None => by5 };
+        // 고래 주문(서버 봉별 · tf 봉으로 묶음) -- 1분봉 칸 보기는 없음(ponytail: 주문이 5분봉 단위로만 온다)
+        let mut big: HashMap<i64, Vec<[f64; 3]>> = HashMap::new();
+        if m1.is_none() { for b in &bars { for o in b.big.iter().filter(|o| o.len() >= 3) { big.entry(if k > 1 { view::tft(k, b.time) } else { b.time }).or_default().push([o[0], o[1], o[2]]); } } }
         let win = fp::Win { edge: self.view.edge(&full), panned: self.view.panned(), pan_y: self.view.pan_y };
         // 레인·OI 는 보이는 봉 시각으로만 찾는다(lane::rows · marks::liq) -- 그 시각 범위 밖 봉은 넣지 않는다(찾는 값 그대로)
         let (t0, t1) = fp::visible(full.len(), self.cfg.window, win.edge).map_or((1, 0), |(s0, s1)| full[s0..s1].iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.time), a.1.max(c.time))));
@@ -442,7 +445,7 @@ impl Chart {
         let liq = if m1.is_some() { &none } else { liq_by(&mut self.liq_by, &self.feed, k) }; // 8524 청산 원 = 5분 원천 -- 1m 에선 끔
         // 8757 oiBars: 풋프린트 차트 · 흐름 코인 · 1m 아님 -- tfOi(weekJoin) · 같은 시각이면 뒤 것(new Map)
         let oi: HashMap<i64, [f64; 2]> = if m1.is_some() { HashMap::new() } else { view::tf_oi(&self.feed.oi_full(), k as i64).iter().map(|b| (b[0] as i64, [b[1], b[2]])).filter(|b| vis(b.0)).collect() };
-        let inp = fp::Input { full: &full, bucket, by_time, lane, oi, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq, pill_w: &pill_w, whale_min: self.feed.fp.as_ref().map_or(0.0, |f| f.whale_min_usd) };
+        let inp = fp::Input { full: &full, bucket, by_time, lane, oi, current: or_close(self.feed.price), shown: or_close(self.feed.shown), liq, pill_w: &pill_w, whale_min: self.feed.fp.as_ref().map_or(0.0, |f| f.whale_min_usd), big: &big };
 
         let p = ui.painter();
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }

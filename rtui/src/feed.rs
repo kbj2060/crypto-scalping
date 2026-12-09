@@ -436,7 +436,7 @@ impl Feed {
         self.holes = p.holes;
         if p.full { self.fp_bars.clear(); }
         for b in p.bars {
-            let e = self.fp_bars.entry(b.time).or_insert_with(|| FpBar { time: b.time, levels: vec![], dhl: None });
+            let e = self.fp_bars.entry(b.time).or_insert_with(|| FpBar { time: b.time, levels: vec![], dhl: None, big: vec![] });
             for l in b.levels {
                 match e.levels.iter_mut().find(|x| x[0] == l[0]) { Some(x) => *x = l, None => e.levels.push(l) }
             }
@@ -707,7 +707,7 @@ mod t {
         assert_eq!((round_half_even(3490.5), round_half_even(3491.5), round_half_even(3490.25)), (3490, 3492, 3490));
         let mut f = Feed::new("eth", "ETHUSDT", Source::Poll, Urls::default(), false);
         f.fp = Some(Footprint { bucket: 0.5, ..Default::default() });
-        f.fp_bars.insert(600, FpBar { time: 600, levels: vec![vec![1.0, 9.0, 9.0, 0.0, 0.0, 0.0, 0.0]], dhl: None });
+        f.fp_bars.insert(600, FpBar { time: 600, levels: vec![vec![1.0, 9.0, 9.0, 0.0, 0.0, 0.0, 0.0]], dhl: None, big: vec![] });
         // 봉 중간에 붙음(since > 봉 시작) → 서버 값 유지
         f.live_add(1.0, 1.0, 650_000.0, false, Some(1));
         assert_eq!(f.for_chart(false).unwrap().1, None);
@@ -718,7 +718,7 @@ mod t {
         assert_eq!(f.for_chart(false).unwrap().1, Some((600, vec![vec![1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0]])));
         // 밀기: 칸 단위로 덮어쓰고 안 실린 칸은 그대로
         f.apply_push(Push { full: false, bucket: 0.5, bar_seconds: 300.0, bars_expected: 144, ready: true, retail_max_usd: 0.0, whale_min_usd: 0.0,
-                            bars: vec![FpBar { time: 600, levels: vec![vec![1.5, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]], dhl: None }], drop: vec![], holes: vec![] });
+                            bars: vec![FpBar { time: 600, levels: vec![vec![1.5, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]], dhl: None, big: vec![] }], drop: vec![], holes: vec![] });
         assert_eq!(f.fp_bars[&600].levels.len(), 2);
     }
     #[test]
