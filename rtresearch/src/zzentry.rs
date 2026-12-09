@@ -411,12 +411,20 @@ pub fn run_cli(a: &[String]) {
         Some("sr1") => sr1(&a[1..]),
         Some("srflow") => srflow(&a[1..]),
         Some("mfe4h") => mfe4h(&a[1..]),
+        Some("mfeall") => mfeall(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
 
 /// rtui zz.rs 시험과 같은 값 + 확정 봉 · 진입은 확정 봉 다음 · 봉 더하기 불변
 pub fn selftest() {
+    { // mfe_m1: known = 분 1 시작 · 기준 = 분 0 종가 100 · 240분 안 고가 102 · 저가 99 → (2%, 1%) · 기준가 주면 그 값 · 241번째 분은 안 셈
+      let mut m: Vec<[f64; 5]> = (0..300).map(|k| [k as f64 * 60_000.0, 100.0, 100.5, 99.5, 100.0]).collect();
+      m[10][2] = 102.0; m[50][3] = 99.0; m[241][2] = 200.0;
+      let (a, b) = mfe_m1(&m, 60_000, f64::NAN).unwrap();
+      assert!((a - 0.02).abs() < 1e-12 && (b - 0.01).abs() < 1e-12);
+      let (a2, _) = mfe_m1(&m, 60_000, 101.0).unwrap();
+      assert!((a2 - (102.0 / 101.0 - 1.0)).abs() < 1e-12 && mfe_m1(&m, 90_000, f64::NAN).is_none()); }
     sr1_selftest();
     { // mfe_at: 봉 0 종가 100 · 봉 10 고가 103 · 봉 20 저가 98 → MFE_L 3% · MFE_S 2% · 봉 0 자기 고저는 안 셈
       let z = |v: f64| vec![v; 49];
@@ -1788,6 +1796,10 @@ fn flow4(a: &[String]) {
         writeln!(md, "## {sym}\n").unwrap();
         for (cn, sig, ex, main) in fl_cells(&fl) {
             if sym == "ETHUSDT" && main { names.push(cn.to_string()) }
+            mcell(sym, &format!("flow4:{cn}"));
+            let te = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+            for &(t, sd) in &sig { if s.t[t] >= te { mark(s.t[t] + 300_000, sd, f64::NAN) } }
+            mcell_off();
             if std::env::var("ZZ_ONLY").is_ok_and(|o| !o.split(';').any(|x| x == cn)) { continue }
             let tr: Vec<(usize, f64, f64, Option<f64>, usize)> = sig.iter().filter_map(|&(t, sd)| fl_trade(&fl, t, sd, ex).map(|(v, c, h)| (t, sd, v, c, h))).collect();
             let rows: Vec<(usize, f64, f64, Option<f64>)> = tr.iter().map(|t| (t.0, t.1, t.2, t.3)).collect();
@@ -1830,6 +1842,7 @@ fn flow4(a: &[String]) {
         }
         writeln!(md).unwrap();
     }
+    mflush();
     let out = if hold { "zzentry_flow4_holdout.md" } else if std::env::var("ZZ_ETF").is_ok() { "zzentry_flow4_etf.md" } else { "zzentry_flow4.md" };
     if hold || std::env::var("ZZ_ONLY").is_ok() { std::fs::write(format!("{dir}/{out}"), &md).unwrap(); print!("{md}"); return }
     let mut ps: Vec<(usize, f64)> = names.iter().enumerate().map(|(j, c)| (j, res[&("ETHUSDT", c.clone())].2)).map(|(j, p)| (j, if p.is_finite() { p } else { 1.0 })).collect();
@@ -2165,10 +2178,13 @@ fn flowml(a: &[String]) {
             vs.sort_by(f64::total_cmp);
             let (q10, q90) = (vs[vs.len() / 10], vs[vs.len() * 9 / 10]);
             let (mut tr, mut lg, mut sh) = (vec![], vec![], vec![]);
+            mcell(sym, &format!("flowml:h{h}"));
             for (i, &t) in ite.iter().enumerate() {
                 let side = if full.4[i] >= q90 { 1.0 } else if full.4[i] <= q10 { -1.0 } else { continue };
+                mark(s.t[t] + 300_000, side, f64::NAN);
                 if let Some((net, _, _)) = fl_trade(&fl, t, side, FX::Hold(h)) { tr.push((dte[i], net)); if side > 0.0 { lg.push(net) } else { sh.push(net) } }
             }
+            mcell_off();
             let mut ud = dte.clone(); ud.dedup();
             let (tm, tq, tp) = boot(&tr, &ud, &mut rng);
             // 10분위 평균 수익(bp)
@@ -2218,6 +2234,7 @@ fn flowml(a: &[String]) {
             x[0], x[1], x[2], x[3], y[0], y[2], x[6], if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" },
             x[4], x[5], if h3[k] { "Holm 통과" } else { "✗" }, x[7], x[8], y[7], if tstrict { "**통과**" } else if tcand { "후보" } else { "✗" }).unwrap();
     }
+    mflush();
     std::fs::write(format!("{dir}/zzentry_flowml.md"), &md).unwrap();
     println!("{md}");
 }
@@ -2341,6 +2358,9 @@ fn dir4h(a: &[String]) {
             prior.sort_by(f64::total_cmp);
             let (q10, q90) = (prior[prior.len() / 10], prior[prior.len() * 9 / 10]);
             let side = if p >= q90 { 1.0 } else if p <= q10 { -1.0 } else { continue };
+            mcell(sym, "dir4h");
+            mark(s.t[t] + 300_000, side, f64::NAN);
+            mcell_off();
             let (Some(a), Some(l), Some(sv)) = (fl_trade(me, t, side, FX::Hold(48)), fl_trade(me, t, 1.0, FX::Hold(48)), fl_trade(me, t, -1.0, FX::Hold(48))) else { continue };
             tr_net.push((s.t[t] / DAY, a.0));
             if let Some(c) = a.1 { tr_c.push(c) }
@@ -2392,6 +2412,7 @@ fn dir4h(a: &[String]) {
         e[0], e[1], e[3], b[0], if pred_strict { "**엄격 통과**" } else { "✗" },
         e[4], e[5], e[6], e[8], e[9], e[10], b[4], if trade_strict { "**엄격 통과**" } else { "✗" },
         e[11], b[11], if trade_cand { "○ 후보" } else { "✗" }).unwrap();
+    mflush();
     std::fs::write(format!("{dir}/zzentry_dir4h.md"), &md).unwrap();
     println!("{md}");
 }
@@ -2415,6 +2436,7 @@ fn rev_trades(fl: &Fl, k: usize, q: f64, t0: i64) -> Vec<(i64, f64, Option<f64>,
             let (lo, hi) = (v[((v.len() - 1) as f64 * q) as usize], v[((v.len() - 1) as f64 * (1.0 - q)).ceil() as usize]);
             let side = if z >= hi { -1.0 } else if z <= lo { 1.0 } else { 0.0 };
             if side != 0.0 {
+                mark(s.t[t] + 300_000, side, f64::NAN);
                 if let (Some(a), Some(l), Some(sv)) = (fl_trade(fl, t, side, FX::Hold(48)), fl_trade(fl, t, 1.0, FX::Hold(48)), fl_trade(fl, t, -1.0, FX::Hold(48))) {
                     out.push((s.t[t] / DAY, a.0, a.1, l.0, sv.0, side));
                 }
@@ -2439,7 +2461,9 @@ fn rev4h(a: &[String]) {
         let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
         let (d0, d1) = (day0(2025, 8, 1), day0(2026, 12, 7));
         for (vn, k, q) in [("주 4시간·10%", 48usize, 0.10), ("보조 4시간·5%", 48, 0.05), ("보조 4시간·20%", 48, 0.20), ("보조 1일·10%", 288, 0.10)] {
+            if vn.starts_with('주') { mcell(sym, "rev4h") }
             let tr = rev_trades(&fl, k, q, t0);
+            mcell_off();
             for (pn, a0, a1) in [("보류", t0, d0), ("발견", d0, d1)] {
                 let w: Vec<_> = tr.iter().filter(|v| v.0 * DAY >= a0 && v.0 * DAY < a1).collect();
                 if w.is_empty() { continue }
@@ -2474,6 +2498,7 @@ fn rev4h(a: &[String]) {
         | 10bp 순익 [2.5%, 97.5%] | {:+.1} [{:+.1}, {:+.1}] | {:+.1} |\n| 규칙−롱 · 규칙−숏 | {:+.1} · {:+.1} | {:+.1} · {:+.1} |\n| 무작위 분위 | {:.1} | {:.1} |\n| 지정가 | {:+.1} | {:+.1} |\n\n\
         **엄격: {}** · **후보: {}**\n",
         e[0], e[1], e[2], b[0], e[3], e[4], b[3], b[4], e[5], b[5], e[6], b[6], if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    mflush();
     std::fs::write(format!("{dir}/zzentry_rev4h.md"), &md).unwrap();
     println!("{md}");
 }
@@ -2557,6 +2582,7 @@ fn sr_sim(m1: &[[f64; 5]], h0: i64, lv: &[[f64; 6]], t1: i64, p: SrP, brk: bool)
         let rw = (e - sl).abs() / ((e - sl).abs() + (tp - e).abs());
         // 진입 분에 손절가도 닿으면 손절(나쁜 쪽, 결과 3) · 진입가가 이미 손절가 너머면 진입가
         let amb = if p.amb_opt { sd * (c - sl) <= 0.0 } else { (sd > 0.0 && l <= sl) || (sd < 0.0 && h >= sl) };
+        mark(t + 60_000, sd, e);
         if amb { let x = if sd * (e - sl) <= 0.0 { e } else { sl }; out.push((t / DAY, fin(sd, e, x, p.taker), sd, 3, rw)); continue }
         pos = Some((sd, e, sl, tp, t));
     }
@@ -2657,7 +2683,9 @@ fn sr1(a: &[String]) {
             (m, q, p, format!("{} | 익절 {:.1}% (무작위 걸음 기대 {:.1}%) · 시간 {}{e3} | 누적 {:+.1}% · 최대 낙폭 {:.1}% | 롱 {} {:+.1} · 숏 {} {:+.1}",
                 tr.len(), 100.0 * win, 100.0 * rw, tm, 100.0 * (eq - 1.0), 100.0 * dd, lg.len(), mean(&lg), sh.len(), mean(&sh)))
         };
+        mcell(sym, &format!("sr:{out}"));
         let tr = sr_sim(&m1, h0, &lv, t1, main_p, brk);
+        mcell_off();
         let (m, q, p, txt) = summary(&tr, &mut rng);
         // 위약: 거리만 다른 정시에서 빌린 가짜 레벨
         let idx: Vec<usize> = (0..nh).filter(|&j| ok1(&lv_full[j])).collect();
@@ -2701,6 +2729,7 @@ fn sr1(a: &[String]) {
     let cand = e[0] > 0.0 && b[0] > 0.0 && e[3] >= 90.0;
     writeln!(md, "## 판정 (ETH · BTC 재현 조건)\n\n| | ETH | BTC |\n|---|---|---|\n| 평균 bp [2.5, 97.5] | {:+.1} [{:+.1}, {:+.1}] | {:+.1} [{:+.1}, {:+.1}] |\n| 위약 분위 | {:.1} | {:.1} |\n\n**엄격: {}** · **후보: {}**",
         e[0], e[1], e[2], b[0], b[1], b[2], e[3], b[3], if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    mflush();
     std::fs::write(format!("{bdir}/zzentry_{out}.md"), &md).unwrap();
     println!("{md}");
 }
@@ -2708,7 +2737,7 @@ fn sr1(a: &[String]) {
 // ── srflow: 돌파 확정 + 거래량·CVD 거르개 (docs/prereg/sr_breakout_flowfilter_20261209.md) ──
 /// 돌파 사건 하나 = 독립 거래
 #[derive(Clone, Copy)]
-struct SrEv { day: i64, net: f64, fee: f64, sd: f64, out: u8, rw: f64, rv: f64, da: f64, ca: f64 }
+struct SrEv { day: i64, net: f64, fee: f64, sd: f64, out: u8, rw: f64, rv: f64, da: f64, ca: f64, te: i64, e: f64 }
 /// m = 1분봉 [t o h l c v 매수체결] · lv = sr_lv(.., "b1"|"b2", ..) · 시간당 첫 종가 돌파 → 다음 분 시가 진입
 fn srf_events(m: &[[f64; 7]], h0: i64, lv: &[[f64; 6]], t1: i64, p: SrP) -> Vec<SrEv> {
     let mut out = vec![];
@@ -2750,7 +2779,7 @@ fn srf_events(m: &[[f64; 7]], h0: i64, lv: &[[f64; 6]], t1: i64, p: SrP) -> Vec<
         }
         let Some((x, fx, oc)) = res else { continue };
         let fee = p.taker + fx;
-        out.push(SrEv { day: te / DAY, net: sd * (x / e - 1.0) * 1e4 - fee, fee, sd, out: oc, rw, rv, da: sd * d, ca: sd * dn / vs });
+        out.push(SrEv { day: te / DAY, net: sd * (x / e - 1.0) * 1e4 - fee, fee, sd, out: oc, rw, rv, da: sd * d, ca: sd * dn / vs, te, e });
     }
     out
 }
@@ -2819,6 +2848,7 @@ fn srflow(a: &[String]) {
             for (fi, (nm, f)) in flts.iter().enumerate() {
                 if !main && !(fi == 0 || fi == 3) { continue }
                 let ev: Vec<SrEv> = base.iter().copied().filter(|e| f(e)).collect();
+                if main && fi < 4 { mcell(sym, &format!("srflow:{}", nm.replace("**", ""))); for e in &ev { mark(e.te, e.sd, e.e) } mcell_off() }
                 let (mu, pv, plq, line) = row(nm, &ev, &base, &mut rng);
                 writeln!(md, "{line}").unwrap();
                 if main { res.insert((sym, fi), (mu, pv, plq)); }
@@ -2844,6 +2874,7 @@ fn srflow(a: &[String]) {
         let cand = e.0 > 0.0 && b.0 > 0.0 && e.2 >= 90.0;
         writeln!(md, "| {} | {:+.1} · {:.3} · {:.1} | {:+.1} | {} | {} |", flts[fi].0, e.0, e.1, e.2, b.0, if strict { "통과" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
+    mflush();
     std::fs::write(format!("{bdir}/zzentry_srflow.md"), &md).unwrap();
     println!("{md}");
 }
@@ -2952,5 +2983,91 @@ fn mfe4h(a: &[String]) {
         | P1 비대칭 | {:+.4} [5% {:+.4}] · 위약 {:.0} | {:+.4} | {} |\n| P2 크기(σ48 위) | {:+.4} [5% {:+.4}] · 위약 {:.0} | {:+.4} | {} |",
         e[0], e[1], e[3], b[0], g(p1), e[4], e[5], e[7], b[4], g(p2)).unwrap();
     std::fs::write(format!("{dir}/zzentry_mfe4h.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── MFE 재채점 (docs/prereg/mfe_rescore_session_20261209.md) ──
+// ponytail: 사건 내보내기는 thread_local 통 -- 각 연구 서명을 안 바꾸려고. ZZ_MFE_DUMP 없으면 아무것도 안 쌓음.
+thread_local! {
+    static MCELL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static MBUF: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+pub(crate) fn mcell(sym: &str, cell: &str) { if std::env::var("ZZ_MFE_DUMP").is_ok() { MCELL.with(|c| *c.borrow_mut() = Some(format!("{sym}\t{cell}"))) } }
+pub(crate) fn mcell_off() { MCELL.with(|c| *c.borrow_mut() = None) }
+/// 결정 시각 known(ms · 그때까지 마감된 봉만 씀) · 방향 · 기준가(NaN = known 직전 1분 종가)
+pub(crate) fn mark(known: i64, side: f64, rf: f64) {
+    MCELL.with(|c| if let Some(k) = c.borrow().as_ref() { MBUF.with(|b| b.borrow_mut().push(format!("{k}\t{known}\t{side}\t{rf}"))) })
+}
+pub(crate) fn mflush() {
+    let Ok(p) = std::env::var("ZZ_MFE_DUMP") else { return };
+    use std::io::Write as _;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
+    MBUF.with(|b| { for l in b.borrow_mut().drain(..) { writeln!(f, "{l}").unwrap() } });
+}
+/// (MFE_L, MFE_S) 240분 · m = 1분봉 [t o h l c] · 없으면 None
+fn mfe_m1(m: &[[f64; 5]], known: i64, rf: f64) -> Option<(f64, f64)> {
+    let i = m.partition_point(|x| (x[0] as i64) < known);
+    if i == 0 || i + 240 > m.len() || m[i][0] as i64 != known || m[i + 239][0] as i64 - known > 300 * 60_000 { return None }
+    let r = if rf.is_finite() { rf } else { m[i - 1][4] };
+    let (hi, lo) = m[i..i + 240].iter().fold((f64::MIN, f64::MAX), |a, x| (a.0.max(x[2]), a.1.min(x[3])));
+    Some(((hi / r - 1.0).max(0.0), (1.0 - lo / r).max(0.0)))
+}
+fn mfeall(a: &[String]) {
+    let mdir = &a[0];
+    let mut rng = Rng(0x082efa98ec4e6c89);
+    let m: HashMap<&str, Vec<[f64; 5]>> = SYMS.iter().map(|&s| (s, load_m1(&format!("{mdir}/m1l_{s}.txt")))).collect();
+    // (칸, 자산) → [(날, A, A_롱, MFE 신호, MFE 반대)]
+    let mut cells: BTreeMap<(String, String), Vec<(i64, f64, f64, f64, f64)>> = BTreeMap::new();
+    let lnm = |v: f64| (v + 1e-4).ln();
+    for f in &a[1..] {
+        for l in std::fs::read_to_string(f).unwrap().lines() {
+            let w: Vec<&str> = l.split('\t').collect();
+            let (sym, cell, known, side, rf) = (w[0], w[1], w[2].parse::<i64>().unwrap(), w[3].parse::<f64>().unwrap(), w[4].parse::<f64>().unwrap());
+            let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+            if known < t0 { continue }
+            let Some((ml, ms)) = mfe_m1(&m[sym], known, rf) else { continue };
+            let al = lnm(ml) - lnm(ms);
+            let (fs, fo) = if side > 0.0 { (ml, ms) } else { (ms, ml) };
+            cells.entry((cell.to_string(), sym.to_string())).or_default().push((known / DAY, side * al, al, fs * 1e4, fo * 1e4));
+        }
+    }
+    // 칸 통계: 날 블록 재표집 → (평균 A, 10% 하한, 단측 p, 평균 A_롱, MFE 신호, MFE 반대, 건수)
+    let stat = |v: &[(i64, f64, f64, f64, f64)], rng: &mut Rng| -> [f64; 7] {
+        let mut by: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+        for r in v { let e = by.entry(r.0).or_default(); e.0 += r.1; e.1 += 1.0 }
+        let d: Vec<(f64, f64)> = by.into_values().collect();
+        let mut st: Vec<f64> = (0..NB).map(|_| { let (mut a, mut n) = (0.0, 0.0); for _ in 0..d.len() { let x = d[rng.next(d.len())]; a += x.0; n += x.1 } a / n }).collect();
+        st.sort_by(f64::total_cmp);
+        let col = |k: usize| mean(&v.iter().map(|r| [r.1, r.2, r.3, r.4][k]).collect::<Vec<_>>());
+        [col(0), st[NB / 10], st.iter().filter(|x| **x <= 0.0).count() as f64 / NB as f64, col(1), col(2), col(3), v.len() as f64]
+    };
+    let names: Vec<String> = cells.keys().map(|k| k.0.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let mut r: HashMap<(String, &str), [f64; 7]> = HashMap::new();
+    for nm in &names { for sym in SYMS { if let Some(v) = cells.get(&(nm.clone(), sym.to_string())) { if v.len() >= 30 { r.insert((nm.clone(), sym), stat(v, &mut rng)); } } } }
+    // Holm: 주 자산 = ETH 칸이 있으면 ETH, 없으면 BTC
+    let prim = |nm: &String| if r.contains_key(&(nm.clone(), "ETHUSDT")) { "ETHUSDT" } else { "BTCUSDT" };
+    let mut ps: Vec<(usize, f64)> = names.iter().enumerate().filter_map(|(j, nm)| r.get(&(nm.clone(), prim(nm))).map(|x| (j, x[2]))).collect();
+    ps.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut holm = vec![false; names.len()];
+    let nf = ps.len();
+    for (j, (k, p)) in ps.iter().enumerate() { if *p <= 0.10 / (nf - j) as f64 { holm[*k] = true } else { break } }
+    let mut md = format!("# 이번 세션 매매 규칙 → 4시간 MFE 재채점 (사전등록 docs/prereg/mfe_rescore_session_20261209.md)\n\n\
+        A = ln(MFE 신호 방향+1bp) − ln(MFE 반대+1bp) · 평균 A [10% 하한] · 단측 p · Holm {nf}칸 α .10 · A_롱 = 같은 사건 항상 롱 · MFE bp\n\n\
+        | 칸 | 주 자산 | 건수 | 평균 A [10%] · p | A_롱 | MFE 신호 / 반대 bp | 다른 자산 평균 A (건수) | Holm | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    let (mut ns, mut nc) = (0, 0);
+    for (j, nm) in names.iter().enumerate() {
+        let ps_ = prim(nm);
+        let Some(e) = r.get(&(nm.clone(), ps_)) else { continue };
+        let os = if ps_ == "ETHUSDT" { "BTCUSDT" } else { "ETHUSDT" };
+        let o = r.get(&(nm.clone(), os));
+        let osame = o.is_some_and(|o| o[0] * e[0] > 0.0);
+        let strict = holm[j] && e[0] > 0.0 && e[0] > e[3].abs() && (osame || o.is_none());
+        let cand = e[2] < 0.10 && e[0] > 0.0 && (osame || o.is_none());
+        ns += strict as usize; nc += cand as usize;
+        writeln!(md, "| {nm} | {} | {:.0} | {:+.4} [{:+.4}] · {:.3} | {:+.4} | {:.1} / {:.1} | {} | {} | {} | {} |", &ps_[..3], e[6], e[0], e[1], e[2], e[3], e[4], e[5],
+            o.map_or("—".into(), |o| format!("{:+.4} ({:.0})", o[0], o[6])), if holm[j] { "생존" } else { "—" }, if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+    }
+    writeln!(md, "\n엄격 {ns} · 후보 {nc} / {nf}칸 (단측 .10 우연 후보 기대 ≈ {:.1})", nf as f64 * 0.10).unwrap();
+    std::fs::write(format!("{mdir}/mfe_rescore.md"), &md).unwrap();
     println!("{md}");
 }

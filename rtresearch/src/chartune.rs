@@ -403,7 +403,8 @@ pub fn run(a: &[String]) {
     match a.first().map(String::as_str) {
         Some("kbuild") => return kbuild(&a[1], &a[2]),
         Some("run") => {}
-        _ => { eprintln!("chartune kbuild <폴더> <심볼> | chartune run <폴더> [심볼…]"); return }
+        Some("sigdump") => return sigdump(&a[1], &a[2]),
+        _ => { eprintln!("chartune kbuild <폴더> <심볼> | chartune run <폴더> [심볼…] | chartune sigdump <폴더> <params>"); return }
     }
     let dir = &a[1];
     let syms: Vec<&str> = if a.len() > 2 { a[2..].iter().map(String::as_str).collect() } else { vec!["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] };
@@ -413,6 +414,27 @@ pub fn run(a: &[String]) {
     std::fs::write(format!("{dir}/chartune.md"), &rep).unwrap();
     std::fs::write(format!("{dir}/chartune_params.txt"), &par).unwrap();
     println!("{rep}");
+}
+
+/// MFE 재채점용(docs/prereg/mfe_rescore_session_20261209.md): 튜닝 설정(params 줄 = 심볼 슬롯 설정 부호 …)의 신호를 ZZ_MFE_DUMP 로 내보냄
+fn sigdump(dir: &str, params: &str) {
+    use crate::zzentry::{mark, mcell, mcell_off, mflush};
+    let sl = slots();
+    for l in std::fs::read_to_string(params).unwrap().lines() {
+        let (sym, rest) = l.split_once(' ').unwrap();
+        let (slot, rest) = rest.split_once(' ').unwrap();
+        let (cfg, rest) = rest.split_at(rest.find(')').unwrap() + 1);
+        let sg: f64 = rest.split_whitespace().next().unwrap().parse().unwrap();
+        let c = sl.iter().flat_map(|s| s.grid.iter().copied().chain([s.def])).find(|c| format!("{c:?}") == cfg).unwrap_or_else(|| panic!("설정 {cfg}"));
+        let w = win(sym);
+        let k = load_file(&format!("{dir}/m1l_{sym}.txt"), w.s0 - 30 * DAY, w.t1);
+        let bs: HashMap<usize, B> = TFS.iter().map(|&m| (m, bars(&k, m))).collect();
+        mcell(sym, &format!("chart:{slot}"));
+        for (t, d, ..) in signals(c, &bs) { if t >= w.s0 { mark(t, d as f64 * sg, f64::NAN) } }
+        mcell_off();
+        eprintln!("{sym} {slot} 끝");
+    }
+    mflush();
 }
 
 pub fn selftest() {
