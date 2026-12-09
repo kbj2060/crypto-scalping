@@ -548,7 +548,7 @@ fn curve_svg(a: &[&Trip], unreal: f64, has_pos: bool, now: f64, w: f64, h: f64, 
     v.push(El::Path { d: closed(&dd, yd(0.0)), fill: Some((Col::Bad, 0.2)), stroke: None, sw: 1.0, dash: vec![] });
     v.push(El::Path { d: dd, fill: None, stroke: Some((Col::Bad, 0.7)), sw: 1.0, dash: vec![] });
     v.push(if ph { tx(w - mr - 5.0, yd(dd_min) - 3.0, suc(dd_min), 10.0, Col::Bad, Anchor::End) } else { tx(ml - 6.0, yd(dd_min) + 4.0, suc(dd_min), 10.0, Col::Bad, Anchor::End) });
-    // 최악 3건(손실만) -- 이름표끼리 90px 안이면 둘째부터 동그라미만
+    // 최악 3건(손실만) -- 이름표끼리 90px 안이면 둘째부터 동그라미만 · 12-09 진단 M4: 폰 = 동그라미만(이름표가 축·끝 꼬리표와 겹쳤다)
     let mut order: Vec<usize> = (0..a.len()).collect();
     order.sort_by(|&x, &y| a[x].pnl.total_cmp(&a[y].pnl));
     let mut lab_x: Vec<f64> = vec![];
@@ -558,7 +558,7 @@ fn curve_svg(a: &[&Trip], unreal: f64, has_pos: bool, now: f64, w: f64, h: f64, 
         let room = lab_x.iter().all(|q| (q - x).abs() > 90.0);
         if room { lab_x.push(x); }
         v.push(El::Circle { p: [x, cy, 5.0], fill: None, stroke: Some((Col::Bad, 1.0)), sw: 1.6 });
-        if room { v.push(El::Text { x: x + if rxx { -8.0 } else { 8.0 }, y: cy + if rxx { -8.0 } else { 4.0 }, s: format!("{} {}", md(a[k].exit), suc(a[k].pnl)), z: 10.5, wt: 400, mono: false, anchor: if rxx { Anchor::End } else { Anchor::Start }, c: Col::Bad, a: 1.0, halo: false, ts: None }); }
+        if room && !ph { v.push(El::Text { x: x + if rxx { -8.0 } else { 8.0 }, y: cy + if rxx { -8.0 } else { 4.0 }, s: format!("{} {}", md(a[k].exit), suc(a[k].pnl)), z: 10.5, wt: 400, mono: false, anchor: if rxx { Anchor::End } else { Anchor::Start }, c: Col::Bad, a: 1.0, halo: false, ts: None }); }
     }
     for p in &pts { v.push(El::Rect { r: [fx(xx(p.t) - 3.0, 1), top, 6.0, mid - top], rx: 0.0, fill: None, stroke: None, sw: 1.0, dash: vec![] }); }
     let tk = if now - ts > 20.0 * DAY { 7.0 * DAY } else { DAY };
@@ -686,6 +686,12 @@ fn cal_val(cx: &mut Cx, right: f64, top: f64, rh: f64, b: &str, e: &str, c: Col,
     cx.t(right - w2, gt(vt + 12.5, 9.5, 9.5, true), e, ve.c(c).a(0.78));
 }
 
+/// 12-09 진단 P5: 휴대폰 달력 칸 = 금액 한 줄 11px(% 는 고른 날 상자에)
+fn cal_one(cx: &mut Cx, right: f64, top: f64, rh: f64, b: &str, c: Col) {
+    let bs = st(11.0, 700, true, false, c).ls(-0.02);
+    let w1 = cx.w(b, bs);
+    cx.t(right - w1, gt(top + fl((rh - 11.0) / 2.0), 11.0, 11.0, true), b, bs);
+}
 /// 2621 acctCalendar + 달력 머리(2822) · 아래 알림 줄
 #[allow(clippy::too_many_arguments)]
 fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &str, sel: Option<&str>, wallet_at: &dyn Fn(f64, Option<f64>) -> f64,
@@ -761,14 +767,15 @@ fn calendar(cx: &mut Cx, out: &mut Out, i: &In, a: &Value, tr: &[Trip], today: &
         if let Some(o) = o {
             let dp = pct_of(o.pnl, day0(&k), day0(&k) + DAY);
             let b = if o.pnl.abs() < 9.95 { format!("{}${}", if o.pnl >= 0.0 { "+" } else { "−" }, to_fixed(o.pnl.abs(), 1)) } else { suc(o.pnl) };
-            if nar { cal_val(cx, cx0 + cwid - 4.0, ry + 16.0, rh - 19.0, &b, &pct(dp), Col::Text, 700); } else { cal_val(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700); }
+            if nar { cal_one(cx, cx0 + cwid - 4.0, ry + 16.0, rh - 19.0, &b, Col::Text); } else { cal_val(cx, cx0 + cwid - 6.0, ry + 3.0, rh - 6.0, &b, &pct(dp), Col::Text, 700); }
         }
         cx.k = kc;
         col += 1;
         if col == 7 || d == dim {
             let (wx, ww) = cols[7];
             cx.b(wx, ry, 1.0, rh, Col::SoftLine, 1.0, 0.0);
-            if wk != 0.0 { cal_val(cx, wx + ww - 4.0, ry, rh, &suc(wk), &pct(pct_of(wk, wk0, day0(&k) + DAY)), tc(tone(wk), Col::Text), 900); }
+            if wk != 0.0 && nar { cal_one(cx, wx + ww - 4.0, ry, rh, &suc(wk), tc(tone(wk), Col::Text)); }
+            else if wk != 0.0 { cal_val(cx, wx + ww - 4.0, ry, rh, &suc(wk), &pct(pct_of(wk, wk0, day0(&k) + DAY)), tc(tone(wk), Col::Text), 900); }
             wk = 0.0; col = 0; row += 1;
         }
     }

@@ -237,8 +237,15 @@ pub fn body(i: &In, w: f64, h: f64, m: Measure) -> Out {
     let wait = items.iter().filter(|it| !truthy(&it["model"]) && !truthy(&it["backfill"]) && f(&it["seen_ms"]) < now - 30.0 * 60e3).map(|it| now - f(&it["seen_ms"])).fold(0.0, f64::max);
     let when = i.mc.is_some_and(|d| truthy(&d["available"]) && d["asset"] == i.asset) && matches!(i.asset, "eth" | "xrp" | "btc" | "sol");
     if crate::plain() { // 앱(폰): 요약 → 12시간 축 → ⑤ → 칩 → 기사 목록(제 높이 -- 페이지가 민다). 카드 높이 = 목록 바닥(out.list)
-        let mut y = summary(&mut cx, items, &judged, now, &coin, 9000.0) + 18.0;
-        y += lane(&mut cx, p, &judged, now, &coin, 0.0, w, y) + 8.0;
+        let mut y = summary(&mut cx, items, &judged, now, &coin, 9000.0) + 8.0;
+        // 12-09 진단 M8: 출처 약어 뜻 · 12시간 축 점 색 뜻
+        for l in cx.wrap("약어: Tree = Tree News · FJ = Financial Juice · Block = The Block · CT = Cointelegraph · CD = CoinDesk · BWE = BWEnews · Truth = Truth Social", 11.0, 400, w) { cx.t(0.0, y, l, 11.0, 400, 0.0, Col::Muted, None); y += 15.0; }
+        y += 10.0;
+        y += lane(&mut cx, p, &judged, now, &coin, 0.0, w, y) + 2.0;
+        let mut x = 0.0;
+        for (c, t) in [(Col::Good, "● 호재"), (Col::Muted, "● 중립"), (Col::Bad, "● 악재")] { cx.t(x, y, t, 11.0, 700, 0.0, c, None); x += cx.w(t, 11.0, 700, 0.0) + 12.0; }
+        cx.t(x, y, "· 높이 = 영향 · 크기 = 관련성", 11.0, 400, 0.0, Col::Muted, None);
+        y += 15.0 + 8.0;
         if when { when_box(&mut cx, i, 0.0, w, y); y += 46.7 + 48.0 * w / (w - 8.0).round().max(320.0) + 6.0; }
         cx.b(0.0, y, w, 1.0, Col::Line, 1.0, 0.0, None);
         if wait > 0.0 { cx.t(0.0, y + 18.0, format!("판정 멈춤 {}분", (wait / 60e3) as i64), 11.5, 700, 0.0, Col::Bad, None); } else { cx.t(0.0, y + 18.0, "기사", 11.0, 800, 0.88, Col::Muted, None); }

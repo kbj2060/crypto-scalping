@@ -35,6 +35,9 @@ pub fn reg(x: f64, y: f64, w: f64, h: f64, title: &str) {
     ST.with(|s| { let mut s = s.borrow_mut(); let r = Rect::from_min_size(s.o + vec2(x as f32, y as f32), vec2(w as f32, h as f32)); s.btns.push((r, title.to_owned())); });
 }
 pub fn is_open() -> bool { ST.with(|s| s.borrow().open.is_some()) }
+/// 12-09 진단 P1 휴대폰(rtapp): 화면 밖에 그린 탭 카드의 «?» -- 장마다 한 번(단추 받기 켬 · 지난 장 단추를 last 로) · 그 좌표로 누른 단추 제목
+pub fn phone_frame() { ST.with(|s| { let mut s = s.borrow_mut(); s.on = true; s.last = std::mem::take(&mut s.btns); }); }
+pub fn title_at(q: Pos2) -> Option<String> { ST.with(|s| s.borrow().last.iter().find(|(b, _)| b.contains(q)).map(|b| b.1.clone())) }
 
 const W: f32 = 380.0;
 /// 팝업 상자(화면) -- 단추 아래 6(모자라면 위) · 왼쪽 = 단추 왼쪽 · 화면 안 8

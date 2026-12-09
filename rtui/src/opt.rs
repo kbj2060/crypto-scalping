@@ -382,7 +382,7 @@ fn touch_front(v: &mut Vec<Prim>, m: &Touch, lv: &[(f64, u8, &str)], ya: &dyn Fn
     rows.sort_by(|a, b| (a.0 - px).abs().total_cmp(&(b.0 - px).abs()));
     rows.truncate(4);
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let (ch, cw, cx) = (6.0 + rows.len() as f64 * 14.0, 180.0, 34.0);
+    let (ch, cw, cx) = (6.0 + rows.len() as f64 * 14.0, if w < 420.0 { 140.0 } else { 180.0 }, 34.0); // 12-09 진단 M4: 폰 폭 = 상자를 좁혀 가운데 막대 금액을 안 덮게
     let (hi_y, lo_y) = (ya(rows[0].0), ya(rows[rows.len() - 1].0));
     let below = rows.iter().all(|r| r.0 < px);
     let cy = y0.max((y1 - ch).min(if below { hi_y - ch - 6.0 } else { lo_y + 6.0 }));
@@ -763,7 +763,7 @@ pub fn card(i: &In, w: f64, m: Measure) -> Out {
     if let Some(t) = o["recorded_at_utc"].as_str().and_then(crate::data::iso_ms) {
         let age = (now - t) / 60e3;
         let hm = { let s = ((t - i.tz * 60e3) / 1000.0).floor() as i64; format!("{:02}:{:02}", s.rem_euclid(86400) / 3600, s.rem_euclid(3600) / 60) };
-        if age > 25.0 { b.tn(hx, 42.5 + i.hd / 2.0, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0); }
+        if age > 25.0 { b.tn(hx, if ph { 56.0 + i.hd } else { 42.5 + i.hd / 2.0 }, &format!("{hm} 기준({} 전 값)", if age >= 120.0 { format!("{}시간", jr(age / 60.0)) } else { format!("{}분", jr(age)) }), 12.0, 400, Col::Amber, 1.0); }
     }
     let eq = o["src"].is_string(); // 주식(CBOE) 판 -- 5388
     EQ.with(|c| c.set(eq));

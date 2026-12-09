@@ -259,7 +259,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         }
         rows
     }).collect();
-    let (mut fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense);
+    let (mut fg, pocs) = bars(&g, candles, &bar_rows, cfg.window, dense, cfg.phone);
     let zz = crate::zz::cur(); // 지표 팝업 «지그재그»(zz.rs · lib.rs 가 넣음) -- 켜면 캔들·칸은 흐리게 + 가격 지그재그
     let zz_price = if let Some([pct, _, h]) = zz { crate::zz::fade(&mut fg, 0.25); price_zz(&g, full, s0, pct / 100.0, h as usize) } else { vec![] };
     let pill = pill(&g, inp.shown, real_y, cfg.dp, inp.pill_w, measure);
@@ -269,7 +269,17 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let lane_rows = crate::lane::rows(&inp.lane, &inp.oi, &candles);
     let dt = crate::profile::build(&g, &candles, by_time);
     let zz_rows = if zz.is_some() { crate::lane::rows(&inp.lane, &inp.oi, full) } else { vec![] }; // 레인 지그재그 = 받은 봉 전체(확대·축소에 안 바뀌게)
-    let (lane_fg, lane_svg) = crate::lane::draw(&g, &lane_rows, (&zz_rows, s0), measure);
+    let (mut lane_fg, mut lane_svg) = crate::lane::draw(&g, &lane_rows, (&zz_rows, s0), measure);
+    if cfg.phone { // 12-09 진단 M7·M2: 휴대폰 = 보조 선(OI 주황·거래대금 파랑)은 회색 단계(색은 가격 봉만) · 레인 글 11px 바닥
+        // 범례(10px 조각 셋을 10px 폭으로 이어 놓음)는 키우면 겹친다 → 한 줄로 갈아 끼운다
+        let leg = lane_svg.iter().find_map(|p| match p { Prim::Text { x, y, size, .. } if *size == 10.0 => Some((*x, *y)), _ => None });
+        lane_svg.retain(|p| !matches!(p, Prim::Text { size, .. } if *size == 10.0));
+        if let Some((x, y)) = leg { lane_svg.push(Prim::Text { x, y: y + 1.0, s: "▮ CVD · ─ 거래대금 · ─ OI".into(), size: 11.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
+        for p in lane_fg.iter_mut().chain(lane_svg.iter_mut()) {
+            if let Prim::Line { c, .. } | Prim::Rect { c, .. } | Prim::Text { c, .. } = p { if matches!(c, Col::Amber | Col::Turnover) { *c = Col::Muted; } }
+            if let Prim::Text { size, .. } = p { *size = size.max(11.0); }
+        }
+    }
     let liq_by: HashMap<i64, &crate::data::LiqBar> = candles.iter().filter_map(|c| inp.liq.get_key_value(&c.time)).map(|(t, b)| (*t, b)).collect(); // 보이는 봉 몫만
     let (gp, gp2) = if cfg.phone { let (a, b, _) = prof_geo(&g, cfg.h_all); (Some(a), Some(b)) } else { (None, None) };
     let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
@@ -404,10 +414,10 @@ fn prof_geo(g: &Geo, h_all: f64) -> (Geo, Geo, f64) {
 /// 줄 하나의 머리 글(두 칸 왼쪽 끝) · 가운데 눈금 칸(위·아래 끝 가격 · 현재가 값 = 선 높이 그대로)·현재가 선(두 칸에 실선 -- 가격이 움직이면 같이 움직인다 · 차트와 같은 범위)
 fn prof_spine(p: &Geo, dp: usize, gx: f64, heads: [&str; 2]) -> Vec<Prim> {
     let (xr, mid) = (gx + PROF_GUT, gx + PROF_GUT / 2.0);
-    let t = |y: f64, v: f64, c: Col, wt: u16| Prim::Mono { x: mid, y, s: crate::data::to_fixed(v, dp), size: 9.0, wt, c, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No };
+    let t = |y: f64, v: f64, c: Col, wt: u16| Prim::Mono { x: mid, y, s: crate::data::to_fixed(v, dp), size: 11.0, wt, c, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No };
     let rule = |x: f64| Prim::Line { pts: vec![[x, p.mt], [x, p.plot_bottom]], c: Col::SoftLine, a: 1.0, lw: 1.0, dash: None, clip: Clip::No };
     let mut v = vec![Prim::Rect { x: p.ml, y: p.mt - 30.5, w: p.w - p.mr - p.ml, h: 1.0, c: Col::Line, a: 1.0, rx: 0.0, clip: Clip::No }, rule(gx), rule(xr)];
-    for (x, s) in [p.ml + 4.0, xr].into_iter().zip(heads) { v.push(Prim::Text { x, y: p.mt - 8.0, s: s.into(), size: 10.5, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }); }
+    for (x, s) in [p.ml + 4.0, xr].into_iter().zip(heads) { v.push(Prim::Text { x, y: p.mt - 8.0, s: s.into(), size: 12.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: true, clip: Clip::No }); }
     let y = p.y_at(p.current);
     let on = p.current > 0.0 && y > p.mt && y < p.plot_bottom;
     for (ty, val) in [(p.mt + 9.0, p.y_max), (p.plot_bottom - 2.0, p.y_min)] { if !on || (ty - 3.0 - y).abs() > 12.0 { v.push(t(ty, val, Col::Muted, 600)); } } // 현재가 값과 겹치면 끝 눈금을 뺀다
@@ -472,7 +482,7 @@ fn time_axis(g: &Geo, candles: &[Candle], tz_off_min: i64, one: bool, panned: bo
 }
 
 /// 풋프린트 봉 9040-9587: 칸(행 → [매수, 매도]) · 옆 캔들 · 델타 글자 · POC 선 → (fg 층, 봉별 POC 행)
-fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], window: f64, dense: bool) -> (Vec<Prim>, Vec<Option<i64>>) {
+fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], window: f64, dense: bool, phone: bool) -> (Vec<Prim>, Vec<Option<i64>>) {
     let (mt, ch, plot_bottom, slot, bw, row_px, draw_cells) = (g.mt, g.ch, g.plot_bottom, g.slot, g.bw, g.row_px, g.draw_cells);
     let x_at = |i: usize| g.x_at(i);
     let y_at = |v: f64| g.y_at(v);
@@ -527,7 +537,7 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
         // 12-05 사용자 «사진 1 사다리 + 꼬리 시안 3(1d)»: 칸마다 델타(매수 − 매도) 숫자 + 델타 막대 · 노란 칸 = POC · 뒤에 몸통 실루엣 · 실제 고가·저가 T자 꼬리
         //   (원본 app.js 의 매도|캔들|매수 반쪽 칸 · 칸 수량은 이 화면에서 뺐다 -- 수량은 호버 툴팁 · 불균형 줄은 stack 이 그대로 그린다)
         if !dense && draw_cells {
-            let num_w = if bw >= LADDER_NUM_BW { 28.0 } else { 0.0 };
+            let num_w = if bw >= LADDER_NUM_BW && (!phone || i + 1 == bar_rows.len()) { 28.0 } else { 0.0 }; // 12-09 진단 M2: 휴대폰 = 마지막 봉만 숫자(나머지는 막대만)
             let bar_x = x + num_w + if num_w > 0.0 { 5.0 } else { 3.0 };
             let bar_w = (x + bw - bar_x).max(2.0);
             fg.push(Prim::Rect { x: x - 3.0, y: y_t, w: bw + 6.0, h: (y_b - y_t).max(2.0), c: color, a: 0.10, rx: 0.0, clip: Clip::Plot });

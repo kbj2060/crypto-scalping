@@ -1018,9 +1018,10 @@ pub fn acc_ui(ui: &mut eframe::egui::Ui, o: eframe::egui::Pos2, has: bool, note:
         let (mut add, mut del) = (false, None);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rc(r)), |ui| {
             ui.style_mut().override_font_id = Some(f(13.0, "w400"));
+            if crate::plain() { ui.spacing_mut().interact_size.y = 44.0; } // 12-09 진단 P5: 휴대폰 = 글 칸·원인·추가 높이 44(손가락 자리)
             ui.horizontal(|ui| {
                 let tw = (r[2] as f32 - 110.0 - 70.0 - 12.0).max(120.0);
-                let e = ui.add(egui::TextEdit::singleline(&mut win).hint_text("틀린 점 한 줄 — 엔터로 추가").char_limit(300).desired_width(tw));
+                let e = ui.add(egui::TextEdit::singleline(&mut win).hint_text("틀린 점 한 줄 — 엔터로 추가").char_limit(300).desired_width(tw).min_size(egui::vec2(0.0, ui.spacing().interact_size.y)).vertical_align(egui::Align::Center));
                 if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { add = true; }
                 if crate::plain() && e.has_focus() { ui.scroll_to_rect(e.rect.translate(egui::vec2(0.0, -50.0)), Some(egui::Align::TOP)); }
                 egui::ComboBox::from_id_salt("rtui_wrong_tag").width(100.0).selected_text(if tag.is_empty() { "원인".to_string() } else { tag.clone() }).show_ui(ui, |ui| {

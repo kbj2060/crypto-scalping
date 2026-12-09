@@ -242,7 +242,7 @@ fn make(ctx: &egui::Context, server: Option<glue::Cfg>, shot: Option<String>, ta
     rtui::liqv::set_phone(true);
     let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok()); // 캡처용: RTAPP_SCROLL(밀어 둘 px) · RTAPP_VIEW(보기 번호)
     // 캡처용: RTAPP_LAND(전체화면 켠 채) · RTAPP_PICK(코인 고르기 판 연 채)
-    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, want_side: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, jump: env("RTAPP_SCROLL"), pick_tf: env("RTAPP_TFPICK").is_some(), sheet: env("RTAPP_SHEET").is_some() };
+    let mut ph = phone::Phone { full: env("RTAPP_LAND").is_some(), want_full: None, want_asset: None, taps: vec![], pick: env("RTAPP_PICK").is_some(), peek: false, tabs, tab_h: [0.0; 4], chart, tab, note: None, want_side: None, upd: None, want_upd: false, plot: eframe::egui::Rect::NOTHING, demo_now, side, now: 0.0, tag: None, view: 0, tick_n: 2000, liqx: x, help: None, jump: env("RTAPP_SCROLL"), pick_tf: env("RTAPP_TFPICK").is_some(), sheet: env("RTAPP_SHEET").is_some() };
     if let Some(i) = env("RTAPP_TF") { ph.set_tf(i as usize); } // 캡처용: 봉 번호(phone.rs TFS)
     rtui::inp::with(|s| s.init(&store_load())); // 지표 켬(mcLine) -- 웹 localStorage 몫
     ph.set_view(env("RTAPP_VIEW").map_or(0, |v| v as usize));

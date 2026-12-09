@@ -595,7 +595,8 @@ fn detail(cx: &mut Cx, i: &In, t: &Tbl, dx: f64, dw: f64, mut y: f64) -> f64 {
     let cells: Vec<(&Value, &str)> = rs.iter().flat_map(|x| ["BTC", "ETH"].into_iter().filter(|a| x["assets"][*a].is_object()).map(move |a| (*x, a))).collect();
     y = why_list(cx, &cells, dx, dw, y) + 12.0;
     if let Some(tk) = today_key(sel) { y = today_fig(cx, i, tk, dx, dw, y); }
-    y = if crate::plain() { rel_ph(cx, &cells, dx, dw, y) } else { rel_table(cx, &cells, dx, dw, y) };
+    // 12-09 진단 P4: 휴대폰 = 판정 한 줄(위 왜 목록)만 · 연구 통계표(r·순열 p·구간별)는 데스크톱 Macro 탭에서
+    y = if crate::plain() { y + para(cx, dx, y, dw, &[("통계표(ETF 이후 r · 순열 p · 구간별)는 데스크톱 Macro 탭에서".into(), META)], 18.6) + 12.0 } else { rel_table(cx, &cells, dx, dw, y) };
     for x in &rs { y = overlay_fig(cx, x, dx, dw, y); }
     y + para(cx, dx, y, dw, &[("굵은 선 = 지표 13주 변화(위 = 코인 강세 쪽) · 회색 = 코인 13주 수익 · 52주 안 표준화(모양만) · 표본내 연구(13주 독립 관측 ≈11), 신호 아님".into(), META)], 18.6)
 }
@@ -723,23 +724,25 @@ const PH_C: f64 = 286.0;
 const PH_F: f64 = 296.0;
 const PH_T: [f64; 4] = [164.0, 214.0, 274.0, 324.0];
 /// 머리: 윗줄 칸 이름 → 아랫줄 칸 이름(오늘 · 지금 국면 · 13주 뒤 편향) → 코인 → 합계. 반환 = 첫 계열 줄 위
+/// 12-09 진단 M5: 휴대폰 열 머리 10 → 11px(자간 줄여 같은 칸에)
+const PH_HEAD: St = st(11.0, 700, false, 0.3, Col::Muted);
 fn head_ph(cx: &mut Cx, w: f64, s: &Value) -> f64 {
     let hy = gt(8.0, 18.0, 10.0, false);
-    cx.t(4.0, hy, "지표", MUTED10, 1.0);
-    let x = PH_G + (84.0 - cx.w("위치(σ)", MUTED10)) / 2.0;
-    cx.t(x, hy, "위치(σ)", MUTED10, 1.0);
-    let x = PH_C - cx.w("13주 변화", MUTED10);
-    cx.t(x, hy, "13주 변화", MUTED10, 1.0);
-    cx.t(PH_F, hy, "수신", MUTED10, 1.0);
+    cx.t(4.0, hy, "지표", PH_HEAD, 1.0);
+    let x = PH_G + (84.0 - cx.w("위치(σ)", PH_HEAD)) / 2.0;
+    cx.t(x, hy, "위치(σ)", PH_HEAD, 1.0);
+    let x = PH_C - cx.w("13주 변화", PH_HEAD);
+    cx.t(x, hy, "13주 변화", PH_HEAD, 1.0);
+    cx.t(PH_F, hy, "수신", PH_HEAD, 1.0);
     let y1 = 32.0;
-    cx.t(4.0, gt(y1 + (26.0 - 16.5) / 2.0, 12.5, 10.0, false), "오늘 24h", MUTED10, 1.0);
+    cx.t(4.0, gt(y1 + (26.0 - 16.5) / 2.0, 12.5, 10.0, false), "오늘 24h", PH_HEAD, 1.0);
     for (g, lab) in [(0, "지금 국면"), (2, "13주 뒤 편향")] {
-        let bw = cx.w(lab, MUTED10) + 19.0;
-        qbtn(cx, PH_T[g] + (90.0 - bw) / 2.0, y1, lab, MUTED10, 12.5, 11.875);
+        let bw = cx.w(lab, PH_HEAD) + 19.0;
+        qbtn(cx, PH_T[g] + (90.0 - bw) / 2.0, y1, lab, PH_HEAD, 12.5, 11.875);
         cx.b(PH_T[g], y1 + 23.0, 90.0, 1.0, Col::SoftLine, 1.0, 0.0);
     }
     let y2 = y1 + 26.0;
-    for (k, a) in ["BTC", "ETH", "BTC", "ETH"].into_iter().enumerate() { let x = PH_T[k] + (40.0 - cx.w(a, MUTED10)) / 2.0; cx.t(x, y2, a, MUTED10, 1.0); }
+    for (k, a) in ["BTC", "ETH", "BTC", "ETH"].into_iter().enumerate() { let x = PH_T[k] + (40.0 - cx.w(a, PH_HEAD)) / 2.0; cx.t(x, y2, a, PH_HEAD, 1.0); }
     let y3 = y2 + 16.5;
     cx.b(0.0, y3 + 22.0, w, 1.0, Col::Line, 1.0, 0.0);
     let tt = st(11.0, 700, true, 0.0, Col::Good);
@@ -778,34 +781,11 @@ fn row_ph(cx: &mut Cx, i: &In, t: &Tbl, n: &str, w: f64, y: f64, open: bool) {
     today_cell(cx, i, n, 8.0, &m2);
     for (k, (kind, a)) in MT_CELLS.iter().enumerate() { tile_of(cx, PH_T[k], m2(22.0), t.by(n, kind).filter(|r| r["assets"][*a].is_object()), a); }
 }
-/// 관계 표를 눕힌 것(폰 폭): 줄 = 항목 여섯 · 열 = 칸(BTC 지금 …)
-fn rel_ph(cx: &mut Cx, cells: &[(&Value, &str)], dx: f64, dw: f64, y: f64) -> f64 {
-    let th = st(10.0, 700, false, 0.0, Col::Muted);
-    let td = st(12.0, 400, true, 0.0, Col::Text);
-    let cw = (dw - 76.0) / cells.len().max(1) as f64;
-    let right = |cx: &Cx, k: usize, s: &str, t: St| dx + 76.0 + cw * (k + 1) as f64 - 4.0 - cx.w(s, t);
-    for (k, (x, a)) in cells.iter().enumerate() { let s = format!("{a} {}", kind_ko(x)); let px = right(cx, k, &s, th); cx.t(px, gt(y, 10.0, 10.0, false), s, th, 1.0); }
-    let heads = ["판정", "ETF 이후 r", "순열 p", "전반 r", "후반 r", "2020–23", "최근 52주"];
-    for (n, h) in heads.iter().enumerate() {
-        let rt = y + 16.5 + 27.0 * n as f64;
-        cx.b(dx, rt, dw, 1.0, Col::SoftLine, 1.0, 0.0);
-        cx.t(dx + 4.0, rt + 6.5, *h, st(11.0, 400, false, 0.0, Col::Muted), 1.0);
-        for (k, (x, a)) in cells.iter().enumerate() {
-            let (v, c) = (&x["assets"][*a], &x["live"]["assets"][*a]);
-            let s = match n { 0 => v["verdict"].as_str().unwrap_or("–").to_string(), 1 => mt_r(&v["r_p3"]), 2 => num(&v["perm_p"]).map_or("–".into(), |q| to_fixed(q, 3)),
-                3 => mt_r(&v["r_first_half"]), 4 => mt_r(&v["r_second_half"]), 5 => mt_r(&v["r_2020_23"]), _ => mt_r(&c["roll52"]) };
-            let t = if n == 0 { St { mono: false, z: 11.0, ..td } } else { td };
-            let px = right(cx, k, &s, t);
-            cx.t(px, rt + 6.0, s, t, 1.0);
-        }
-    }
-    y + 16.0 + 27.0 * heads.len() as f64 + 12.0
-}
 fn body_ph(mut cx: Cx, mut out: Out, i: &In, p: &Value, t: &Tbl, w: f64) -> Out {
     let open = i.sel.filter(|s| t.names.contains(s));
     let mut y = head_ph(&mut cx, w, &p["summary"]);
     for (fname, ns) in &t.fams {
-        cx.t(4.0, gt(y + 14.0, 10.5, 10.5, false), *fname, st(10.5, 700, false, 1.05, Col::Muted), 1.0);
+        cx.t(4.0, gt(y + 14.0, 11.5, 11.5, false), *fname, st(11.5, 700, false, 0.8, Col::Muted), 1.0);
         y += 30.0;
         for n in ns {
             out.rows.push((y, y + PH_ROW, n.to_string()));
@@ -825,6 +805,7 @@ fn body_ph(mut cx: Cx, mut out: Out, i: &In, p: &Value, t: &Tbl, w: f64) -> Out 
     let key = key_layout(&cx, w - 8.0);
     key_draw(&mut cx, &key, y + 14.0);
     y += 14.0 + key.h + 14.0;
+    y += para(&mut cx, 0.0, y, w, &[("이름 뒤 * = 주의 사항 있음(줄을 누르면 «주의»로 설명)".into(), META)], 18.6) + 8.0; // 12-09 진단 M5
     y += tail_line(&mut cx, i, p, t, y, Some(w));
     (out.items, out.sel, out.left, out.h) = (cx.v, open.map(str::to_string), w, y + 14.0);
     out
