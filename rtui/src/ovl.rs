@@ -82,20 +82,21 @@ fn sma_q(asset: &str) -> String { let p = par(asset); if p.smad == par_base(asse
 pub fn par_base(asset: &str) -> Par {
     #[cfg(test)]
     if TEST_LEGACY.with(|c| c.get()) { return match asset { "eth" | "btc" => LEGACY, "soxl" => Par { cci: LEGACY.cci, ..OFF }, _ => OFF }; }
+    // RSI2 = 5종목 같은 기본값(LEGACY 15분·RSI2·10/90·SMA200) -- 12-09 4시간 MFE 확인: 기본값 5종목 엄격 통과 · 자산별 튜닝값은 고른 뒤 구간 불통과(docs/experiments/rsi2_mfe_confirm_20261209.md)
     match asset {
         "eth" => Par { orb: [Some((45, 72, 1)), Some((60, 144, 1))], ob: Some((900, 10)), ob5: Some(10), ..LEGACY },
-        "btc" => Par { orb: [Some((45, 24, 1)), Some((60, 144, 1))], cci: Some((900, 14, 50.0, 1)), rsi: Some((300, 3, 10.0, 0, 1)), rdiv: Some((300, 3, 60, 14, 1)),
+        "btc" => Par { orb: [Some((45, 24, 1)), Some((60, 144, 1))], cci: Some((900, 14, 50.0, 1)), rdiv: Some((300, 3, 60, 14, 1)),
                        ob: Some((900, 10)), ob5: Some(20), fvg: Some((900, 0.25)), vwma: 20, ema: [5, 15], smma: [10, 50], bb: (20, 3.0), sw: [("2h", 20, 1), ("30m", 100, 1)], smad: 100,
                        nt: &["cci", "rdiv", "sw_h", "sw_l", "ob", "fvg", "ema_f", "ema_s", "smma_f", "smma_s", "vwma", "bb"], ..LEGACY },
-        "soxl" => Par { orb: [Some((15, 144, -1)), Some((60, 72, 1))], cci: Some((7200, 14, 50.0, 1)), rsi: Some((900, 5, 25.0, 50, 1)), rdiv: Some((1800, 5, 30, 7, -1)),
+        "soxl" => Par { orb: [Some((15, 144, -1)), Some((60, 72, 1))], cci: Some((7200, 14, 50.0, 1)), rdiv: Some((1800, 5, 30, 7, -1)),
                         ob: Some((900, 10)), ob5: Some(30), fvg: Some((300, 0.0)), vwma: 150, ema: [3, 50], smma: [21, 50], bb: (20, 3.0), sw: [("1h", 10, 1), ("30m", 20, 1)], smad: 30,
-                        nt: &["orb_l", "rsi2", "rdiv", "ob", "ob5", "ema_f", "ema_s", "smma_f", "smma_s", "bb", "sma_d"], ..LEGACY },
-        "qqq" => Par { orb: [Some((30, 24, -1)), Some((60, 72, 1))], cci: Some((1800, 30, 150.0, -1)), rsi: Some((900, 3, 15.0, 100, 1)), rdiv: Some((900, 3, 60, 14, -1)),
+                        nt: &["orb_l", "rdiv", "ob", "ob5", "ema_f", "ema_s", "smma_f", "smma_s", "bb", "sma_d"], ..LEGACY },
+        "qqq" => Par { orb: [Some((30, 24, -1)), Some((60, 72, 1))], cci: Some((1800, 30, 150.0, -1)), rdiv: Some((900, 3, 60, 14, -1)),
                        ob: Some((900, 30)), ob5: Some(10), fvg: Some((3600, 0.5)), vwma: 20, ema: [10, 89], smma: [30, 40], bb: (10, 1.5), sw: [("1h", 10, -1), ("15m", 20, -1)], smad: 20,
-                       nt: &["orb_s", "orb_l", "rsi2", "sw_h", "sw_l", "ob", "fvg", "ema_f", "ema_s", "smma_f", "smma_s", "vwma", "bb", "sma_d"], ..LEGACY },
-        "spy" => Par { orb: [Some((20, 24, -1)), Some((60, 144, -1))], cci: Some((1800, 14, 200.0, -1)), rsi: Some((300, 2, 30.0, 0, 1)), rdiv: Some((1800, 3, 30, 14, -1)),
+                       nt: &["orb_s", "orb_l", "sw_h", "sw_l", "ob", "fvg", "ema_f", "ema_s", "smma_f", "smma_s", "vwma", "bb", "sma_d"], ..LEGACY },
+        "spy" => Par { orb: [Some((20, 24, -1)), Some((60, 144, -1))], cci: Some((1800, 14, 200.0, -1)), rdiv: Some((1800, 3, 30, 14, -1)),
                        ob: Some((1800, 10)), ob5: Some(10), fvg: Some((300, 0.0)), vwma: 100, ema: [3, 20], smma: [10, 100], bb: (10, 1.5), sw: [("1h", 10, -1), ("15m", 10, -1)], smad: 50,
-                       nt: &["orb_s", "orb_l", "cci", "rsi2", "rdiv", "sw_h", "sw_l", "ob", "ema_f", "ema_s", "smma_f", "smma_s", "bb"], ..LEGACY },
+                       nt: &["orb_s", "orb_l", "cci", "rdiv", "sw_h", "sw_l", "ob", "ema_f", "ema_s", "smma_f", "smma_s", "bb"], ..LEGACY },
         _ => OFF,
     }
 }
@@ -1404,6 +1405,8 @@ mod t {
         assert_eq!(ny_opens(1_793_318_400, 1_793_750_400), vec![1_793_367_000, 1_793_629_800, 1_793_716_200]);
         assert_eq!(ny_opens(1_772_755_200, 1_773_100_800), vec![1_772_807_400, 1_773_063_000]);
         assert_eq!(rsi(&[1.0, 2.0, 1.0], 2)[1..], [100.0, 100.0 - 100.0 / 1.5]); // 둘째: 위 .25 · 아래 .5
+        // RSI2 = 5종목 같은 기본값 · 미통과 꼬리 없음(12-09 MFE 확인)
+        for a in ["eth", "btc", "soxl", "qqq", "spy"] { let p = par_base(a); assert!(p.rsi == LEGACY.rsi && !p.nt.contains(&"rsi2"), "{a}"); }
     }
 
     /// 이동평균·볼린저 = 원본 mcEma·mcSmma·mcBollinger·mcVwma 를 같은 입력(ovl_in.json 0번 c5 · volPre 흉내 30봉)으로 node 에서 돌린 값(1e-9)
