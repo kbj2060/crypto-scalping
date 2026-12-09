@@ -496,7 +496,8 @@ impl Chart {
             let mv = self.meas.prims(&sc.g, sc.candles.iter().map(|c| c.time).collect(), &self.feed.asset, pos, &self.cfg.unit, &mono);
             let all = [-1e5, -1e5, 2e5, 2e5];
             if !mv.is_empty() { draw::paint(p, &mv, self.origin, all, all, 1.0); }
-            let rv = self.rng.prims(&sc, &self.feed.asset, self.cfg.tz_off_min, &|s: &str| p.layout_no_wrap(s.to_owned(), draw::mono(10.0, 700), Color32::WHITE).size().x as f64);
+            let rv = self.rng.prims(&sc, &self.feed.asset, self.cfg.tz_off_min, &|s: &str| p.layout_no_wrap(s.to_owned(), draw::mono(10.0, 700), Color32::WHITE).size().x as f64,
+                &|s: &str, size: f64, wt: u16| p.layout_no_wrap(s.to_owned(), draw::fid(size as f32, wt), Color32::WHITE).size().x as f64);
             if !rv.is_empty() { draw::paint(p, &rv, self.origin, all, all, 1.0); }
         }
         if let Some(t) = hv.as_mut().and_then(|h| h.tip.as_mut()) { let sr = ui.ctx().content_rect(); draw::tip(&draw::tip_painter(ui.ctx()), t, sr.width(), sr.height()); } // 12-03 툴팁 = 맨 위 층(주문 선·꼬리표·팝업 위)
