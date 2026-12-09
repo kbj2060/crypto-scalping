@@ -21,7 +21,7 @@ impl Default for Urls {
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub enum Req { Get { kind: Kind, url: String }, WsOpen(String), WsClose, /** 열린(또는 열리는 중인) 소켓에 보낼 글 -- 허브 구독 */ WsSend(String) }
 #[derive(Debug, PartialEq, Clone, Copy, serde::Serialize)]
-pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, Band, Radar, /** /api/trend-tex(하락의 결 행 · 12-03) */ Tex, /** /api/mfe4h(4h 최대 이익 행 · 12-09) */ Mfe, LiqAll, LiqBars,
+pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, Band, Radar, /** /api/trend-tex(하락의 결 행 · 12-03) */ Tex, /** /api/mfe4h(4h 최대 이익 행 · 12-09) */ Mfe, LiqAll, LiqBars, /** /api/acct-seq 긴 대기(체결 번호 · 12-10) */ AcctSeq,
     /** News 카드 + ⑤ 다음 24시간(news.rs): /api/news · market-context · gex · macro-calendar */ News, NewsMc, NewsGex, NewsCal,
     /** 왼쪽 위 «지표 방향» 판(dirb.rs): /api/situation */ Situation,
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
@@ -50,6 +50,25 @@ const LIQ_POLL_MS: f64 = 60_000.0; // 1653 LIQUIDATION_5M_POLL_MS
 const MARKET_CTX_POLL_MS: f64 = 1000.0; // 6116
 const LIQ_TAIL_MS: f64 = 2000.0;   // 3204 LIQ_5M_TAIL_POLL_MS
 const ACCT_POLL_MS: f64 = 10_000.0; // 1649 BINANCE_ACCOUNT_POLL_MS
+
+/// 12-10 체결 밀기: rtserve /api/acct-seq?after=N 은 체결 번호(rtorder 가 체결 뒤 계좌를 새로 읽고 올린다)가 N 과 달라지는 순간 답한다(아니면 15초).
+/// 답 → 번호가 바뀌었으면 계좌를 바로 다시 묻고 · 또 건다. 손익절 체결 뒤 선·손익이 10초 조회를 기다리며 남던 것. 웹 feed(계좌 칸)와 앱(rtapp)이 같이 쓴다.
+#[derive(Default)]
+pub struct SeqWait { seq: Option<i64>, busy: bool, retry_at: f64 }
+impl SeqWait {
+    /// 걸 차례면 경로(답 기다리는 중·실패 5초 쉼이면 None)
+    pub fn due(&mut self, now: f64) -> Option<String> {
+        if self.busy || now < self.retry_at { return None; }
+        self.busy = true;
+        Some(self.seq.map_or("/api/acct-seq".into(), |s| format!("/api/acct-seq?after={s}")))
+    }
+    /// 답 · true = 번호가 바뀜(계좌를 지금 다시 물을 것) -- 첫 답은 기준만
+    pub fn on(&mut self, body: Option<&str>, now: f64) -> bool {
+        self.busy = false;
+        let Some(s) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).and_then(|v| v["seq"].as_i64()) else { self.retry_at = now + 5000.0; return false };
+        self.seq.replace(s).is_some_and(|p| p != s)
+    }
+}
 const DIR_SHORT_POLL_MS: f64 = 60_000.0; // 5718 · 5915 PRED_RECORD_POLL_MS 도 같다
 const LIQ_TAB_MS: f64 = 600_000.0; // liq_tab.js 9 DATA_POLL_MS
 const LIQ_MAP1_MS: f64 = 30_000.0; // 1672 LIQUIDATION_MAP_POLL_MS
@@ -113,6 +132,7 @@ pub struct Feed {
     /// 계좌 칩(acct.rs): /api/binance-account 응답(ok 인 것만 -- 2972) · 마지막으로 물은 시각 · 허브 «모든 종목» 가격(코인 → 가격 · 4916) · 그 번호 · 이 카드만
     pub acct: Option<serde_json::Value>,
     acct_at: f64,
+    seqw: SeqWait,
     pub prices: std::collections::HashMap<String, f64>,
     prices_seq: Option<u64>,
     pub acct_only: bool,
@@ -180,7 +200,7 @@ impl Feed {
     pub fn new(asset: &str, symbol: &str, source: Source, urls: Urls, week_always: bool) -> Self {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
-               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, prices: Default::default(), prices_seq: None, acct_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 6],
+               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, seqw: SeqWait::default(), prices: Default::default(), prices_seq: None, acct_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 6],
                liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
                fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
@@ -217,6 +237,7 @@ impl Feed {
             self.ensure_ws(now, hidden);
             if hidden { return; }
             if self.opt.due(now) { self.get(Kind::Gex, "/api/gex".into()); }
+            if !hidden { if let Some(u) = self.seqw.due(now) { self.get(Kind::AcctSeq, u); } }
             if now - self.acct_at >= ACCT_POLL_MS { self.acct_at = now; self.get(Kind::Acct, "/api/binance-account".into()); } // 사다리 «내 선»(5124 optMyLevels · 2991 10초)
             self.maybe_history(now);
             return;
@@ -224,6 +245,7 @@ impl Feed {
         self.ensure_ws(now, hidden);
         if crate::head::on() { crate::head::tick(now, hidden, &self.urls.api, &mut self.out); } // 풋프린트 머리 작은 칸 -- 계좌 10초·허브 가격은 바로 아래 acct_only 몫
         if self.acct_only { // 2991 refreshBinanceAccount(tick 에서 · 10초 게이트) -- 가격은 허브가 민다
+            if !hidden { if let Some(u) = self.seqw.due(now) { self.get(Kind::AcctSeq, u); } }
             if !hidden && now - self.acct_at >= ACCT_POLL_MS { self.acct_at = now; self.get(Kind::Acct, "/api/binance-account".into()); }
             return;
         }
@@ -310,6 +332,8 @@ impl Feed {
         self.mc = Some(body.and_then(|b| serde_json::from_str(b).ok()).unwrap_or_else(|| serde_json::json!({"available": false, "error": "fetch_failed"})));
         self.dirty = true;
     }
+    /// /api/acct-seq 답: 체결이면 계좌를 바로(다음 10초 박자도 거기서부터)
+    pub fn on_acct_seq(&mut self, body: Option<&str>, now: f64) { if self.seqw.on(body, now) { self.acct_at = now; self.get(Kind::Acct, "/api/binance-account".into()); } }
     /// 2972 실패·ok 아님 = null(숨김)
     pub fn on_acct(&mut self, body: Option<&str>) {
         self.acct = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()).filter(|v| v["ok"] == true);

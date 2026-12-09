@@ -636,6 +636,7 @@ pub fn route(c: &mut Chart, kind: &str, body: Option<&str>, now: f64) {
         "LiqTail" => c.feed.on_liq_tail(body),
         "Mc" => c.feed.on_mc(body),
         "Acct" => { crate::ord::with(|s| s.on_acct(body)); crate::tick::on_acct(body); c.feed.on_acct(body) } // 주문 층도 같은 계좌(원본 latestBinanceAccount 하나)
+        "AcctSeq" => c.feed.on_acct_seq(body, now),
         "DirShort" => c.feed.on_dirs(body),
         "PredRec" => c.feed.on_pred(body),
         "Trend" => c.feed.on_fc(feed::Kind::Trend, body),
