@@ -420,7 +420,11 @@ pub fn run(a: &[String]) {
 fn sigdump(dir: &str, params: &str) {
     use crate::zzentry::{mark, mcell, mcell_off, mflush};
     let sl = slots();
-    for l in std::fs::read_to_string(params).unwrap().lines() {
+    // params = "default": 슬롯 기본 설정 × 5종목 · 부호 +1 (docs/prereg/mfe_rescore_all_20261209.md chartd)
+    let txt = if params == "default" {
+        ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"].iter().flat_map(|sym| sl.iter().map(move |s| format!("{sym} d_{} {:?} 1", s.name, s.def)).chain([format!("{sym} d_cci15 {:?} 1", C::Cci(15, 20, 100.0))])).collect::<Vec<_>>().join("\n")
+    } else { std::fs::read_to_string(params).unwrap() };
+    for l in txt.lines() {
         let (sym, rest) = l.split_once(' ').unwrap();
         let (slot, rest) = rest.split_once(' ').unwrap();
         let (cfg, rest) = rest.split_at(rest.find(')').unwrap() + 1);

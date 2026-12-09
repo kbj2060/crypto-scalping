@@ -422,6 +422,7 @@ pub fn run_cli(a: &[String]) {
         Some("srflow") => srflow(&a[1..]),
         Some("mfe4h") => mfe4h(&a[1..]),
         Some("mfeall") => mfeall(&a[1..]),
+        Some("mfezz") => mfezz(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
 }
@@ -3091,7 +3092,8 @@ fn mfeall(a: &[String]) {
             if holm[j] { "생존" } else { "—" }, if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
     // 5종목 묶음(rsi2_mfe_confirm): 종목별 평균 A 의 단순 평균 · 날짜를 종목 공통으로 함께 재표집
-    md.push_str("\n| 칸 | 묶음 평균 A | 10% 하한 | 단측 p | 묶음 A_롱 | 양수 종목 |\n|---|---|---|---|---|---|\n");
+    md.push_str("\n| 칸 | 묶음 평균 A | 10% 하한 | 단측 p | 묶음 A_롱 | 양수 종목 | 묶음 Holm(4/5+) |\n|---|---|---|---|---|---|---|\n");
+    let mut pool: Vec<(String, f64, f64, f64, f64, usize, usize)> = vec![]; // (칸, 평균, 하한, p, A_롱, 양수, 종목 수)
     for nm in &names {
         let syms: Vec<&str> = SYM5.iter().copied().filter(|s| r.contains_key(&(nm.clone(), *s))).collect();
         if syms.len() < 2 { continue }
@@ -3110,10 +3112,70 @@ fn mfeall(a: &[String]) {
         let pa = syms.iter().map(|sy| r[&(nm.clone(), *sy)][0]).sum::<f64>() / ns5 as f64;
         let pl = syms.iter().map(|sy| r[&(nm.clone(), *sy)][3]).sum::<f64>() / ns5 as f64;
         let pos = syms.iter().filter(|sy| r[&(nm.clone(), **sy)][0] > 0.0).count();
-        writeln!(md, "| {nm} | {pa:+.3} | {:+.3} | {:.4} | {pl:+.3} | {pos}/{ns5} |", st[NB / 10], st.iter().filter(|x| **x <= 0.0).count() as f64 / NB as f64).unwrap();
+        pool.push((nm.clone(), pa, st[NB / 10], st.iter().filter(|x| **x <= 0.0).count() as f64 / NB as f64, pl, pos, ns5));
+    }
+    // 보조 묶음 판정(docs/prereg/mfe_rescore_all_20261209.md): 묶음 p 에 칸 전체 Holm α .10 · 양수 4/5 이상(5종목 미만이면 전부)
+    let mut po: Vec<usize> = (0..pool.len()).collect();
+    po.sort_by(|&a, &b| pool[a].3.total_cmp(&pool[b].3));
+    let mut ph = vec![false; pool.len()];
+    for (j, &k) in po.iter().enumerate() { if pool[k].3 <= 0.10 / (pool.len() - j) as f64 { ph[k] = true } else { break } }
+    for (k, (nm, pa, lo, p, pl, pos, ns5)) in pool.iter().enumerate() {
+        let ok = ph[k] && *pa > 0.0 && *pos >= if *ns5 >= 5 { 4 } else { *ns5 };
+        writeln!(md, "| {nm} | {pa:+.3} | {lo:+.3} | {p:.4} | {pl:+.3} | {pos}/{ns5} | {} |", if ok { "**통과**" } else if ph[k] { "Holm 생존" } else { "—" }).unwrap();
     }
     writeln!(md, "\n엄격 {ns} · 후보 {nc} / ETH {nf}칸 (단측 .10 우연 기대 ≈ {:.1})\n\n종목별 «평균 A > 0» 칸 수 · «단측 p < .10 이고 양수» 칸 수: {}", nf as f64 * 0.10,
         SYM5.iter().enumerate().map(|(k, sy)| format!("{} {}·{}", &sy[..sy.len() - 4], sym_pos[k], sym_sig[k])).collect::<Vec<_>>().join(" · ")).unwrap();
     std::fs::write(format!("{mdir}/mfe_rescore.md"), &md).unwrap();
     println!("{md}");
+}
+
+// ── 지금까지 진입 규칙 MFE 재채점 (docs/prereg/mfe_rescore_all_20261209.md) -- zz R1~R4 · 지표 타점(나) 진입 사건만 내보냄 ──
+fn mfezz(a: &[String]) {
+    use crate::chartune::{signals, C};
+    let dir = &a[0];
+    std::env::var("ZZ_MFE_DUMP").expect("ZZ_MFE_DUMP");
+    let ld: Vec<(&str, S)> = sy().into_iter().map(|sym| (sym, load(&format!("{dir}/b5_{sym}.txt")))).collect();
+    let zl3: Vec<(Z, Vec<i8>)> = ld.iter().map(|(_, s)| { let z = zigs(s, Arm::B); let l = leg3_of(s, &z); (z, l) }).collect();
+    for (ai, (sym, s)) in ld.iter().enumerate() {
+        let (z, leg3) = (&zl3[ai].0, &zl3[ai].1);
+        let n = s.c.len();
+        let put = |cell: &str, ev: &mut dyn Iterator<Item = (usize, f64)>| { mcell(sym, cell); for (c, sd) in ev { if c < n { mark(s.t[c] + M5, sd, f64::NAN) } } mcell_off() };
+        // R1: 꼭지 확정 봉 c = e − 1
+        let tr = trades(s, z);
+        for (k, nm) in CELL.iter().enumerate() { put(&format!("zz1:{nm}"), &mut tr.iter().filter(|t| t.cell == Some(k)).map(|t| (t.e - 1, t.side))) }
+        put("zz1:CVD 다이버전스", &mut tr.iter().filter(|t| t.div).map(|t| (t.e - 1, t.side)));
+        for (cn, evs) in r2_cells(s, z) { put(&format!("zz2:{cn}"), &mut evs.iter().map(|e| (e.c, e.side))) }
+        for (cn, evs, _) in r3_cells(s, z, leg3) { put(&format!("zz3:{cn}"), &mut evs.into_iter()) }
+        // R4 (r4 와 같은 정의)
+        let sg = segs(leg3);
+        let first = |a: usize, b: usize, sd: f64, ok: &dyn Fn(usize) -> bool| z.price.iter().find(|q| q.c >= a && q.c < b && (if q.hi { -1.0 } else { 1.0 }) == sd && ok(q.c)).map(|q| (q.c, sd));
+        let co = |c: usize, sd: f64| z.leg_cvd[c] as f64 == sd && z.leg_oi[c] == 1;
+        put("zz4:R4-1 다리 확정 즉시", &mut sg.iter().map(|&(a, _, sd)| (a, sd)));
+        put("zz4:R4-2 다리 안 첫 1% 눌림", &mut sg.iter().filter_map(|&(a, b, sd)| first(a, b, sd, &|_| true)));
+        put("zz4:R4-3 첫 1% 눌림 ∩ CVD·OI", &mut sg.iter().filter_map(|&(a, b, sd)| first(a, b, sd, &|c| co(c, sd))));
+        put("zz4:R4-4 다리 안 VWMA 지정가(체결 봉)", &mut sg.iter().filter_map(|&(a, b, sd)| (a + 1..b.min(n)).find(|&f| z.vw[f - 1].is_some_and(|v| sd * (s.c[f - 1] - v) > 0.0 && touch(s, f, sd, v))).map(|f| (f, sd))));
+        if !is_stock(sym) {
+            let oi = ld.iter().position(|(o, _)| !is_stock(o) && o != sym).unwrap();
+            assert_eq!(s.t, ld[oi].1.t, "ETH·BTC 봉 격자 같아야 함");
+            let other = &zl3[oi].1;
+            put("zz4:R4-5 R4-2 ∩ 다른 자산 3% 다리 일치", &mut sg.iter().filter_map(|&(a, b, sd)| first(a, b, sd, &|c| other[c] as f64 == sd)));
+        }
+        // 지표 타점 (나): ETH 화면 값 17칩 · 3% 다리 안 첫 같은 방향 신호(결정 봉)
+        let k = crate::chartind::load_file(&format!("{dir}/m1l_{sym}.txt"), s.t[0], s.t[n - 1] + M5);
+        let bs: HashMap<usize, crate::chartind::B> = [5usize, 15, 30, 60, 120, 240, 1440].iter().map(|&m| (m, crate::chartind::bars(&k, m))).collect();
+        let mut seg_of = vec![usize::MAX; n];
+        for (j, &(a0, b0, _)) in sg.iter().enumerate() { for x in &mut seg_of[a0..b0] { *x = j } }
+        let cfg: [(&str, C); 17] = [("ORB 45분·창 72", C::Orb(45, 72)), ("ORB 60분·창 144", C::Orb(60, 144)), ("CCI 1h n20 ±100", C::Cci(60, 20, 100.0)), ("RSI2 15m 10/90 SMA200", C::Rsi(15, 2, 10.0, 200)),
+            ("RSI 다이버전스 15m", C::Div(15, 5, 60, 14)), ("스윙 돌파 1h N50", C::Sw(60, 50)), ("스윙 돌파 30m N50", C::Sw(30, 50)), ("OB 15m N10", C::Ob(15, 10)), ("OB 5m N10", C::Ob(5, 10)),
+            ("FVG 15m", C::Fvg(15, 0.0)), ("EMA 5 교차", C::Ema(5)), ("EMA 20 교차", C::Ema(20)), ("SMMA 21 교차", C::Smma(21)), ("SMMA 50 교차", C::Smma(50)), ("VWMA 100 교차", C::Vwma(100)),
+            ("볼린저 20·2σ 되돌림", C::Bb(20, 2.0)), ("일봉 SMA 50 교차", C::Smad(50))];
+        for (nm, c) in cfg {
+            let mut seen = vec![false; sg.len()];
+            let ev: Vec<(usize, f64)> = signals(c, &bs).iter().filter_map(|&(t, d, ..)| { let e = s.t.partition_point(|x| *x < t); (e >= 1 && e < n).then(|| (e - 1, d as f64)) })
+                .filter(|&(c, sd)| leg3[c] as f64 == sd && seg_of[c] != usize::MAX && !std::mem::replace(&mut seen[seg_of[c]], true)).collect();
+            put(&format!("zzind:{nm}"), &mut ev.into_iter());
+        }
+        eprintln!("{sym} 끝");
+    }
+    mflush();
 }
