@@ -196,17 +196,24 @@ pub struct TickBars {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct BigRow(pub i64, pub i64, pub f64, pub f64, pub bool);
 
-/// 고래 주문 보관 수(5000틱 봉 240개 ≈ 6시간 남짓의 실측 빈도보다 넉넉히).
-pub const BIG_KEEP: usize = 2000;
+/// 고래 주문 보관 = 마지막 주문의 첫 체결부터 24시간(12-10 풋프린트 고래 버블이 288봉 창 전부를 그리게 · 전엔 2000건 ≈ 붐빌 때 2시간) ·
+/// 상한 BIG_KEEP 건(봉당 100건으로 하루 내내 붐벼도 넘지 않게 -- 스냅숏 한 종목 ≈ 2MB 이하).
+pub const BIG_KEEP_MS: i64 = 24 * 3600 * 1000;
+pub const BIG_KEEP: usize = 40_000;
 
 impl TickBars {
+    /// 고래 주문 보관 규칙(코어·받는 쪽 같게): 마지막 주문보다 BIG_KEEP_MS 앞선 것 · BIG_KEEP 건 넘는 앞 것을 버린다.
+    pub fn trim_big(&mut self) {
+        let lo = self.big.last().map_or(i64::MIN, |b| b.1 - BIG_KEEP_MS);
+        let old = self.big.iter().take_while(|b| b.1 < lo).count();
+        self.big.drain(..old.max(self.big.len().saturating_sub(BIG_KEEP)));
+    }
     /// 받는 규칙(밀기): 크기마다 가진 마지막 번호보다 큰 닫힌 봉만 붙이고(스냅숏과 겹친 봉은 건너뛴다) TICK_KEEP 개를 넘으면 앞을 버린다 ·
     /// k·cur 는 늘 갈아 끼운다. 모르는 크기는 새로 든다.
     pub fn merge(&mut self, n: TickBars) {
         let last = self.big.last().map_or(i64::MIN, |b| b.0);
         self.big.extend(n.big.into_iter().filter(|b| b.0 > last));
-        let over = self.big.len().saturating_sub(BIG_KEEP);
-        self.big.drain(..over);
+        self.trim_big();
         for l in n.lanes {
             let Some(o) = self.lanes.iter_mut().find(|o| o.n == l.n) else {
                 self.lanes.push(l);
