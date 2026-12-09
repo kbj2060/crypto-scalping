@@ -3090,6 +3090,28 @@ fn mfeall(a: &[String]) {
         writeln!(md, "| {nm} | {} | {} | {} | {} | {} | {:+.3} | {:.0} / {:.0} | {same}/{} | {} | {} | {} |", cellf("ETHUSDT"), cellf("BTCUSDT"), cellf("SOXLUSDT"), cellf("QQQUSDT"), cellf("SPYUSDT"), e[3], e[4], e[5], others.len(),
             if holm[j] { "생존" } else { "—" }, if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
+    // 5종목 묶음(rsi2_mfe_confirm): 종목별 평균 A 의 단순 평균 · 날짜를 종목 공통으로 함께 재표집
+    md.push_str("\n| 칸 | 묶음 평균 A | 10% 하한 | 단측 p | 묶음 A_롱 | 양수 종목 |\n|---|---|---|---|---|---|\n");
+    for nm in &names {
+        let syms: Vec<&str> = SYM5.iter().copied().filter(|s| r.contains_key(&(nm.clone(), *s))).collect();
+        if syms.len() < 2 { continue }
+        let ns5 = syms.len();
+        let mut by: BTreeMap<i64, Vec<(f64, f64)>> = BTreeMap::new(); // 날 → 종목별 (합 A, 건수)
+        for (k, sy) in syms.iter().enumerate() {
+            for x in &cells[&(nm.clone(), sy.to_string())] { let e = by.entry(x.0).or_insert(vec![(0.0, 0.0); ns5]); e[k].0 += x.1; e[k].1 += 1.0 }
+        }
+        let d: Vec<Vec<(f64, f64)>> = by.into_values().collect();
+        let mut st: Vec<f64> = (0..NB).map(|_| {
+            let mut acc = vec![(0.0, 0.0); ns5];
+            for _ in 0..d.len() { let x = &d[rng.next(d.len())]; for k in 0..ns5 { acc[k].0 += x[k].0; acc[k].1 += x[k].1 } }
+            acc.iter().map(|q| if q.1 > 0.0 { q.0 / q.1 } else { 0.0 }).sum::<f64>() / ns5 as f64
+        }).collect();
+        st.sort_by(f64::total_cmp);
+        let pa = syms.iter().map(|sy| r[&(nm.clone(), *sy)][0]).sum::<f64>() / ns5 as f64;
+        let pl = syms.iter().map(|sy| r[&(nm.clone(), *sy)][3]).sum::<f64>() / ns5 as f64;
+        let pos = syms.iter().filter(|sy| r[&(nm.clone(), **sy)][0] > 0.0).count();
+        writeln!(md, "| {nm} | {pa:+.3} | {:+.3} | {:.4} | {pl:+.3} | {pos}/{ns5} |", st[NB / 10], st.iter().filter(|x| **x <= 0.0).count() as f64 / NB as f64).unwrap();
+    }
     writeln!(md, "\n엄격 {ns} · 후보 {nc} / ETH {nf}칸 (단측 .10 우연 기대 ≈ {:.1})\n\n종목별 «평균 A > 0» 칸 수 · «단측 p < .10 이고 양수» 칸 수: {}", nf as f64 * 0.10,
         SYM5.iter().enumerate().map(|(k, sy)| format!("{} {}·{}", &sy[..sy.len() - 4], sym_pos[k], sym_sig[k])).collect::<Vec<_>>().join(" · ")).unwrap();
     std::fs::write(format!("{mdir}/mfe_rescore.md"), &md).unwrap();
