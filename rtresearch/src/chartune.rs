@@ -70,6 +70,15 @@ pub(crate) fn slots() -> Vec<Slot> {
 // ── 사건 ─────────────────────────────────────────────────────────────────────
 /// (알려진 시각 ms · 주장 쪽 먼저 · 반대 쪽 먼저(존 = NaN))
 type E3 = (i64, f64, f64);
+// 12-09 지표 타점 연구(zzentry ind): 결과로 거르기 전 신호(알려진 시각 · 방향 · 존 아래·위)를 같은 gen 에서 받아 간다
+// ponytail: 신호 수집은 thread_local 통 -- gen 서명을 안 바꾸려고. gen 을 여러 곳에서 고치게 되면 반환값으로 올릴 것.
+thread_local! { static SIG: std::cell::RefCell<Option<Vec<(i64, i8, f64, f64)>>> = const { std::cell::RefCell::new(None) }; }
+fn sig(t: i64, d: i8, zb: f64, zt: f64) { SIG.with(|s| if let Some(v) = s.borrow_mut().as_mut() { v.push((t, d, zb, zt)) }) }
+pub(crate) fn signals(c: C, bs: &HashMap<usize, B>) -> Vec<(i64, i8, f64, f64)> {
+    SIG.with(|s| *s.borrow_mut() = Some(vec![]));
+    gen(c, bs, false, &mut Rng(1));
+    SIG.with(|s| s.borrow_mut().take().unwrap())
+}
 fn lvx(a: &[f64], i: usize, lv: f64) -> i8 { if a[i - 1] <= lv && a[i] > lv { 1 } else if a[i - 1] >= lv && a[i] < lv { -1 } else { 0 } }
 fn sma(c: &[f64], n: usize) -> Vec<f64> {
     let mut out = vec![f64::NAN; c.len()];
@@ -85,6 +94,7 @@ fn gen(c: C, bs: &HashMap<usize, B>, ctl: bool, rng: &mut Rng) -> Vec<E3> {
     let mut out: Vec<E3> = vec![];
     let push = |out: &mut Vec<E3>, i: usize, d: i8, k: f64| {
         if d == 0 || i < WARM || i + 1 >= n || !(b.atr[i] > 0.0) { return }
+        sig(tk(i), d, f64::NAN, f64::NAN);
         if let (Some(a), Some(z)) = (race(b, i, d, k), race(b, i, -d, k)) { out.push((tk(i), a, z)) }
     };
     let mom = |i: usize| sgn(b.c[i] - b.c[i - 20]);
@@ -104,6 +114,7 @@ fn gen(c: C, bs: &HashMap<usize, B>, ctl: bool, rng: &mut Rng) -> Vec<E3> {
                     if !(wd > 0.0) { continue }
                     let Some(j) = (i0 + m..(i0 + m + w).min(n)).find(|&j| b.c[j] > hi || b.c[j] < lo) else { continue };
                     let d = if b.c[j] > hi { 1 } else { -1 };
+                    if !ctl { sig(tk(j), d as i8, f64::NAN, f64::NAN) }
                     let r = b.c[j];
                     for q in j + 1..=(j + 72).min(n - 1) { // 결판만 → 반대 = 1 − 주장
                         let good = (d == 1 && b.h[q] >= r + wd) || (d == -1 && b.l[q] <= r - wd);
@@ -177,6 +188,7 @@ fn gen(c: C, bs: &HashMap<usize, B>, ctl: bool, rng: &mut Rng) -> Vec<E3> {
                     if !(hg > 0.0 && ((d == 1 && t2 < b.c[t]) || (d == -1 && b2 > b.c[t]))) { continue }
                     (b2, t2)
                 } else { (zb, zt) };
+                if !ctl { sig(tk(t), d, zb, zt) }
                 if let Some(y) = hold(b, t, d, zb, zt) { out.push((tk(t), y, f64::NAN)) }
             }
         }
@@ -225,7 +237,10 @@ impl Win {
 }
 fn dc(y: i32, m: u32, d: u32) -> i64 { rtbase::days_from_civil(y as i64, m as i64, d as i64) * DAY }
 fn win(sym: &str) -> Win {
-    let (s0, t0) = match sym { "ETHUSDT" | "BTCUSDT" => (dc(2024, 1, 1), dc(2026, 6, 1)), "SOXLUSDT" => (dc(2026, 5, 15), dc(2026, 9, 1)), _ => (dc(2026, 4, 7), dc(2026, 9, 1)) };
+    // CT_ETF: 고르기 시작 = 현물 ETF 거래 시작일(docs/prereg/etf_period_retest_20261209.md)
+    let etf = std::env::var("CT_ETF").is_ok();
+    let (s0, t0) = match sym { "ETHUSDT" if etf => (dc(2024, 7, 23), dc(2026, 6, 1)), "BTCUSDT" if etf => (dc(2024, 1, 11), dc(2026, 6, 1)),
+                               "ETHUSDT" | "BTCUSDT" => (dc(2024, 1, 1), dc(2026, 6, 1)), "SOXLUSDT" => (dc(2026, 5, 15), dc(2026, 9, 1)), _ => (dc(2026, 4, 7), dc(2026, 9, 1)) };
     let t1 = dc(2026, 12, 7);
     Win { s0, s1: t0, t0, mid: (t0 / DAY + t1 / DAY) / 2 * DAY, t1 }
 }
@@ -388,7 +403,8 @@ pub fn run(a: &[String]) {
     match a.first().map(String::as_str) {
         Some("kbuild") => return kbuild(&a[1], &a[2]),
         Some("run") => {}
-        _ => { eprintln!("chartune kbuild <폴더> <심볼> | chartune run <폴더> [심볼…]"); return }
+        Some("sigdump") => return sigdump(&a[1], &a[2]),
+        _ => { eprintln!("chartune kbuild <폴더> <심볼> | chartune run <폴더> [심볼…] | chartune sigdump <폴더> <params>"); return }
     }
     let dir = &a[1];
     let syms: Vec<&str> = if a.len() > 2 { a[2..].iter().map(String::as_str).collect() } else { vec!["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] };
@@ -398,6 +414,28 @@ pub fn run(a: &[String]) {
     std::fs::write(format!("{dir}/chartune.md"), &rep).unwrap();
     std::fs::write(format!("{dir}/chartune_params.txt"), &par).unwrap();
     println!("{rep}");
+}
+
+/// MFE 재채점용(docs/prereg/mfe_rescore_session_20261209.md): 튜닝 설정(params 줄 = 심볼 슬롯 설정 부호 …)의 신호를 ZZ_MFE_DUMP 로 내보냄
+fn sigdump(dir: &str, params: &str) {
+    use crate::zzentry::{mark, mcell, mcell_off, mflush};
+    let sl = slots();
+    for l in std::fs::read_to_string(params).unwrap().lines() {
+        let (sym, rest) = l.split_once(' ').unwrap();
+        let (slot, rest) = rest.split_once(' ').unwrap();
+        let (cfg, rest) = rest.split_at(rest.find(')').unwrap() + 1);
+        let sg: f64 = rest.split_whitespace().next().unwrap().parse().unwrap();
+        let c = sl.iter().flat_map(|s| s.grid.iter().copied().chain([s.def])).find(|c| format!("{c:?}") == cfg).unwrap_or_else(|| panic!("설정 {cfg}"));
+        let w = win(sym);
+        let f = if std::path::Path::new(&format!("{dir}/m1l_{sym}.txt")).exists() { format!("{dir}/m1l_{sym}.txt") } else { format!("{dir}/m1_{sym}.txt") };
+        let k = load_file(&f, w.s0 - 30 * DAY, w.t1);
+        let bs: HashMap<usize, B> = TFS.iter().map(|&m| (m, bars(&k, m))).collect();
+        mcell(sym, &format!("chart:{slot}"));
+        for (t, d, ..) in signals(c, &bs) { if t >= w.s0 { mark(t, d as f64 * sg, f64::NAN) } }
+        mcell_off();
+        eprintln!("{sym} {slot} 끝");
+    }
+    mflush();
 }
 
 pub fn selftest() {
