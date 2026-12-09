@@ -2305,6 +2305,9 @@ fn feats4(me: &Fl, ot: &Fl) -> Vec<[f64; N4]> {
 
 fn dir4h(a: &[String]) {
     let dir = &a[0];
+    // 지평 봉(기본 48 = 4시간) · ZZ_DIR_H=3·12 = 15분·1시간 모델(docs/prereg/mfe_rescore_all_20261209.md m_dir15·m_dir1h)
+    let hz: usize = std::env::var("ZZ_DIR_H").ok().and_then(|v| v.parse().ok()).unwrap_or(48);
+    let cell = if hz == 48 { "dir4h".to_string() } else { format!("m_dir{}", hz * 5) };
     let mut rng = Rng(0x13198a2e03707344);
     let fls: HashMap<&str, Fl> = sy().into_iter().map(|s| (s, fl_of(load(&format!("{dir}/b5_{s}.txt"))))).collect();
     let mut md = String::from("# 4시간 방향 — 매달 최근 1년 재학습 전진 (사전등록 docs/prereg/dir4h_walkforward_etf_20261209.md)\n\n\
@@ -2325,8 +2328,8 @@ fn dir4h(a: &[String]) {
         let n = s.c.len();
         let x = feats4(me, ot);
         let t0 = t0_of(sym);
-        let ok = |t: usize| t + 49 < n && s.c[t].is_finite() && s.c[t + 48].is_finite() && me.sd_r12[t].is_finite() && me.sd_r12[t] > 0.0;
-        let y = |t: usize| s.c[t + 48] / s.c[t] - 1.0;
+        let ok = |t: usize| t + hz + 1 < n && s.c[t].is_finite() && s.c[t + hz].is_finite() && me.sd_r12[t].is_finite() && me.sd_r12[t] > 0.0;
+        let y = |t: usize| s.c[t + hz] / s.c[t] - 1.0;
         let tt: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && ok(t)).collect();
         let all: Vec<usize> = (0..N4).collect();
         let (mut oos, mut dec): (Vec<(usize, f64)>, Vec<(usize, f64)>) = (vec![], vec![]);
@@ -2334,9 +2337,9 @@ fn dir4h(a: &[String]) {
         let mut mrows: Vec<String> = vec![];
         for (m0, m1, nm) in &months {
             if *m0 - t0 < 60 * DAY { continue } // 주식: 학습 이력 60일 미만 달 건너뜀(ETH·BTC 는 해당 없음)
-            let tr: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= t0.max(m0 - 365 * DAY) && s.t[t + 48] < *m0).collect();
+            let tr: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= t0.max(m0 - 365 * DAY) && s.t[t + hz] < *m0).collect();
             let ev: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1).collect();
-            let dc: Vec<usize> = (0..n).filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1 && (s.t[t] / 300_000 + 1) % 48 == 0 && ok(t)).collect();
+            let dc: Vec<usize> = (0..n).filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1 && (s.t[t] / 300_000 + 1) % hz.max(12) as i64 == 0 && ok(t)).collect();
             let cuts: Vec<Vec<f64>> = (0..N4).map(|f| bin_cuts(&tr.iter().map(|&t| x[t][f]).collect::<Vec<_>>())).collect();
             let xb = |ix: &[usize]| -> Vec<[u8; N4]> { ix.iter().map(|&t| { let mut b = [0u8; N4]; for f in 0..N4 { b[f] = bin_of(x[t][f], &cuts[f]) } b }).collect() };
             let (btr, bev, bdc) = (xb(&tr), xb(&ev), xb(&dc));
@@ -2374,7 +2377,7 @@ fn dir4h(a: &[String]) {
             prior.sort_by(f64::total_cmp);
             let (q10, q90) = (prior[prior.len() / 10], prior[prior.len() * 9 / 10]);
             let side = if p >= q90 { 1.0 } else if p <= q10 { -1.0 } else { continue };
-            mcell(sym, "dir4h");
+            mcell(sym, &cell);
             mark(s.t[t] + 300_000, side, f64::NAN);
             mcell_off();
             let (Some(a), Some(l), Some(sv)) = (fl_trade(me, t, side, FX::Hold(48)), fl_trade(me, t, 1.0, FX::Hold(48)), fl_trade(me, t, -1.0, FX::Hold(48))) else { continue };
@@ -2908,7 +2911,7 @@ fn mfe_at(s: &S, t: usize) -> Option<(f64, f64)> {
 fn mfe4h(a: &[String]) {
     let dir = &a[0];
     let mut rng = Rng(0xa4093822299f31d0);
-    let (fe, fb) = (fl_of(load(&format!("{dir}/b5_ETHUSDT.txt"))), fl_of(load(&format!("{dir}/b5_BTCUSDT.txt"))));
+    let fls: HashMap<&str, Fl> = sy().into_iter().map(|s| (s, fl_of(load(&format!("{dir}/b5_{s}.txt"))))).collect();
     let mut md = String::from("# 4시간 안 최고 이익(MFE) 예측 — 매달 최근 1년 재학습 전진 (사전등록 docs/prereg/mfe4h_walkforward_20261209.md)\n\n\
         15분마다 · 표적 ln(MFE+1bp) 롱·숏 각각 · 깊이 3·나무 200 · 전진 25-08~26-12-06 · IC = 전진 전체 순위 상관 [5% 하한 · 10% 하한] · 단위 bp\n\n");
     let months: Vec<(i64, i64)> = (0..17).map(|k| {
@@ -2919,7 +2922,8 @@ fn mfe4h(a: &[String]) {
     let lnm = |v: f64| (v + 1e-4).ln();
     // 자산 → [P1 ic, 5%, 10%, 위약, P2 부분 ic, 5%, 10%, 위약]
     let mut res: BTreeMap<&str, [f64; 8]> = BTreeMap::new();
-    for (sym, me, ot) in [("ETHUSDT", &fe, &fb), ("BTCUSDT", &fb, &fe)] {
+    for sym in sy() {
+        let (me, ot) = (&fls[sym], &fls[match sym { "ETHUSDT" => "BTCUSDT", "BTCUSDT" => "ETHUSDT", "QQQUSDT" => "SPYUSDT", _ => "QQQUSDT" }]);
         let s = &me.s;
         let n = s.c.len();
         let x = feats4(me, ot);
@@ -2931,6 +2935,7 @@ fn mfe4h(a: &[String]) {
         let all: Vec<usize> = (0..N4).collect();
         let mut oos: Vec<(usize, f64, f64)> = vec![]; // t, 예측 ln L, 예측 ln S
         for (m0, m1) in &months {
+            if *m0 - t0 < 60 * DAY { continue } // 주식: 학습 이력 60일 미만 달 건너뜀
             let tr: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= t0.max(m0 - 365 * DAY) && s.t[t + 48] < *m0).collect();
             let ev: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1).collect();
             let cuts: Vec<Vec<f64>> = (0..N4).map(|f| bin_cuts(&tr.iter().map(|&t| x[t][f]).collect::<Vec<_>>())).collect();
@@ -2941,6 +2946,17 @@ fn mfe4h(a: &[String]) {
             let (ol, _) = boost(&btr, &yl, &all, 3, &[200], &[&bev]);
             let (os, _) = boost(&btr, &ys, &all, 3, &[200], &[&bev]);
             for (i, &t) in ev.iter().enumerate() { oos.push((t, ol[0][0][i], os[0][0][i])) }
+        }
+        // m_mfeasym 사건(docs/prereg/mfe_rescore_all_20261209.md): 정시 · 이전 달까지 예측 비대칭 10·90% 분위 → 큰 쪽
+        for &(t, a1, a2) in &oos {
+            if (s.t[t] / 300_000 + 1) % 12 != 0 { continue }
+            let m0 = months.iter().find(|m| s.t[t] >= m.0 && s.t[t] < m.1).unwrap().0;
+            let mut prior: Vec<f64> = oos.iter().filter(|o| s.t[o.0] < m0).map(|o| o.1 - o.2).collect();
+            if prior.len() < 100 { continue }
+            prior.sort_by(f64::total_cmp);
+            let v = a1 - a2;
+            let side = if v >= prior[prior.len() * 9 / 10] { 1.0 } else if v <= prior[prior.len() / 10] { -1.0 } else { continue };
+            mcell(sym, "m_mfeasym"); mark(s.t[t] + 300_000, side, f64::NAN); mcell_off();
         }
         let nt = oos.len();
         let (ml, ms): (Vec<f64>, Vec<f64>) = oos.iter().map(|&(t, ..)| mf[t].unwrap()).unzip();
@@ -2999,6 +3015,7 @@ fn mfe4h(a: &[String]) {
     writeln!(md, "## 판정 (칸당 단측 95% · BTC 같은 부호 · 위약 ≥ 90)\n\n| 칸 | ETH | BTC | 판정 |\n|---|---|---|---|\n\
         | P1 비대칭 | {:+.4} [5% {:+.4}] · 위약 {:.0} | {:+.4} | {} |\n| P2 크기(σ48 위) | {:+.4} [5% {:+.4}] · 위약 {:.0} | {:+.4} | {} |",
         e[0], e[1], e[3], b[0], g(p1), e[4], e[5], e[7], b[4], g(p2)).unwrap();
+    mflush();
     std::fs::write(format!("{dir}/zzentry_mfe4h.md"), &md).unwrap();
     println!("{md}");
 }
