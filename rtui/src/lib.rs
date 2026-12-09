@@ -160,7 +160,7 @@ impl Chart {
         if self.bg.a() > 0 { p.rect_filled(p.clip_rect(), 0.0, self.bg); }
         let f = &self.feed;
         let i = fc::In { asset: &f.asset, now, price: f.prices.get(&f.asset).copied(), trend: f.fc[0].as_ref(), dir4h: f.fc[1].as_ref(),
-                         dirs: f.dirs.as_ref(), pred: f.pred.as_ref(), rb: f.fc[2].as_ref(), rr: f.fc[3].as_ref(), tex: f.fc[4].as_ref() };
+                         dirs: f.dirs.as_ref(), pred: f.pred.as_ref(), rb: f.fc[2].as_ref(), rr: f.fc[3].as_ref(), tex: f.fc[4].as_ref(), mfe: f.fc[5].as_ref() };
         let measure = |s: &str, z: f64, wt: u16, mono: bool| if mono { p.layout_no_wrap(s.to_owned(), draw::mono(z as f32, wt), egui::Color32::WHITE).size().x as f64 } else { draw::measure(p, s, z, wt) };
         let w = self.cfg.w_all;
         let (groups, h) = fc::section(&i, w, &measure);
@@ -636,6 +636,7 @@ pub fn route(c: &mut Chart, kind: &str, body: Option<&str>, now: f64) {
         "PredRec" => c.feed.on_pred(body),
         "Trend" => c.feed.on_fc(feed::Kind::Trend, body),
         "Tex" => c.feed.on_fc(feed::Kind::Tex, body),
+        "Mfe" => c.feed.on_fc(feed::Kind::Mfe, body),
         "Dir4h" => c.feed.on_fc(feed::Kind::Dir4h, body),
         "Band" => c.feed.on_fc(feed::Kind::Band, body),
         "Radar" => c.feed.on_fc(feed::Kind::Radar, body),

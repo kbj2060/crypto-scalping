@@ -7,6 +7,7 @@ pub fn routes(p: &str) -> Vec<(&'static str, Handler)> {
     match p {
         "/api/macro-trend" => vec![("GET", api_macro_trend)],
         "/api/opt-smile" => vec![("GET", api_opt_smile)],
+        "/api/mfe4h" => vec![("GET", api_mfe4h)],
         _ => Vec::new(),
     }
 }
@@ -43,5 +44,13 @@ fn api_opt_smile(cfg: &Config, req: &Req) -> Resp {
     match read_fresh(cfg, &format!("opt_smile_{a}.json"), 60.0 + 600.0) {
         Ok(b) => Resp::bytes("application/json; charset=utf-8", b),
         Err(_) => Resp::json(&json!({"ok": false, "reason": "deribit_unavailable"})),
+    }
+}
+
+/// 12-09 앞 4시간 MFE 크기(rtmodel rt_mfe4h 워커 · 15분 cron) -- 30분 넘게 낡으면 실패 갈래
+fn api_mfe4h(cfg: &Config, _: &Req) -> Resp {
+    match read_fresh(cfg, "mfe4h_latest.json", 1800.0) {
+        Ok(b) => Resp::bytes("application/json; charset=utf-8", b),
+        Err(e) => Resp::json(&json!({"ok": false, "error": e})),
     }
 }

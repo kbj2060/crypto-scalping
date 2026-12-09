@@ -422,6 +422,7 @@ pub fn run_cli(a: &[String]) {
         Some("srflow") => srflow(&a[1..]),
         Some("mfe4h") => mfe4h(&a[1..]),
         Some("mfeall") => mfeall(&a[1..]),
+        Some("mfe4h-fit") => mfe4h_fit(&a[1..]),
         Some("mfedeep") => mfedeep(&a[1..]),
         Some("mfezz") => mfezz(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
@@ -2277,37 +2278,9 @@ fn wmean(p: &(Vec<f64>, Vec<f64>), t: usize, k: usize) -> f64 {
 }
 
 fn feats4(me: &Fl, ot: &Fl) -> Vec<[f64; N4]> {
-    let s = &me.s;
-    let n = s.c.len();
-    let om: HashMap<i64, usize> = ot.s.t.iter().enumerate().map(|(i, t)| (*t, i)).collect();
-    let pc = pref(&s.c);
-    let lr2: Vec<f64> = (0..n).map(|i| if i == 0 { f64::NAN } else { (s.c[i] / s.c[i - 1]).ln().powi(2) }).collect();
-    let pr2 = pref(&lr2);
-    let rv288: Vec<f64> = (0..n).map(|t| wmean(&pr2, t, 288).sqrt()).collect();
-    let prv = pref(&rv288);
-    let pf = pref(&me.f);
-    let pv = pref(&s.v);
-    let poi = pref(&s.oi);
-    let d288: Vec<f64> = (0..n).map(|t| if t >= 288 { s.oi[t] / s.oi[t - 288] - 1.0 } else { f64::NAN }).collect();
-    let sd288 = roll_sd(&d288, TW);
-    let v48: Vec<f64> = (0..n).map(|t| wmean(&pv, t, 48) * 48.0).collect();
-    let vb48 = roll_mean(&v48, TW);
-    let ret = |c: &[f64], t: usize, k: usize| if t >= k { c[t] / c[t - k] - 1.0 } else { f64::NAN };
-    (0..n).map(|t| {
-        let sd = me.sd_r12[t];
-        let z = |k: usize| ret(&s.c, t, k) / (sd * (k as f64 / 12.0).sqrt());
-        let sma = |k: usize| (s.c[t] / wmean(&pc, t, k) - 1.0) / (sd * 12f64.sqrt());
-        let pos = if t >= 287 { let w = t + 1 - 288..=t; let (hi, lo) = (s.h[w.clone()].iter().copied().fold(f64::MIN, f64::max), s.l[w].iter().copied().fold(f64::MAX, f64::min)); (s.c[t] - lo) / (hi - lo) } else { f64::NAN };
-        let cvd = |k: usize| wmean(&pf, t, k) / wmean(&pv, t, k);
-        let j = om.get(&s.t[t]).copied();
-        let orr = |k: usize| j.map_or(f64::NAN, |j| ret(&ot.s.c, j, k));
-        let hr = ((s.t[t] / 3_600_000) % 24) as f64;
-        let wk = (((s.t[t] / DAY) + 3) % 7 >= 5) as u8 as f64;
-        [z(12), z(48), z(144), z(288), z(864), z(2016), sma(288), sma(2016), pos,
-         wmean(&pr2, t, 48).sqrt() / rv288[t], rv288[t] / wmean(&prv, t, 8640), me.rng48[t] / me.rq20[t],
-         cvd(12), cvd(48), cvd(288), me.dk[1][t] / me.sd_d48[t], d288[t] / sd288[t], s.oi[t] / wmean(&poi, t, 2016) - 1.0,
-         v48[t] / vb48[t], orr(48), orr(288), ret(&s.c, t, 288) - orr(288), hr, wk]
-    }).collect()
+    // 서빙과 같은 함수(rtmodel::mfe4h::feats) -- 12-09 옮김 · 옮기기 전후 mfe4h 5종목 출력 같음으로 대조
+    let b = |s: &S| rtmodel::mfe4h::Bars { t: s.t.clone(), h: s.h.clone(), l: s.l.clone(), c: s.c.clone(), v: s.v.clone(), tb: s.tb.clone(), oi: s.oi.clone() };
+    rtmodel::mfe4h::feats(&b(&me.s), &b(&ot.s))
 }
 
 fn dir4h(a: &[String]) {
@@ -2913,6 +2886,48 @@ fn mfe_at(s: &S, t: usize) -> Option<(f64, f64)> {
     let (mut hi, mut lo) = (f64::MIN, f64::MAX);
     for k in t + 1..=t + 48 { if !(s.h[k].is_finite() && s.l[k].is_finite()) { return None } hi = hi.max(s.h[k]); lo = lo.min(s.l[k]) }
     Some(((hi / s.c[t] - 1.0).max(0.0), (1.0 - lo / s.c[t]).max(0.0))) // 0 아래 자름: 4시간 내내 고가 < 기준가면 ln(음수) = NaN → 그 달 예측 전부 NaN(주식에서 발생)
+}
+
+/// 서빙용 최종 모델(12-09 · A+C): 자산마다 자료 끝까지 최근 365일(주식 = 자료 시작부터) 15분 행으로 롱·숏 ln(MFE+1bp) 부스팅(깊이 3·나무 200 = 전진 판과 같음)
+///   zzentry mfe4h-fit <five 폴더(b5_*.txt)> <출력 폴더> → mfe4h_<SYM>.json (rtmodel::mfe4h::Model) · 학습 행 예측을 Model::predict 로 다시 내 같음을 확인
+fn mfe4h_fit(a: &[String]) {
+    use rtmodel::mfe4h::{Model, Node, Side};
+    let (dir, out) = (&a[0], &a[1]);
+    std::fs::create_dir_all(out).unwrap();
+    let fls: HashMap<&str, Fl> = SYM5.iter().map(|&s| (s, fl_of(load(&format!("{dir}/b5_{s}.txt"))))).collect();
+    let lnm = |v: f64| (v + 1e-4).ln();
+    for sym in SYM5 {
+        let pair = rtmodel::mfe4h::pair_of(sym);
+        let (me, ot) = (&fls[sym], &fls[pair]);
+        let s = &me.s;
+        let n = s.c.len();
+        let x = feats4(me, ot);
+        let pr2 = pref(&(0..n).map(|i| if i == 0 { f64::NAN } else { (s.c[i] / s.c[i - 1]).ln().powi(2) }).collect::<Vec<_>>());
+        let mf: Vec<Option<(f64, f64)>> = (0..n).map(|t| if s.c[t].is_finite() && wmean(&pr2, t, 48).is_finite() { mfe_at(s, t) } else { None }).collect();
+        let end = s.t[n - 1] + M5;
+        let lo = t0_of(sym).max(end - 365 * DAY);
+        let tr: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && mf[t].is_some() && s.t[t] >= lo && t + 48 < n).collect();
+        let cuts: Vec<Vec<f64>> = (0..N4).map(|f| bin_cuts(&tr.iter().map(|&t| x[t][f]).collect::<Vec<_>>())).collect();
+        let btr: Vec<[u8; N4]> = tr.iter().map(|&t| { let mut b = [0u8; N4]; for f in 0..N4 { b[f] = bin_of(x[t][f], &cuts[f]) } b }).collect();
+        let all: Vec<usize> = (0..N4).collect();
+        let side = |k: usize| -> (Side, Vec<f64>) {
+            let y: Vec<f64> = tr.iter().map(|&t| { let m = mf[t].unwrap(); lnm(if k == 0 { m.0 } else { m.1 }) }).collect();
+            let (o, trees) = boost(&btr, &y, &all, 3, &[200], &[&btr]);
+            let conv = |t: &Vec<Nd>| t.iter().map(|d| match *d { Nd::Sp(f, b, l, r) => Node::Sp(f, b, l, r), Nd::Lf(v) => Node::Lf(v) }).collect::<Vec<_>>();
+            (Side { base: mean(&y), trees: trees.iter().map(conv).collect() }, o[0][0].clone())
+        };
+        let ((long, pl), (short, ps)) = (side(0), side(1));
+        let m = Model { sym: sym.into(), pair: pair.into(), train_from_ms: s.t[tr[0]], train_to_ms: s.t[*tr.last().unwrap()], rows: tr.len(), lr: LR, cuts, long, short };
+        // 파리티: 학습 행 전부 Model::predict == boost 예측
+        let worst = tr.iter().enumerate().map(|(i, &t)| { let (a, b) = m.predict(&x[t]); (a - pl[i]).abs().max((b - ps[i]).abs()) }).fold(0.0, f64::max);
+        assert!(worst < 1e-9, "{sym} 예측 파리티 깨짐 {worst}");
+        std::fs::write(format!("{out}/mfe4h_{sym}.json"), serde_json::to_string(&m).unwrap()).unwrap();
+        // 서버 워커 대조용: 전체 역사로 계산한 마지막 봉 예측(rt_mfe4h RT_MFE4H_B5 = 끝 9,300봉만 → 같아야 함)
+        let tl = s.c.iter().rposition(|c| c.is_finite()).unwrap();
+        let (pl_, ps_) = m.predict(&x[tl]);
+        eprintln!("{sym}: 행 {} · {} ~ {} · 파리티 최대 차 {worst:.1e} · 마지막 봉 {} 롱 {} 숏 {}", tr.len(), s.t[tr[0]], s.t[*tr.last().unwrap()], s.t[tl],
+                  rtmodel::mfe4h::to_bp(pl_), rtmodel::mfe4h::to_bp(ps_));
+    }
 }
 
 fn mfe4h(a: &[String]) {

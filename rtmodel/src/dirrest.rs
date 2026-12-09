@@ -39,7 +39,7 @@ fn empty_frame() -> Frame {
 }
 
 /// _klines: 5분봉 n 개를 endTime 으로 거슬러 받기(쪽당 ≤ 1000) · 형성 중 봉(close_ms ≥ now) 버림.
-fn klines(get: &mut Get, sym: &str, n: usize, now_ms: i64) -> Result<Frame, String> {
+pub fn klines(get: &mut Get, sym: &str, n: usize, now_ms: i64) -> Result<Frame, String> {
     let mut all: Vec<Value> = vec![];
     let mut end: Option<i64> = None;
     while all.len() < n {
@@ -78,7 +78,7 @@ fn klines(get: &mut Get, sym: &str, n: usize, now_ms: i64) -> Result<Frame, Stri
 }
 
 /// _metric: 5분 metrics 를 500개씩 거슬러 받기(시작 = 벽시계 − days · 원본도 time.time()). 반환 (vision 시각 ms, 값).
-fn metric(get: &mut Get, sym: &str, ep: &str, key: &str, shift_min: i64, days: f64, wall_ms: f64) -> Result<Vec<(i64, f64)>, String> {
+pub fn metric(get: &mut Get, sym: &str, ep: &str, key: &str, shift_min: i64, days: f64, wall_ms: f64) -> Result<Vec<(i64, f64)>, String> {
     let start = (wall_ms - days * 86_400_000.0) as i64; // int(time.time() * 1000 - days * 86_400_000)
     let mut all: Vec<Value> = vec![];
     let mut end: Option<i64> = None;

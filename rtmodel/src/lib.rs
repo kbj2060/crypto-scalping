@@ -20,6 +20,7 @@ pub mod dirshort;
 pub mod gate;
 pub mod handlers;
 pub mod lgb;
+pub mod mfe4h;
 pub mod regime_band;
 pub mod risk_radar;
 pub mod signals;
