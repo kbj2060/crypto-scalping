@@ -3076,6 +3076,7 @@ fn mfedeep(a: &[String]) {
         종목 {MIN_EV}건 미만 제외 · ETH·BTC 필수 · 3종목+ · 부분 표본 {MIN_SUB}건+ · 묶음 = 종목 평균의 같은 가중 · p = 날 블록 재표집 단측 · 지연 {NLAG}벌\n\n\
         | 칸 | 쓴 종목 | 묶음 A (p) | ①반기 양수 · 앞/뒤 | ②09-01~ A (p) | ③겹침 제거 A (p · 건) | ④지연 분위 | ⑤최대 종목 빼고 A (p) · ETH/BTC | ⑥이긴 비율 | ⑦bp 차 | 놓친 검사 | 분류 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let mut excl = String::from("\n## 건수 부족 제외\n\n");
+    let mut power = String::from("\n## 검정력 (전진 설계용 · 겹침 제거 사건 기준 · 단측 α .10 · 힘 80%)\n\n| 칸 | 겹침 제거 A | 하루 사건(쓴 종목 합) | 필요 날 수(효과 그대로) | 필요 날 수(효과 절반) |\n|---|---|---|---|---|\n");
     let mut detail = String::from("\n## 종목별 (A · 앞 반/뒤 반 · 지연 분위 · 건수 · 100건 미만 = 뺌)\n\n| 칸 | ETH | BTC | SOXL | QQQ | SPY |\n|---|---|---|---|---|---|\n");
     for nm in &want {
         let Some(es) = ev.get(nm) else { excl += &format!("- {nm}: 사건 없음\n"); continue };
@@ -3122,6 +3123,14 @@ fn mfedeep(a: &[String]) {
         let (ae, ab) = (mean(&ss.iter().find(|y| y.sym == "ETHUSDT").unwrap().all), mean(&ss.iter().find(|y| y.sym == "BTCUSDT").unwrap().all));
         let wr = ss.iter().map(|y| y.win).sum::<f64>() / ss.len() as f64;
         let bd = ss.iter().map(|y| y.bp).sum::<f64>() / ss.len() as f64;
+        // 검정력(전진 설계용): 겹침 제거 사건의 종목별 sd·하루 건수 → 묶음(같은 가중) 단측 z ≥ 1.2816+0.8416 에 필요한 날 수(효과 그대로 · 절반)
+        let need = |eff: f64| -> f64 {
+            let k = ss.len() as f64;
+            let v: f64 = ss.iter().map(|y| { let xs: Vec<f64> = y.dd.iter().map(|x| x.1).collect(); let mu = xs.iter().sum::<f64>() / xs.len() as f64; let sd2 = xs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (xs.len() - 1) as f64; let span = (y.all.last().unwrap().0 - y.all[0].0 + 1) as f64; sd2 / (xs.len() as f64 / span) }).sum::<f64>() / (k * k);
+            ((1.2816 + 0.8416) / eff).powi(2) * v
+        };
+        let rate: f64 = ss.iter().map(|y| y.dd.len() as f64 / (y.all.last().unwrap().0 - y.all[0].0 + 1) as f64).sum();
+        power += &format!("| {nm} | {qd:+.3} | {rate:.2} | {:.0} | {:.0} |\n", need(qd), need(qd / 2.0));
         let ok = [hpos * 4 >= halves.len() * 3 && q1 > 0.0 && q2 > 0.0, qr > 0.0 && pr < 0.20, pd < 0.10, lpct >= 95.0, qo > 0.0 && po < 0.10 && ae > 0.0 && ab > 0.0, wr > 0.5, bd > 0.0];
         let miss: Vec<&str> = (0..7).filter(|&k| !ok[k]).map(|k| names[k]).collect();
         let c = |b: bool| if b { "✓" } else { "✗" };
@@ -3133,6 +3142,7 @@ fn mfedeep(a: &[String]) {
         eprintln!("{nm} 끝");
     }
     md += &excl;
+    md += &power;
     md += &detail;
     std::fs::write(format!("{mdir}/mfe_deep.md"), &md).unwrap();
     println!("{md}");
