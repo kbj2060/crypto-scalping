@@ -206,6 +206,8 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
     let mut last = f64::NAN;
     for i in 0..n { if let Some(b) = &bars[i] { last = b.c } c[i] = last }
     let tm = |i: usize| t0 + i as i64 * M5;
+    // MFE 재채점(docs/prereg/mfe_rescore_all_20261209.md): 각 검정의 사건 시각·주장 방향 · ZZ_MFE_DUMP 없으면 무동작
+    let mk = |cell: &str, i: usize, sd: f64| { crate::zzentry::mcell(sym, cell); crate::zzentry::mark(tm(i) + M5, sd, f64::NAN) };
     let day = |i: usize| (i as i64 * M5 / 86_400_000) as usize;
     let nd = day(n - 1) + 1;
     let ok = |i: usize| i < n && c[i].is_finite();
@@ -292,6 +294,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
         for i in 0..n {
             if st[i] != 0 { nst += 1 }
             if st[i].abs() != 1 { continue }
+            mk("fp:T2 스택 쪽", i, st[i] as f64);
             let (yy, r0) = (fw(i, 6), r(i));
             if !yy.is_finite() || !r0.is_finite() { continue }
             let s = st[i] as f64;
@@ -332,6 +335,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
                     let poc = (pk as f64 + 0.5) * row;
                     let d = poc - c[i];
                     if d.abs() >= row && i + 12 < n {
+                        mk("fp:T3 POC 쪽", i, sg(d));
                         let (hm, lm) = (hmax(i + 1, i + 12), lmin(i + 1, i + 12));
                         if hm > f64::MIN {
                             let mir = c[i] - d;
@@ -357,6 +361,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
                 for (lv, up, fake) in [(vah, true, false), (vah + atr, true, true), (val, false, false), (val - atr, false, true)] {
                     let fired = if up { c[i - 1] < lv && h_i >= lv && c[i] < lv + k } else { c[i - 1] > lv && l_i <= lv && c[i] > lv - k };
                     if !fired { continue }
+                    if !fake { mk("fp:T4 가치영역 끝 되밀림", i, if up { -1.0 } else { 1.0 }) }
                     let mut res = None;
                     for j in i + 1..=i + 24 {
                         let Some((hj, lj)) = hl(j) else { continue };
@@ -381,6 +386,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
         for i in 2..n {
             let (dd, yy, r0, o) = (delta(i), fw(i, 6), r(i), doi(i, lag));
             if !have[i] || dd == 0.0 || !yy.is_finite() || !r0.is_finite() || !o.is_finite() || o == 0.0 { continue }
+            if lag == 0 && o > 0.0 { mk("fp:T5 OI↑ 델타 쪽", i, sg(dd)) }
             z.push(sg(dd) * r0); ix.push(i);
         }
         let e = decile_edges(&z);
@@ -401,6 +407,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
         for &i in &hours {
             let (a, y, o) = ((c[i] / c[i - 12]).ln(), fw(i, 12), oi_end[i - lag] - oi_end[i - 12 - lag]);
             if !have[i] || !a.is_finite() || !y.is_finite() || !o.is_finite() || o == 0.0 || a > q25 { continue }
+            if lag == 0 && o < 0.0 { mk("fp:T6 1h 하락+OI↓ 롱", i, 1.0) }
             t.add(day(i), o > 0.0, y);
         }
         if lag == 0 { outs.push(Out { name: "T6 1시간 하락: OI↓ − OI↑ 다음 1시간", unit: "bp", t }) } else { let e = t.eval(16); writeln!(sup, "  - T6 OI 한 봉 더 늦춤: {:+.2}bp p {:.3}", e.0, e.3).unwrap(); }
@@ -421,6 +428,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
         for i in 1..n {
             let (r0, dd, y) = (r(i), delta(i), fw(i, 6));
             if !have[i] || !r0.is_finite() || r0 == 0.0 || dd == 0.0 || !y.is_finite() || sg(dd) == sg(r0) { continue }
+            mk("fp:T7 불일치 → 가격 쪽", i, sg(r0));
             let d = dec(&e, r0.abs()); let v = sg(r0) * y - m[d].0 / m[d].1;
             t.add(day(i), false, v);
             if eq { if rth(i) { ta.add(day(i), false, v) } else { tb.add(day(i), false, v) } }
@@ -443,6 +451,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
         for (k, &i) in hours.iter().enumerate() {
             let (zw, zr, y) = (z(&wv, k), z(&rv2, k), fw(i, 12));
             if !have[i] || !zw.is_finite() || !zr.is_finite() || !y.is_finite() || sg(zw) == sg(zr) || zw.abs() < 0.5 || zr.abs() < 0.5 { continue }
+            mk("fp:T8 고래 쪽", i, sg(zw));
             t.add(day(i), false, sg(zw) * y);
         }
         outs.push(Out { name: "T8 고래·리테일 갈림 → 고래 쪽 1시간", unit: "bp", t });
@@ -468,6 +477,7 @@ fn asset(dir: &str, sym: &str, q: f64, rep: &mut String) -> Vec<(&'static str, S
             let k = (c[i] - op) / ex;
             let ab = k < 0.5;
             nab[ab as usize] += 1;
+            if ab { mk("fp:T9 흡수 → 델타 반대", i, -sg(dw)) }
             t.add(day(i), !ab, -sg(dw) * y);
         }
         writeln!(sup, "  - T9 흡수 창 {} · 아님 {}", nab[1], nab[0]).unwrap();
@@ -512,6 +522,7 @@ pub fn run(a: &[String]) {
         summary.push((sym, v));
         eprintln!("{sym} 끝");
     }
+    crate::zzentry::mflush();
     let mut s = String::from("\n## 한눈 표(값 · 판정)\n\n| 검정 |");
     for (sym, _) in &summary { write!(s, " {} |", sym.trim_end_matches("USDT")).unwrap() }
     s.push_str("\n|---|");

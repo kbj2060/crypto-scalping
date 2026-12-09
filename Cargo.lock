@@ -3232,6 +3232,7 @@ dependencies = [
  "futures-util",
  "rtbase",
  "rtcore",
+ "rtmodel",
  "rustls",
  "serde_json",
  "tokio",

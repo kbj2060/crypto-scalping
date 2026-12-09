@@ -105,11 +105,16 @@ const OFF: Par = Par { orb: [None; 2], cci: None, rsi: None, rdiv: None, ob: Non
 /// 시험 미통과 칸 꼬리(« 미통과» · 통과·이전 값 = 없음)
 /// 12-08 사용자 «미통과는 표시만 · 팝업 마지막 줄에 설명» -- 이름 끝 «*»(차트 꼬리표·판 줄·칩 이름 모두)
 pub const NT_MARK: &str = "*";
-pub fn nt(pr: &Par, slot: &str) -> &'static str { if pr.nt.contains(&slot) && !owned(pr, slot) { NT_MARK } else { "" } }
+/// 12-09 «A»: 옛 수익 bp 시험은 미통과지만 4시간 MFE(최대 이익) 재채점·심층 검증 v2 에서 5종목 견고 6칸에 든 차트 칩(스윙 고점·저점 돌파 · FVG 갭 방향) --
+/// «*» 자리에 «†»(전진 기록으로 검증 중 · docs/experiments/mfe_candidates_deep_v2_20261209.md · 사전등록 mfe_robust6_fwd_prereg_20261209.md)
+pub const MFE_SLOTS: [&str; 3] = ["sw_h", "sw_l", "fvg"];
+pub const MFE_MARK: &str = "†";
+fn mark(slot: &str) -> &'static str { if MFE_SLOTS.contains(&slot) { MFE_MARK } else { NT_MARK } }
+pub fn nt(pr: &Par, slot: &str) -> &'static str { if pr.nt.contains(&slot) && !owned(pr, slot) { mark(slot) } else { "" } }
 /// 지표 팝업 칩 이름(자산별 길이·tf · 칩 아래 칸이 전부 미통과면 꼬리) -- ETH = inp::CHIPS 이름 그대로
 pub fn chip_name(asset: &str, key: &str, base: &str) -> String {
     let pr = par(asset);
-    let all = |ks: &[&str]| if ks.iter().all(|k| pr.nt.contains(k) && !owned(&pr, k)) { NT_MARK } else { "" };
+    let all = |ks: &[&str]| if ks.iter().all(|k| pr.nt.contains(k) && !owned(&pr, k)) { mark(ks[0]) } else { "" };
     let sw = |j: usize, slot: &str| format!("{} 스윙{}{}", pr.sw[j].0, rev(pr.sw[j].2), all(&[slot]));
     match key {
         "ema5" => format!("EMA {}{}", pr.ema[0], all(&["ema_f"])), "ema20" => format!("EMA {}{}", pr.ema[1], all(&["ema_s"])),
@@ -1280,10 +1285,13 @@ mod t {
         assert!(par("spy").cci == Some((1800, 14, 200.0, -1)) && par("soxl").orb[0] == Some((15, 144, -1)));
         // 미통과 꼬리: 통과 칸은 없음 · 미통과는 차트 이름·칩 이름 둘 다 · ETH 칩 이름 = 원본(CHIPS) 그대로
         assert_eq!((nt(&par("spy"), "fvg"), nt(&par("spy"), "cci")), ("", "*"));
+        // 12-09 MFE 견고 칩 = «†»(스윙·FVG) · ETH·SOXL 은 원래 꼬리 없음 → 그대로
+        assert_eq!((nt(&par("btc"), "fvg"), nt(&par("spy"), "sw_h"), nt(&par("soxl"), "sw_l")), ("†", "†", ""));
+        assert_eq!(chip_name("btc", "fvg", "FVG"), "FVG 15m†");
         assert_eq!(chip_name("spy", "cci", "CCI 1h"), "CCI 30m 반대*");
         assert_eq!(chip_name("btc", "ob", "오더블록"), "오더블록"); // ob5 는 후보 통과 → 칩 꼬리 없음
         assert_eq!(chip_name("soxl", "ob", "오더블록"), "오더블록*");
-        assert_eq!(chip_name("qqq", "sw30m", "30m 스윙"), "15m 스윙 반대*");
+        assert_eq!(chip_name("qqq", "sw30m", "30m 스윙"), "15m 스윙 반대†");
         for c in crate::inp::CHIPS { assert_eq!(chip_name("eth", c.1, c.2), c.2, "eth {}", c.1); }
         assert_eq!((sw_q("eth"), sw_q("btc")), (String::new(), "&sw=2h.20,30m.100".to_string()));
         assert!(LEGACY.nt.is_empty() && par("eth").nt.is_empty());

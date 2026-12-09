@@ -16,6 +16,9 @@ mod optfree;
 mod fpx;
 mod chartind;
 mod chartune;
+mod zzentry;
+mod mfeold;
+mod mfex;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
@@ -1225,7 +1228,7 @@ fn main() {
         Some("tiltic") => tiltic(&a[2..]),
         Some("cap") => cap(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60)),
         Some("paths") => paths(a[2].parse().unwrap(), &a[3..]),
-        Some("selftest") => { ledger::selftest(); avgdown::selftest(); ind::selftest(); trendvol::selftest(); bounce::selftest(); judge::selftest(); hlw::selftest(); walls::selftest(); xbook::selftest(); optfree::selftest(); fpx::selftest(); chartind::selftest(); chartune::selftest(); selftest() }
+        Some("selftest") => { ledger::selftest(); avgdown::selftest(); ind::selftest(); trendvol::selftest(); bounce::selftest(); judge::selftest(); hlw::selftest(); walls::selftest(); xbook::selftest(); optfree::selftest(); fpx::selftest(); chartind::selftest(); chartune::selftest(); zzentry::selftest(); mfeold::selftest(); mfex::selftest(); selftest() }
         Some("ledger") if a.get(2).map(String::as_str) == Some("stops") => ledger::stops(&a[3..]),
         Some("ledger") => ledger::run(&a[2..]),
         Some("ind") => ind::run(&a[2..]),
@@ -1240,6 +1243,10 @@ fn main() {
         Some("fpx") => fpx::run(&a[2..]),
         Some("chartind") => chartind::run(&a[2..]),
         Some("chartune") => chartune::run(&a[2..]),
+        Some("zzentry") if a.get(2).map(String::as_str) == Some("selftest") => zzentry::selftest(),
+        Some("zzentry") => zzentry::run_cli(&a[2..]),
+        Some("mfeold") => mfeold::run(&a[2..]),
+        Some("mfex") => mfex::run(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),

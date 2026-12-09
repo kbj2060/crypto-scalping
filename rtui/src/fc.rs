@@ -13,6 +13,8 @@ use serde_json::Value;
 
 /// 5687 DIR4H_ASSETS
 pub const DIR4H: [&str; 1] = ["eth"];
+/// 12-09 앞 4시간 최대 이익(MFE) 크기 예측 종목(rtmodel rt_mfe4h → /api/mfe4h · docs/experiments/mfe4h_walkforward_20261209.md)
+pub const MFE: [&str; 5] = ["eth", "btc", "soxl", "qqq", "spy"];
 /// 글자 폭(글, 크기, 굵기, 고정폭 --font-mono 인가)
 pub type Measure<'a> = &'a dyn Fn(&str, f64, u16, bool) -> f64;
 
@@ -22,6 +24,7 @@ pub struct In<'a> {
     pub trend: Option<&'a Value>, pub dir4h: Option<&'a Value>, pub dirs: Option<&'a Value>, pub pred: Option<&'a Value>,
     pub rb: Option<&'a Value>, pub rr: Option<&'a Value>,
     /** /api/trend-tex(하락의 결 · 12-03) -- 없으면 행 없음 */ pub tex: Option<&'a Value>,
+    /** /api/mfe4h(4h 최대 이익 · 12-09) -- 없으면 행 없음 */ pub mfe: Option<&'a Value>,
 }
 
 fn ok(v: Option<&Value>) -> Option<&Value> { v.filter(|v| v["ok"] == true) }
@@ -239,6 +242,24 @@ fn tex(i: &In, w: f64, m: Measure) -> Option<(f64, Vec<Prim>)> {
     out.extend(rr_col(w, h - 12.0, &items, m));
     Some((h, out))
 }
+/// «4h 최대 이익» 한 줄 행(12-09 · 높이 28 -- 1080 화면에 ⑤ 가 안 넘치게): 가운데 «롱 N · 숏 Nbp»(크기 예측 · 방향 아님 → 색 없음) · 오른쪽 = 지금 가격으로 $ 거리.
+/// 뜻(중앙값 · 그 자리 익절이 4시간 안 닿을 확률 48~54%)은 «?» 도움말(help_tips q_fc). 5종목·응답 ok·결정 봉이 40분 안일 때만(아니면 None = 행 없음)
+fn mfe(i: &In, w: f64, m: Measure) -> Option<(f64, Vec<Prim>)> {
+    if !MFE.contains(&i.asset) { return None; }
+    let o = ok(i.mfe).map(|v| &v["syms"][format!("{}USDT", i.asset.to_uppercase())]).filter(|o| o.is_object())?;
+    if i.now - f(&o["known_ms"]) > 40.0 * 60e3 { return None; }
+    let (l, s) = (f(&o["long_bp"]), f(&o["short_bp"]));
+    if !l.is_finite() || !s.is_finite() { return None; }
+    let px = i.price.filter(|p| *p != 0.0).unwrap_or(f(&o["close"]));
+    let usd = |bp: f64| { let x = px * bp / 1e4; format!("${}", if x >= 100.0 { crate::data::to_fixed(x, 0) } else if x >= 1.0 { crate::data::to_fixed(x, 1) } else { crate::data::to_fixed(x, (2.0 - x.log10().floor()).max(0.0) as usize) }) };
+    let (x2, _, cw) = cols(w);
+    let h = 28.0;
+    let main = format!("롱 {} · 숏 {}bp", crate::data::to_fixed(l, 0), crate::data::to_fixed(s, 0));
+    let mut v = vec![text(4.0, by(h / 2.0, 11.0), "4h 최대 이익".into(), 11.0, 700, Col::Muted, false),
+                     text(x2 + (cw - m(&main, 13.0, 700, false)) / 2.0, by(h / 2.0, 13.0), main, 13.0, 700, Col::Text, false)];
+    v.extend(rr_col(w, h - 12.0, &[(format!("롱 {} · 숏 {}", usd(l), usd(s)), 11.5, Col::Text, false)], m));
+    Some((h, v))
+}
 fn v_asof(t: Option<&Value>) -> Value { t.map_or(Value::Null, |v| v["asof"].clone()) }
 
 /// 5948 predXsecHtml «4h 상대 강도»(위 4 · 머리 6/13/4 · 막대 줄 76 · 아래 4 + 글 14.85) → (높이, 그림) · 없으면 None
@@ -279,6 +300,7 @@ pub fn section(i: &In, w: f64, m: Measure) -> (Vec<(f64, Vec<Prim>)>, f64) {
     rows.push(sc(dirs::cell(i.dirs, i.pred, i.asset, i.now, "15m")));
     rows.extend([sc(dirs::cell(i.dirs, i.pred, i.asset, i.now, "1h")), sc(d4(i)), sc(band(i))]);
     rows.extend(risk(i, w, m));
+    rows.extend(mfe(i, w, m));
     let dy = if wide() { 3.0 } else { 0.0 }; // 1단: 위 테 1 + 안쪽 8(넓은 화면 6 -- 원본 실측 ⑤ 높이 378.9 = 365.9 + 13)
     let mut out = vec![(dy, head(i, w, m))];
     let mut y = 29.0 + if wide() { 3.0 + 2.0 } else { 0.0 }; // 위 여백 6 + 머리 19 + 4(1단 = 1 + 8 + 19 + 6)
@@ -300,7 +322,7 @@ pub(crate) mod t {
     fn nn(v: &Value) -> Option<&Value> { Some(v).filter(|v| !v.is_null()) }
     pub(crate) fn input(s: &Value) -> In<'_> {
         In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), price: s["price"].as_f64(), trend: nn(&s["trend"]), dir4h: nn(&s["dir4h"]),
-             dirs: nn(&s["dirShort"]), pred: nn(&s["pred"]), rb: nn(&s["rb"]), rr: nn(&s["rr"]), tex: nn(&s["tex"]) }
+             dirs: nn(&s["dirShort"]), pred: nn(&s["pred"]), rb: nn(&s["rb"]), rr: nn(&s["rr"]), tex: nn(&s["tex"]), mfe: None }
     }
     fn untnum(s: &str) -> String { s.chars().map(|c| match c as u32 { u @ 0xE071..=0xE07A => char::from_digit(u - 0xE071, 10).unwrap(), _ => c }).collect() }
     /// 굵기 갈래(--font-sans 500 = 400 글꼴 · mono 600 이상 = Bold)
@@ -421,7 +443,7 @@ pub(crate) mod t {
     fn tex_row() {
         let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.6;
         let base = |tex: Option<&Value>, asset: &'static str| -> f64 {
-            let i = In { asset, now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex };
+            let i = In { asset, now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex, mfe: None };
             section(&i, 404.0, &m).1
         };
         let mk = |st: &str, asof: f64| serde_json::json!({"ok": true, "state": st, "ratio": 2.0, "asof": asof});
@@ -432,13 +454,29 @@ pub(crate) mod t {
         assert_eq!(base(Some(&none), "eth"), hl);
         assert_eq!(base(Some(&old), "eth"), h0);
         assert_eq!(base(Some(&loud), "soxl"), base(None, "soxl"));
-        let i = In { asset: "eth", now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: Some(&loud) };
+        let i = In { asset: "eth", now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: Some(&loud), mfe: None };
         let (h, v) = tex(&i, 404.0, &m).unwrap();
         assert!(h > 0.0);
         let txt: Vec<(String, Col)> = v.iter().filter_map(|p| match p { Prim::Text { s, c, .. } | Prim::Mono { s, c, .. } => Some((s.clone(), *c)), _ => None }).collect();
         assert!(txt.iter().any(|(s, c)| s == "요란" && *c == Col::Amber), "{txt:?}");
         assert!(txt.iter().any(|(s, c)| s == "숏 추격 조심" && *c == Col::Amber));
         assert!(txt.iter().any(|(s, _)| s == "평소의 2.00배"));
+    }
+
+    /// 4h 최대 이익 행: 5종목·ok·40분 안만 행이 생기고(높이 늘어남) · 글은 색 없음(방향 아님) · $ = 지금 가격 × bp · 낡음·종목 없음·응답 없음 = 행 없음
+    #[test]
+    fn mfe_row() {
+        let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.6;
+        let v = serde_json::json!({"ok": true, "syms": {"ETHUSDT": {"known_ms": 1e13 - 600e3, "long_bp": 60.4, "short_bp": 54.1, "close": 2000.0},
+                                                         "BTCUSDT": {"known_ms": 1e13 - 3600e3, "long_bp": 60.0, "short_bp": 61.0, "close": 9e4}}});
+        let h = |asset: &'static str, mfe: Option<&Value>| section(&In { asset, now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: None, mfe }, 404.0, &m).1;
+        assert!(h("eth", Some(&v)) > h("eth", None) + 25.0);
+        assert_eq!(h("btc", Some(&v)), h("btc", None), "1시간 낡음 = 행 없음");
+        assert_eq!(h("xrp", Some(&v)), h("xrp", None));
+        let i = In { asset: "eth", now: 1e13, price: Some(2100.0), trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: None, mfe: Some(&v) };
+        let txt: Vec<(String, Col)> = mfe(&i, 404.0, &m).unwrap().1.iter().filter_map(|p| match p { Prim::Text { s, c, .. } | Prim::Mono { s, c, .. } => Some((s.clone(), *c)), _ => None }).collect();
+        assert!(txt.iter().any(|(s, c)| s == "롱 60 · 숏 54bp" && *c == Col::Text), "{txt:?}");
+        assert!(txt.iter().any(|(s, _)| s == "롱 $12.7 · 숏 $11.4"), "{txt:?}"); // 2100 × 60.4bp = 12.68 · × 54.1bp = 11.36
     }
 
     /// 원본 주기(1분·2분·2분·5분·30초·2초) · 코인 갈래(dir4h ETH·SOL·XRP · open-rev·sr-lean ETH) · 숨으면 안 묻고 소켓 닫음 · 허브는 «모든 종목» 가격만(구독 없음)
@@ -452,7 +490,7 @@ pub(crate) mod t {
         f.tick(1e6, false, false);
         assert!(matches!(&f.out[..2], [Req::WsOpen(_), Req::WsSend(s)] if s == r#"{"subscribe":[]}"#), "{:?}", f.out);
         let kinds = |v: Vec<(Kind, String)>| v.into_iter().map(|q| q.0).collect::<Vec<_>>();
-        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Band, Kind::Radar, Kind::Tex, Kind::DirShort, Kind::PredRec]);
+        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Band, Kind::Radar, Kind::Tex, Kind::Mfe, Kind::DirShort, Kind::PredRec]);
         f.tick(1e6 + 2000.0, false, false);
         assert!(gets(&mut f).is_empty(), "12-05 레벨 5분 뺌 -- 2초 묻기 없음");
         f.tick(1e6 + 30_000.0, false, false);
@@ -462,11 +500,11 @@ pub(crate) mod t {
         f.tick(1e6 + 120_000.0, true, false);
         assert_eq!(f.out.drain(..).collect::<Vec<_>>(), vec![Req::WsClose], "숨으면 안 묻는다");
         f.tick(1e6 + 120_500.0, false, false);
-        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Radar, Kind::Tex, Kind::DirShort, Kind::PredRec]);
+        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Radar, Kind::Tex, Kind::Mfe, Kind::DirShort, Kind::PredRec]);
         f.tick(1e6 + 300_000.0, false, false);
         assert!(gets(&mut f).contains(&(Kind::Band, "/api/regime-band".into())));
-        for (a, sym, want) in [("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/dir-short?asset=btc", "/api/pred-record"]),
-                               ("soxl", "SOXLUSDT", vec!["/api/trend?asset=soxl", "/api/regime-band", "/api/risk-radar", "/api/pred-record"])] {
+        for (a, sym, want) in [("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/mfe4h", "/api/dir-short?asset=btc", "/api/pred-record"]),
+                               ("soxl", "SOXLUSDT", vec!["/api/trend?asset=soxl", "/api/regime-band", "/api/risk-radar", "/api/mfe4h", "/api/pred-record"])] {
             let mut g = Feed::new(a, sym, Source::Push, Urls::default(), false);
             g.dirs_only = true;
             g.tick(1e6, false, false);

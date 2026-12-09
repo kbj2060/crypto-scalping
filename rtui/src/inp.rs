@@ -607,10 +607,14 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
         24.0 + row.max(m(&format!("{} 값", nm(chip(k))), 12.0, 700, false) + 16.0 + m("튜닝값으로", 11.0, 600, false) + 20.0)
     });
     const EH: f64 = 76.0;
-    // 맨 아래 설명 줄(이 자산에 «*» 칸이 하나라도 있을 때만 -- ETH 는 없음)
-    let foot = (!pr.nt.is_empty()).then_some(("*", "= 시험 미통과(검정 문턱을 못 넘었지만 튜닝값으로 표시)"));
+    // 맨 아래 설명 줄(이 자산에 «*» · «†» 칸이 하나라도 있을 때만 -- ETH 는 없음 · 줄 사이 4)
+    let mfe = |k: &&str| crate::ovl::MFE_SLOTS.contains(k);
+    let foot: Vec<(&str, &str)> = [(pr.nt.iter().any(|k| !mfe(k)), ("*", "= 시험 미통과(검정 문턱을 못 넘었지만 튜닝값으로 표시)")),
+                                   (pr.nt.iter().any(mfe), (crate::ovl::MFE_MARK, "= 수익 bp 시험은 미통과 · 4시간 최대 이익(MFE) 기준 5종목 견고 · 전진 기록으로 검증 중"))]
+        .into_iter().filter(|q| q.0).map(|q| q.1).collect();
     let pw = 24.0 + TRAD.iter().chain(RULE.iter()).map(|r| rw(r)).chain(heads.iter().map(head_w)).chain(foot.iter().map(head_w)).fold(ew, f64::max);
-    let ph = 12.0 + (14.0 + 8.0) + TRAD.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 4.0 + 1.0 + 12.0 + (14.0 + 8.0) + RULE.len() as f64 * 34.0 - 8.0 + if foot.is_some() { 8.0 + 14.0 } else { 0.0 } + 12.0;
+    let ph = 12.0 + (14.0 + 8.0) + TRAD.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 4.0 + 1.0 + 12.0 + (14.0 + 8.0) + RULE.len() as f64 * 34.0 - 8.0
+        + if foot.is_empty() { 0.0 } else { 8.0 + 18.0 * foot.len() as f64 - 4.0 } + 12.0;
     let px = (right - pw).max(8.0);
     bx(pv, px, py, pw, ph, Col::Rgb(0x23, 0x28, 0x31), 1.0, 12.0);
     ol(pv, px, py, pw, ph, Col::Line, 1.0, 12.0);
@@ -690,9 +694,10 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
             cy += EH + 8.0;
         }
     }
-    if let Some(f) = foot {
-        txt(pv, px + 12.0, cy, f.0, 11.0, 700, Col::Text, 1.0);
-        txt(pv, px + 12.0 + m(f.0, 11.0, 700, false) + 8.0, cy, f.1, 11.0, 400, Col::Muted, 1.0);
+    for (k, f) in foot.iter().enumerate() {
+        let y = cy + 18.0 * k as f64;
+        txt(pv, px + 12.0, y, f.0, 11.0, 700, Col::Text, 1.0);
+        txt(pv, px + 12.0 + m(f.0, 11.0, 700, false) + 8.0, y, f.1, 11.0, 400, Col::Muted, 1.0);
     }
     o.hits.push(([px, py, pw, ph], Hit::IndIn));
     o.boxes.push([px, py, pw, ph]);
