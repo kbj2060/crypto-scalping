@@ -422,6 +422,7 @@ pub fn run_cli(a: &[String]) {
         Some("srflow") => srflow(&a[1..]),
         Some("mfe4h") => mfe4h(&a[1..]),
         Some("mfeall") => mfeall(&a[1..]),
+        Some("mfedeep") => mfedeep(&a[1..]),
         Some("mfezz") => mfezz(&a[1..]),
         _ => eprintln!("zzentry build <kl> <metrics> <total> <out> | run <out>"),
     }
@@ -429,6 +430,12 @@ pub fn run_cli(a: &[String]) {
 
 /// rtui zz.rs 시험과 같은 값 + 확정 봉 · 진입은 확정 봉 다음 · 봉 더하기 불변
 pub fn selftest() {
+    { // pooled_p: 같은 가중(종목 평균의 평균) · 전부 양수면 p 0 · 건수 미달 종목 뺌
+        let (a, p, n) = pooled_p(&[vec![(1, 1.0), (2, 3.0)], vec![(1, 4.0)], vec![]], 1, &mut Rng(3));
+        assert!((a - 3.0).abs() < 1e-12 && p == 0.0 && n == 2, "pooled_p {a} {p} {n}");
+        let (_, p2, _) = pooled_p(&[(0..40).map(|d| (d, if d % 2 == 0 { 1.0 } else { -1.2 })).collect()], 30, &mut Rng(3));
+        assert!(p2 > 0.5, "음수 평균이면 p 큼 {p2}");
+    }
     { // mfe_m1: known = 분 1 시작 · 기준 = 분 0 종가 100 · 240분 안 고가 102 · 저가 99 → (2%, 1%) · 기준가 주면 그 값 · 241번째 분은 안 셈
       let mut m: Vec<[f64; 5]> = (0..300).map(|k| [k as f64 * 60_000.0, 100.0, 100.5, 99.5, 100.0]).collect();
       m[10][2] = 102.0; m[50][3] = 99.0; m[241][2] = 200.0;
@@ -3017,6 +3024,112 @@ fn mfe4h(a: &[String]) {
         e[0], e[1], e[3], b[0], g(p1), e[4], e[5], e[7], b[4], g(p2)).unwrap();
     mflush();
     std::fs::write(format!("{dir}/zzentry_mfe4h.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── 후보 심층 진단 (docs/prereg/mfe_candidates_deep_20261209.md) ──
+/// 종목별 [(날, 값)] → 같은 가중 묶음 평균 · 날 블록 재표집 단측 p(≤ 0). 건수 < mn 인 종목은 뺌.
+fn pooled_p(by_sym: &[Vec<(i64, f64)>], mn: usize, rng: &mut Rng) -> (f64, f64, usize) {
+    let v: Vec<&Vec<(i64, f64)>> = by_sym.iter().filter(|x| x.len() >= mn).collect();
+    let ns = v.len();
+    if ns == 0 { return (f64::NAN, f64::NAN, 0) }
+    let mut by: BTreeMap<i64, Vec<(f64, f64)>> = BTreeMap::new();
+    for (k, rows) in v.iter().enumerate() { for &(d, x) in rows.iter() { let e = by.entry(d).or_insert(vec![(0.0, 0.0); ns]); e[k].0 += x; e[k].1 += 1.0 } }
+    let d: Vec<Vec<(f64, f64)>> = by.into_values().collect();
+    let pa = v.iter().map(|r| r.iter().map(|x| x.1).sum::<f64>() / r.len() as f64).sum::<f64>() / ns as f64;
+    let neg = (0..NB).filter(|_| {
+        let mut acc = vec![(0.0, 0.0); ns];
+        for _ in 0..d.len() { let x = &d[rng.next(d.len())]; for k in 0..ns { acc[k].0 += x[k].0; acc[k].1 += x[k].1 } }
+        acc.iter().map(|q| if q.1 > 0.0 { q.0 / q.1 } else { 0.0 }).sum::<f64>() / ns as f64 <= 0.0
+    }).count();
+    (pa, neg as f64 / NB as f64, ns)
+}
+fn mfedeep(a: &[String]) {
+    let mdir = &a[0];
+    let want: Vec<String> = std::fs::read_to_string(&a[1]).unwrap().lines().filter(|l| !l.trim().is_empty()).map(|l| l.to_string()).collect();
+    let mut rng = Rng(0x5d1c0e7a3b9f2461);
+    let m: HashMap<&str, Vec<[f64; 5]>> = SYM5.iter().map(|&s| (s, load_m1(&format!("{mdir}/m1l_{s}.txt")))).collect();
+    // 칸 → 종목 → [(알려진 시각, 방향, 기준가)]
+    let mut ev: BTreeMap<String, BTreeMap<&str, Vec<(i64, f64, f64)>>> = BTreeMap::new();
+    for f in &a[2..] {
+        for l in std::fs::read_to_string(f).unwrap().lines() {
+            let w: Vec<&str> = l.split('\t').collect();
+            if !want.iter().any(|x| x == w[1]) { continue }
+            let Some(&sym) = SYM5.iter().find(|s| **s == w[0]) else { continue };
+            let known: i64 = w[2].parse().unwrap();
+            if known < t0_of(sym) { continue }
+            ev.entry(w[1].to_string()).or_default().entry(sym).or_default().push((known, w[3].parse().unwrap(), w[4].parse().unwrap()));
+        }
+    }
+    let lnm = |v: f64| (v + 1e-4).ln();
+    // 사건 → (날, A, 신호 MFE bp, 반대 MFE bp)
+    let score = |sym: &str, known: i64, side: f64, rf: f64| -> Option<(i64, f64, f64, f64)> {
+        let (ml, ms) = mfe_m1(&m[sym], known, rf)?;
+        let (fs, fo) = if side > 0.0 { (ml, ms) } else { (ms, ml) };
+        Some((known / DAY, lnm(fs) - lnm(fo), fs * 1e4, fo * 1e4))
+    };
+    let recent = day0(2026, 9, 1);
+    let mut md = String::from("# 4시간 MFE 후보 심층 진단 (사전등록 docs/prereg/mfe_candidates_deep_20261209.md)\n\n\
+        묶음 = 종목별 평균의 같은 가중 평균(30건+ 종목 · 부분 표본은 15건+) · p = 날 블록 재표집 단측 · ✓ = 검사 통과\n\n\
+        | 칸 | 묶음 A (p · 종목) | ①앞 반 · 뒤 반 | ②09-01~ A (p) | ③겹침 제거 A (p · 건) | ④지연 위약 분위 | ⑤이긴 비율 | ⑥bp 차(신호−반대) | 통과 | 분류 |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut detail = String::from("\n## 종목별 (A · 앞 반/뒤 반 · 지연 위약 분위 · 건수)\n\n| 칸 | ETH | BTC | SOXL | QQQ | SPY |\n|---|---|---|---|---|---|\n");
+    for nm in &want {
+        let Some(es) = ev.get(nm) else { md += &format!("| {nm} | 사건 없음 |||||||||\n"); continue };
+        let mut base: Vec<Vec<(i64, f64)>> = vec![];
+        let (mut h1, mut h2, mut rc, mut dd, mut win, mut bp) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let mut lag: Vec<Vec<Vec<(i64, f64)>>> = vec![vec![]; 20];
+        let mut drow = format!("| {nm} ");
+        for sym in SYM5 {
+            let Some(rows) = es.get(sym) else { drow += "| — "; continue };
+            let mut rows = rows.clone();
+            rows.sort_by_key(|r| r.0);
+            let sc: Vec<(i64, (i64, f64, f64, f64))> = rows.iter().filter_map(|&(k, sd, rf)| score(sym, k, sd, rf).map(|x| (k, x))).collect();
+            if sc.is_empty() { drow += "| — "; continue }
+            let med = sc[sc.len() / 2].0;
+            let pick = |f: &dyn Fn(i64) -> bool| -> Vec<(i64, f64)> { sc.iter().filter(|x| f(x.0)).map(|x| (x.1 .0, x.1 .1)).collect() };
+            let all = pick(&|_| true);
+            let (a1, a2) = (pick(&|k| k < med), pick(&|k| k >= med));
+            let mut last = i64::MIN / 2;
+            let de: Vec<(i64, f64)> = sc.iter().filter(|x| { if x.0 >= last + 240 * 60_000 { last = x.0; true } else { false } }).map(|x| (x.1 .0, x.1 .1)).collect();
+            let mut lp = vec![];
+            for k in 1..=20i64 {
+                let v: Vec<(i64, f64)> = rows.iter().filter_map(|&(kn, sd, _)| score(sym, kn + k * DAY, sd, f64::NAN).map(|x| (x.0, x.1))).collect();
+                if !v.is_empty() { lp.push(v.iter().map(|x| x.1).sum::<f64>() / v.len() as f64) }
+                lag[k as usize - 1].push(v);
+            }
+            let mean = |v: &[(i64, f64)]| v.iter().map(|x| x.1).sum::<f64>() / v.len().max(1) as f64;
+            let ma = mean(&all);
+            let pct = 100.0 * lp.iter().filter(|x| **x < ma).count() as f64 / lp.len().max(1) as f64;
+            drow += &format!("| {ma:+.3} · {:+.2}/{:+.2} · {pct:.0} · {} ", mean(&a1), mean(&a2), all.len());
+            win.push((all.len(), sc.iter().filter(|x| x.1 .2 > x.1 .3).count() as f64 / sc.len() as f64));
+            bp.push((all.len(), sc.iter().map(|x| x.1 .2 - x.1 .3).sum::<f64>() / sc.len() as f64));
+            rc.push(pick(&|k| k >= recent));
+            base.push(all); h1.push(a1); h2.push(a2); dd.push(de);
+        }
+        detail += &(drow + "|\n");
+        let (pa, pp, ns) = pooled_p(&base, 30, &mut rng);
+        let (q1, _, _) = pooled_p(&h1, 15, &mut rng);
+        let (q2, _, _) = pooled_p(&h2, 15, &mut rng);
+        let (qr, pr, nr) = pooled_p(&rc, 15, &mut rng);
+        let (qd, pd, _) = pooled_p(&dd, 15, &mut rng);
+        let nd: usize = dd.iter().map(|v| v.len()).sum();
+        // 지연 위약: 실제와 같은 종목 집합(30건+)으로 묶음 평균
+        let keep: Vec<bool> = base.iter().map(|v| v.len() >= 30).collect();
+        let lagm: Vec<f64> = lag.iter().map(|ls| { let xs: Vec<f64> = ls.iter().zip(&keep).filter(|(v, k)| **k && !v.is_empty()).map(|(v, _)| v.iter().map(|x| x.1).sum::<f64>() / v.len() as f64).collect(); xs.iter().sum::<f64>() / xs.len().max(1) as f64 }).collect();
+        let lpct = 100.0 * lagm.iter().filter(|x| **x < pa).count() as f64 / lagm.len() as f64;
+        let wsel: Vec<f64> = win.iter().zip(&keep).filter(|x| *x.1).map(|x| x.0 .1).collect();
+        let bsel: Vec<f64> = bp.iter().zip(&keep).filter(|x| *x.1).map(|x| x.0 .1).collect();
+        let (wr, bd) = (wsel.iter().sum::<f64>() / wsel.len().max(1) as f64, bsel.iter().sum::<f64>() / bsel.len().max(1) as f64);
+        let ok = [q1 > 0.0 && q2 > 0.0, qr > 0.0, pd < 0.10, lpct >= 90.0, wr > 0.5, bd > 0.0];
+        let n_ok = ok.iter().filter(|x| **x).count();
+        let c = |b: bool| if b { "✓" } else { "✗" };
+        let cls = if n_ok == 6 { "**견고**" } else if n_ok >= 4 { "흔들림" } else { "탈락" };
+        md += &format!("| {nm} | {pa:+.3} ({pp:.3} · {ns}) | {} {q1:+.3} · {q2:+.3} | {} {qr:+.3} ({pr:.2} · {nr}종목) | {} {qd:+.3} ({pd:.3} · {nd}) | {} {lpct:.0} | {} {:.1}% | {} {bd:+.1} | {n_ok}/6 | {cls} |\n",
+            c(ok[0]), c(ok[1]), c(ok[2]), c(ok[3]), c(ok[4]), wr * 100.0, c(ok[5]));
+        eprintln!("{nm} 끝");
+    }
+    md += &detail;
+    std::fs::write(format!("{mdir}/mfe_deep.md"), &md).unwrap();
     println!("{md}");
 }
 
