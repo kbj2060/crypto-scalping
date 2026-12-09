@@ -21,3 +21,7 @@
 - 3번은 42거래일뿐이고 5종목이 같은 날 사건이라 독립 재현이 아니다. 효과가 다른 칸의 10배라 전진 기록 전엔 승격 근거로 쓰지 않는다.
 - A 는 로그 비라 «반대쪽이 거의 안 감» 사건에 크게 반응한다. 평균 bp 로는 차이가 작거나 반대인 칸이 많다(fabio 84 vs 81bp · 풋프린트 T3·T4 반대가 큼).
 - 전부 fresh_forward_bar_by_bar=true · trade_ledgers_used_as_input=false · saved_parent_exit_timestamps_used=false · future_rows_used_for_entry=false. 새 자료(12-07~) 전진 기록은 아직 없다.
+
+## 덧붙임: 통과 후보 심층 진단 (be51e38a · docs/experiments/mfe_candidates_deep_20261209.md)
+후보 21칸에 6검사(반기 · 09-01 이후 · 겹침 제거 · 지연 위약 · 이긴 비율 · bp 차) → 견고 10 · 흔들림 11 · 탈락 0(사후 진단 · 등급 안 올림).
+넓게 고른 순(ETH·BTC 둘 다 양수 + 4/5 이상): **VIX 급변 다음 개장 반대 · fabio 경매 레벨 · 뉴욕 개장 범위 돌파 45분 · RSI2(기본·칩) · FVG** · 그다음 스윙 구조 돌파(SOXL 몫 큼). 샹들리에·다리 안 볼린저는 BTC 음수, 풋프린트 T3·T4·볼린저 칩·호가 ±5% 는 bp 로는 반대가 큼.
