@@ -10,6 +10,14 @@ use std::fmt::Write as _;
 use std::io::{BufRead, BufReader};
 
 const SYMS: [&str; 2] = ["ETHUSDT", "BTCUSDT"];
+const SYM5: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+/// ZZ_SYMS5 = 5종목(사용자 12-09 «테스트는 5종목 모두») · 없으면 옛 ETH·BTC(원자료 재현용)
+fn sy() -> Vec<&'static str> { if std::env::var("ZZ_SYMS5").is_ok() { SYM5.to_vec() } else { SYMS.to_vec() } }
+/// 시험 시작: ETH·BTC = 현물 ETF 거래 시작 · 주식 = 바이낸스 선물 자료 시작
+fn t0_of(sym: &str) -> i64 {
+    match sym { "ETHUSDT" => day0(2024, 7, 23), "BTCUSDT" => day0(2024, 1, 11), "SOXLUSDT" => day0(2026, 5, 15), _ => day0(2026, 4, 6) }
+}
+fn is_stock(sym: &str) -> bool { !matches!(sym, "ETHUSDT" | "BTCUSDT") }
 const M5: i64 = 300_000;
 const DAY: i64 = 86_400_000;
 const N_AVG: usize = 7;
@@ -53,7 +61,8 @@ fn build(a: &[String]) {
     let yr = |k: usize, d: i64| a.get(k).map_or(d, |y| day0(y.parse().unwrap(), 1, 1));
     let (t_lo, t_hi) = (yr(4, day0(2024, 1, 1)), yr(5, day0(2026, 12, 7)));
     std::fs::create_dir_all(out).unwrap();
-    for sym in SYMS {
+    for sym in sy() {
+        if !std::path::Path::new(&format!("{kl}/{sym}")).exists() { continue }
         let mut files: Vec<String> = std::fs::read_dir(format!("{kl}/{sym}")).unwrap().filter_map(|e| e.ok()).map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.ends_with(".zip")).collect();
         files.sort();
         let mut m1: BTreeMap<i64, [f64; 7]> = BTreeMap::new(); // 분 → o h l c v qv tbv
@@ -74,11 +83,12 @@ fn build(a: &[String]) {
         }
         // OI: TOTAL(+5분 끝 라벨 보정 완료본) + 일별 보관소(시작 라벨 → +5분)
         let mut oi: BTreeMap<i64, f64> = BTreeMap::new();
-        for l in std::fs::read_to_string(format!("{total}/TOTAL_{sym}_metrics_2024_2026.csv")).unwrap().lines().skip(1) {
+        for l in std::fs::read_to_string(format!("{total}/TOTAL_{sym}_metrics_2024_2026.csv")).unwrap_or_default().lines().skip(1) {
             let x: Vec<&str> = l.split(',').collect();
             if let Ok(v) = x[2].parse::<f64>() { oi.insert(ms_of(x[0]), v); }
         }
-        let mut daily: Vec<String> = std::fs::read_dir(met).unwrap().filter_map(|e| e.ok()).map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.contains(&format!("{sym}-metrics-"))).collect();
+        let md = if std::path::Path::new(&format!("{met}/{sym}")).exists() { format!("{met}/{sym}") } else { met.to_string() };
+        let mut daily: Vec<String> = std::fs::read_dir(&md).unwrap().filter_map(|e| e.ok()).map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.contains(&format!("{sym}-metrics-"))).collect();
         daily.sort();
         for f in &daily {
             zip_lines(f, |l| {
@@ -1788,7 +1798,7 @@ fn flow4(a: &[String]) {
     let mut pres: HashMap<(&str, usize), Vec<[f64; 7]>> = HashMap::new();
     let mut names: Vec<String> = vec![];
     const PC: [(usize, usize); 4] = [(12, 12), (12, 48), (48, 48), (48, 144)];
-    for sym in SYMS {
+    for sym in sy() {
         ETF_ETH.with(|c| c.set(sym == "ETHUSDT"));
         let fl = fl_of(load(&format!("{dir}/b5_{sym}.txt")));
         let s = &fl.s;
@@ -1797,9 +1807,10 @@ fn flow4(a: &[String]) {
         for (cn, sig, ex, main) in fl_cells(&fl) {
             if sym == "ETHUSDT" && main { names.push(cn.to_string()) }
             mcell(sym, &format!("flow4:{cn}"));
-            let te = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+            let te = t0_of(sym);
             for &(t, sd) in &sig { if s.t[t] >= te { mark(s.t[t] + 300_000, sd, f64::NAN) } }
             mcell_off();
+            if is_stock(sym) { continue } // 주식: MFE 재채점 사건만(bp 통계 구간은 ETH·BTC 용)
             if std::env::var("ZZ_ONLY").is_ok_and(|o| !o.split(';').any(|x| x == cn)) { continue }
             let tr: Vec<(usize, f64, f64, Option<f64>, usize)> = sig.iter().filter_map(|&(t, sd)| fl_trade(&fl, t, sd, ex).map(|(v, c, h)| (t, sd, v, c, h))).collect();
             let rows: Vec<(usize, f64, f64, Option<f64>)> = tr.iter().map(|t| (t.0, t.1, t.2, t.3)).collect();
@@ -1818,6 +1829,7 @@ fn flow4(a: &[String]) {
             res.insert((sym, cn.to_string()), r);
         }
         // 4. 예측
+        if is_stock(sym) { continue }
         if std::env::var("ZZ_ONLY").is_ok_and(|o| !o.split(';').any(|x| x.starts_with("4-"))) { continue }
         writeln!(md, "### 4. OI 국면별 모멘텀 IC (구간 전체 스피어만)\n\n| k | h | 구간 | 행 OI↑/OI↓ | IC OI↑ | IC OI↓ | ΔIC | 90% | p(≤0) | 상위10%−하위10% bp OI↑ · OI↓(보조) |\n|---|---|---|---|---|---|---|---|---|---|").unwrap();
         let idx = |t: i64| s.t.partition_point(|x| *x < t);
@@ -2111,7 +2123,7 @@ fn flowml(a: &[String]) {
         IC = 시험 전체 순위 상관(예측, 앞 h 봉 수익) · [10% 하한] · p = 날 재표집 중 ≤0 비율 · 부분 IC = 다른 모델 예측을 통제한 IC\n\n");
     // (자산, h) → [P1 ic, p, P2 par, p, P3 par, p, 위약 분위, 매매 평균, 양측 p, val P1, val P2]
     let mut res: BTreeMap<(&str, usize), [f64; 11]> = BTreeMap::new();
-    for sym in SYMS {
+    for sym in sy() {
         let s = load(&format!("{dir}/b5_{sym}.txt"));
         let fl = fl_of(s);
         let s = &fl.s;
@@ -2125,8 +2137,8 @@ fn flowml(a: &[String]) {
              fl.sk[0][t], fl.sk[1][t], fl.sk[2][t], fl.dk[0][t] / fl.sd_d12[t], fl.dk[1][t] / fl.sd_d48[t], o144,
              fl.vk[0][t] / fl.vb6[t], fl.vk[1][t] / fl.vb12[t], s.v[t] / fl.vbar[t]]
         }).collect();
-        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
-        let (v0, e0, e1) = (day0(2026, 1, 1), day0(2026, 6, 1), day0(2026, 12, 7));
+        let t0 = t0_of(sym);
+        let (v0, e0, e1) = if is_stock(sym) { (day0(2026, 9, 1), day0(2026, 10, 15), day0(2026, 12, 7)) } else { (day0(2026, 1, 1), day0(2026, 6, 1), day0(2026, 12, 7)) };
         for h in [12usize, 48] {
             let ok = |t: usize| t + h < n && s.c[t].is_finite() && s.c[t + h].is_finite() && fl.sd_r12[t].is_finite() && fl.sd_r12[t] > 0.0;
             let pick = |a: i64, b: i64| -> Vec<usize> { (0..n).filter(|&t| t % 3 == 0 && ok(t) && s.t[t] >= a && s.t[t] < b && s.t[t + h] < b).collect() };
@@ -2293,7 +2305,7 @@ fn feats4(me: &Fl, ot: &Fl) -> Vec<[f64; N4]> {
 fn dir4h(a: &[String]) {
     let dir = &a[0];
     let mut rng = Rng(0x13198a2e03707344);
-    let (fe, fb) = (fl_of(load(&format!("{dir}/b5_ETHUSDT.txt"))), fl_of(load(&format!("{dir}/b5_BTCUSDT.txt"))));
+    let fls: HashMap<&str, Fl> = sy().into_iter().map(|s| (s, fl_of(load(&format!("{dir}/b5_{s}.txt"))))).collect();
     let mut md = String::from("# 4시간 방향 — 매달 최근 1년 재학습 전진 (사전등록 docs/prereg/dir4h_walkforward_etf_20261209.md)\n\n\
         전진 25-08~26-12-06 · 깊이 3·나무 200 고정 · 두 표적(±2 자름·부호) · IC = 전진 전체 순위 상관 · [10% 하한] · 매매 = UTC 4시간 경계 · 단위 bp\n\n");
     let months: Vec<(i64, i64, String)> = (0..17).map(|k| {
@@ -2305,11 +2317,13 @@ fn dir4h(a: &[String]) {
     let halves = [("25-08~12", day0(2025, 8, 1), day0(2026, 1, 1)), ("26-01~06", day0(2026, 1, 1), day0(2026, 7, 1)), ("26-07~12", day0(2026, 7, 1), day0(2026, 12, 7))];
     // 자산 → [P1 ic, lo, p, 위약 분위, T1 평균, 2.5, 97.5, p, 모델−롱, 모델−숏, 무작위 분위, 지정가 평균, 기준 r48 IC]
     let mut res: BTreeMap<&str, [f64; 13]> = BTreeMap::new();
-    for (sym, me, ot) in [("ETHUSDT", &fe, &fb), ("BTCUSDT", &fb, &fe)] {
+    for sym in sy() {
+        // 다른 자산: ETH↔BTC · SOXL·SPY → QQQ · QQQ → SPY
+        let (me, ot) = (&fls[sym], &fls[match sym { "ETHUSDT" => "BTCUSDT", "BTCUSDT" => "ETHUSDT", "QQQUSDT" => "SPYUSDT", _ => "QQQUSDT" }]);
         let s = &me.s;
         let n = s.c.len();
         let x = feats4(me, ot);
-        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let t0 = t0_of(sym);
         let ok = |t: usize| t + 49 < n && s.c[t].is_finite() && s.c[t + 48].is_finite() && me.sd_r12[t].is_finite() && me.sd_r12[t] > 0.0;
         let y = |t: usize| s.c[t + 48] / s.c[t] - 1.0;
         let tt: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && ok(t)).collect();
@@ -2318,6 +2332,7 @@ fn dir4h(a: &[String]) {
         let mut usage = [0usize; N4];
         let mut mrows: Vec<String> = vec![];
         for (m0, m1, nm) in &months {
+            if *m0 - t0 < 60 * DAY { continue } // 주식: 학습 이력 60일 미만 달 건너뜀(ETH·BTC 는 해당 없음)
             let tr: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= t0.max(m0 - 365 * DAY) && s.t[t + 48] < *m0).collect();
             let ev: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1).collect();
             let dc: Vec<usize> = (0..n).filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1 && (s.t[t] / 300_000 + 1) % 48 == 0 && ok(t)).collect();
@@ -2455,15 +2470,16 @@ fn rev4h(a: &[String]) {
         | 자산 | 칸 | 구간 | 건수 (롱/숏) | 10bp 순익 | 양측 p | 규칙−롱 · 규칙−숏 | 무작위 분위 | 지정가(5bp) | 롱만 · 숏만 |\n|---|---|---|---|---|---|---|---|---|---|\n");
     let mut main: BTreeMap<&str, [f64; 7]> = BTreeMap::new(); // 평균, 2.5, 97.5, −롱, −숏, 무작위, 지정가
     let mut ics = String::new();
-    for sym in SYMS {
+    for sym in sy() {
         let fl = fl_of(load(&format!("{dir}/b5_{sym}.txt")));
         let s = &fl.s;
-        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let t0 = t0_of(sym);
         let (d0, d1) = (day0(2025, 8, 1), day0(2026, 12, 7));
         for (vn, k, q) in [("주 4시간·10%", 48usize, 0.10), ("보조 4시간·5%", 48, 0.05), ("보조 4시간·20%", 48, 0.20), ("보조 1일·10%", 288, 0.10)] {
             if vn.starts_with('주') { mcell(sym, "rev4h") }
             let tr = rev_trades(&fl, k, q, t0);
             mcell_off();
+            if is_stock(sym) { continue } // 주식: MFE 재채점 사건만
             for (pn, a0, a1) in [("보류", t0, d0), ("발견", d0, d1)] {
                 let w: Vec<_> = tr.iter().filter(|v| v.0 * DAY >= a0 && v.0 * DAY < a1).collect();
                 if w.is_empty() { continue }
@@ -2657,9 +2673,9 @@ fn sr1(a: &[String]) {
     md.push_str(if brk { "레벨 = 화면 함수 level_at 매 정시 · 레벨 0.1% 밖 스탑 진입(시장가) · 손절 레벨 안 0.1% · 익절 다음 레벨 앞 · 24시간 · 1분봉 체결(애매하면 손절) · 수수료 지정 2bp·시장 5bp · 명목 1배 · 단위 bp/거래\n\n" } else { "\
         레벨 = 화면 함수 level_at 매 정시 · 지정가 진입(관통) · 손절 레벨 밖 · 익절 반대 레벨 앞 · 24시간 · 1분봉 체결(애매하면 손절) · 수수료 지정 2bp·시장 5bp · 명목 1배 · 단위 bp/거래\n\n" });
     let mut res: BTreeMap<&str, [f64; 5]> = BTreeMap::new(); // 평균, 2.5, 97.5, 위약 분위, 양측 p
-    for sym in SYMS {
+    for sym in sy() {
         let m1 = load_m1(&format!("{mdir}/m1l_{sym}.txt"));
-        let h0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let h0 = t0_of(sym);
         let nh = ((t1 - h0) / 3_600_000) as usize;
         let lv_full = sr_levels(bdir, sym, h0, nh);
         let lv: Vec<[f64; 6]> = lv_full.iter().map(|&x| sr_lv(x, mode, main_p)).collect();
@@ -2813,9 +2829,9 @@ fn srflow(a: &[String]) {
     let mut md = String::from("# S1·R1 돌파 확정 + 거래량·CVD 거르개 (사전등록 docs/prereg/sr_breakout_flowfilter_20261209.md)\n\n\
         시간당 첫 1분 종가 돌파(레벨 0.1% 밖) → 다음 분 시가 시장가 · 손절 레벨 안 0.1% · 익절 다음 레벨 앞 · 24h · 사건별 독립 거래 · 시장 5bp·지정 2bp · 단위 bp/거래 · 위약 = 무거르개 사건에서 같은 건수 무작위 200\n\n");
     let mut res: BTreeMap<(&str, usize), (f64, f64, f64)> = BTreeMap::new(); // (평균, p, 무작위 분위)
-    for sym in SYMS {
+    for sym in sy() {
         let m = load_mn::<7>(&format!("{mdir}/m1t_{sym}.txt"));
-        let h0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let h0 = t0_of(sym);
         let nh = ((t1 - h0) / 3_600_000) as usize;
         let lf = sr_levels(bdir, sym, h0, nh);
         let days: Vec<i64> = (h0 / DAY..t1 / DAY).collect();
@@ -2908,7 +2924,7 @@ fn mfe4h(a: &[String]) {
         let x = feats4(me, ot);
         let pr2 = pref(&(0..n).map(|i| if i == 0 { f64::NAN } else { (s.c[i] / s.c[i - 1]).ln().powi(2) }).collect::<Vec<_>>());
         let sig48: Vec<f64> = (0..n).map(|t| wmean(&pr2, t, 48).sqrt()).collect();
-        let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+        let t0 = t0_of(sym);
         let mf: Vec<Option<(f64, f64)>> = (0..n).map(|t| if s.c[t].is_finite() && sig48[t].is_finite() { mfe_at(s, t) } else { None }).collect();
         let tt: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && mf[t].is_some()).collect();
         let all: Vec<usize> = (0..N4).collect();
@@ -3015,7 +3031,7 @@ fn mfe_m1(m: &[[f64; 5]], known: i64, rf: f64) -> Option<(f64, f64)> {
 fn mfeall(a: &[String]) {
     let mdir = &a[0];
     let mut rng = Rng(0x082efa98ec4e6c89);
-    let m: HashMap<&str, Vec<[f64; 5]>> = SYMS.iter().map(|&s| (s, load_m1(&format!("{mdir}/m1l_{s}.txt")))).collect();
+    let m: HashMap<&str, Vec<[f64; 5]>> = SYM5.iter().filter(|s| std::path::Path::new(&format!("{mdir}/m1l_{s}.txt")).exists()).map(|&s| (s, load_m1(&format!("{mdir}/m1l_{s}.txt")))).collect();
     // (칸, 자산) → [(날, A, A_롱, MFE 신호, MFE 반대)]
     let mut cells: BTreeMap<(String, String), Vec<(i64, f64, f64, f64, f64)>> = BTreeMap::new();
     let lnm = |v: f64| (v + 1e-4).ln();
@@ -3023,9 +3039,10 @@ fn mfeall(a: &[String]) {
         for l in std::fs::read_to_string(f).unwrap().lines() {
             let w: Vec<&str> = l.split('\t').collect();
             let (sym, cell, known, side, rf) = (w[0], w[1], w[2].parse::<i64>().unwrap(), w[3].parse::<f64>().unwrap(), w[4].parse::<f64>().unwrap());
-            let t0 = if sym == "ETHUSDT" { day0(2024, 7, 23) } else { day0(2024, 1, 11) };
+            let t0 = t0_of(sym);
             if known < t0 { continue }
-            let Some((ml, ms)) = mfe_m1(&m[sym], known, rf) else { continue };
+            let Some(mm) = m.get(sym) else { continue };
+            let Some((ml, ms)) = mfe_m1(mm, known, rf) else { continue };
             let al = lnm(ml) - lnm(ms);
             let (fs, fo) = if side > 0.0 { (ml, ms) } else { (ms, ml) };
             cells.entry((cell.to_string(), sym.to_string())).or_default().push((known / DAY, side * al, al, fs * 1e4, fo * 1e4));
@@ -3043,31 +3060,38 @@ fn mfeall(a: &[String]) {
     };
     let names: Vec<String> = cells.keys().map(|k| k.0.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let mut r: HashMap<(String, &str), [f64; 7]> = HashMap::new();
-    for nm in &names { for sym in SYMS { if let Some(v) = cells.get(&(nm.clone(), sym.to_string())) { if v.len() >= 30 { r.insert((nm.clone(), sym), stat(v, &mut rng)); } } } }
-    // Holm: 주 자산 = ETH 칸이 있으면 ETH, 없으면 BTC
-    let prim = |nm: &String| if r.contains_key(&(nm.clone(), "ETHUSDT")) { "ETHUSDT" } else { "BTCUSDT" };
-    let mut ps: Vec<(usize, f64)> = names.iter().enumerate().filter_map(|(j, nm)| r.get(&(nm.clone(), prim(nm))).map(|x| (j, x[2]))).collect();
+    for nm in &names { for sym in SYM5 { if let Some(v) = cells.get(&(nm.clone(), sym.to_string())) { if v.len() >= 30 { r.insert((nm.clone(), sym), stat(v, &mut rng)); } } } }
+    // Holm: ETH 칸만(주 자산) · 재현 = 나머지 종목(30건+) 중 3/4 이상(4개 미만이면 과반) 같은 부호
+    let mut ps: Vec<(usize, f64)> = names.iter().enumerate().filter_map(|(j, nm)| r.get(&(nm.clone(), "ETHUSDT")).map(|x| (j, x[2]))).collect();
     ps.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut holm = vec![false; names.len()];
     let nf = ps.len();
     for (j, (k, p)) in ps.iter().enumerate() { if *p <= 0.10 / (nf - j) as f64 { holm[*k] = true } else { break } }
-    let mut md = format!("# 이번 세션 매매 규칙 → 4시간 MFE 재채점 (사전등록 docs/prereg/mfe_rescore_session_20261209.md)\n\n\
-        A = ln(MFE 신호 방향+1bp) − ln(MFE 반대+1bp) · 평균 A [10% 하한] · 단측 p · Holm {nf}칸 α .10 · A_롱 = 같은 사건 항상 롱 · MFE bp\n\n\
-        | 칸 | 주 자산 | 건수 | 평균 A [10%] · p | A_롱 | MFE 신호 / 반대 bp | 다른 자산 평균 A (건수) | Holm | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    let mut md = format!("# 이번 세션 매매 규칙 → 4시간 MFE 재채점 · 5종목 (사전등록 docs/prereg/mfe_rescore_session_20261209.md 덧붙임)\n\n\
+        A = ln(MFE 신호 방향+1bp) − ln(MFE 반대+1bp) · 칸 = 평균 A (단측 p · 건수) · Holm = ETH {nf}칸 α .10 · A_롱 = ETH 같은 사건 항상 롱 · 재현 = 나머지 종목 같은 부호 수\n\n\
+        | 칸 | ETH | BTC | SOXL | QQQ | SPY | ETH A_롱 | ETH MFE 신호/반대 bp | 재현 | Holm | 엄격 | 후보 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let (mut ns, mut nc) = (0, 0);
+    let mut sym_pos = [0usize; 5];
+    let mut sym_sig = [0usize; 5];
     for (j, nm) in names.iter().enumerate() {
-        let ps_ = prim(nm);
-        let Some(e) = r.get(&(nm.clone(), ps_)) else { continue };
-        let os = if ps_ == "ETHUSDT" { "BTCUSDT" } else { "ETHUSDT" };
-        let o = r.get(&(nm.clone(), os));
-        let osame = o.is_some_and(|o| o[0] * e[0] > 0.0);
-        let strict = holm[j] && e[0] > 0.0 && e[0] > e[3].abs() && (osame || o.is_none());
-        let cand = e[2] < 0.10 && e[0] > 0.0 && (osame || o.is_none());
+        let cellf = |sym: &str| r.get(&(nm.clone(), sym)).map_or("—".into(), |x| format!("{:+.3} ({:.2} · {:.0})", x[0], x[2], x[6]));
+        for (k, sym) in SYM5.iter().enumerate() { if let Some(x) = r.get(&(nm.clone(), *sym)) { if x[0] > 0.0 { sym_pos[k] += 1 } if x[2] < 0.10 && x[0] > 0.0 { sym_sig[k] += 1 } } }
+        let Some(e) = r.get(&(nm.clone(), "ETHUSDT")) else {
+            writeln!(md, "| {nm} | — | {} | {} | {} | {} | — | — | — | — | — | — |", cellf("BTCUSDT"), cellf("SOXLUSDT"), cellf("QQQUSDT"), cellf("SPYUSDT")).unwrap();
+            continue
+        };
+        let others: Vec<f64> = SYM5[1..].iter().filter_map(|sy| r.get(&(nm.clone(), *sy)).map(|x| x[0])).collect();
+        let same = others.iter().filter(|v| **v * e[0] > 0.0).count();
+        let need = if others.len() >= 4 { 3 } else { others.len() / 2 + 1 };
+        let rep_ok = !others.is_empty() && same >= need;
+        let strict = holm[j] && e[0] > 0.0 && e[0] > e[3].abs() && rep_ok;
+        let cand = e[2] < 0.10 && e[0] > 0.0 && rep_ok;
         ns += strict as usize; nc += cand as usize;
-        writeln!(md, "| {nm} | {} | {:.0} | {:+.4} [{:+.4}] · {:.3} | {:+.4} | {:.1} / {:.1} | {} | {} | {} | {} |", &ps_[..3], e[6], e[0], e[1], e[2], e[3], e[4], e[5],
-            o.map_or("—".into(), |o| format!("{:+.4} ({:.0})", o[0], o[6])), if holm[j] { "생존" } else { "—" }, if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
+        writeln!(md, "| {nm} | {} | {} | {} | {} | {} | {:+.3} | {:.0} / {:.0} | {same}/{} | {} | {} | {} |", cellf("ETHUSDT"), cellf("BTCUSDT"), cellf("SOXLUSDT"), cellf("QQQUSDT"), cellf("SPYUSDT"), e[3], e[4], e[5], others.len(),
+            if holm[j] { "생존" } else { "—" }, if strict { "**통과**" } else { "✗" }, if cand { "○" } else { "✗" }).unwrap();
     }
-    writeln!(md, "\n엄격 {ns} · 후보 {nc} / {nf}칸 (단측 .10 우연 후보 기대 ≈ {:.1})", nf as f64 * 0.10).unwrap();
+    writeln!(md, "\n엄격 {ns} · 후보 {nc} / ETH {nf}칸 (단측 .10 우연 기대 ≈ {:.1})\n\n종목별 «평균 A > 0» 칸 수 · «단측 p < .10 이고 양수» 칸 수: {}", nf as f64 * 0.10,
+        SYM5.iter().enumerate().map(|(k, sy)| format!("{} {}·{}", &sy[..sy.len() - 4], sym_pos[k], sym_sig[k])).collect::<Vec<_>>().join(" · ")).unwrap();
     std::fs::write(format!("{mdir}/mfe_rescore.md"), &md).unwrap();
     println!("{md}");
 }

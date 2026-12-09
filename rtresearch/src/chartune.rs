@@ -427,7 +427,8 @@ fn sigdump(dir: &str, params: &str) {
         let sg: f64 = rest.split_whitespace().next().unwrap().parse().unwrap();
         let c = sl.iter().flat_map(|s| s.grid.iter().copied().chain([s.def])).find(|c| format!("{c:?}") == cfg).unwrap_or_else(|| panic!("설정 {cfg}"));
         let w = win(sym);
-        let k = load_file(&format!("{dir}/m1l_{sym}.txt"), w.s0 - 30 * DAY, w.t1);
+        let f = if std::path::Path::new(&format!("{dir}/m1l_{sym}.txt")).exists() { format!("{dir}/m1l_{sym}.txt") } else { format!("{dir}/m1_{sym}.txt") };
+        let k = load_file(&f, w.s0 - 30 * DAY, w.t1);
         let bs: HashMap<usize, B> = TFS.iter().map(|&m| (m, bars(&k, m))).collect();
         mcell(sym, &format!("chart:{slot}"));
         for (t, d, ..) in signals(c, &bs) { if t >= w.s0 { mark(t, d as f64 * sg, f64::NAN) } }
