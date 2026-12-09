@@ -12,7 +12,7 @@
 //! - 재시작: 코어 스냅숏 파일(restore.rs Snap.tick)에 통째로 싣고 되살린다.
 //!   ponytail: 꺼져 있던 사이 체결은 메우지 않는다 -- 테이프는 1초 칸 합이라 체결 순서·수(봉 경계·시가/종가)를 되살릴 수 없다.
 //!   형성 봉은 그 공백을 품은 채 이어 센다. 메우려면 수집기가 개별 체결(또는 aggTrades 아닌 @trade id 범위)을 남겨야 한다.
-use crate::proto::{BigRow, TickBars, TickLane, TickRow, BIG_KEEP};
+use crate::proto::{BigRow, TickBars, TickLane, TickRow};
 
 pub const SIZES: [i64; 5] = [100, 500, 1000, 2000, 5000];
 
@@ -74,8 +74,7 @@ impl Ticks {
         }
         self.all.big.push(BigRow(self.big_k, ms, px, qty, sell));
         self.big_k += 1;
-        let over = self.all.big.len().saturating_sub(BIG_KEEP);
-        self.all.big.drain(..over);
+        self.all.trim_big();
         self.dirty = true;
     }
 
@@ -119,6 +118,7 @@ impl Ticks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::BIG_KEEP;
 
     const SPEC: Option<(f64, usize)> = Some((0.5, 2));
 
@@ -141,6 +141,11 @@ mod tests {
         r.load(s.clone(), None);
         r.big(9, 1.0, 2.0, true);
         assert_eq!(r.take_delta().unwrap().big, vec![BigRow(BIG_KEEP as i64 + 30, 9, 1.0, 2.0, true)], "복원 뒤 번호를 잇고 새 것만 민다");
+        let mut w = Ticks::new(SPEC);
+        for ms in [0, 6, 12, 18, 24].map(|h| h * 3600 * 1000) {
+            w.big(ms + (ms > 20 * 3600 * 1000) as i64, 1.0, 1.0, false); // 0·6·12·18·24시간+1ms -- 마지막에서 24시간 넘게 앞선 것(0시)만 버린다
+        }
+        assert_eq!(w.snapshot().unwrap().big.iter().map(|b| b.0).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
         let old = serde_json::to_value(&s).unwrap();
         let lanes_only: TickBars = serde_json::from_value(serde_json::json!({"lanes": old["lanes"]})).unwrap();
         assert!(lanes_only.big.is_empty(), "옛 파일·메시지");

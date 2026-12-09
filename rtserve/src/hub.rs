@@ -255,7 +255,7 @@ fn prune(s: &mut Supply1s) {
 }
 
 /// 고래 주문을 봉별로 쌓는다(번호가 지난번보다 큰 것만 · 번호가 거꾸로 = 코어가 번호를 새로 시작 → 처음부터 받는다) · FP_KEEP 봉 앞은 버린다.
-/// ponytail: rtserve 를 다시 띄우면 코어 스냅숏의 최근 2000건(≈ 6시간)부터 -- 그 앞 봉은 버블 없음. 늘리려면 코어 BIG_KEEP.
+/// rtserve 를 다시 띄우면 코어 스냅숏(최근 24시간 · rtcore proto BIG_KEEP_MS)에서 다시 채운다.
 fn put_big(s: &mut Sym, rows: &[rtcore::proto::BigRow]) {
     if rows.last().is_some_and(|r| r.0 + 1 < s.fp_big_next) {
         s.fp_big_next = 0;
@@ -514,7 +514,9 @@ pub fn api_tick_bars(cfg: &Config, live: &Live, req: &Req) -> Resp {
     };
     // 2026-11-25 큰 거래 버블: 고래 주문 [번호, 첫 체결 ms, 가격, 수량, 매도] · ?big=번호 이상만(없거나 못 읽으면 전부)
     let blo: Option<i64> = req.q("big").and_then(|s| s.trim().parse().ok());
-    let big: Vec<V> = big.iter().filter(|b| blo.is_none_or(|k| b.0 >= k)).map(|b| json!([b.0, b.1, p(b.2), q(b.3), b.4])).collect();
+    // 처음 묻기(?big 없음)는 최근 2000건만 -- 틱 차트는 그만큼만 든다(rtui tick.rs) · 코어는 24시간을 들고 있다(12-10)
+    let skip = if blo.is_none() { big.len().saturating_sub(2000) } else { 0 };
+    let big: Vec<V> = big.iter().skip(skip).filter(|b| blo.is_none_or(|k| b.0 >= k)).map(|b| json!([b.0, b.1, p(b.2), q(b.3), b.4])).collect();
     let mut ticks = Map::new();
     for (i, n) in rtcore::tick::SIZES.iter().enumerate() {
         let l = lanes.iter().find(|l| l.n == *n);
