@@ -274,7 +274,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         // 범례(10px 조각 셋을 10px 폭으로 이어 놓음)는 키우면 겹친다 → 한 줄로 갈아 끼운다
         let leg = lane_svg.iter().find_map(|p| match p { Prim::Text { x, y, size, .. } if *size == 10.0 => Some((*x, *y)), _ => None });
         lane_svg.retain(|p| !matches!(p, Prim::Text { size, .. } if *size == 10.0));
-        if let Some((x, y)) = leg { lane_svg.push(Prim::Text { x, y: y + 1.0, s: "▮ CVD · ─ 거래대금 · ─ OI".into(), size: 11.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
+        if let Some((x, y)) = leg { lane_svg.push(Prim::Text { x, y: y + 1.0, s: "▮ CVD (꽉 = OI↑ · 테두리 = OI↓) · ▮ 거래대금 · ─ OI".into(), size: 11.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
         for p in lane_fg.iter_mut().chain(lane_svg.iter_mut()) {
             if let Prim::Line { c, .. } | Prim::Rect { c, .. } | Prim::Text { c, .. } = p { if matches!(c, Col::Amber | Col::Turnover) { *c = Col::Muted; } }
             if let Prim::Text { size, .. } = p { *size = size.max(11.0); }
