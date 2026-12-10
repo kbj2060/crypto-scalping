@@ -79,7 +79,7 @@ guard() {
 copy() {
   exec 9>"$D/.lock"; flock -n 9 || { echo "이미 도는 중"; exit 1; }
   rm -f "$D/DONE_$MODE"
-  guard & local g=$!; trap 'kill $g 2>/dev/null; pkill -CONT -s 0 -x rsync' EXIT
+  guard 9>&- & G=$!; trap 'kill $G 2>/dev/null; pkill -CONT -s 0 -x rsync' EXIT      # G 는 전역(local 이면 EXIT 때 사라져 감시가 잠금을 쥔 채 남는다 -- 12-10 실측)
   local bad=0 t name src opts rc log
   for t in "${TARGETS[@]}"; do
     IFS='|' read -r name src opts <<<"$t"
