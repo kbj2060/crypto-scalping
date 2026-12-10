@@ -380,7 +380,7 @@ pub(crate) mod t {
                         bare('r', [(x0 + x1) / 2.0, (y0 + y1) / 2.0 + dy, 0.0, 0.0], col(*c, *a))
                     }
                     &Prim::StrokeRect { x, y, w, h, c, a, lw, .. } => bare('o', [x - lw / 2.0, y + dy - lw / 2.0, w + lw, h + lw], col(c, a)),
-                    Prim::Area { .. } | Prim::Diamond { .. } | Prim::Ring { .. } | Prim::Fill { .. } => panic!("면·마름모·고리는 안 쓴다"),
+                    Prim::Area { .. } | Prim::AreaX { .. } | Prim::Diamond { .. } | Prim::Ring { .. } | Prim::Fill { .. } => panic!("면·마름모·고리는 안 쓴다"),
                 });
             }
         }

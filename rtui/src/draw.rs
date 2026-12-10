@@ -179,7 +179,7 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
     let cut = |r: [f64; 4]| p.with_clip_rect(Rect::from_min_size(pt(r[0], r[1]), vec2(r[2] as f32, r[3] as f32)).intersect(p.clip_rect()));
     let (plot, lane) = (cut(plot), cut(lane));
     for pr in prims {
-        let clip = match pr { Prim::Rect { clip, .. } | Prim::StrokeRect { clip, .. } | Prim::Line { clip, .. } | Prim::Text { clip, .. } | Prim::Circle { clip, .. } | Prim::Dashed { clip, .. } | Prim::Mono { clip, .. } | Prim::Ring { clip, .. } | Prim::Fill { clip, .. } => *clip, Prim::Area { .. } | Prim::Diamond { .. } => Clip::No };
+        let clip = match pr { Prim::Rect { clip, .. } | Prim::StrokeRect { clip, .. } | Prim::Line { clip, .. } | Prim::Text { clip, .. } | Prim::Circle { clip, .. } | Prim::Dashed { clip, .. } | Prim::Mono { clip, .. } | Prim::Ring { clip, .. } | Prim::Fill { clip, .. } | Prim::AreaX { clip, .. } => *clip, Prim::Area { .. } | Prim::Diamond { .. } => Clip::No };
         let pa = match clip { Clip::No => p, Clip::Plot => &plot, Clip::Lane => &lane };
         match pr {
             &Prim::Rect { x, y, w, h, c, a, rx, .. } => {
@@ -241,6 +241,15 @@ pub fn paint(p: &Painter, prims: &[Prim], origin: Pos2, plot: [f64; 4], lane: [f
                 for w in pts.windows(2) {
                     let i = m.vertices.len() as u32;
                     for q in [[w[0][0], w[0][1]], [w[1][0], w[1][1]], [w[1][0], *base], [w[0][0], *base]] { m.colored_vertex(pt(q[0], q[1]), rgba(*c, *a)); }
+                    m.add_triangle(i, i + 1, i + 2); m.add_triangle(i, i + 2, i + 3);
+                }
+                pa.add(Shape::mesh(m));
+            }
+            Prim::AreaX { pts, base, c, a, .. } => {
+                let mut m = egui::Mesh::default();
+                for w in pts.windows(2) {
+                    let i = m.vertices.len() as u32;
+                    for q in [w[0], w[1], [*base, w[1][1]], [*base, w[0][1]]] { m.colored_vertex(pt(q[0], q[1]), rgba(*c, *a)); }
                     m.add_triangle(i, i + 1, i + 2); m.add_triangle(i, i + 2, i + 3);
                 }
                 pa.add(Shape::mesh(m));

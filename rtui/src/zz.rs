@@ -108,7 +108,7 @@ pub fn fade(v: &mut [Prim], k: f64) {
         match p {
             Prim::Rect { c: Col::ChartBg, .. } => {}
             Prim::Rect { a, .. } | Prim::StrokeRect { a, .. } | Prim::Line { a, .. } | Prim::Text { a, .. } | Prim::Circle { a, .. } | Prim::Dashed { a, .. }
-            | Prim::Area { a, .. } | Prim::Mono { a, .. } | Prim::Fill { a, .. } => *a *= k,
+            | Prim::Area { a, .. } | Prim::AreaX { a, .. } | Prim::Mono { a, .. } | Prim::Fill { a, .. } => *a *= k,
             Prim::Diamond { .. } | Prim::Ring { .. } => {}
         }
     }

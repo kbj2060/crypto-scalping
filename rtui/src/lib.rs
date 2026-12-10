@@ -598,6 +598,7 @@ pub fn prims_json(prims: &[fp::Prim], groups: &[(&str, usize, usize)]) -> Vec<se
         Circle { x, y, r, c, a, .. } => serde_json::json!({"g": g, "k": "circle", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "a": a}),
         Dashed { pts, c, a, lw, on, off, .. } => serde_json::json!({"g": g, "k": "line", "pts": pts, "c": format!("{c:?}"), "a": a, "lw": lw, "dash": [on, off]}),
         Area { pts, base, c, a } => serde_json::json!({"g": g, "k": "area", "pts": pts, "base": base, "c": format!("{c:?}"), "a": a}),
+        AreaX { pts, base, c, a, .. } => serde_json::json!({"g": g, "k": "areax", "pts": pts, "base": base, "c": format!("{c:?}"), "a": a}),
         Diamond { x, y, r, c, edge } => serde_json::json!({"g": g, "k": "diamond", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "edge": format!("{edge:?}")}),
         Ring { x, y, r, c, lw, .. } => serde_json::json!({"g": g, "k": "ring", "x": x, "y": y, "r": r, "c": format!("{c:?}"), "lw": lw}),
         Fill { pts, c, a, .. } => serde_json::json!({"g": g, "k": "fill", "pts": pts, "c": format!("{c:?}"), "a": a}),
