@@ -129,6 +129,9 @@ def test_clock_check_reads_timesyncd_offset():
     assert w.check_clock("Offset: +1.482083s").status == "WARN", "11-07 톱니 때 값"
     assert w.check_clock("Offset: -3.1s").status == "CRITICAL"
     assert w.check_clock("").status == "BLOCKED"
+    chrony = "A29FC87B,time.cloudflare.com,4,1796880000.1,-0.620000000,0.000012,0.00003,1.2,0.0,0.01,0.02,0.001,64.5,Normal"
+    assert w.check_clock(w._chrony_offset(chrony)).status == "WARN"
+    assert w._chrony_offset("7F7F0101,,0,0,0.0,0,0,0,0,0,1,1,0,Not synchronised") == "" == w._chrony_offset("")
 
 
 def test_seal_check():

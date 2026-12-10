@@ -657,12 +657,20 @@ def _ntp_offset_s(text: str) -> float | None:
     return None if not m else float(m.group(1)) * {"us": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0}[m.group(2)]
 
 
+def _chrony_offset(csv: str) -> str:
+    """`chronyc -c tracking` 의 5번째 칸(System time, 초) -> timesync-status 의 Offset 줄 꼴. 동기 전(기준 없음)이면 빈 문자열."""
+    f = csv.strip().split(",")
+    return f"Offset: {float(f[4]):.6f}s" if len(f) > 4 and f[2] != "0" else ""
+
+
 def check_clock(text: str | None = None) -> Check:
     """서버 시계와 NTP 의 차이. 11-07 재부팅 뒤 Windows 시계가 0.81초 틀려 WSL(호스트 추종)과 timesyncd(NTP)가 싸웠고, 시계가 33초마다 1.4초씩
     벌어졌다 -- 서명 주문이 -1021 로 거부될 수 있고 수집 시각도 어긋난다. 재부팅 뒤 아무도 몰랐다."""
     if text is None:
         try:
             text = subprocess.run(["timedatectl", "timesync-status"], capture_output=True, text=True, timeout=5).stdout
+            if _ntp_offset_s(text) is None:      # 리눅스 직접 설치(26.04)는 timesyncd 대신 chrony 다
+                text = _chrony_offset(subprocess.run(["chronyc", "-c", "tracking"], capture_output=True, text=True, timeout=5).stdout)
         except (OSError, subprocess.SubprocessError) as exc:
             return Check("clock", "BLOCKED", "timesync status unavailable", {"error": type(exc).__name__})
     off = _ntp_offset_s(text)
