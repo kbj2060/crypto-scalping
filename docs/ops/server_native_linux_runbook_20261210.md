@@ -10,10 +10,10 @@
 
 ## 전날까지 준비
 
-- [ ] USB 2개(8GB 이상 하나 · 1GB 이상 하나, 안의 내용은 지워진다) 만들기. 파일은 서버 윈도우의 `D:\설치USB` 에 받아 검사해 뒀다(12-10). `rufus-4.16p.exe` 를 켜고 USB 를 고른 뒤:
-  - ① 작은 USB ← `clonezilla-live-20261203-stonking-amd64.iso` (alternative stable = 우분투판, 보안 부팅 됨)
-  - ② 8GB USB ← `ubuntu-26.04.1-desktop-amd64.iso`. 물어보면 둘 다 «ISO 이미지 모드», 안 켜지면 «DD 이미지 모드»로 다시
-  - 🔴 Rufus 의 «장치» 칸이 **6TB 가 아니라 USB** 인지 용량으로 확인. ④에서 D: 가 지워지니 그 전에 만든다
+- [ ] **USB 1개**(8GB 이상, 안의 내용은 지워진다)에 우분투를 굽는다. 파일은 서버 윈도우의 `D:\설치USB` 에 받아 검사해 뒀다(12-10). `rufus-4.16p.exe` → «장치»에서 USB → «선택»에서 `ubuntu-26.04.1-desktop-amd64.iso` → «시작» → «ISO 이미지 모드»(나중에 안 켜지면 «DD 이미지 모드»로 다시)
+  - 🔴 Rufus 의 «장치» 칸이 **6TB 가 아니라 USB** 인지 용량으로 확인
+  - Clonezilla 용 USB 는 필요 없다. 우분투를 설치하지 않고 켠 상태(Try Ubuntu)에서 Clonezilla 를 깔아 쓴다(26.04 공식 저장소에 있음 확인 · 실제로 돌려 본 적은 없다)
+- [ ] `D:\설치USB` 폴더를 **다른 PC 에도 복사**. ③에서 Clonezilla 가 안 되면 그 PC 에서 같은 USB 를 `clonezilla-live-...iso` 로 다시 굽는다
 - [ ] 이 문서를 휴대폰에 저장(서버가 꺼지면 thesan.xyz 도 안 열린다)
 - [ ] 윈도우에서 쓰던 **크롬·Parsec 용도** 정하기. Parsec 은 리눅스를 «원격으로 조종당하는 쪽»으로 지원하지 않는다(설치 전 재확인) → 우분투 «원격 데스크톱»이나 RustDesk
 - [ ] 공유기에서 이 서버 주소를 **고정 예약**(지금은 자동 할당으로 받고 있다)
@@ -59,18 +59,46 @@ wsl --shutdown; powercfg /h off; reg add HKLM\SYSTEM\CurrentControlSet\Control\T
 - [ ] `Get-ScheduledTask Crypto*,WSL*` 가 전부 Disabled
 - [ ] `shutdown /s /t 0` 으로 끈다(빠른 시작이 꺼져야 Clonezilla 가 C: 를 읽는다)
 
-## ③ 보험 이미지 (Clonezilla · 약 2시간)
+## ③ 보험 이미지 (약 2시간)
 
-USB ①로 부팅 → `device-image` → `local_dev` → 저장할 곳 = **5.5T** 파티션 → `savedisk` → 원본 = **nvme0n1 (477G)**.
+우분투 USB 로 켠다 → **Try Ubuntu**(설치하지 않는다). ③과 ④는 **끄지 않고 이어서** 한다(끄면 깐 Clonezilla 가 사라진다). 터미널(Ctrl+Alt+T)에서:
+
+```bash
+lsblk -o NAME,SIZE,MODEL,LABEL; lspci | grep -i nvidia; ping -c2 archive.ubuntu.com
+```
+
+- [ ] NVMe(477G) · ST1000DM010(931G) · 6TB(라벨 `data2`)가 보이고, NVIDIA 가 나오고, 유선 인터넷이 된다. **하나라도 안 되면 여기서 멈춘다**(아직 아무것도 안 지웠다. USB 를 빼고 켜면 윈도우가 그대로 뜬다 -- 되살리기는 맨 아래 «되돌리기» 3번 명령만)
+
+```bash
+sudo add-apt-repository -y universe && sudo apt update && sudo apt install -y clonezilla partclone ntfs-3g zstd
+```
+
+6TB 가 자동으로 붙었으면 떼고(오류는 무시) Clonezilla 를 켠다. 앞의 `systemd-inhibit` 는 도중에 컴퓨터가 잠들지 않게 한다:
+
+```bash
+sudo umount /dev/disk/by-label/data2; sudo systemd-inhibit clonezilla
+```
+
+`device-image` → `local_dev` → 저장할 곳 = **5.5T** 파티션(라벨 data2) → Beginner → `savedisk` → 원본 = **nvme0n1 (477G)**.
 
 - [ ] 압축 `-z9p`, «저장한 이미지 검사» = **예**. 검사 통과가 되돌리기의 유일한 안전판이다.
-- [ ] 끝나면 전원을 끄고 **6TB USB 를 뽑는다.** ⑥까지 다시 꽂지 않는다(디스크를 잘못 골라 지우는 사고 방지).
+- [ ] 끝나면 «명령줄로 돌아가기»를 고르고(끄지 않는다), 6TB 를 안전하게 뗀다:
 
-## ④ 윈도우를 HDD 로 복제 (Clonezilla · 약 1~2시간)
+```bash
+cd / && sync && sudo umount /home/partimag; lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS
+```
 
-🔴 HDD 의 D: 내용이 전부 사라진다. ②의 «통과»가 조건이다.
+- [ ] 6TB 의 MOUNTPOINTS 칸이 빈 것을 보고 **6TB USB 를 뽑는다.** ⑥까지 다시 꽂지 않는다(디스크를 잘못 골라 지우는 사고 방지). `lsblk` 를 다시 쳐서 5.5T 가 사라졌는지 확인.
 
-USB ① → `device-device` → Beginner → `disk_to_local_disk` → 원본 **nvme0n1 (477G)** → 대상 **ST1000DM010 (931G)**. 화면의 모델명을 두 번 읽고 y.
+## ④ 윈도우를 HDD 로 복제 (이어서 · 약 1~2시간)
+
+🔴 HDD 의 D: 내용이 전부 사라진다. ②의 «통과»와 ③의 «검사 통과»가 조건이다.
+
+```bash
+sudo systemd-inhibit clonezilla
+```
+
+`device-device` → Beginner → `disk_to_local_disk` → 원본 **nvme0n1 (477G)** → 대상 **ST1000DM010 (931G)**. 화면의 모델명을 두 번 읽고 y.
 
 - C: 만 복제하면 부팅 파티션(EFI)이 없어 안 켜진다. 그래서 **디스크 통째로** 복제한다(D: 는 옛 방식 MBR 이라 새로 쓴다).
 - 계획은 «WSL 가상 디스크는 빼고»였지만, 통째 복제는 파일을 골라 뺄 수 없다. 대신 **매매 서버의 둘째 사본**이 된다(안 그러면 ⑤ 동안 모든 것이 6TB 하나에만 있다). 안정되면 윈도우에서 `C:\wsl` 을 지워 약 170GB 를 돌려받는다.
@@ -80,7 +108,7 @@ USB ① → `device-device` → Beginner → `disk_to_local_disk` → 원본 **n
 ## ⑤ 우분투 설치 (약 1시간)
 
 - [ ] BIOS: «Restore AC Power Loss» = **Power On**(정전 뒤 자동 켜짐), 보안 부팅은 켠 채
-- [ ] USB ② → **Try Ubuntu**(설치 없이 실행). 유선 인터넷, `lsblk` 에 NVMe, `lspci | grep -i nvidia` 확인. 6TB 를 잠깐 꽂아 `lsblk -f` 에 `data2` 가 보이는지 보고 **다시 뽑는다**
+- [ ] **같은 USB** 로 다시 켜서 이번에는 **Install Ubuntu**. 유선 인터넷 연결, 6TB 는 뽑힌 채로
 - [ ] 설치: 언어 **English**, 암호화 **안 함**(켜면 재부팅마다 암호를 쳐야 한다), 시간대 Seoul, 그래픽 드라이버 설치 체크
 - [ ] 파티션 «직접»: NVMe 의 기존 파티션을 다 지우고 3개
 
@@ -147,7 +175,7 @@ cd ~/crypto-scalping && mv data/live/rtorder_live.on.hold data/live/rtorder_live
 ⑦ **전이라면** 언제든:
 
 1. HDD 의 SATA 선과 불필요한 디스크를 뽑는다(복제본과 식별자가 같다). 6TB 는 꽂는다.
-2. Clonezilla → `device-image` → 6TB → `restoredisk` → 대상 **nvme0n1**.
+2. 우분투 USB → Try Ubuntu → ③의 설치 명령으로 Clonezilla 를 깔고 `sudo umount /dev/disk/by-label/data2; sudo systemd-inhibit clonezilla` → `device-image` → `local_dev` → 6TB → `restoredisk` → 대상 **nvme0n1**.
 3. 윈도우 관리자 PowerShell:
 
 ```powershell
