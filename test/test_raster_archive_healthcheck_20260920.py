@@ -60,12 +60,12 @@ def test_healthy_after_archiving():
 
 
 def test_warns_when_expired_files_pile_up():
-    """보존 14일인데 20일짜리가 살아 있다 -- 아카이버가 안 돈다."""
+    """보존 20일인데 25일짜리가 살아 있다 -- 아카이버가 안 돈다."""
     with tempfile.TemporaryDirectory() as d:
-        tmp = Path(d); _mk(tmp, [20, 10, 1], parquet=1)
+        tmp = Path(d); _mk(tmp, [25, 10, 1], parquet=1)
         c = _run(tmp)
         assert c.status == "WARN", c
-        assert c.details["oldest_live_age_days"] >= 20
+        assert c.details["oldest_live_age_days"] >= 25
 
 
 def test_warns_on_gzip_fallback():

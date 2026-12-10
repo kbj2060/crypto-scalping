@@ -175,7 +175,7 @@ def check_dashboard() -> Check:
 
 # 2026-11-01 풋프린트 과거 봉 감시: 수집기 정지·검증 공백·복원 실패 어느 쪽이든 사용자에게 보이는 증상은 «/api/footprint 의 봉이 몇 개 안 온다»다
 #   (11-01 체결 테이프가 15~18시간 멎었을 때 ETH 가 3봉만 나왔다). 신선도 알림은 원인 쪽을 보고 이 검사는 결과 쪽을 본다.
-FOOTPRINT_ASSETS = ("eth", "btc", "sol", "xrp")       # SNDK 는 장외에 5분봉이 비는 게 정상이라 뺀다
+FOOTPRINT_ASSETS = ("eth", "btc")       # 2026-12-11: sol·xrp 뺌(12-07 수집 중단 → 404 flow_off)
 FOOTPRINT_GRACE_S = 40 * 60                           # 대시보드 재기동 뒤 OKX 복원이 5분 간격으로 최대 8번 돈다
 DASHBOARD_LOG = LIVE / "dashboard_external.log"
 
@@ -734,7 +734,7 @@ def check_backup(status_path: Path | None = None, restore_path: Path | None = No
 def check_raster_archive() -> Check:
     """만료 래스터가 parquet 으로 **실제로 보관되는가**. (2026-09-20)
 
-    왜 필요한가: 래스터는 보존 14일이고 만료분을 `_archive_then_unlink` 가 parquet 으로
+    왜 필요한가: 래스터는 보존 20일이고 만료분을 `_archive_then_unlink` 가 parquet 으로
     떠낸다. 그게 조용히 실패하면 **원본이 그대로 쌓이거나**(디스크) 최악엔 보관 없이
     사라진다. 아카이버는 실패해도 수집을 안 멈추므로(그게 설계다) 로그를 안 보면 모른다 --
     위 duckdb 신선도 검사들과 같은 부류의 실패 모드다.
@@ -742,12 +742,12 @@ def check_raster_archive() -> Check:
     판정:
       · 살아있는 .f32 의 가장 오래된 것이 보존일+2 보다 오래됐다 -> 아카이버가 안 돈다
       · 보관본에 .gz 가 섞여 있다 -> parquet 변환이 실패해 폴백으로 떨어졌다
-    🔴첫 보관 예정일(가장 오래된 파일 + 14일) **전에는 «대기»** 다. 파일이 없다고 경보를
+    🔴첫 보관 예정일(가장 오래된 파일 + 20일) **전에는 «대기»** 다. 파일이 없다고 경보를
       울리면 09-28 까지 열흘간 거짓 경보가 된다.
     """
     live = LIVE / "orderflow" / "raster"
     arc = LIVE / "orderflow" / "raster_archive"
-    retention = int(os.getenv("OF_RETENTION_DAYS", "14"))
+    retention = int(os.getenv("OF_RETENTION_DAYS", "20"))   # 크론 takeover:raster_archive 의 값과 맞춘다
     f32 = sorted(live.glob("*/*.f32"))
     if not f32:
         return Check("raster_archive", "OK", "raster collector idle (no live files)",
@@ -914,7 +914,6 @@ def run_once(dry_run: bool) -> list[Check]:
         # 2026-10-12: ETH 도 표 신선도를 직접 본다 -- 전엔 봇 state 연결 칸·orderbook_l2_eth 가 간접으로 잡았다.
         check_duckdb_table_freshness("duckdb_microstructure_1m_eth", micro_db, "microstructure_1m", "ts", 5, 10),
         check_duckdb_table_freshness("duckdb_microstructure_1m_btc", micro_db, "microstructure_1m_btc", "ts", 5, 10),
-        check_duckdb_table_freshness("duckdb_microstructure_1m_sol", micro_db, "microstructure_1m_sol", "ts", 5, 10),
         check_duckdb_table_freshness("duckdb_tail_risk_1m_eth", tail_db, "tail_risk_1m", "ts", 5, 10),
         # 2026-08-17: BTC/SOL liquidation tracking, dev-to-server migration -- deliberately its
         # own duckdb file, not data/live/tail_risk.duckdb (see supervisor_tail_risk_btc_sol_worker.sh
@@ -971,7 +970,6 @@ def run_once(dry_run: bool) -> list[Check]:
         # 2026-10-16: ETH 칸별 아이스버그 탐지기(scripts/live_eth_iceberg_20261016.py, 2초마다 상태 파일). 죽으면 풋프린트 «아이스버그» 칩이 «멈춤».
         #   탐지기를 은퇴시키면 이 줄도 지운다.
         check_file_dir_freshness("eth_iceberg", LIVE / "iceberg", "eth_state.json", 2, 10),
-        check_file_dir_freshness("xrp_iceberg", LIVE / "iceberg", "xrp_state.json", 2, 10),   # 2026-10-20 XRP 판(ICEBERG_SYMBOL=XRPUSDT)
         *check_multicoin_collectors(),
         *check_footprint_history(),
         *check_pi_collectors(),

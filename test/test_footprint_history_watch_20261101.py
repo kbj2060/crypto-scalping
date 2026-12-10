@@ -13,9 +13,8 @@ def _st(bars, started=None):
 
 
 def test_status_by_bar_count():
-    got = _st({"eth": 12, "btc": 8, "sol": 5, "xrp": 3})
-    assert got == {"footprint_history_eth": "OK", "footprint_history_btc": "OK",
-                   "footprint_history_sol": "WARN", "footprint_history_xrp": "CRITICAL"}
+    assert _st({"eth": 12, "btc": 8}) == {"footprint_history_eth": "OK", "footprint_history_btc": "OK"}
+    assert _st({"eth": 5, "btc": 3}) == {"footprint_history_eth": "WARN", "footprint_history_btc": "CRITICAL"}
 
 
 def test_restore_grace_after_dashboard_restart():
