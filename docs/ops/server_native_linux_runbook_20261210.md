@@ -14,9 +14,7 @@
 - [ ] 이 문서를 휴대폰에 저장(서버가 꺼지면 thesan.xyz 도 안 열린다)
 - [ ] 윈도우에서 쓰던 **크롬·Parsec 용도** 정하기. Parsec 은 리눅스를 «원격으로 조종당하는 쪽»으로 지원하지 않는다(설치 전 재확인) → 우분투 «원격 데스크톱»이나 RustDesk
 - [ ] 공유기에서 이 서버 주소를 **고정 예약**(지금은 자동 할당으로 받고 있다)
-- [ ] **/mnt/work 를 어디에 둘지** 정하기
-  - 기본(지시대로): 6TB 안. 손댈 것 없음. 다만 이 폴더는 «6TB 가 죽었을 때 원시 호가를 피신시키는 곳»이라 **6TB 안에 있으면 피신이 안 된다.**
-  - 대안: HDD 에서 윈도우를 뺀 나머지 약 455GB 에 파티션을 만든다(⑤-B). 지금처럼 피신이 된다.
+- `/mnt/work` 는 **HDD 에서 윈도우를 뺀 나머지 약 455GB** 에 둔다(12-10 결정). 6TB 가 죽었을 때 원시 호가를 피신시키는 곳이라 6TB 밖에 있어야 한다.
 
 ## ① 매매 정리 (사용자)
 
@@ -73,6 +71,7 @@ USB ① → `device-device` → Beginner → `disk_to_local_disk` → 원본 **n
 
 - C: 만 복제하면 부팅 파티션(EFI)이 없어 안 켜진다. 그래서 **디스크 통째로** 복제한다(D: 는 옛 방식 MBR 이라 새로 쓴다).
 - 계획은 «WSL 가상 디스크는 빼고»였지만, 통째 복제는 파일을 골라 뺄 수 없다. 대신 **매매 서버의 둘째 사본**이 된다(안 그러면 ⑤ 동안 모든 것이 6TB 하나에만 있다). 안정되면 윈도우에서 `C:\wsl` 을 지워 약 170GB 를 돌려받는다.
+- 파티션 크기는 **그대로(-k0, 기본값)**. «디스크에 맞춰 늘리기(-k1)»를 고르면 안 된다 -- 뒤쪽 빈 455GB 가 `/mnt/work` 자리다.
 - [ ] 끝나면 전원을 끈다. **윈도우를 켜 보지 말고** 바로 ⑤로(두 디스크의 식별자가 같아 어느 쪽이 뜰지 모른다). 가능하면 HDD 의 SATA 선도 뽑아 둔다.
 
 ## ⑤ 우분투 설치 (약 1시간)
@@ -91,17 +90,21 @@ USB ① → `device-device` → Beginner → `disk_to_local_disk` → 원본 **n
 - `/mnt/nvme` 는 **꼭 따로 된 파티션**이어야 한다. 폴더로 때우면 감시기가 «디스크 빠짐»으로 계속 알린다.
 - [ ] 사용자 이름 **`llewyn`**(첫 사용자), 컴퓨터 이름 `KBJ-DESKTOP`
 
-**⑤-B (대안을 골랐을 때만)** 설치 뒤 HDD 를 다시 꽂고 남은 공간에 `gnome-disks` 로 ext4 파티션을 만들어 이름(라벨)을 `work` 로 준다. 설정 스크립트가 알아서 `/mnt/work` 로 붙인다.
-
 ## ⑥ 복원 (약 1시간)
 
-6TB 를 꽂고:
+전원을 끄고 **HDD SATA 와 6TB 를 다시 꽂은 뒤** 켠다. BIOS 부팅 1순위가 NVMe(ubuntu)인지 본다.
 
 ```bash
 sudo mkdir -p /mnt/data2 && sudo mount LABEL=data2 /mnt/data2 && mountpoint /mnt/nvme
 ```
 
 `/mnt/nvme is a mountpoint` 가 아니면 `lsblk` 로 255GB 파티션을 찾아 `/etc/fstab` 에 넣고 다시.
+
+HDD 뒤쪽 빈 공간에 `/mnt/work` 를 만든다(윈도우 파티션은 안 건드리고, 모델명 ST1000DM010 이 아니면 멈춘다). 화면의 표를 보고 `yes`:
+
+```bash
+sudo bash /mnt/data2/migration_20261210/migrate_setup_20261210.sh disk
+```
 
 ```bash
 sudo bash /mnt/data2/migration_20261210/migrate_setup_20261210.sh base
@@ -124,6 +127,7 @@ bash /mnt/data2/migration_20261210/migrate_setup_20261210.sh check
 ```
 
 - [ ] 전부 ✅. 이 시점에 **rtorder(실주문)는 일부러 꺼져 있다.**
+- [ ] 연구 자료 307GB 되돌리기(2시간 남짓 · 매매와 무관해 켜 둔 채 둔다): `sudo bash /mnt/data2/migration_20261210/migrate_setup_20261210.sh work` → 끝날 때까지 재부팅 금지
 - [ ] 한 번 더 `sudo reboot` → `check` (이전의 목적이 «재부팅해도 혼자 살아남기»다)
 - [ ] dev 에서 `bash scripts/ops/check_deploy_drift.sh` = 0 · 텔레그램 알림 · 휴대폰에서 thesan.xyz
 
@@ -147,7 +151,7 @@ cd ~/crypto-scalping && mv data/live/rtorder_live.on.hold data/live/rtorder_live
 'CryptoWSLBootRecover','WSLAutoStart','CryptoScalpingPublicDashboard' | % { Enable-ScheduledTask $_; Start-ScheduledTask $_ }
 ```
 
-- D:(옛 `/mnt/work`)는 돌아오지 않는다. 매매에는 필요 없고(다시 만들 수 있는 연구 자료·피신처), 내용은 6TB `$M/work` 또는 `/mnt/data2/work` 에 있다. «/mnt/work not mounted» 알림은 정상.
+- D:(옛 `/mnt/work`)는 돌아오지 않는다. 매매에는 필요 없고(다시 만들 수 있는 연구 자료·피신처), 내용은 6TB `$M/work` 에 있다. «/mnt/work not mounted» 알림은 정상.
 - ⑦ 뒤에 되돌리면 그 사이의 손절·주문 상태가 옛것으로 돌아간다. **반드시 ①부터 다시**(포지션 0·무장 0).
 
 ## 알아 둘 것

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # 우분투 26.04 를 새로 깐 서버에서 쓰는 설정 스크립트(초안 -- 2026-12-10 현재 실행해 본 적 없음). 순서: docs/ops/server_native_linux_runbook_20261210.md
+#   sudo bash migrate_setup_20261210.sh disk      HDD(윈도우 복제본) 뒤쪽 빈 공간에 /mnt/work 파티션을 만든다. 있는 파티션은 안 건드린다
 #   sudo bash migrate_setup_20261210.sh base      네트워크·ssh·시계·드라이버·방화벽·업데이트 정책 → 재부팅
 #   sudo bash migrate_setup_20261210.sh restore   6TB 사본에서 홈·/mnt/nvme·크론·서비스 복원(실주문 감시는 꺼 둔다) → 재부팅
+#   sudo bash migrate_setup_20261210.sh work      연구 자료 307GB 를 /mnt/work 로(서비스가 다 뜬 뒤 천천히 -- 매매는 이 자료를 안 쓴다)
 #   bash migrate_setup_20261210.sh check          재부팅 시험 점검표
 # 공개 저장소라 IP·MAC 은 여기 안 적는다 → 6TB config/server.env (IP_CIDR GATEWAY DNS MAC)
 set -euo pipefail
@@ -11,19 +13,43 @@ root() { [[ $EUID == 0 ]] || die "sudo 로 실행"; }
 grep -qi microsoft /proc/version && die "WSL 이다 -- 새로 깐 우분투에서만 돌린다"
 [[ $(id -u $U 2>/dev/null) == 1000 ]] || die "사용자 $U(uid 1000)가 없다 -- 설치 때 첫 사용자를 $U 로"
 
+# /mnt/work = 6TB 가 죽었을 때 원시 호가를 피신시키는 곳이라 6TB 밖에 둔다(사용자 결정 12-10). 대상은 모델명으로 고정 -- 다른 디스크는 절대 안 연다.
+disk() {
+  root
+  [[ -z $(blkid -L work || true) ]] || { echo "이미 있다: $(blkid -L work)"; return; }
+  command -v sgdisk >/dev/null || apt-get install -y gdisk
+  local ids d a e gib
+  ids=$(ls /dev/disk/by-id/ata-ST1000DM010* 2>/dev/null | grep -v -- -part || true)
+  [[ $(wc -w <<<"$ids") == 1 ]] || die "ST1000DM010 이 정확히 1개여야 한다: «$ids»"
+  d=$(readlink -f $ids)
+  sgdisk -e "$d"                                          # 작은 디스크에서 복제한 GPT 라 뒤쪽 헤더를 디스크 끝으로(내용 변화 없음)
+  a=$(sgdisk -F "$d" | tail -1); e=$(sgdisk -E "$d" | tail -1); gib=$(( (e - a) * 512 / 1024**3 ))
+  (( gib > 330 )) || die "빈 공간 ${gib}GiB -- 자료 307GB 가 안 들어간다. 복제가 파티션을 늘렸는지 lsblk 확인"
+  sgdisk -p "$d"
+  read -rp "위 파티션은 그대로 두고 뒤쪽 빈 ${gib}GiB 에 work 를 만듭니다. 맞으면 yes: " x; [[ $x == yes ]] || die "그만둠"
+  sgdisk -n 0:0:0 -t 0:8300 -c 0:work "$d"; partprobe "$d" 2>/dev/null || true; udevadm settle
+  mkfs.ext4 -q -L work /dev/disk/by-partlabel/work        # -F 없음: 안에 뭔가 있으면 물어본다
+  udevadm settle; blkid -L work
+}
+
+work() {
+  root; mountpoint -q /mnt/work || die "/mnt/work 안 붙음"; mountpoint -q /mnt/data2 || die "6TB 안 붙음"
+  ionice -c3 nice -n19 rsync -aHAX --numeric-ids --bwlimit=40m --info=progress2 "$M/work/" /mnt/work/ && echo "✅ 연구 자료 복사 끝"
+}
+
 base() {
   root
+  [[ -n $(blkid -L work || true) ]] || die "work 파티션이 없다 -- 먼저 disk"
   mountpoint -q /mnt/nvme || die "/mnt/nvme 가 파티션으로 안 붙어 있다 -- 설치 때 만든 ext4 파티션을 fstab 에 넣고 다시(폴더나 bind 로 때우면 감시기가 계속 CRITICAL)"
   . "$C/server.env"
   timedatectl set-timezone Asia/Seoul; timedatectl set-local-rtc 0     # 크론이 전부 한국 시각
   update-locale LANG=C.UTF-8                                           # 옛 서버와 같은 로케일(스크립트가 명령 출력을 읽는다)
 
-  # fstab: 6TB 는 UUID. /mnt/work 는 «work» 라벨 파티션이 있으면 그것, 없으면 6TB 안 폴더.
+  # fstab: 6TB·work 둘 다 UUID
   mkdir -p /mnt/data2 /mnt/work; cp -n /etc/fstab /etc/fstab.before_migration
-  local d2 wk; d2=$(blkid -s UUID -o value "$(blkid -L data2)"); wk=$(blkid -L work || true); [[ -n $d2 ]] || die "data2 라벨 디스크(6TB)가 없다"
+  local d2 wk; d2=$(blkid -s UUID -o value "$(blkid -L data2)"); wk=$(blkid -L work); [[ -n $d2 ]] || die "data2 라벨 디스크(6TB)가 없다"
   grep -q ' /mnt/data2 ' /etc/fstab || echo "UUID=$d2 /mnt/data2 ext4 noatime,nofail,x-systemd.device-timeout=60 0 2" >> /etc/fstab
-  grep -q ' /mnt/work ' /etc/fstab || if [[ -n $wk ]]; then echo "UUID=$(blkid -s UUID -o value "$wk") /mnt/work ext4 noatime,nofail 0 2" >> /etc/fstab
-    else echo "/mnt/data2/work /mnt/work none bind,nofail,x-systemd.requires-mounts-for=/mnt/data2 0 0" >> /etc/fstab; fi
+  grep -q ' /mnt/work ' /etc/fstab || echo "UUID=$(blkid -s UUID -o value "$wk") /mnt/work ext4 noatime,nofail 0 2" >> /etc/fstab
   findmnt --verify || die "fstab 오류 -- 재부팅 금지, /etc/fstab.before_migration 과 비교"
 
   apt-get update
@@ -74,9 +100,7 @@ restore() {
   rsync -aHAX --numeric-ids --info=progress2 "$M/nvme/" /mnt/nvme/
   rsync -aHAX --numeric-ids --info=progress2 "$M/home_llewyn/" $H/
   chown $U:$U /mnt/nvme /mnt/data2
-  [[ -d $M/work && ! -e /mnt/data2/work && -z $(blkid -L work || true) ]] && mv "$M/work" /mnt/data2/work   # 같은 디스크라 이름만 바뀐다
-  mkdir -p /mnt/data2/work; mount -a; mountpoint -q /mnt/work || die "/mnt/work 안 붙음"
-  [[ -d /mnt/work/research ]] || rsync -aHAX --numeric-ids --info=progress2 "$M/work/" /mnt/work/            # work 파티션을 따로 만든 경우
+  mount -a; mountpoint -q /mnt/work || die "/mnt/work 안 붙음"; chown $U:$U /mnt/work       # 자료는 서비스가 뜬 뒤 «work» 로(피신처는 raw_failover 가 스스로 만든다)
 
   # 🔴 실주문 감시(rtorder)는 재부팅 시험이 끝날 때까지 꺼 둔다. 켜는 것은 사용자 몫(절차서 마지막 단계).
   [[ -e $R/data/live/rtorder_live.on ]] && mv "$R/data/live/rtorder_live.on" "$R/data/live/rtorder_live.on.hold"
@@ -131,4 +155,4 @@ check() {
   [[ $bad == 0 ]] && echo "통과" || { echo "실패 있음"; return 1; }
 }
 
-case "${1:-}" in base) base;; restore) restore;; check) check;; *) sed -n 2,6p "$0"; exit 2;; esac
+case "${1:-}" in disk) disk;; work) work;; base) base;; restore) restore;; check) check;; *) sed -n 2,8p "$0"; exit 2;; esac
