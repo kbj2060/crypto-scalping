@@ -89,6 +89,10 @@ EOF
 
   # 보안 부팅이 켜져 있어 우분투 서명 모듈만 쓴다. ollaya 의 CUDA 13 은 580 이상. nvidia-cuda-toolkit 은 깔지 말 것(옛 서버 사고 원인).
   ubuntu-drivers install
+  # 원격 화면(사용자 결정 12-10 = RustDesk). 1.5.4 부터 Wayland 로그인 화면까지 된다(설정의 «DRM 화면 캡처»). 실패해도 ssh 가 있으니 멈추지 않는다.
+  local rd=/tmp/rustdesk.deb
+  { curl -fsSL -o $rd https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.deb \
+    && echo "351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f  $rd" | sha256sum -c - && apt-get install -y $rd; } || echo "⚠️ RustDesk 설치 실패 -- 나중에 손으로"
   systemctl enable chrony 2>/dev/null || true
   echo "✅ base 끝. «sudo reboot» 뒤 nvidia-smi(580 이상)·ssh 2222·chronyc tracking 을 보고 restore 로."
 }

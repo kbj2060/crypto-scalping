@@ -114,6 +114,7 @@ verify() {
 # 이전 당일에만. 크론(살려 내는 쪽) → 감독 → 나머지 순으로 끈다. 억지로 죽이지 않고(DB 가 닫힐 시간) 남은 것을 보여 준다.
 stop() {
   read -rp "손절 감시(rtorder)도 멈춥니다. 무장 0 · 포지션 0 · 미체결 주문 0 을 직접 확인했으면 «정지» 입력: " a; [[ $a == 정지 ]] || exit 1
+  date '+%F %T' > "$D/STOPPED_AT"      # 파이가 모은 자료로 채울 빈 시간의 시작(pi_gap fill)
   sudo systemctl stop cron ops-watchdog ollama snap.docker.dockerd; systemctl is-active -q cron && { echo "cron 이 안 멈췄다 -- 중단"; exit 1; }
   local p=$$ mine=" " pid i left
   while (( p > 1 )); do mine+="$p "; p=$(ps -o ppid= -p "$p" | tr -d ' '); done     # 이 스크립트와 그 부모 셸은 안 끈다
