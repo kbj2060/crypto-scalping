@@ -27,7 +27,7 @@ base() {
   findmnt --verify || die "fstab 오류 -- 재부팅 금지, /etc/fstab.before_migration 과 비교"
 
   apt-get update
-  apt-get install -y openssh-server chrony ufw git curl rsync tmux jq sqlite3 build-essential ripgrep smartmontools zstd python3-venv net-tools bubblewrap ubuntu-drivers-common
+  apt-get install -y cron openssh-server chrony ufw git curl rsync tmux jq sqlite3 build-essential ripgrep smartmontools zstd python3-venv net-tools bubblewrap ubuntu-drivers-common
 
   # ssh 2222 -- dev 의 handoff.hosts.conf 를 안 바꾸려고. 24.04 부터 ssh.socket 이 포트를 쥐므로 소켓도 다시 띄운다.
   printf 'Port 2222\n' > /etc/ssh/sshd_config.d/10-crypto-port.conf
