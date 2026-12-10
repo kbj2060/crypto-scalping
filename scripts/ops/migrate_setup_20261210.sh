@@ -148,6 +148,8 @@ check() {
   t "크론 줄 수 = 저장본 이상" '(( $(crontab -l | grep -vcE "^#|^$") >= $(grep -vcE "^#|^$" '$C'/crontab.txt) ))'
   t "절전 막힘" '[[ $(systemctl is-enabled suspend.target) == masked ]]'
   t "자동 재시작 꺼짐" 'apt-config dump | grep -q "Automatic-Reboot \"false\""'
+  local diff; diff=$(rsync -aHAX -n -c --itemize-changes --from0 --files-from="$C/conf_list.nul" "$M/home_llewyn/" $H/ 2>&1 | grep -v '^\.d' || true)
+  t "키·설정 파일이 이전 전과 같음(내용·권한)" '[[ -z $diff ]]'; [[ -z $diff ]] || head -20 <<<"$diff"     # 다르면 이름만
   local a b s; a=$(date +%s%3N); s=$(curl -s -m 5 https://fapi.binance.com/fapi/v1/time | grep -oE '[0-9]{13}'); b=$(date +%s%3N)
   echo "ℹ️  바이낸스와 시계 차이 $(( (a + b) / 2 - s ))ms (왕복 $((b - a))ms · ±200ms 안이면 정상)"
   echo "ℹ️  감독 프로세스 $(pgrep -fc 'scripts/ops/_supervise.sh')개 (이전 전 $(grep -c '_supervise.sh' $C/ps.txt)개)"

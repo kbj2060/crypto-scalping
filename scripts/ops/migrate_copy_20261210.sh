@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # WSL 서버 → 외장 6TB(/mnt/data2/migration_20261210) 복사. 서비스는 건드리지 않는다.
 #   bash migrate_copy_20261210.sh config   설정 저장만
-#   bash migrate_copy_20261210.sh copy     1차 복사(서비스 켠 채)
+#   bash migrate_copy_20261210.sh conf     키·설정 파일이 사본에 똑같이(내용·권한·소유자) 있는지 대조. 내용은 출력하지 않는다
+#   bash migrate_copy_20261210.sh copy    1차 복사(서비스 켠 채)
 #   bash migrate_copy_20261210.sh stop     이전 당일, 서비스를 모두 멈춘다(사람이 «정지»를 입력해야 함)
 #   bash migrate_copy_20261210.sh final    이전 당일, 서비스를 모두 멈춘 뒤. 바뀐 부분만 + 핵심 체크섬 대조
 #   bash migrate_copy_20261210.sh verify   쓰기 없이 차이만 센다(final 직후 전부 0 이어야 통과)
 # 근거: docs/ops/server_native_linux_runbook_20261210.md
 set -uo pipefail
 D=/mnt/data2/migration_20261210
-MODE=${1:?config|copy|stop|final|verify}
+MODE=${1:?config|conf|copy|stop|final|verify}
 BW=${BW:-40m}   # 6TB 쓰기가 막히면 raw_failover 가 거짓 대피한다(11-07 실측). sdg 는 스케줄러 none 이라 ionice 가 안 먹어 속도로 막는다.
 
 # 원본이 안 붙은 채 --delete 가 돌면 사본이 지워진다. 리눅스 이전 뒤에 잘못 돌려도 마찬가지 → 여기서 막는다.
@@ -88,7 +89,7 @@ copy() {
     ionice -c3 nice -n19 rsync $opts --delete --bwlimit="$BW" --info=progress2 --stats "$src" "$D/$name/" > "$log" 2> "$log.err"; rc=$?
     # 24 = 복사 도중 사라진 파일(1차에선 정상). 23 = 못 읽은 파일 있음 -> .err 확인
     echo "$(date '+%F %T') 끝 $name rc=$rc 오류 $(wc -l < "$log.err")줄 · $(grep -aE 'Number of (files|regular files transferred)|Total file size' "$log" | tr '\n' ' ')"
-    [[ $rc == 0 || $rc == 24 ]] || bad=1
+    [[ $rc == 0 || $rc == 24 || ( $rc == 23 && $name == etc ) ]] || bad=1      # /etc 의 관리자 전용 파일은 못 읽는 게 정상(복원에 안 쓴다)
   done
   echo "$(date '+%F %T') bad=$bad" | tee "$D/DONE_$MODE"
 }
@@ -100,12 +101,13 @@ verify() {
     IFS='|' read -r name src opts <<<"$t"; c=""
     case $name in win_d/사진) c=-c;; esac
     n=$(rsync $opts $c -n --delete --itemize-changes "$src" "$D/$name/" 2>"$D/log/verify_${name//\//_}.err" | tee "$D/log/verify_${name//\//_}.txt" | wc -l)
-    echo "$name 차이 $n 줄 · 못 읽음 $(wc -l < "$D/log/verify_${name//\//_}.err")"; [[ $n == 0 ]] || bad=1
+    echo "$name 차이 $n 줄 · 못 읽음 $(wc -l < "$D/log/verify_${name//\//_}.err")"; [[ $n == 0 || $name == etc ]] || bad=1
   done
   for s in live hot; do
     n=$(rsync -aHAX -c -n --delete --itemize-changes "/mnt/nvme/$s/" "$D/nvme/$s/" | wc -l); echo "nvme/$s 체크섬 차이 $n 줄"; [[ $n == 0 ]] || bad=1
   done
   ls "$D/home_llewyn/crypto-scalping/tmp/rtbin/rtorder" "$D/nvme/envs/quant_ai/bin/python" || bad=1
+  conf || bad=1
   echo "verify bad=$bad"; return $bad
 }
 
@@ -122,7 +124,31 @@ stop() {
   [[ -z $left ]] && echo "통과: 남은 프로세스 없음" || { echo "🔴 아직 남음 -- 무엇인지 보고 손으로 정리한 뒤 final:"; ps -o pid,args -p "$(echo $left | tr ' ' ',')"; exit 1; }
 }
 
+# 설정 파일 목록: 홈에서 덩치 큰 폴더를 빼고 이름·자리로 고른다(홈 기준 상대 경로, NUL 구분). 키 파일도 이름으로만 다룬다.
+conf_list() {
+  find "$HOME" -xdev -type d \( -name node_modules -o -name .git -o -name __pycache__ -o -name target -o -name site-packages -o -path "$HOME/miniconda3" -o -path "$HOME/.cache" -o -path "$HOME/.npm" \
+      -o -path "$HOME/.nvm" -o -path "$HOME/venvs" -o -path "$HOME/.ollaya" -o -path "$HOME/.ollama-test" -o -path "$HOME/.claude/projects" -o -path "$HOME/*/.claude/worktrees" -o -path "$HOME/crypto-scalping/tmp" \
+      -o -path "$HOME/crypto-scalping/data" -o -path "$HOME/crypto-scalping/binance_data" \) -prune -o \
+    \( -type f -o -type l \) -size -4096k \( -iname '.env*' -o -iname '*.env' -o -iname '*token*' -o -iname '*credential*' -o -iname '*secret*' -o -iname '*.pem' -o -iname '*.key' -o -iname '*.conf*' \
+      -o -iname '*.toml' -o -iname '*.y*ml' -o -iname '*.ini' -o -iname '*.cfg' -o -iname '*.json' -o -path "$HOME/.ssh/*" -o -path "$HOME/.config/*" -o -path "$HOME/*/.tools/*" \
+      -o \( -path "$HOME/.*" ! -path "$HOME/.*/*" \) \) -printf '%P\0'
+}
+
+# 사본과 내용(-c)·권한·소유자·링크가 같은지. rsync 가 다른 것의 이름만 찍는다(쓰기 없음 -n). 목록은 복원 뒤 점검(setup check)이 다시 쓴다.
+conf() {
+  local L=$D/config/conf_list.nul out n
+  conf_list > "$L"
+  tr '\0' '\n' < "$L" | grep -qxF 'crypto-scalping/.env' || { echo "🔴 매매 키 파일이 목록에 없다"; return 1; }
+  out=$(rsync -aHAX -n -c --itemize-changes --from0 --files-from="$L" "$HOME/" "$D/home_llewyn/" 2>&1 | grep -v '^\.d' || true)
+  # 빠른 디스크 쪽의 터널 열쇠·전환 표식(내용은 이전 당일 verify 가 live 전체를 체크섬으로 다시 본다)
+  out+=$(cd /mnt/nvme/live && find . -maxdepth 2 -type f \( -iname '*token*' -o -name '*.on' -o -iname '*key*' -o -iname '*vapid*' \) -print0 | rsync -aHAX -n -c --itemize-changes --from0 --files-from=- ./ "$D/nvme/live/" 2>&1 | grep -v '^\.d' || true)
+  n=$(tr -cd '\0' < "$L" | wc -c)
+  [[ -z $out ]] && { echo "✅ 설정 파일 $n 개 전부 사본과 같음"; return 0; }
+  echo "🔴 설정 파일 $n 개 중 다름 $(wc -l <<<"$out")개 (+++ = 사본에 없음 · s/t/c = 내용 바뀜 · p = 권한):"; echo "$out"; return 1
+}
+
 case $MODE in
+  conf)   conf;;
   stop)   cd /; stop;;
   config) config;;
   copy)   echo "1차 사본: 서비스가 켜진 채 복사했다. DB 파일은 쓰기 도중일 수 있어 복원에 쓰지 말 것. final 뒤에만 쓴다." > "$D/1차_사본_복원금지.txt"; config; copy;;
