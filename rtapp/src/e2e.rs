@@ -118,14 +118,14 @@ impl Rig {
     }
     /// 지금 화면의 본문(머리 아래 ~ 아래 탭 위)을 격자로 눌러 가며(page 번 아래로 밀며) 읽은 값들을 모은다
     fn sweep<T: PartialEq + std::fmt::Debug>(&mut self, step: f32, pages: usize, mut read: impl FnMut(&Rig) -> T) -> Vec<T> {
-        let top = self.lay().bar.max.y - 34.0;
+        let top = self.lay().bar.max.y;
         self.below(top, step, pages, |_| false, &mut read)
     }
     /// sweep 인데 from 아래만(밀면 from 도 같이 올라간다 -- 맨 아래 구역 자리로 잰다) · stop 이 참이면 거기서 멈춤
     fn below<T: PartialEq + std::fmt::Debug>(&mut self, mut from: f32, step: f32, pages: usize, stop: impl Fn(&T) -> bool, mut read: impl FnMut(&Rig) -> T) -> Vec<T> {
         let mut seen = vec![read(self)];
         let l = self.lay();
-        let (y0, y1) = (l.bar.max.y - 34.0, l.nav.map_or(self.size.y, |n| n.min.y) - 4.0);
+        let (y0, y1) = (l.bar.max.y, l.nav.map_or(self.size.y, |n| n.min.y) - 4.0);
         let last = |r: &Rig| r.app.ph.taps.last().map_or(0.0, |t| t.0.min.y);
         for page in 0..pages {
             if page > 0 { let a = last(self); self.wheel(pos2(self.size.x / 2.0, (y0 + y1) / 2.0), -(y1 - y0) * 0.6); self.frames(20); from += last(self) - a; }
@@ -156,10 +156,10 @@ impl Rig {
 fn demo_every_view_and_tab_draws() {
     let mut r = Rig::new(false, PORT, 0);
     assert!(!r.app.ph.chart.feed.candles.is_empty() && r.app.ph.tabs.is_none());
-    for v in 0..4 { r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..3 { r.app.ph.set_view(v); r.frames(3); }
     for t in 0..5 { r.app.ph.tab = t; r.frames(3); }
     r.size = vec2(915.0, 412.0);
-    for v in 0..4 { r.app.ph.tab = 0; r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..3 { r.app.ph.tab = 0; r.app.ph.set_view(v); r.frames(3); }
     for i in [5, 4, 0, 1] { r.app.ph.set_tf(i); r.frames(3); } // 일봉·4시간봉·1분봉도 그려진다
 }
 
@@ -187,35 +187,34 @@ fn nav_switches_tabs_and_cards_fill() {
 #[test]
 fn view_and_timeframe_buttons() {
     let mut r = Rig::live(PORT, 0);
-    let y = 66.0; // 머리 둘째 줄
+    let y = 26.0; // 머리 줄
     // 봉: 단추 하나 → 여섯 칸 판(1m·5m·30m·1h·4h·1d) -- 고르면 판이 닫히고 그 봉이 된다
     for i in [2usize, 3, 4, 5, 1, 0] {
-        r.tap(pos2(370.0, y));
+        r.tap(pos2(330.0, y));
         assert!(r.app.ph.pick_tf, "봉 단추가 판을 열어야");
-        r.tap(pos2(14.0 + i as f32 * (344.0 / 6.0 + 8.0) + 28.0, 120.0));
+        r.tap(pos2(14.0 + i as f32 * (344.0 / 6.0 + 8.0) + 28.0, 84.0));
         assert!(!r.app.ph.pick_tf && r.app.ph.tf_now() == i, "봉 {i} 을 골랐는데 {}", r.app.ph.tf_now());
     }
     r.until("일봉·4시간봉·1분봉 자료를 물음", 8.0, |r| r.asked("/api/footprint-daily") && r.asked("/api/footprint-4h") && r.asked("tf=1m"));
     r.app.ph.set_tf(1);
-    let views = r.scan(y, 14.0, 200.0, |r| r.app.ph.view);
-    assert!((0..4).all(|v| views.contains(&v)), "보기 넷(풋프린트·청산·틱·버블)이 다 눌려야: {views:?}");
-    // 지표·도구 판: 칩 → 판 → 맨 아래 줄 지표 칩들을 누르면 켠 지표 수가 바뀐다 · 밖을 누르면 닫힌다
+    let views = r.scan(y, 70.0, 215.0, |r| r.app.ph.view);
+    assert!((0..3).all(|v| views.contains(&v)), "보기 셋(풋프린트·청산·틱)이 다 눌려야: {views:?}");
+    // 도구 판: 머리 줄 단추 → 그 아래 판 → 지표 칩들을 누르면 켠 지표 수가 바뀐다 · 밖을 누르면 닫힌다
     r.app.ph.set_view(0);
     r.frames(2);
-    let t = r.lay().tools.expect("도구 줄");
-    r.tap(pos2(t.min.x + 50.0, t.center().y));
-    assert!(r.app.ph.sheet, "지표·도구 칩이 판을 열어야");
-    let ns = r.scan(t.min.y - 36.0, 30.0, 380.0, |_| rtui::inp::with(|s| s.count()));
+    r.tap(pos2(271.0, y));
+    assert!(r.app.ph.sheet, "도구 단추가 판을 열어야");
+    let ns = r.scan(142.0, 30.0, 380.0, |_| rtui::inp::with(|s| s.count()));
     assert!(ns.len() >= 2 && r.app.ph.sheet, "지표 칩이 켜고 꺼져야: {ns:?}");
-    r.tap(pos2(200.0, 300.0));
+    r.tap(pos2(200.0, 500.0));
     assert!(!r.app.ph.sheet, "밖을 누르면 닫혀야");
     // 틱 보기: 칸 크기 단추
     r.app.ph.set_view(2);
     r.frames(2);
     for i in [0usize, 4, 2] {
-        r.tap(pos2(370.0, y));
+        r.tap(pos2(320.0, y));
         assert!(r.app.ph.pick_tf && r.app.ph.view == 2, "틱 크기 단추가 판을 열어야");
-        r.tap(pos2(14.0 + i as f32 * (352.0 / 5.0 + 8.0) + 28.0, 120.0));
+        r.tap(pos2(14.0 + i as f32 * (352.0 / 5.0 + 8.0) + 28.0, 84.0));
         assert!(!r.app.ph.pick_tf && r.app.ph.tick_n == rtui::tick::SIZES[i], "틱 크기 {i}: {}", r.app.ph.tick_n);
     }
 }
@@ -223,7 +222,7 @@ fn view_and_timeframe_buttons() {
 #[test]
 fn back_closes_innermost_first_end_to_end() {
     let mut r = Rig::live(PORT, 0);
-    r.tap(pos2(30.0, 22.0)); // 코인 이름
+    r.tap(pos2(30.0, 26.0)); // 코인 이름
     assert!(r.app.ph.pick, "코인 고르기 판이 열려야");
     r.key(egui::Key::BrowserBack);
     assert!(!r.app.ph.pick);
@@ -241,12 +240,12 @@ fn back_closes_innermost_first_end_to_end() {
 #[test]
 fn fullscreen_rotates_and_back_returns() {
     let mut r = Rig::live(PORT, 0);
-    let full = |r: &Rig| pos2(r.size.x - 14.0 - 17.0, 22.0);
+    let full = |r: &Rig| pos2(r.size.x - 14.0 - 17.0, 22.0 + if r.land() { 0.0 } else { 4.0 });
     let p = full(&r);
     r.tap(p);
     r.frames(2);
     assert!(r.app.ph.full && r.land(), "전체화면 = 가로: full {} size {:?}", r.app.ph.full, r.size);
-    for v in 0..4 { r.app.ph.set_view(v); r.frames(3); }
+    for v in 0..3 { r.app.ph.set_view(v); r.frames(3); }
     r.app.ph.set_view(0);
     r.key(egui::Key::BrowserBack);
     r.frames(2);
@@ -263,13 +262,13 @@ fn fullscreen_rotates_and_back_returns() {
 #[test]
 fn asset_picker_switches_coin() {
     let mut r = Rig::live(PORT, 0);
-    r.tap(pos2(30.0, 22.0));
+    r.tap(pos2(30.0, 26.0));
     assert!(r.app.ph.pick);
     r.tap(pos2(200.0, 500.0)); // 판 밖
     assert!(!r.app.ph.pick, "밖을 누르면 닫힌다");
     r.until("계좌", 8.0, |r| r.app.ph.chart.feed.acct.is_some());
-    r.tap(pos2(30.0, 22.0));
-    // 판: 머리 아래 46 · 네 칸 × 두 줄 -- 둘째 칸 = BTC
+    r.tap(pos2(30.0, 26.0));
+    // 판: 머리 줄 안 46 · 네 칸 × 두 줄 -- 둘째 칸 = BTC
     let w = PORT.x - 28.0;
     let cw = (w - 24.0) / 4.0;
     r.tap(pos2(14.0 + cw * 1.5 + 8.0, 46.0 + 8.0 + 22.0));
@@ -307,9 +306,21 @@ fn page_scrolls_outside_plot_but_not_inside() {
     let (bot, c) = (r.app.ph.plot.max.y, r.app.ph.plot.center());
     r.drag(c, c - vec2(0.0, 200.0));
     assert_eq!(bot, r.app.ph.plot.max.y, "플롯에서 위로 끌어도 페이지는 안 밀린다");
-    let below = pos2(200.0, bot + 60.0); // 아래 프로파일 칸
+    let below = pos2(200.0, bot + 60.0); // 바닥 레인(가격 칸 밑)
     r.drag(below, below - vec2(0.0, 200.0));
     assert!(r.app.ph.plot.max.y < bot - 100.0, "플롯 밖에서 끌면 페이지가 밀린다: {bot} → {:?}", r.app.ph.plot);
+}
+#[test]
+fn chart_fills_first_screen_and_grip_scrolls() { // 12-10 펜 메모: 첫 화면에 호가 흐름·청산이 안 보인다 · 24봉 · 손잡이 = 한 화면 아래로
+    let mut r = Rig::live(PORT, 0);
+    r.frames(3);
+    let end = r.lay().tools.expect("주문 줄").min.y;
+    let bot = r.app.ph.plot.max.y;
+    assert!((bot + 142.0 - end).abs() < 1.0, "차트 끝 = 주문 줄 윗변: {bot} {end}");
+    assert_eq!(r.app.ph.chart.view.bars, 24.0);
+    r.tap(pos2(206.0, end - 8.0));
+    r.frames(40);
+    assert!(r.app.ph.plot.max.y < bot - 300.0, "손잡이를 누르면 내려간다: {bot} → {:?}", r.app.ph.plot);
 }
 #[test]
 fn page_scrolls_with_mouse_too() { // PC 창: 마우스는 떼도 그 자리에 머문다 -- 플롯 위에 있던 마우스로 밖을 눌러 끌어도 밀려야
@@ -461,14 +472,14 @@ fn wrong_note_add_and_memo_save() {
     r.until("메모 올림", 8.0, |r| r.posted("acct-notes") && r.posted("메모 시험"));
 }
 
-/// 청산: 아래 도구 줄 «청산·관리» → (잠금 풀림) → 관리 판 → 100% 한 번 = 안 나감 · 같은 단추 한 번 더 = 청산 올리기 한 번. 가짜 서버로만
+/// 청산: 아래 주문 줄 «MANAGE» → (잠금 풀림) → 관리 판 → 100% 한 번 = 안 나감 · 같은 단추 한 번 더 = 청산 올리기 한 번. 가짜 서버로만
 #[test]
 fn manage_button_closes_on_second_tap() {
     let mut r = Rig::live(PORT, 0);
     r.mouse = true;
     r.until("계좌(포지션)", 8.0, |r| r.app.ph.chart.feed.acct.is_some());
     let t = r.lay().tools.expect("도구 줄");
-    r.tap(pos2(t.max.x - 14.0 - 2.0 * (76.0 + 8.0) - 38.0, t.center().y));
+    r.tap(pos2(t.min.x + t.width() / 6.0, t.center().y));
     r.frames(10);
     assert!(r.app.ask.is_some() && !rtui::ord::on() && !r.asked("/api/manual-"), "잠긴 채: 지문을 기다린다");
     r.app.pc_ord = true;
@@ -492,7 +503,7 @@ fn order_locked_until_unlocked() {
     let mut r = Rig::live(PORT, 0);
     r.mouse = true;
     let t = r.lay().tools.expect("도구 줄");
-    let long = pos2(t.max.x - 14.0 - 76.0 - 8.0 - 38.0, t.center().y);
+    let long = t.center();
     r.tap(long);
     r.frames(30);
     assert!(r.app.ask.is_some() && !rtui::ord::on(), "잠긴 채: 지문을 기다리고 주문 층은 꺼져 있다");

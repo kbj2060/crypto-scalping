@@ -1,5 +1,5 @@
 //! 휴대폰 배치(docs/android_app_design_20261206.md §3) -- rtui 카드를 폰 화면에 놓는다. rtui 는 차트만 그리고(fp::Cfg::phone), 단추·탭은 여기서.
-//! 세로: 머리 줄(코인 · 봉) → 차트 → 도구 줄(구간·청산맵 · LONG/SHORT) → 아래 탭 5. 가로: 머리 줄 하나에 도구까지 넣고 나머지는 전부 차트.
+//! 세로: 머리 줄(코인 · 보기 · 도구 · 봉 · 전체화면) → 차트 → 주문 줄(MANAGE·LONG·SHORT) → 아래 탭 5. 가로: 머리 줄 하나에 도구까지 넣고 나머지는 전부 차트.
 //! 서버 연결(A1) 전이라 보이는 것은 합성 자료다 -- 연결이 있어야 하는 것(보기 전환·주문·다른 탭)은 잠근 모양으로만 두고 가짜 숫자는 그리지 않는다.
 use eframe::egui::{self, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 use rtui::{draw::{fid, rgba, DISPLAY}, fp::Col};
@@ -9,12 +9,15 @@ pub const NIGHT: Color32 = Color32::from_rgb(0x16, 0x1a, 0x22);
 pub const CHART_BG: Color32 = Color32::from_rgb(0x1e, 0x22, 0x29);
 /// 손가락 자리 최소(44pt) · 줄 높이
 const HIT: f32 = 44.0;
-const BAR_H: f32 = 88.0; // 세로 머리 = 두 줄(코인 · 보기/봉)
-pub const VIEWS: [&str; 4] = ["풋프린트", "청산", "틱", "버블"]; // 버블 = 웹 «체결 버블»(rtui bbm) -- 번호를 안 바꾸려고 끝에
+const BAR_H: f32 = 52.0; // 세로 머리 = 한 줄(12-10 펜 메모: 코인 · 보기 · 도구 · 봉 · 전체화면)
+pub const VIEWS: [&str; 3] = ["풋프린트", "청산", "틱"]; // 12-10 펜 메모: 체결 버블은 휴대폰에서 뺐다
 const TOOL_H: f32 = 64.0; // 12-09 진단 M1: LONG·SHORT 48 을 줄 위쪽에(위 4 · 아래 탭 줄과 12)
 const HELD_H: f32 = 36.0; // 보유 종목 줄(칩 높이 28)
 const NAV_H: f32 = 64.0;
 const PAD: f32 = 14.0;
+const GAP: f32 = 8.0; // 줄 안 단추 사이
+const GRIP: f32 = 24.0; // 첫 화면 맨 아래 손잡이 자리(시간축 밑 빈 띠)
+const LANES: f32 = 142.0; // 풋프린트 가격 칸 밑(바닥 레인 108 + 틈 6 + 시간축 28 -- rtui fp::geo 1단)
 /// 볼 수 있는 코인(rtui::asset_cfg 차례 -- 웹 코인 탭과 같은 여덟)
 pub use rtui::inp::ASSETS; // 12-07 5종목(웹과 같은 목록)
 pub const TABS: [&str; 5] = ["풋프린트", "매크로", "뉴스", "옵션", "계좌"];
@@ -89,15 +92,15 @@ fn chip(ui: &egui::Ui, x: f32, row: Rect, label: &str, on: bool, id: &str) -> (b
     (tap(ui, hit48(r.x_range(), row), id), r.max.x)
 }
 
-/// 펼침 단추(지금 값 + 아래 화살표): 오른쪽 끝 x 에서 · 반환 = (눌림, 왼쪽 끝)
-fn drop_btn(ui: &egui::Ui, right: f32, row: Rect, label: &str, on: bool, id: &str) -> (bool, f32) {
+/// 머리 줄 단추(caret = 지금 값 + 아래 화살표): 오른쪽 끝 x 에서 · 반환 = (눌림, 왼쪽 끝)
+fn drop_btn(ui: &egui::Ui, right: f32, row: Rect, label: &str, caret: bool, on: bool, id: &str) -> (bool, f32) {
     let p = ui.painter();
-    let w = p.layout_no_wrap(label.to_owned(), fid(12.5, 700), Color32::WHITE).size().x + 42.0;
+    let w = p.layout_no_wrap(label.to_owned(), fid(12.5, 700), Color32::WHITE).size().x + if caret { 36.0 } else { 22.0 };
     let b = Rect::from_min_max(pos2(right - w, row.center().y - 16.0), pos2(right, row.center().y + 16.0));
     p.rect(b, CornerRadius::same(10), rgba(if on { Col::Accent } else { Col::Lift }, if on { 0.16 } else { 0.04 }), Stroke::new(1.0, rgba(if on { Col::Accent } else { Col::Line }, if on { 0.7 } else { 1.0 })), StrokeKind::Inside);
-    txt(p, pos2(b.min.x + 14.0, b.center().y), Align2::LEFT_CENTER, label, 12.5, 700, rgba(Col::Ink, 1.0));
-    let c = pos2(b.max.x - 16.0, b.center().y + 1.0);
-    p.add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)], rgba(Col::Muted, 1.0), Stroke::NONE));
+    txt(p, pos2(b.min.x + 11.0, b.center().y), Align2::LEFT_CENTER, label, 12.5, 700, rgba(Col::Ink, 1.0));
+    let c = pos2(b.max.x - 14.0, b.center().y + 1.0);
+    if caret { p.add(egui::Shape::convex_polygon(vec![c + vec2(-4.0, -2.0), c + vec2(4.0, -2.0), c + vec2(0.0, 3.0)], rgba(Col::Muted, 1.0), Stroke::NONE)); }
     (tap(ui, hit48(b.x_range(), row), id), b.min.x)
 }
 /// 고르기 판(한 줄 · 밖을 누르면 닫힌다 -- top 위는 그 판을 여는 단추 자리라 안 닫는다): 반환 = (고른 칸, 닫아야 하나)
@@ -123,22 +126,23 @@ fn pick_row(ui: &egui::Ui, top: f32, labels: &[&str], on: Option<usize>, id: &'s
 }
 
 /// LONG·SHORT(DESIGN button-long/short: 채우지 않는 알약 · 방향색 글자와 테) -- locked = 45% 투명(입력이 잠긴 모양)
-fn side_btn(ui: &egui::Ui, right: f32, row: Rect, label: &str, c: Col, locked: bool, id: &str) -> (bool, f32) {
+fn side_btn(ui: &egui::Ui, x: egui::Rangef, row: Rect, label: &str, c: Col, locked: bool, id: &str) -> bool {
     let p = ui.painter();
     let k = if locked { 0.45 } else { 1.0 };
-    let (cy, hh) = (mid_y(row), (row.height() / 2.0).min(24.0)); // 12-09 진단 M1: 도구 줄 = 높이 48 · 가로 머리 줄(44) = 줄 높이
-    let r = Rect::from_min_max(pos2(right - 80.0, cy - hh), pos2(right, cy + hh));
+    let (cy, hh) = (mid_y(row), (row.height() / 2.0 - 6.0).min(24.0)); // 12-09 진단 M1: 주문 줄 = 높이 48 · 가로 머리 줄(44) = 옆 단추와 같은 32(누르는 자리는 줄 높이)
+    let r = Rect::from_x_y_ranges(x, cy - hh..=cy + hh);
     p.rect(r, CornerRadius::same(hh as u8), rgba(Col::Lift, 0.04 * k), Stroke::new(1.0, rgba(c, 0.45 * k)), StrokeKind::Inside);
     txt(p, r.center(), Align2::CENTER_CENTER, label, 13.0, 800, rgba(c, k));
-    (tap(ui, hit48(r.x_range(), row), id), r.min.x)
+    tap(ui, hit48(x, row), id)
 }
 
-/// 한 덩이 테 안에 칸 여럿(고른 칸만 밝은 면) -- x = 오른쪽 끝(from_right) 또는 왼쪽 끝. 반환 = (누른 칸, 반대쪽 끝 x)
-fn seg(ui: &egui::Ui, x: f32, from_right: bool, row: Rect, labels: &[&str], on: usize, id: &str) -> (Option<usize>, f32) {
+/// 한 덩이 테 안에 칸 여럿(고른 칸만 밝은 면) -- x0 = 왼쪽 끝 · max_w = 쓸 수 있는 폭(모자라면 칸 여백을 줄인다). 반환 = (누른 칸, 오른쪽 끝 x)
+fn seg(ui: &egui::Ui, x0: f32, max_w: f32, row: Rect, labels: &[&str], on: usize, id: &str) -> (Option<usize>, f32) {
     let p = ui.painter();
-    let ws: Vec<f32> = labels.iter().map(|s| p.layout_no_wrap((*s).to_owned(), fid(12.5, 700), Color32::WHITE).size().x + 20.0).collect();
+    let mut ws: Vec<f32> = labels.iter().map(|s| p.layout_no_wrap((*s).to_owned(), fid(12.5, 700), Color32::WHITE).size().x).collect();
+    let pad = ((max_w - ws.iter().sum::<f32>()) / ws.len() as f32).clamp(8.0, 20.0);
+    ws.iter_mut().for_each(|w| *w += pad);
     let w: f32 = ws.iter().sum();
-    let x0 = if from_right { x - w } else { x };
     let b = Rect::from_min_max(pos2(x0, row.center().y - 16.0), pos2(x0 + w, row.center().y + 16.0));
     p.rect(b, CornerRadius::same(10), rgba(Col::Lift, 0.04), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
     let (mut hit, mut cx) = (None, x0);
@@ -149,10 +153,10 @@ fn seg(ui: &egui::Ui, x: f32, from_right: bool, row: Rect, labels: &[&str], on: 
         if tap(ui, hit48(cell.x_range(), row), &format!("{id}{i}")) { hit = Some(i); }
         cx += ws[i];
     }
-    (hit, if from_right { x0 } else { x0 + w })
+    (hit, x0 + w)
 }
-fn seg_view(ph: &mut Phone, ui: &egui::Ui, x: f32, row: Rect) -> f32 {
-    let (hit, x1) = seg(ui, x, false, row, &VIEWS, ph.view, "view");
+fn seg_view(ph: &mut Phone, ui: &egui::Ui, x: f32, max_w: f32, row: Rect) -> f32 {
+    let (hit, x1) = seg(ui, x, max_w, row, &VIEWS, ph.view, "view");
     if let Some(v) = hit.filter(|v| *v != ph.view) { ph.set_view(v); }
     x1
 }
@@ -170,17 +174,17 @@ impl Phone {
         // 도구 줄은 풋프린트 탭 것 -- 나머지 탭은 그 자리까지 내용
         let body = Rect::from_min_max(l.chart.min, pos2(l.chart.max.x, l.nav.map_or(l.chart.max.y, |n| n.min.y)));
         if self.tab == 0 {
-            // 보유 종목 줄(세로 화면 · 포지션이 있을 때만): 머리 줄 바로 아래 한 줄 -- 그만큼 차트가 내려간다
+            // 보유 종목 줄(세로 화면 · 포지션이나 알릴 것(끊김 · 새 판)이 있을 때만): 머리 줄 바로 아래 한 줄 -- 그만큼 차트가 내려간다
             let held = if l.tools.is_some() { rtui::acct::chips(self.chart.feed.acct.as_ref(), &self.chart.feed.prices) } else { vec![] };
-            let hh = if held.is_empty() { 0.0 } else { HELD_H };
-            if !held.is_empty() { self.held(ui, Rect::from_min_size(l.chart.min, vec2(l.chart.width(), hh)), &held); }
+            let hh = if l.tools.is_some() && (!held.is_empty() || self.upd.is_some() || !self.word().0.is_empty()) { HELD_H } else { 0.0 };
+            if hh > 0.0 { self.held(ui, Rect::from_min_size(l.chart.min, vec2(l.chart.width(), hh)), &held); }
             let l = Lay { chart: Rect::from_min_max(l.chart.min + vec2(0.0, hh), l.chart.max), ..l };
             self.flow(ui, l.chart);
             // 주문 아래 판(rtui ordui · 차트 밖) 밑의 카드·밀기가 그 누르기·끌기를 같이 받지 않게 덮는다
             if let Some(r) = rtui::ordui::sheet().filter(|_| self.view == 0) { ui.interact(r, ui.scope_id().with("ord-sheet"), Sense::click_and_drag()); }
         } else if self.tabs.is_some() { self.shrunk(ui, body); } else { self.empty(ui, body); }
         self.bar(ui, &l, cpu_ms);
-        if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0)), r.max.x - PAD); } }
+        if let Some(r) = l.tools { if self.tab == 0 { self.tools(ui, r.shrink2(vec2(PAD, 0.0))); } }
         if let Some(r) = l.nav { self.nav(ui, r, bottom); }
         if self.pick { self.picker(ui, &l); }
         if self.pick_tf && self.tab == 0 && self.view == 2 { // 틱 크기 고르기
@@ -220,7 +224,7 @@ impl Phone {
     }
 
     /// 풋프린트 탭 = 모바일 대시보드와 같은 세로 흐름: 차트 → 아래 프로파일 칸(rtui fp::PROF_PANEL) → 1초 수급 → 시장 맥락 → 예측.
-    /// 세로는 첫 화면에 차트+프로파일이 다 들어오고, 가로는 차트가 첫 화면을 채우고 프로파일부터 밀어 본다.
+    /// 첫 화면 = 차트가 꽉 채운다(12-10 펜 메모) -- 프로파일부터는 밀어 본다: 가격 칸 안 끌기는 차트 몫이라 바닥 레인·시간축에서 민다(맨 아래 손잡이를 누르면 내려간다).
     /// ponytail: 차트는 화면 좌표의 누르기를 직접 읽는다 -- 차트가 도구 줄·탭 밑으로 밀려 들어간 채 그 줄을 누르면 차트도 같이 받는다(툴팁이 뜰 수 있음). 거슬리면 rtui Chart 에 입력 상자를 넘긴다
     fn flow(&mut self, ui: &mut egui::Ui, view: Rect) {
         if self.view == 2 { // 틱: 고른 한 칸이 화면 전부(밀기 없음 -- 칸 안 끌기·확대가 그대로) · rtui 는 위 44 를 단추 줄 자리로 비운다 → 그만큼 올려 그린다
@@ -232,16 +236,16 @@ impl Phone {
             return;
         }
         let land = view.width() > view.height();
-        // 세로: 첫 화면 = 차트 + 프로파일 첫 줄(호가·청산) · 둘째 줄(체결·델타)부터 밀어 본다 · 가로: 차트가 첫 화면
         let panel = rtui::fp::PROF_PANEL as f32;
-        let chart_h = if land { view.height() + panel } else { (view.height() - (rtui::fp::PROF_HEAD + rtui::fp::PROF_ROW) as f32 - 8.0).max(360.0) + panel };
-        // 체결 버블 · 일봉·4시간봉 풋프린트 = 차트 자리를 덮는다(웹 tabs.rs 와 같은 갈래 · 아래 프로파일 칸 없음 · 주문 선 없음)
-        let (bubble, alt) = (self.view == 3, self.view == 3 || rtui::fpd::on());
-        let box_h = if alt { chart_h - panel } else { chart_h };
-        let in_plot = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos())).is_some_and(|q| self.plot.contains(q));
+        let chart_h = if land { view.height() } else { view.height().max(360.0) } + panel;
+        // 일봉·4시간봉 풋프린트 = 차트 자리를 덮는다(웹 tabs.rs 와 같은 갈래 · 아래 프로파일 칸 없음 · 주문 선 없음) · 맨 아래 24 = 미는 자리
+        let alt = rtui::fpd::on();
+        let box_h = if alt { chart_h - panel - if land { 0.0 } else { GRIP } } else { chart_h };
+        let zone = Rect::from_min_max(self.plot.min, self.plot.max + vec2(0.0, if alt { 0.0 } else { LANES })).intersect(view); // 차트 그림 전부(가격 칸 + 레인)
+        let in_plot = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos())).is_some_and(|q| zone.contains(q));
         // 캔들 정보·«지표 방향» 판 = 차트를 길게 누르는 동안만(0.35초 · 그 전에 10px 넘게 움직이면 끌기) -- 누른 채 움직이면 차트는 서고 십자선만 따라간다
         let (down, from, at, held) = ui.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos(), i.pointer.press_start_time().map_or(0.0, |t| i.time - t)));
-        self.peek = down && !alt && !self.sheet && ui.ctx().multi_touch().is_none() && from.zip(at).is_some_and(|(a, b)| self.plot.contains(a) && !rtui::ordui::grabs(a) && (self.peek || (held > 0.35 && a.distance(b) < 10.0)));
+        self.peek = down && !alt && !self.sheet && ui.ctx().multi_touch().is_none() && from.zip(at).is_some_and(|(a, b)| zone.contains(a) && !rtui::ordui::grabs(a) && (self.peek || (held > 0.35 && a.distance(b) < 10.0)));
         if self.peek { ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_)))); } else if down && in_plot { ui.ctx().request_repaint(); }
         rtui::set_quiet(!self.peek);
         let src = egui::scroll_area::ScrollSource { scroll_bar: false, drag: egui::scroll_area::DragScroll::Always, mouse_wheel: !in_plot };
@@ -255,20 +259,25 @@ impl Phone {
                 let w = ui.available_width();
                 if self.view == 1 { self.liq_flow(ui, w, view); return; }
                 let full = self.full && land; // 전체화면 = 차트가 화면 전부(아래 칸·카드는 세로 화면에서)
-                let r = ui.allocate_exact_size(vec2(w, if full { view.height() } else { box_h }), Sense::hover()).0;
+                let r = ui.allocate_exact_size(vec2(w, if full { view.height() } else { box_h + if alt && !land { GRIP } else { 0.0 } }), Sense::hover()).0;
                 let r = Rect::from_min_size(r.min, vec2(w, box_h));
-                self.plot = Rect::from_min_max(r.min, r.max - vec2(0.0, if alt { 0.0 } else { panel })).intersect(view);
+                self.plot = Rect::from_min_max(r.min, r.max - vec2(0.0, if alt { if land { 0.0 } else { GRIP } } else { panel + if full { 0.0 } else { LANES } })).intersect(view);
                 grab(ui, self.plot);
                 let (now, t, c) = (if self.side.is_some() { self.now } else { self.demo_now }, self.now, &mut self.chart);
                 (c.origin, c.cfg.w_all, c.cfg.h_all) = (r.min, w as f64, chart_h as f64);
                 rtui::ordui::set_dock(Some(view)); // 폰: 주문 상자·관리 창 = 차트 밖 아래 판(도구 줄 바로 위)
-                if alt { ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); let (o, w, h) = (r.min, w as f64, box_h as f64); if bubble { rtui::bbm::ui(c, ui, t, o, w, h); } else { rtui::fpd::ui(c, ui, t, o, w, h); } }); }
+                if alt { ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); let (o, w, h) = (r.min, w as f64, box_h as f64); rtui::fpd::ui(c, ui, t, o, w, h); }); }
                 else {
                     rtui::ordui::input(ui, t); // 주문 층(켜져 있을 때만) -- 그 단추·꼬리표 위 누르기는 차트가 안 받는다(page.rs 와 같은 순서)
                     ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
                 }
                 rtui::ordui::paint(ui, c.origin, if alt { None } else { c.geo }, w, r.intersect(view), t); // 덮는 보기 = 주문 층 숨김(웹 ordAltOn)
                 if full { return; }
+                if !land { // 손잡이: 아래에 더 있다는 표시 · 누르면 한 화면 내려간다
+                    let g = Rect::from_min_max(pos2(r.min.x, r.min.y + view.height() - GRIP), pos2(r.max.x, r.min.y + view.height()));
+                    ui.painter().rect_filled(Rect::from_center_size(pos2(g.center().x, g.max.y - 4.0), vec2(36.0, 3.0)), CornerRadius::same(2), rgba(Col::Muted, 0.55));
+                    if tap(ui, g, "grip") { ui.scroll_with_delta(vec2(0.0, 60.0 - view.height())); }
+                }
                 let mut side = self.side.as_mut();
                 // 아래 카드: rtui 카드를 폰 폭으로 그대로(1초 수급 · 시장 맥락 ①② · ⑤ 예측 줄 -- 데스크톱 오른쪽 칸과 같은 것)
                 let mut card = |ui: &mut egui::Ui, i: usize, title: &str, h: Option<f32>, draw: &mut dyn FnMut(&mut rtui::Chart, &mut egui::Ui) -> f32| {
@@ -308,11 +317,13 @@ impl Phone {
         c.liqx_at(ui, now, at, [ps[2].1.body(), ps[3].1.body(), ps[4].1.body()]);
     }
 
-    /// 머리 줄: 코인 이름 · 자료 꼬리표 | (가로면 도구) | 봉 [5m][30m][1h]
+    /// 연결 꼬리표(글 · 색): 글이 비면 «연결됨» = 초록 점
+    fn word(&self) -> (String, Col) { self.tag.clone().unwrap_or(("합성 자료".into(), Col::Amber)) }
+    /// 머리 줄 하나: 코인 이름 · 연결 점 | 보기 | (가로면 주문) 도구 · 봉 · 전체화면 -- 세로의 긴 꼬리표·새 판 칩은 아래 보유 줄에
     fn bar(&mut self, ui: &mut egui::Ui, l: &Lay, cpu_ms: Option<f32>) {
         let (r, p) = (l.bar, ui.painter().clone());
         p.rect_filled(Rect::from_min_max(pos2(r.min.x, r.min.y - 200.0), r.max), 0.0, NIGHT); // 상태 표시줄 밑까지 같은 바닥
-        let y1 = if l.tools.is_none() { r.center().y } else { r.min.y + r.height() / 4.0 };
+        let (land, y1) = (l.tools.is_none(), r.center().y);
         let live = self.side.is_some();
         // 풋프린트 탭 = 코인 이름이 제목 · 나머지 탭 = 탭 이름이 제목(코인은 오른쪽 칩)
         let unit = self.chart.cfg.unit.clone();
@@ -323,13 +334,14 @@ impl Phone {
             if tap(ui, hit, "asset") { self.pick = !self.pick; }
             Rect::from_min_max(name.min, pos2(c.x + 6.0, name.max.y)) } else { name };
         // 거짓 없는 꼬리표: 서버 연결 상태(glue::Link) · 연결이 없으면 «합성 자료» -- 프레임 시간은 A0 통과 기준이라 같이 적는다
-        let (word, col) = self.tag.clone().unwrap_or(("합성 자료".into(), Col::Amber));
+        let (word, col) = self.word();
+        let tight = self.tab == 0 && !land; // 세로 풋프린트: 한 줄에 다 들어가게 점은 이름 화살표 위 · 글은 보유 줄
         // 연결됨(글 없음) = 초록 점 하나 · 나머지 상태는 글로(무엇이 잘못됐는지 읽혀야 한다)
-        let mut x = if word.is_empty() { p.circle_filled(pos2(name.max.x + 13.0, y1 + 1.0), 3.5, rgba(col, 1.0)); name.max.x + 28.0 } else {
+        let mut x = if tight { p.circle_filled(pos2(name.max.x - if live { 0.0 } else { -6.0 } + 1.0, y1 - 8.0), 3.0, rgba(col, 1.0)); name.max.x + 12.0 } else if word.is_empty() { p.circle_filled(pos2(name.max.x + 13.0, y1 + 1.0), 3.5, rgba(col, 1.0)); name.max.x + 28.0 } else {
             let tag = cpu_ms.map_or(word.to_owned(), |m| format!("{word} · {m:.1}ms"));
             txt(&p, pos2(name.max.x + 10.0, y1 + 1.0), Align2::LEFT_CENTER, &tag, 11.0, 600, rgba(col, 1.0)).max.x + 12.0 };
         // 새 판 알림: 연결 꼬리표 옆 칩 -- 누르면 받아서 설치 화면으로
-        if let Some(s) = self.upd { let (hit, x1) = chip(ui, x, Rect::from_min_max(pos2(r.min.x, y1 - HIT / 2.0), pos2(r.max.x, y1 + HIT / 2.0)), s, true, "upd"); self.want_upd |= hit; x = x1 + 10.0; }
+        if let Some(s) = self.upd.filter(|_| !tight) { let (hit, x1) = chip(ui, x, Rect::from_min_max(pos2(r.min.x, y1 - HIT / 2.0), pos2(r.max.x, y1 + HIT / 2.0)), s, true, "upd"); self.want_upd |= hit; x = x1 + 10.0; }
         if self.tab != 0 {
             if live { // 코인 칩: 보이는 높이 32 · 누르는 자리 48
                 let w = p.layout_no_wrap(unit.clone(), fid(12.5, 700), Color32::WHITE).size().x + 34.0;
@@ -342,30 +354,30 @@ impl Phone {
             }
             return;
         }
-        let land = l.tools.is_none();
-        // 세로 = 둘째 줄(보기 왼쪽 · 봉/틱 크기 오른쪽) · 가로 = 같은 줄 오른쪽 끝부터 [봉][SHORT][LONG] … 왼쪽은 [보기][칩]
-        let row = if land { r } else { Rect::from_min_max(pos2(r.min.x, r.center().y), r.max) };
+        // 오른쪽 끝부터 [전체화면][봉·틱 크기][도구](가로면 [SHORT][LONG][MANAGE]) · 왼쪽 = 이름 · 보기
         let mut right = r.max.x - PAD;
-        // 전체화면 단추(풋프린트·틱): 세로 = 첫 줄 오른쪽 끝 · 가로 = 줄 오른쪽 끝
         if self.view != 1 {
             let b = Rect::from_center_size(pos2(r.max.x - PAD - 17.0, y1), vec2(34.0, 34.0));
             full_icon(&p, b, self.full);
             if tap(ui, b.expand(5.0), "full") { self.want_full = Some(!self.full); }
-            if land { right = b.min.x - 10.0; }
+            right = b.min.x - GAP;
         }
         if self.view == 0 {
             // 봉 = 단추 하나(지금 봉) → 여섯 칸 판 -- 여섯을 줄에 펴면 보기 넷과 같이 폰 폭에 안 들어간다
-            let (hit, x0) = drop_btn(ui, right, row, TFS[self.tf_now()], self.pick_tf, "tf");
-            if hit { self.pick_tf = !self.pick_tf; }
-            right = x0 - 12.0;
+            let (hit, x0) = drop_btn(ui, right, r, TFS[self.tf_now()], true, self.pick_tf, "tf");
+            if hit { (self.pick_tf, self.sheet) = (!self.pick_tf, false); }
+            // 도구(구간 분석 · 청산맵 · 차트 지표) 판
+            let (hit, x0) = drop_btn(ui, x0 - GAP, r, "도구", false, self.sheet, "tools");
+            if hit { (self.sheet, self.pick_tf) = (!self.sheet, false); }
+            right = x0 - GAP;
         } else if self.view == 2 && !land {
             // 틱 크기도 단추 하나 → 판(다섯 칸을 펴면 보기 넷과 겹친다)
-            let (hit, x0) = drop_btn(ui, right, row, &format!("{}틱", self.tick_n), self.pick_tf, "tick");
+            let (hit, x0) = drop_btn(ui, right, r, &format!("{}틱", self.tick_n), true, self.pick_tf, "tick");
             if hit { self.pick_tf = !self.pick_tf; }
-            right = x0 - 12.0;
+            right = x0 - GAP;
         }
-        if land { x = if self.view == 2 { x } else { seg_view(self, ui, x, row) + 10.0 }; if self.view == 0 { self.toggles(ui, x, r); } if self.view != 2 { self.sides(ui, right, r); } else { seg_view(self, ui, x, row); } }
-        else { seg_view(self, ui, r.min.x + PAD, row); }
+        seg_view(self, ui, x, right - x, r);
+        if land && self.view != 2 { self.sides(ui, right - 3.0 * 80.0 - 2.0 * 12.0, right, r); }
     }
 
     /// 폰 «뒤로» 한 번: 안쪽부터 하나만 닫는다. false = 닫을 것이 없다(앱이 뒤로 물러난다)
@@ -388,16 +400,9 @@ impl Phone {
         if v == 1 { self.chart.feed.liqx = self.liqx.take().or(self.chart.feed.liqx.take()); } else if let Some(x) = self.chart.feed.liqx.take() { self.liqx = Some(x); }
         rtui::liqv::set_on(&mut self.chart, v == 1);
         rtui::tick::set_on(v == 2);
-        rtui::bbm::set_on(v == 3);
         rtui::tick::set_solo(Some(self.tick_n));
     }
 
-    fn toggles(&mut self, ui: &egui::Ui, x: f32, row: Rect) -> f32 {
-        // 칩 하나 → 지표·도구 판(구간 분석 · 청산맵 · 차트 지표) -- 줄에 다 펴면 청산·관리·LONG·SHORT 와 겹친다
-        let (hit, x) = chip(ui, x, row, "지표·도구", self.sheet, "tools");
-        if hit { self.sheet = !self.sheet; }
-        x
-    }
     /// 지금 봉(TFS 차례)
     pub fn tf_now(&self) -> usize { if rtui::fpd::on() { if rtui::fpd::period() == "4h" { 4 } else { 5 } } else if rtui::fp1m::on() { 0 } else { match self.chart.view.tf_k { 6 => 2, 12 => 3, _ => 1 } } }
     /// 봉 바꾸기(웹 tabs.rs set_window · 일봉 켜기와 같은 일)
@@ -426,7 +431,7 @@ impl Phone {
             x += cw + 8.0;
         }
         let h = y + HIT + 16.0;
-        let top = l.tools.map_or(l.bar.max.y + 6.0, |t| t.min.y - 6.0 - h); // 세로 = 도구 줄 바로 위 · 가로 = 머리 줄 아래
+        let top = l.bar.max.y + 2.0; // 여는 단추(머리 줄) 바로 아래
         let panel = Rect::from_min_size(pos2(full.min.x + PAD - 8.0, top), vec2(w + 16.0, h));
         p.rect(panel, CornerRadius::same(14), Color32::from_rgb(0x23, 0x28, 0x31), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
         p.line_segment([pos2(panel.min.x + 8.0, top + 8.0 + cut), pos2(panel.max.x - 8.0, top + 8.0 + cut)], Stroke::new(1.0, rgba(Col::Line, 1.0)));
@@ -446,14 +451,19 @@ impl Phone {
             None => {}
         }
         // 밖 누르기 = 닫기(판을 여는 칩이 있는 줄은 빼고 -- 그 칩이 닫는다)
-        let own = |q: Pos2| panel.contains(q) || l.tools.map_or(q.y < l.bar.max.y, |t| q.y >= t.min.y);
+        let own = |q: Pos2| panel.contains(q) || q.y < l.bar.max.y;
         if ui.input(|i| i.pointer.any_click()) && !ui.input(|i| i.pointer.interact_pos()).is_some_and(own) { self.sheet = false; }
     }
     /// 보유 종목 줄: 종목·방향 · 진입 비율(증거금 ÷ 잔고) · 수익률 · 손익 -- 웹 앱바 전광판(rtui acct::chips)과 같은 값 · 많으면 옆으로 민다 · 누르면 그 종목으로
     fn held(&mut self, ui: &mut egui::Ui, row: Rect, cs: &[rtui::acct::Chip]) {
         ui.painter().rect_filled(row, 0.0, NIGHT);
-        ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(PAD, 0.0))), |ui| {
-            ui.set_clip_rect(row);
+        // 줄 앞: 연결 문제(끊김 · 인증 실패 …) · 새 판 칩
+        let (mut x, (word, col)) = (row.min.x + PAD, self.word());
+        if !word.is_empty() { x = txt(ui.painter(), pos2(x, row.center().y), Align2::LEFT_CENTER, &word, 11.0, 600, rgba(col, 1.0)).max.x + GAP; }
+        if let Some(s) = self.upd { let (hit, x1) = chip(ui, x, row, s, true, "upd"); self.want_upd |= hit; x = x1 + GAP; }
+        let rest = Rect::from_min_max(pos2(x, row.min.y), row.max);
+        ui.scope_builder(UiBuilder::new().max_rect(rest.with_max_x(row.max.x - PAD)), |ui| {
+            ui.set_clip_rect(rest);
             egui::ScrollArea::horizontal().id_salt("held").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for c in cs {
@@ -474,26 +484,29 @@ impl Phone {
     }
     /// 청산·관리 판 열기: 판은 풋프린트 차트 위에 뜬다 -- 다른 보기·일봉이면 풋프린트로 돌아와서
     fn manage(&mut self) { self.set_view(0); if rtui::fpd::on() { self.set_tf(1); } self.want_side = Some("MANAGE"); }
-    fn sides(&mut self, ui: &egui::Ui, right: f32, row: Rect) {
+    /// 주문 단추 셋 [MANAGE][LONG][SHORT] -- x0~x1 을 똑같이 나눈다(12-10 펜 메모 «안분정렬») · 포지션이 없어도 MANAGE 자리는 남긴다(흐리게 -- LONG·SHORT 가 옮겨 다니지 않게)
+    fn sides(&mut self, ui: &egui::Ui, x0: f32, x1: f32, row: Rect) {
         let off = self.side.is_none(); // 서버 연결 전 = 흐리게
-        let (a, x) = side_btn(ui, right, row, "SHORT", Col::Bad, off, "short");
-        let (b, x) = side_btn(ui, x - 12.0, row, "LONG", Col::Good, off, "long");
-        // 청산·관리(웹 MANAGE): 보는 종목에 포지션이 있으면 늘 보인다 -- 전엔 차트 안 작은 글이라 잠금을 풀기 전에는 청산할 길이 안 보였다(12-08 사용자 «청산 기능까지 뺐다»)
+        let w = (x1 - x0 - 2.0 * 12.0) / 3.0;
+        let at = |k: f32| { let x = x0 + k * (w + 12.0); egui::Rangef::new(x, x + w) };
         let has = rtui::acct::chips(self.chart.feed.acct.as_ref(), &self.chart.feed.prices).iter().any(|c| c.a == self.chart.feed.asset);
-        let m = has && side_btn(ui, x - 12.0, row, "청산·관리", Col::Text, off, "manage").0;
+        let m = side_btn(ui, at(0.0), row, "MANAGE", Col::Text, off || !has, "manage");
+        let b = side_btn(ui, at(1.0), row, "LONG", Col::Good, off, "long");
+        let a = side_btn(ui, at(2.0), row, "SHORT", Col::Bad, off, "short");
         if !(a || b || m) { return; }
         // 주문 = rtui 주문 층(차트 위 선 -- 웹과 같은 것). 잠겨 있으면 지문부터(lib.rs pump)
         if self.side.is_none() { self.note = Some("서버에 연결돼야 주문할 수 있습니다"); return; }
+        if m && !has { self.note = Some("이 종목은 포지션이 없습니다"); return; }
         if m { self.manage(); return; }
         if self.view != 0 || rtui::fpd::on() { self.note = Some("주문 선은 풋프린트 보기(1시간봉까지)에서 엽니다"); return; }
         self.want_side = Some(if a { "SHORT" } else { "LONG" });
     }
 
-    /// 도구 줄(엄지 자리): 왼쪽 = 켜고 끄는 칩 · 오른쪽 = LONG·SHORT · 잠긴 단추를 누르면 줄 위에 이유 한 줄
-    fn tools(&mut self, ui: &mut egui::Ui, row: Rect, right: f32) {
+    /// 주문 줄(엄지 자리): MANAGE·LONG·SHORT · 잠긴 단추를 누르면 줄 위에 이유 한 줄
+    fn tools(&mut self, ui: &mut egui::Ui, row: Rect) {
+        let right = row.max.x;
         ui.painter().rect_filled(row.expand2(vec2(PAD, 0.0)), 0.0, NIGHT);
-        if self.view == 0 { self.toggles(ui, row.min.x, row); }
-        self.sides(ui, right, row);
+        self.sides(ui, row.min.x, right, row);
         if let Some(s) = self.note {
             let p = ui.painter();
             let g = p.layout_no_wrap(s.to_owned(), fid(11.5, 600), rgba(Col::Text, 1.0));
@@ -535,7 +548,6 @@ impl Phone {
     fn shrunk(&mut self, ui: &mut egui::Ui, r: Rect) {
         const FAR: Pos2 = pos2(0.0, 30000.0);
         const BIG: f32 = 4000.0;
-        let r = Rect::from_min_max(r.min - vec2(0.0, 38.0), r.max); // 머리 둘째 줄(보기 전환)은 풋프린트 탭 것 -- 그 자리까지 쓴다
         let (i, now) = (self.tab - 1, self.now);
         let Some(ch) = self.tabs.as_mut().map(|t| &mut t[i]) else { return };
         let ready = self.tab_h[i] > 300.0; // 캡처용 밀기(jump)는 카드 높이를 안 다음 장부터
@@ -671,8 +683,8 @@ fn tab_plan(i: usize, h: f32) -> (Vec<f64>, Vec<Slice>) {
     }
 }
 
-/// 세로 화면 기본 창(봉 수) -- 폰 폭에서 칸 막대가 보이는 넓이(봉 폭 ≥ 14)
-pub const BARS: f64 = 14.0;
+/// 처음 보이는 봉 수 -- 12-10 펜 메모: 5분봉 2시간치(다른 봉도 같은 수)
+pub const BARS: f64 = 24.0;
 
 #[cfg(test)]
 mod t {
