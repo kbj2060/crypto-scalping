@@ -436,7 +436,7 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
             let col = if k == "tp" { good } else { bad };
             let mine: Vec<&ord::ATag> = at.iter().filter(|t| t.k == k).collect();
             let far = if (k == "tp") == (sgn > 0.0) { mine.iter().map(|t| t.v).fold(f64::MIN, f64::max) } else { mine.iter().map(|t| t.v).fold(f64::MAX, f64::min) };
-            if !mine.is_empty() { let y1 = fr.cy(far); p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7)); }
+            if !mine.is_empty() && !ph { let y1 = fr.cy(far); p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7)); }
             for t in &mine { hline(p, l, rp, fr.cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
         }
         let acts_on = !s.acts_hidden();
@@ -548,8 +548,10 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     let side = St::line_side(t, price); let lim = t.entry > 0.0; let stp = lim && St::line_stop(t, price); let rf = St::line_ref(t, price);
     let (yp, ynow, yt, ys) = (fr.cy(rf), fr.cy(price), fr.cy(t.tp), fr.cy(t.sl));
     if !t.add {
-        p.rect_filled(Rect::from_min_max(pos2(r - 7.0, yt.min(yp)), pos2(r, yt.max(yp))), 0.0, good.gamma_multiply(0.7));
-        p.rect_filled(Rect::from_min_max(pos2(r - 7.0, ys.min(yp)), pos2(r, ys.max(yp))), 0.0, bad.gamma_multiply(0.7));
+        if !ph { // 12-10 펜 메모: 폰은 오른쪽 끝 초록·빨강 세로 띠를 뺀다(점선 둘과 꼬리표로 충분 · 마지막 봉을 가린다)
+            p.rect_filled(Rect::from_min_max(pos2(r - 7.0, yt.min(yp)), pos2(r, yt.max(yp))), 0.0, good.gamma_multiply(0.7));
+            p.rect_filled(Rect::from_min_max(pos2(r - 7.0, ys.min(yp)), pos2(r, ys.max(yp))), 0.0, bad.gamma_multiply(0.7));
+        }
         for (k, v, c) in [("tp", t.tp, good), ("sl", t.sl, bad)] {
             let off = s.off_arrow(v);
             if off.is_empty() { hline(p, l, rp, fr.cy(v), 1.5, c, true); }

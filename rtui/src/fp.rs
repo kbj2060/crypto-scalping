@@ -277,7 +277,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
         // 범례(10px 조각 셋을 10px 폭으로 이어 놓음)는 키우면 겹친다 → 한 줄로 갈아 끼운다
         let leg = lane_svg.iter().find_map(|p| match p { Prim::Text { x, y, size, .. } if *size == 10.0 => Some((*x, *y)), _ => None });
         lane_svg.retain(|p| !matches!(p, Prim::Text { size, .. } if *size == 10.0));
-        if let Some((x, y)) = leg { lane_svg.push(Prim::Text { x, y: y + 1.0, s: "▮ CVD (꽉 = OI↑ · 테두리 = OI↓) · ▮ 거래대금 · ─ OI".into(), size: 11.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
+        if let Some((x, y)) = leg { lane_svg.push(Prim::Text { x, y: y + 1.0, s: "CVD 봉(꽉 = OI↑ · 테두리 = OI↓) · 막대 = 거래대금 · 선 = OI".into(), size: 11.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
         for p in lane_fg.iter_mut().chain(lane_svg.iter_mut()) {
             if let Prim::Line { c, .. } | Prim::Rect { c, .. } | Prim::Text { c, .. } = p { if matches!(c, Col::Amber | Col::Turnover) { *c = Col::Muted; } }
             if let Prim::Text { size, .. } = p { *size = size.max(11.0); }
@@ -389,7 +389,7 @@ fn geo(cfg: &Cfg, candles: &[Candle], inp: &Input, win: &Win, nn: f64, x0b: f64)
     let row_size = q.max(min_row); // 9049 -- 12-03 원본의 0.2×ATR 바닥은 뺐다(사용자 «칸 커버리지가 너무 커 스캘핑에 비효율»: 5분봉 행이 $1~2로 묶였다)
     let row_px = row_size * ch / y_span;
     let off = q / 2.0; // 9056 행 경계 = 버킷 가장자리
-    let draw_cells = bw >= 14.0 && !fp_thin(bw, slot, cfg.window); // 9424 (mob = fpThin · 데스크톱)
+    let draw_cells = if ph { bw >= 11.0 } else { bw >= 14.0 && !fp_thin(bw, slot, cfg.window) }; // 9424 (mob = fpThin · 데스크톱) · 휴대폰 = 12-10 첫 화면 24봉(봉 폭 ~14)에서도 칸 막대를 그린다(사다리 칸은 원본 반쪽 칸보다 좁아도 읽힌다)
     Geo { w, h, ml, mr, mt, mb, cw, ch, plot_bottom, quad_y, lane_top, y_min, y_max, y_span, slot, x0b, bw, row_size, off, row_px, current, draw_cells,
           trade_x0: ml + cw, trade_w, dt_w, c_tpo: e_col - dt_g - dt_w, c_del: e_col - 2.0 * (dt_g + dt_w),
           t_anc: e_col - 3.0 * dt_g - 2.0 * dt_w, x_rr: w - mr - 2.0 } // 8829 cBook = w − mr − BOOK_W + 6 · 10601
@@ -544,6 +544,7 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
             let num_w = if bw >= LADDER_NUM_BW && (!phone || i + 1 == bar_rows.len()) { 28.0 } else { 0.0 }; // 12-09 진단 M2: 휴대폰 = 마지막 봉만 숫자(나머지는 막대만)
             let bar_x = x + num_w + if num_w > 0.0 { 5.0 } else { 3.0 };
             let bar_w = (x + bw - bar_x).max(2.0);
+            let (poc_w, tee) = if phone && bw < 20.0 { (3.0, 3.0) } else { (6.0, 5.0) }; // 좁은 봉(휴대폰 24봉): POC 칸·꼬리 T 를 줄여 델타 막대에 폭을 준다
             fg.push(Prim::Rect { x: x - 3.0, y: y_t, w: bw + 6.0, h: (y_b - y_t).max(2.0), c: color, a: 0.10, rx: 0.0, clip: Clip::Plot });
             fg.push(Prim::StrokeRect { x: x - 2.5, y: y_t + 0.5, w: bw + 5.0, h: (y_b - y_t).max(2.0) - 1.0, c: color, a: 0.55, lw: 1.0, clip: Clip::Plot });
             let dmax = rows.values().map(|v| (v[0] - v[1]).abs()).fold(1e-9, f64::max);
@@ -554,19 +555,19 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
                 let d = cell[0] - cell[1];
                 let col = if d > 0.0 { Col::Good } else if d < 0.0 { Col::Bad } else { Col::Muted };
                 let h = (row_px - 1.0).max(1.0);
-                fg.push(Prim::Rect { x: bar_x, y: y_top + 0.5, w: (d.abs() / dmax * (bar_w - 7.0)).max(1.5), h, c: col, a: 0.9, rx: 0.0, clip: Clip::Plot });
+                fg.push(Prim::Rect { x: bar_x, y: y_top + 0.5, w: (d.abs() / dmax * (bar_w - poc_w - 1.0)).max(1.5), h, c: col, a: 0.9, rx: 0.0, clip: Clip::Plot });
                 if num_w > 0.0 && row_px >= 8.0 {
                     let s = format!("{}{}", if d < 0.0 { "−" } else { "" }, fmt_qty(d.abs()));
                     fg.push(Prim::Text { x: x + num_w, y: y_top + row_px / 2.0 + nf * 0.36, s, size: nf, wt: 400, c: Col::Text, a: 0.82, anchor: Anchor::End, halo: false, clip: Clip::Plot });
                 }
-                if Some(key) == inf.poc { fg.push(Prim::Rect { x: bar_x + bar_w - 6.0, y: y_top + 1.5, w: 6.0, h: (h - 2.0).max(1.0), c: Col::Rgb(230, 211, 110), a: 1.0, rx: 0.0, clip: Clip::Plot }); }
+                if Some(key) == inf.poc { fg.push(Prim::Rect { x: bar_x + bar_w - poc_w, y: y_top + 1.5, w: poc_w, h: (h - 2.0).max(1.0), c: Col::Rgb(230, 211, 110), a: 1.0, rx: 0.0, clip: Clip::Plot }); }
             }
             let cx = bar_x - 2.5;
             for (lw, cc) in [(4.0, Col::ChartBg), (2.0, color)] {
                 for (p, q) in [(c.high, y_t), (c.low, y_b)] {
                     let yp = y_at(p);
                     fg.push(Prim::Line { pts: vec![[cx, yp], [cx, q]], c: cc, a: 1.0, lw, dash: None, clip: Clip::Plot });
-                    fg.push(Prim::Line { pts: vec![[cx - 5.0, yp], [cx + 5.0, yp]], c: cc, a: 1.0, lw, dash: None, clip: Clip::Plot });
+                    fg.push(Prim::Line { pts: vec![[cx - tee, yp], [cx + tee, yp]], c: cc, a: 1.0, lw, dash: None, clip: Clip::Plot });
                 }
             }
         } else if dense {
