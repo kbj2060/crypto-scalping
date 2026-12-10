@@ -10,7 +10,10 @@
 
 ## 전날까지 준비
 
-- [ ] USB 2개: ① Clonezilla live **alternative stable**(우분투판, 보안 부팅 됨) ② Ubuntu 26.04.1 **Desktop**
+- [ ] USB 2개(8GB 이상 하나 · 1GB 이상 하나, 안의 내용은 지워진다) 만들기. 파일은 서버 윈도우의 `D:\설치USB` 에 받아 검사해 뒀다(12-10). `rufus-4.16p.exe` 를 켜고 USB 를 고른 뒤:
+  - ① 작은 USB ← `clonezilla-live-20261203-stonking-amd64.iso` (alternative stable = 우분투판, 보안 부팅 됨)
+  - ② 8GB USB ← `ubuntu-26.04.1-desktop-amd64.iso`. 물어보면 둘 다 «ISO 이미지 모드», 안 켜지면 «DD 이미지 모드»로 다시
+  - 🔴 Rufus 의 «장치» 칸이 **6TB 가 아니라 USB** 인지 용량으로 확인. ④에서 D: 가 지워지니 그 전에 만든다
 - [ ] 이 문서를 휴대폰에 저장(서버가 꺼지면 thesan.xyz 도 안 열린다)
 - [ ] 윈도우에서 쓰던 **크롬·Parsec 용도** 정하기. Parsec 은 리눅스를 «원격으로 조종당하는 쪽»으로 지원하지 않는다(설치 전 재확인) → 우분투 «원격 데스크톱»이나 RustDesk
 - [ ] 공유기에서 이 서버 주소를 **고정 예약**(지금은 자동 할당으로 받고 있다)
@@ -37,7 +40,7 @@ BW=0 bash /mnt/data2/migration_20261210/migrate_copy_20261210.sh final
 
 도커를 썼다면 `sudo docker ps -a` 로 남길 컨테이너가 있는지 본다(조사 때는 권한이 없어 못 봤다).
 
-이어서 **관리자 PowerShell**(D: 개인 자료를 C: 에도 한 벌 → 이미지와 복제에 자동으로 같이 들어간다):
+이어서 **관리자 PowerShell**(D: 개인 자료를 C: 에도 한 벌 → 이미지와 복제에 자동으로 같이 들어간다. 12-10 에 이미 한 번 복사해 둬서 바뀐 것만 채운다 -- 금방 끝난다):
 
 ```powershell
 robocopy "D:\사진" "C:\D_backup\사진" /E; robocopy D:\HOffice2014 C:\D_backup\HOffice2014 /E; robocopy D:\Autodesk C:\D_backup\Autodesk /E
@@ -158,7 +161,7 @@ cd ~/crypto-scalping && mv data/live/rtorder_live.on.hold data/live/rtorder_live
 
 - **HDD 윈도우**: 켜지면 자기 디스크가 C: 가 된다. D: 경로로 깔린 한컴·Autodesk 는 다시 깔아야 할 수 있다(원본은 `C:\D_backup`). `INACCESSIBLE_BOOT_DEVICE` 로 안 켜지면 복구 메뉴 → 안전 모드로 한 번 켜면 대개 풀린다. 켤 일이 있으면 BIOS 부팅 메뉴에서 HDD 를 고른다.
 - **실행 파일**: 26.04 에서 빌드한 것은 dev(24.04)·파이에서 안 돌 수 있다. dev 에서 빌드한 것은 서버에서 돈다 → 지금처럼 dev 에서 빌드.
-- **26.04 의 기본 명령이 바뀌었다**(coreutils·sudo 가 Rust 판). 우리 셸 스크립트가 `date`·`stat`·`timeout` 에서 다른 출력을 낼 수 있다 -- check 가 이상하면 먼저 의심.
+- **26.04 의 기본 명령이 바뀌었다**(coreutils·sudo 가 Rust 판). 12-10 에 26.04.1 연습 공간에서 대조: 우리가 쓰는 `date`·`stat`·`timeout`·sudo 규칙은 같고, 다른 것은 `date +%3N`(안 먹음 → 고침)과 `timeout -s KILL` 의 종료 코드(안 씀)뿐. 그래도 이상하면 `gnudate` 처럼 `gnu` 를 붙인 옛 명령으로 비교.
 - **연구용 venv**(`~/venvs`, `venv*`)는 파이썬 3.12 기준이라 다시 만들어야 한다. 매매는 conda(`/mnt/nvme/envs/quant_ai`)라 무관.
 - 커널·NVIDIA 는 자동 갱신에서 뺐다. 한 달에 한 번 손으로: `sudo apt update && sudo apt full-upgrade && sudo reboot`.
 - 1차 복사본은 서비스가 켜진 채 찍은 것이라 **복원에 쓰면 안 된다**(스크립트가 막는다).
