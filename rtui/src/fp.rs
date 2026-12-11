@@ -436,7 +436,7 @@ fn prof_spine(p: &Geo, dp: usize, gx: f64, heads: [&str; 2]) -> Vec<Prim> {
 }
 
 /// 9403-9405 fpThin: 창이 12봉 넘고 칸 반쪽이 5px 밑
-/// 12-05 사다리 칸 숫자가 들어가는 봉 폭(숫자 28 + 막대 -- 12-11 부터 숫자는 휴대폰만) -- view::fit_qty 도 이 값으로 창을 고른다
+/// 12-05 사다리 칸 숫자가 들어가는 봉 폭(숫자 28 + 막대 -- 12-11 부터 숫자 대신 거래량 면) -- view::fit_qty 도 이 값으로 창을 고른다
 pub const LADDER_NUM_BW: f64 = 56.0;
 /// 12-07 주식·ETF 옵션 감마 기둥 폭(시안 A ⑦)
 pub const EQ_GAMMA_W: f64 = 66.0;
@@ -544,17 +544,15 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
         // 12-05 사용자 «사진 1 사다리 + 꼬리 시안 3(1d)»: 칸마다 델타(매수 − 매도) 숫자 + 델타 막대 · 노란 칸 = POC · 뒤에 몸통 실루엣 · 실제 고가·저가 T자 꼬리
         //   (원본 app.js 의 매도|캔들|매수 반쪽 칸 · 칸 수량은 이 화면에서 뺐다 -- 수량은 호버 툴팁 · 불균형 줄은 stack 이 그대로 그린다)
         if !dense && draw_cells {
-            let num_w = if phone && bw >= LADDER_NUM_BW && i + 1 == bar_rows.len() { 28.0 } else { 0.0 }; // 12-09 진단 M2: 휴대폰 = 마지막 봉만 숫자(나머지는 막대만)
-            // 12-11 펜 메모(시안 D): 데스크톱 왼쪽 = 숫자 대신 칸 거래량(매수 + 매도) 면 그래프 · 봉 안 최대 칸(POC) = 끝 + 노란 점 · 오른쪽 델타 막대와 자가 다르다
-            let vol_w = if !phone && bw >= 24.0 { (bw * 0.46).floor() } else { 0.0 };
-            let left_w = num_w + vol_w; // 둘 중 하나만 > 0
-            let bar_x = x + left_w + if left_w > 0.0 { 5.0 } else { 3.0 };
+            // 12-11 펜 메모(시안 D): 왼쪽 = 칸 거래량(매수 + 매도) 면 그래프 · 봉 안 최대 칸(POC) = 끝 + 노란 점 · 오른쪽 델타 막대와 자가 다르다 · 휴대폰은 좁은 봉(24봉 ~14px)에서도
+            let vol_w = if phone || bw >= 24.0 { (bw * 0.46).floor() } else { 0.0 };
+            let gap = if vol_w > 0.0 && bw < 20.0 { 2.0 } else if vol_w > 0.0 { 5.0 } else { 3.0 }; // 면과 막대 사이(꼬리선 자리)
+            let bar_x = x + vol_w + gap;
             let bar_w = (x + bw - bar_x).max(2.0);
-            let (poc_w, tee) = if vol_w > 0.0 { (0.0, 5.0) } else if phone && bw < 20.0 { (3.0, 3.0) } else { (6.0, 5.0) }; // 좁은 봉(휴대폰 24봉): POC 칸·꼬리 T 를 줄여 델타 막대에 폭을 준다
+            let (poc_w, tee) = if vol_w > 0.0 { (0.0, if bw < 20.0 { 3.0 } else { 5.0 }) } else { (6.0, 5.0) };
             fg.push(Prim::Rect { x: x - 3.0, y: y_t, w: bw + 6.0, h: (y_b - y_t).max(2.0), c: color, a: 0.10, rx: 0.0, clip: Clip::Plot });
             fg.push(Prim::StrokeRect { x: x - 2.5, y: y_t + 0.5, w: bw + 5.0, h: (y_b - y_t).max(2.0) - 1.0, c: color, a: 0.55, lw: 1.0, clip: Clip::Plot });
             let dmax = rows.values().map(|v| (v[0] - v[1]).abs()).fold(1e-9, f64::max);
-            let nf = 9f64.min(row_px - 1.5);
             for (&key, cell) in rows {
                 let y_top = y_at(row_lo(key + 1));
                 if y_top + row_px < mt || y_top > mt + ch { continue; }
@@ -562,14 +560,10 @@ fn bars(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>], windo
                 let col = if d > 0.0 { Col::Good } else if d < 0.0 { Col::Bad } else { Col::Muted };
                 let h = (row_px - 1.0).max(1.0);
                 fg.push(Prim::Rect { x: bar_x, y: y_top + 0.5, w: (d.abs() / dmax * (bar_w - poc_w - 1.0)).max(1.5), h, c: col, a: 0.9, rx: 0.0, clip: Clip::Plot });
-                if num_w > 0.0 && row_px >= 8.0 {
-                    let s = format!("{}{}", if d < 0.0 { "−" } else { "" }, fmt_qty(d.abs()));
-                    fg.push(Prim::Text { x: x + num_w, y: y_top + row_px / 2.0 + nf * 0.36, s, size: nf, wt: 400, c: Col::Text, a: 0.82, anchor: Anchor::End, halo: false, clip: Clip::Plot });
-                }
                 if poc_w > 0.0 && Some(key) == inf.poc { fg.push(Prim::Rect { x: bar_x + bar_w - poc_w, y: y_top + 1.5, w: poc_w, h: (h - 2.0).max(1.0), c: Col::Rgb(230, 211, 110), a: 1.0, rx: 0.0, clip: Clip::Plot }); }
             }
-            if vol_w > 0.0 { vol_area(&mut fg, &|k| y_at(row_lo(k + 1)), rows, inf.poc, bar_x - 5.0, vol_w); }
-            let cx = bar_x - 2.5;
+            if vol_w > 0.0 { vol_area(&mut fg, &|k| y_at(row_lo(k + 1)), rows, inf.poc, bar_x - gap, vol_w); }
+            let cx = bar_x - if vol_w > 0.0 { gap / 2.0 } else { 2.5 };
             for (lw, cc) in [(4.0, Col::ChartBg), (2.0, color)] {
                 for (p, q) in [(c.high, y_t), (c.low, y_b)] {
                     let yp = y_at(p);
@@ -651,7 +645,7 @@ fn vol_area(out: &mut Vec<Prim>, top: &dyn Fn(i64) -> f64, rows: &BTreeMap<i64, 
     }
     out.push(Prim::AreaX { pts: pts.clone(), base: lx, c: Col::Muted, a: 0.34, clip: Clip::Plot });
     out.push(Prim::Line { pts, c: Col::Muted, a: 0.95, lw: 1.3, dash: None, clip: Clip::Plot });
-    out.push(Prim::Circle { x: lx - w, y: mid(poc), r: 2.6, c: Col::Rgb(230, 211, 110), a: 1.0, clip: Clip::Plot });
+    out.push(Prim::Circle { x: lx - w, y: mid(poc), r: if w < 10.0 { 1.8 } else { 2.6 }, c: Col::Rgb(230, 211, 110), a: 1.0, clip: Clip::Plot });
 }
 
 /// 현재가 알약: 10476-10528 (데스크톱 풋프린트 = 프로파일 오른쪽 끝에 오른쪽 정렬 · 채운 알약 · 14px 800 · 고정폭 숫자)

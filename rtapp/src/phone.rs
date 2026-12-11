@@ -165,6 +165,22 @@ fn seg_view(ph: &mut Phone, ui: &egui::Ui, x: f32, max_w: f32, row: Rect) -> f32
 /// 전엔 누른 자리를 보고 밀기를 껐다 켰는데, egui 는 지난 장 위젯으로 누르기를 나눠서 떼는 순간 페이지가 같이 튀었다(e2e page_scrolls_*)
 fn grab(ui: &egui::Ui, plot: Rect) { if plot.is_positive() { ui.interact(plot, ui.scope_id().with("plot-grab"), Sense::drag()); } }
 
+/// 진입가 선(12-11 사용자 «앱 풋프린트에 진입가격이 안 보인다»): 보유분마다 강조색 실선 + 왼쪽 값 -- 주문 층(지문) 잠금과 무관 · 보이는 가격 밖이면 선 없이 그쪽 끝에 ↑↓ 값만
+fn entry_lines(p: &Painter, o: Pos2, g: &rtui::LastGeo, es: &[(bool, f64)]) {
+    let c = rgba(Col::Accent, 1.0);
+    let (l, top, bot) = (o.x + g.ml as f32, o.y + g.mt as f32, o.y + g.pb as f32);
+    for (long, v) in es {
+        let y = top + ((g.ymax - v) / (g.ymax - g.ymin)) as f32 * (bot - top);
+        if !y.is_finite() { continue; }
+        let off = if y < top { "↑ " } else if y > bot { "↓ " } else { "" };
+        if off.is_empty() { p.line_segment([pos2(l, y), pos2(l + g.cw as f32, y)], Stroke::new(1.5, c)); }
+        let gal = p.layout_no_wrap(format!("{off}{} 진입 {}", if *long { "롱" } else { "숏" }, rtui::ord::line_fmt(*v)), fid(11.0, 700), c);
+        let b = Rect::from_min_size(pos2(l + 4.0, y.clamp(top + 10.0, bot - 10.0) - 9.0), vec2(gal.size().x + 12.0, 18.0));
+        p.rect(b, CornerRadius::same(5), rtui::draw::cover(0.9), Stroke::new(1.0, c), StrokeKind::Inside);
+        p.galley(b.center() - gal.size() / 2.0, gal, c);
+    }
+}
+
 impl Phone {
     pub fn ui(&mut self, ui: &mut egui::Ui, top: f32, bottom: f32, cpu_ms: Option<f32>) {
         let full = ui.ctx().content_rect();
@@ -271,6 +287,7 @@ impl Phone {
                     rtui::ordui::input(ui, t); // 주문 층(켜져 있을 때만) -- 그 단추·꼬리표 위 누르기는 차트가 안 받는다(page.rs 와 같은 순서)
                     ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
                 }
+                if let Some(g) = if alt { rtui::fpd::geo() } else { c.geo } { entry_lines(&ui.painter().with_clip_rect(r.intersect(view)), r.min, &g, &rtui::acct::entries(c.feed.acct.as_ref(), &c.feed.asset)); }
                 rtui::ordui::paint(ui, c.origin, if alt { None } else { c.geo }, w, r.intersect(view), t); // 덮는 보기 = 주문 층 숨김(웹 ordAltOn)
                 if full { return; }
                 if !land { // 손잡이: 아래에 더 있다는 표시 · 누르면 한 화면 내려간다

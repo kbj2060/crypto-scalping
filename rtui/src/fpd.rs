@@ -1199,6 +1199,10 @@ pub fn paint_ops(p: &eframe::egui::Painter, ops: &[Op], o: eframe::egui::Pos2) {
     paint(&run, cur);
 }
 /// 풋프린트 차트 자리에 그린다(tabs.rs 가 부른다) -- 상자 = (o, w, h) 화면 px
+/// 지난 그림의 가격 칸(ui 의 o 기준 -- 폰 진입가 선 · cur 는 모름 = 0)
+pub fn geo() -> Option<crate::LastGeo> {
+    ST.with(|s| { let st = s.borrow(); st.view.as_ref().filter(|_| st.d.is_some()).map(|v| { let mt = RIB_Y + st.rib_h + 8.0 + v.g.top; crate::LastGeo { ml: v.g.l, cw: v.g.plot_w, n: 0.0, mt, pb: mt + v.g.price_h, side_x: 0.0, ymin: v.lo, ymax: v.hi, cur: 0.0 } }) })
+}
 pub fn ui(ch: &mut crate::Chart, ui: &mut eframe::egui::Ui, now: f64, o: eframe::egui::Pos2, w: f64, h: f64) {
     use eframe::egui::{Event, MouseWheelUnit, PointerButton};
     let p = ui.painter();
