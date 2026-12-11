@@ -31,6 +31,15 @@ fn entry_usdt(a: &Value, pos: &Value, chart_px: f64) -> f64 {
     let (mk, bb) = (num(&pos["mark_price"]), if b.is_null() { 0.0 } else { armed_basis(b, 0.0) });
     en / if bb > 0.0 { bb } else if mk > 0.0 && chart_px > 0.0 { mk / chart_px } else { 1.0 }
 }
+/// 그 코인 보유분마다 (롱인가, 차트 가격으로 본 진입가) -- 폰 차트 진입가 선(rtapp · 주문 층이 잠겨 있어도 보인다). 걸린 손익절이 없는 USDC 는 환산 없이 그대로(ord.rs armed 와 같은 값 -- 지금가로 환산하면 선이 흔들린다)
+pub fn entries(acct: Option<&Value>, asset: &str) -> Vec<(bool, f64)> {
+    let Some(a) = acct else { return vec![] };
+    a["positions"].as_array().into_iter().flatten().filter_map(|p| {
+        let (s, en) = (p["symbol"].as_str().unwrap_or(""), num(&p["entry_price"]));
+        let v = en / armed_basis(&a["bracket_armed"][format!("{s}:{}", up(p))], 1.0);
+        (coin(s).eq_ignore_ascii_case(asset) && or(num(&p["qty"]), 0.0) != 0.0 && en > 0.0 && v.is_finite()).then(|| (up(p) != "SHORT", v))
+    }).collect()
+}
 /// 3887 tickerPnl -- 그 코인 1초 가격이 있으면 (지금 − 진입) × 수량 · 없으면 거래소 미실현
 fn pnl(a: &Value, p: &Value, prices: &HashMap<String, f64>) -> f64 {
     let cur = prices.get(&coin(p["symbol"].as_str().unwrap_or("")).to_lowercase()).copied().unwrap_or(0.0);
@@ -104,6 +113,15 @@ pub fn paint(p: &eframe::egui::Painter, cs: &[Chip], x0: f32, y0: f32, w: f64, t
 #[cfg(test)]
 mod t {
     use super::*;
+
+    #[test]
+    fn entries_of_coin() {
+        let a = serde_json::json!({"positions": [{"symbol": "ETHUSDC", "side": "LONG", "qty": 1, "entry_price": 3003.0}, {"symbol": "ETHUSDT", "side": "SHORT", "qty": -2, "entry_price": 3100.0}, {"symbol": "BTCUSDC", "side": "LONG", "qty": 1, "entry_price": 9.0}, {"symbol": "ETHUSDC", "side": "SHORT", "qty": 0, "entry_price": 5.0}],
+            "bracket_armed": {"ETHUSDC:LONG": {"sl_price": 2802.8, "sl_level": 2800.0}}});
+        let v = entries(Some(&a), "eth");
+        assert_eq!(v.iter().map(|e| (e.0, e.1.round())).collect::<Vec<_>>(), [(true, 3000.0), (false, 3100.0)]);
+        assert!(entries(None, "eth").is_empty() && entries(Some(&a), "soxl").is_empty());
+    }
 
     /// 지금 화면의 실제 함수로 만든 정답지(compare/acct_js.mjs → fixture/acct_js.json · 같은 입력 acct_in.json)
     #[test]
