@@ -54,7 +54,10 @@ fn liqmap_endpoints_match_original() {
     for c in cases {
         st.lock().unwrap().1.clear();
         let path = c["path"].as_str().unwrap();
-        let g = request(addr, "GET", path, &[]);
+        let mut g = request(addr, "GET", path, &[]);
+        // 12-11 levels_history(층 계단)는 원본에 없던 칸 -- 빼고 대조한다
+        let t = String::from_utf8_lossy(&g.body).to_string();
+        if let (Some(i), Some(j)) = (t.find("\"levels_history\""), t.find("\"tier_profile\"")) { g.body = format!("{}{}", &t[..i], &t[j..]).into_bytes(); }
         let sent: Vec<Value> = st.lock().unwrap().1.iter().map(|s| Value::from(s.as_str())).collect();
         if g.status as u64 != c["status"].as_u64().unwrap() || g.body != c["body"].as_str().unwrap().as_bytes() || sent != *c["sent"].as_array().unwrap() {
             let (a, b) = (String::from_utf8_lossy(&g.body).to_string(), c["body"].as_str().unwrap().to_string());
