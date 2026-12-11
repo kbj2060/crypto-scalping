@@ -110,6 +110,7 @@ impl St {
         self.light = s["dashTheme"].as_str() == Some("light");
         self.fp_wide = s["fpWide"].as_str() == Some("1"); // 4121
         self.fp_side = s["fpSide"].as_str() == Some("1"); // 4092
+        crate::brk::set(s["fpBrk"].as_str() != Some("0")); // 12-11 층 계단(처음 = 켬)
         self.seen = s["ncSeenAt"].as_str().and_then(|t| t.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
     }
 
