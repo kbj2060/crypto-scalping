@@ -1,9 +1,8 @@
-//! 층 계단(12-11 사용자 «지지선이 어떻게 돌파되면서 상승/하락했는지» · 시안 2 카드 + 시안 3 층 결합 · 카드 머리 단추로 켬/끔): 지지 ↔ 저항 사이 = 층 하나,
-//!   종가가 바닥을 깨면 빨간 아래층·천장을 뚫으면 초록 위층(뚫린 선 = 다음 층의 천장·바닥) + 바뀐 자리 카드(체결·청산·미결제·그 뒤 결과). 읽기용 -- 다음 방향 신호 아님(레벨 돌파 검정 불통과).
+//! 층 계단(12-11 사용자 «지지선이 어떻게 돌파되면서 상승/하락했는지» · 시안 3 · 카드 머리 단추로 켬/끔): 지지 ↔ 저항 사이 = 층 하나,
+//!   종가가 바닥을 깨면 빨간 아래층·천장을 뚫으면 초록 위층(뚫린 선 = 다음 층의 천장·바닥) + 바뀐 자리 라벨(뚫린 값 · 깨짐/뚫음). 읽기용 -- 다음 방향 신호 아님(레벨 돌파 검정 불통과).
 //! 선 = 앞뒤 K 봉 꼭지(K 봉 뒤 확정 → 다시 안 그린다 · 그 전 봉에는 안 쓴다) · 깨짐 = 닫힌 봉 종가가 0.05% 너머 · 형성 중 봉으로는 안 바꾼다.
-use crate::data::{Candle, LiqBar, fmt_qty, to_fixed};
+use crate::data::{Candle, to_fixed};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim, Scene};
-use crate::lane::Row;
 
 thread_local! { static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) }; }
 pub fn on() -> bool { ON.with(|s| s.get()) }
@@ -100,7 +99,7 @@ impl D<'_> {
     #[allow(clippy::too_many_arguments)]
     fn text(&mut self, x: f64, y: f64, s: &str, size: f64, wt: u16, c: Col, anchor: Anchor, halo: bool) { self.v.push(Prim::Text { x, y, s: s.into(), size, wt, c, a: 1.0, anchor, halo, clip: Clip::Plot }); }
     fn tri(&mut self, x: f64, y: f64, down: bool, c: Col) { let s = if down { 1.0 } else { -1.0 }; self.v.push(Prim::Fill { pts: vec![[x - 9.0, y - s * 6.3], [x + 9.0, y - s * 6.3], [x, y + s * 7.2]], c, a: 1.0, clip: Clip::Plot }); }
-    /// 상자 [x0, y0, x1, y1] 가 이미 놓은 글·카드에 안 닿나
+    /// 상자 [x0, y0, x1, y1] 가 이미 놓은 글에 안 닿나
     fn free(&self, b: [f64; 4], gap: f64) -> bool { !self.used.iter().any(|u| b[0] < u[2] + gap && b[2] > u[0] - gap && b[1] < u[3] + gap && b[3] > u[1] - gap) }
     /// 깨진 자리(bx, y) 가까이 봉·다른 글과 안 겹치는 자리에 알약
     fn pill(&mut self, bx: f64, y: f64, s: &str, c: Col, up: bool) {
@@ -121,60 +120,9 @@ impl D<'_> {
         self.rect([b[0], b[1], w, 20.0], c, 1.0, 5.0);
         self.text(cx, cy + 4.3, s, 12.0, 700, Col::OnFill, Anchor::Middle, false);
     }
-    /// 작은 카드: 누가 밀었나(체결·청산·미결제 -- 막대 자 = 화면 안 최대) + 그 층이 어떻게 됐나. 빈 자리가 없으면 false
-    /// ponytail: 자리는 장마다 다시 고른다(형성 중 봉이 길어지면 카드가 옮겨 앉을 수 있다) -- 거슬리면 봉이 닫힐 때만 다시 고르기
-    fn card(&mut self, q: &Step, lane: &[Option<Row>], liq: &[Option<LiqBar>], dp: usize, m: usize) -> bool {
-        let (w, h) = (178.0, 96.0);
-        let (bx, y) = (self.x(q.i), self.y(q.p));
-        let mut best: Option<(f64, f64, f64, bool)> = None;
-        for k in 0..120 {
-            let x = self.g.ml + 6.0 + k as f64 * (self.g.cw - w - 12.0) / 119.0;
-            let mut far = [f64::INFINITY, f64::NEG_INFINITY];
-            for i in self.s0..self.s0 + self.n { let z = self.x(i); if z > x - 20.0 && z < x + w + 20.0 { far[0] = far[0].min(self.y(self.c[i].high)); far[1] = far[1].max(self.y(self.c[i].low)); } }
-            for (up, yy) in [(true, far[0] - 30.0 - h), (false, far[1] + 60.0)] {
-                if !(yy >= self.g.mt + 50.0 && yy + h <= self.g.pb_price() - 4.0 && self.free([x, yy, x + w, yy + h], 8.0)) { continue; }
-                let cost = (x + w / 2.0 - bx).abs() + (if up { yy + h } else { yy } - y).abs() + if up == (q.dir > 0) { 0.0 } else { 40.0 }; // 깨진 쪽 먼저
-                if cost <= 420.0 && best.is_none_or(|b| cost < b.0) { best = Some((cost, x, yy, up)); }
-            }
-        }
-        let Some((_, x0, y0, up)) = best else { return false };
-        self.used.push([x0, y0, x0 + w, y0 + h]);
-        let edge = if q.fake(m) { Col::Muted } else { q.col() };
-        self.line(vec![[bx, y], [bx.clamp(x0 + 14.0, x0 + w - 14.0), if up { y0 + h } else { y0 }]], edge, 0.7, 1.0, None);
-        self.tri(bx, y, q.dir < 0, q.col());
-        self.rect([x0, y0, w, h], Col::ChartBg, 0.95, 6.0);
-        self.v.push(Prim::StrokeRect { x: x0 + 0.5, y: y0 + 0.5, w: w - 1.0, h: h - 1.0, c: edge, a: 0.6, lw: 1.0, clip: Clip::Plot });
-        self.text(x0 + 9.0, y0 + 17.0, &q.name(dp), 12.5, 700, q.col(), Anchor::Start, false);
-        let sgn = |v: f64| if v >= 0.0 { "+" } else { "−" };
-        let gone = (q.far / q.p - 1.0) * 100.0;
-        self.text(x0 + w - 9.0, y0 + 17.0, &format!("{}{}%", sgn(gone), to_fixed(gone.abs(), 2)), 12.5, 700, Col::Ink, Anchor::End, false);
-        let row = lane.get(q.i - self.s0).and_then(Option::as_ref);
-        let (d, oi) = (row.map(|r| r.delta), row.and_then(|r| r.oi));
-        let usd = liq.get(q.i - self.s0).and_then(Option::as_ref).map(|l| if q.dir < 0 { l.long_usd } else { l.short_usd });
-        let top = |v: f64, it: &mut dyn Iterator<Item = f64>| v.abs() / it.fold(1e-9, f64::max);
-        let qty = |v: f64| if v == 0.0 { "0".into() } else { format!("{}{}", sgn(v), fmt_qty(v.abs())) };
-        let rows = [("체결", d.map(|v| (top(v, &mut lane.iter().flatten().map(|r| r.delta.abs())), qty(v))), if d.unwrap_or(0.0) >= 0.0 { Col::Good } else { Col::Bad }),
-                    (if q.dir < 0 { "롱 청산" } else { "숏 청산" }, usd.map(|v| (top(v, &mut liq.iter().flatten().map(|l| l.long_usd.max(l.short_usd))), crate::hover::usd(v))), q.col()),
-                    ("미결제", oi.map(|v| (top(v, &mut lane.iter().flatten().filter_map(|r| r.oi).map(f64::abs)), qty(v))), Col::Amber)];
-        for (k, (s, v, c)) in rows.into_iter().enumerate() {
-            let yy = y0 + 26.0 + k as f64 * 15.5;
-            self.text(x0 + 9.0, yy + 9.5, s, 11.0, 400, Col::Muted, Anchor::Start, false);
-            self.rect([x0 + 55.0, yy + 2.5, 60.0, 6.0], Col::Lift, 0.08, 0.0);
-            if let Some((r, _)) = v { self.rect([x0 + 55.0, yy + 2.5, (60.0 * r.min(1.0)).max(1.0), 6.0], c, 0.9, 0.0); }
-            self.text(x0 + w - 9.0, yy + 9.5, v.as_ref().map_or("자료 없음", |v| &v.1), 11.0, 700, Col::Text, Anchor::End, false);
-        }
-        let res = match q.next {
-            Some((n, _)) if q.fake(m) => format!("{}분 만에 되돌아옴", (n - q.i) * m),
-            Some((n, dir)) => format!("{}분 뒤 {} {}", (n - q.i) * m, if dir == q.dir { "한 층 더" } else { "다시" }, if dir < 0 { "↓" } else { "↑" }),
-            None => format!("{}분째 유지", (self.c.len() - 1 - q.i) * m),
-        };
-        let who = d.map_or(String::new(), |d| format!("{} · ", crate::lane::qname(d, oi)));
-        self.text(x0 + 9.0, y0 + h - 9.0, &format!("{who}{res}"), 11.0, 700, Col::Ink, Anchor::Start, false);
-        true
-    }
 }
 
-/// 장면에 얹는다: 층 바탕 = 캔들 뒤 · 세모·카드 = 맨 위. full = 이 tf 봉 전체 · k = 5분 묶음 수
+/// 장면에 얹는다: 층 바탕 = 캔들 뒤 · 세모·라벨 = 맨 위. full = 이 tf 봉 전체 · k = 5분 묶음 수
 pub fn add(sc: &mut Scene, full: &[Candle], k: i64, m: &dyn Fn(&str, f64, u16) -> f64) {
     let Some(s0) = sc.candles.first().and_then(|a| full.iter().position(|c| c.time == a.time)) else { return };
     let n = sc.candles.len().min(full.len() - s0);
@@ -199,15 +147,14 @@ pub fn add(sc: &mut Scene, full: &[Candle], k: i64, m: &dyn Fn(&str, f64, u16) -
         if f.lo.is_some() { bg.line(vec![[x0, yl], [x1, yl]], Col::Good, 0.9, 2.0, dash); }
         if f.hi.is_some() { bg.line(vec![[x0, yh], [x1, yh]], Col::Bad, 0.9, 2.0, dash); }
     }
-    // 카드 = 가장 최근 층 + 많이 간 층, 넷까지 · 나머지는 알약(바뀐 자리가 여덟 넘게 보이면 세모만)
+    // 라벨 = 가장 최근 층 + 많이 간 층부터 여덟까지(빈 자리가 있을 때) · 나머지는 세모만
     let mut vis: Vec<&Step> = st.iter().filter(|q| top.vis(q.i)).collect();
     let (dn, up) = (vis.iter().filter(|q| q.dir < 0).count(), vis.iter().filter(|q| q.dir > 0).count());
     let newest = vis.last().map(|q| q.i);
     vis.sort_by(|a, b| (newest == Some(b.i)).cmp(&(newest == Some(a.i))).then(b.gone().total_cmp(&a.gone())));
     for (j, q) in vis.iter().enumerate() {
-        if j < 4 && q.gone() >= 0.002 && top.card(q, &sc.lane, &sc.liq, sc.dp, mins) { continue; }
         top.tri(top.x(q.i), top.y(q.p), q.dir < 0, q.col());
-        if vis.len() <= 8 { top.pill(top.x(q.i), top.y(q.p), &q.name(sc.dp), if q.fake(mins) { Col::Muted } else { q.col() }, q.dir < 0); }
+        if j < 8 { top.pill(top.x(q.i), top.y(q.p), &q.name(sc.dp), q.col(), q.dir < 0); }
     }
     top.text(top.r() - 12.0, top.g.pb_price() - 44.0, &format!("이 화면: 아래로 {dn}층 · 위로 {up}층"), 13.0, 700, Col::Ink, Anchor::End, true);
     let (bg, top) = (bg.v, top.v);
