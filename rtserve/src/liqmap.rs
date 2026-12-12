@@ -291,6 +291,20 @@ pub fn liq_oi_usd(root: &Path, sym: &str, cp: f64, now: f64) -> Option<f64> {
     Some(coins * cp)
 }
 
+/// 정각마다 «그때 화면에 있던» 지지·저항(2026-12-11 rtui 층 계단): 그 정각까지 닫힌 1시간봉 24개로 같은 계산 → 뒤 봉이 와도 안 바뀐다. 창 24시간의 5분봉이 다 있는 정각만(약 14개).
+/// heatmap_bins = rtui sr_live 가 셋이 모자랄 때 채우는 칸(5% 이상 · 가까운 것)만.
+pub fn levels_history(h: &Win, m: &Win) -> V {
+    let Some(&m0) = m.t.first() else { return json!([]) };
+    V::Array((LOOKBACK_H..=h.t.len()).filter(|&e| h.t[e - LOOKBACK_H] >= m0).filter_map(|e| {
+        let (w, cp) = (slice(h, e - LOOKBACK_H, e), h.c[e - 1]);
+        let mut p = spliced_levels(&w, cp, m);
+        if p["warmed_up"] != true { return None; }
+        p["heatmap_bins"].as_array_mut()?.retain(|b| b["weight_pct"].as_f64().is_some_and(|x| x >= 0.05) && b["price"].as_f64().is_some_and(|x| (x / cp - 1.0).abs() <= 0.08));
+        p["levels_known_until"] = json!(iso_s(h.t[e - 1] + 3600));
+        Some(p)
+    }).collect())
+}
+
 fn produce_map(cfg: &Config, asset: &str) -> R<V> {
     let sym = format!("{}USDT", asset.to_uppercase());
     let df = liq_klines(cfg, &sym, "1h", FETCH_1H, false)?;
@@ -321,6 +335,7 @@ fn produce_map(cfg: &Config, asset: &str) -> R<V> {
     if let Some(&t) = h.t.last() {
         o.insert("levels_price".into(), json!(cp));
         o.insert("levels_known_until".into(), json!(iso_s(t + 3600)));
+        o.insert("levels_history".into(), levels_history(&h, &m));
     }
     o.insert("tier_profile".into(), tp);
     o.insert("generated_at".into(), json!(now_iso(cfg)));
@@ -383,5 +398,25 @@ fn api_liquidation_tiers(cfg: &Config, req: &Req) -> Resp {
         Ok(v) => Resp::json(&v),
         Err(PyErr(m)) if m.starts_with("HTTPBadGateway") => bad_gateway(json!({"error": REASON})),
         Err(PyErr(m)) => uncaught(&m),
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    #[test]
+    fn levels_history_is_frozen_and_ends_with_now() { // 마지막 칸 = 지금 지도 · 5분봉·1시간봉이 더 와도 지난 칸은 그대로
+        let px = |t: i64| 100.0 + (t as f64 / 3600.0 * 0.31).sin() * 2.0 + (t as f64 / 3600.0 * 0.07).sin() * 4.0;
+        let bars = |step: i64, n: i64| { let t: Vec<i64> = (0..n).map(|i| i * step).collect();
+            Win { h: t.iter().map(|&x| px(x) + 0.3).collect(), l: t.iter().map(|&x| px(x) - 0.3).collect(), c: t.iter().map(|&x| px(x)).collect(), v: t.iter().map(|&x| 10.0 + (x % 7000) as f64).collect(), t } };
+        let (h, m) = (bars(3600, 48), bars(300, 48 * 12));
+        let all = levels_history(&h, &m);
+        let a = all.as_array().unwrap();
+        assert_eq!(a.len(), 25);
+        let now = spliced_levels(&slice(&h, 24, 48), h.c[47], &m);
+        assert_eq!((&a[24]["support_levels"], &a[24]["resistance_levels"]), (&now["support_levels"], &now["resistance_levels"]));
+        assert!(a.iter().all(|x| !x["support_levels"].as_array().unwrap().is_empty()));
+        let cut = levels_history(&slice(&h, 0, 40), &slice(&m, 0, 40 * 12));
+        assert_eq!(cut.as_array().unwrap()[..], a[..17]);
     }
 }
