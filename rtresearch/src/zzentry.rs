@@ -418,6 +418,7 @@ pub fn run_cli(a: &[String]) {
         Some("flowml") => flowml(&a[1..]),
         Some("dir4h") => dir4h(&a[1..]),
         Some("macroml") => macroml(&a[1..]),
+        Some("macrocheck") => macrocheck(&a[1..]),
         Some("rev4h") => rev4h(&a[1..]),
         Some("sr1") => sr1(&a[1..]),
         Some("srflow") => srflow(&a[1..]),
@@ -2429,12 +2430,44 @@ fn load_mac(path: &str) -> Vec<(i64, f64)> {
 /// 시각 t 에 알려진 마지막 종가(없으면 NaN)
 fn mac_at(m: &[(i64, f64)], t: i64) -> f64 { let k = m.partition_point(|v| v.0 <= t); if k == 0 { f64::NAN } else { m[k - 1].1 } }
 /// 봉 마감 시각(열림 + 5분)에 알려진 매크로 20열(종목마다 4시간·24시간 로그 수익) · lag = 위약 밀기(0 = 실제)
-fn mac_feats(mac: &[Vec<(i64, f64)>], ts: &[i64], lag: i64) -> Vec<[f64; 20]> {
+/// wins[j] = 종목 j 의 월물 교체 구간 -- 그 안이면 두 열 NaN(12-13 자료 검증: 야후 연속 선물이 교체 때 0.6~4.8% 튐)
+fn mac_feats(mac: &[Vec<(i64, f64)>], wins: &[Vec<(i64, i64)>], ts: &[i64], lag: i64) -> Vec<[f64; 20]> {
     ts.iter().map(|&t0| {
         let t = t0 + M5 - lag;
         let mut r = [f64::NAN; 20];
-        for (j, m) in mac.iter().enumerate() { let c = mac_at(m, t); r[2 * j] = (c / mac_at(m, t - 4 * HOUR)).ln(); r[2 * j + 1] = (c / mac_at(m, t - DAY)).ln() }
+        for (j, m) in mac.iter().enumerate() {
+            if wins[j].iter().any(|w| t > w.0 && t <= w.1) { continue }
+            let c = mac_at(m, t); r[2 * j] = (c / mac_at(m, t - 4 * HOUR)).ln(); r[2 * j + 1] = (c / mac_at(m, t - DAY)).ln()
+        }
         r
+    }).collect()
+}
+fn rawpairs(p: &str) -> Vec<(i64, f64)> { std::fs::read_to_string(p).unwrap().lines().map(|l| { let mut x = l.split(' '); (x.next().unwrap().parse().unwrap(), x.next().unwrap().parse().unwrap()) }).collect() }
+/// ETF 1시간봉 끝: 다음 봉이 +1시간이면 +1시간, 아니면(그날 마지막 · 30분 봉) +30분 → (끝, 종가, 그날 마지막)
+fn etf_ends(e: &[(i64, f64)]) -> Vec<(i64, f64, bool)> { (0..e.len()).map(|k| { let full = k + 1 < e.len() && e[k + 1].0 - e[k].0 == HOUR; (e[k].0 + if full { HOUR } else { HOUR / 2 }, e[k].1, !full) }).collect() }
+/// 선물·짝 ETF 16시 ET 일간 로그 수익(선물 봉 시작 = 끝 − 1시간 + sh) → (ETF, 선물, 앞 날 끝, 이날 끝)
+fn daily_pair(mdir: &str, f: &str, etf: &str, sh: i64) -> (Vec<f64>, Vec<f64>, Vec<i64>, Vec<i64>) {
+    let fm: HashMap<i64, f64> = rawpairs(&format!("{mdir}/mac_{f}.txt")).into_iter().collect();
+    let e: Vec<(i64, f64)> = etf_ends(&rawpairs(&format!("{mdir}/etf_{etf}.txt"))).into_iter().filter(|v| v.2).map(|v| (v.0, v.1)).collect();
+    let mut o = (vec![], vec![], vec![], vec![]);
+    for k in 1..e.len() {
+        let (Some(a), Some(b)) = (fm.get(&(e[k - 1].0 - HOUR + sh)), fm.get(&(e[k].0 - HOUR + sh))) else { continue };
+        o.0.push((e[k].1 / e[k - 1].1).ln()); o.1.push((b / a).ln()); o.2.push(e[k - 1].0); o.3.push(e[k].0);
+    }
+    o
+}
+const ROLL_PAIR: [(&str, &str); 5] = [("NQ", "QQQ"), ("ES", "SPY"), ("GC", "GLD"), ("SI", "SLV"), ("CL", "USO")];
+/// 월물 교체 구간: 선물 − 기울기·ETF 일간 잔차가 6 MAD 넘고 40bp 이상인 날 → (앞 날 16시, 이날 16시 + 24시간] (24시간 수익 창까지 덮음)
+/// ponytail: 교체 시각을 정확히 못 집어 하루+24시간을 통째로 가림 · ETF 휴장일 교체는 다음 날 잔차로 잡힘 -- 정확히 하려면 월물별 원자료(유료)
+fn roll_wins(mdir: &str) -> Vec<Vec<(i64, i64)>> {
+    MAC.iter().map(|m| {
+        let Some(&(_, etf)) = ROLL_PAIR.iter().find(|p| p.0 == *m) else { return vec![] };
+        let (x, y, e0, e1) = daily_pair(mdir, m, etf, 0);
+        let beta = { let (mx, my) = (mean(&x), mean(&y)); x.iter().zip(&y).map(|(a, b)| (a - mx) * (b - my)).sum::<f64>() / x.iter().map(|a| (a - mx).powi(2)).sum::<f64>() };
+        let res: Vec<f64> = (0..x.len()).map(|i| (y[i] - beta * x[i]) * 1e4).collect();
+        let med = median(&res);
+        let mad = median(&res.iter().map(|v| (v - med).abs()).collect::<Vec<_>>()) * 1.4826;
+        (0..res.len()).filter(|&i| (res[i] - med).abs() > 6.0 * mad && res[i].abs() >= 40.0).map(|i| (e0[i], e1[i] + DAY)).collect()
     }).collect()
 }
 /// 짝 IC 차 IC(pb,y) − IC(pa,y) · 같은 날 블록을 함께 재표집 → (차, 10% 하한, 90% 상한, p(≤0)) -- 행은 날 순서
@@ -2463,6 +2496,7 @@ fn macroml(a: &[String]) {
     let (dir, mdir) = (&a[0], &a[1]);
     let mut rng = Rng(0x5be0cd19137e2179);
     let mac: Vec<Vec<(i64, f64)>> = MAC.iter().map(|m| load_mac(&format!("{mdir}/mac_{m}.txt"))).collect();
+    let wins = roll_wins(mdir);
     let fls: HashMap<&str, Fl> = SYM5.iter().map(|&s| (s, fl_of(load(&format!("{dir}/b5_{s}.txt"))))).collect();
     let mut md = String::from("# 4시간 방향 ML + 매크로 10종 — 있음 vs 없음 (사전등록 docs/prereg/macro_ml_dir4h_20261212.md)\n\n");
     // 시각 트립와이어: 야후 NQ·ES 1시간 수익 ↔ 바이낸스 QQQ·SPY 같은 시간(밀기 −1·0·+1시간) -- 0 이 최대가 아니면 중단
@@ -2502,7 +2536,7 @@ fn macroml(a: &[String]) {
         let y = |t: usize| s.c[t + 48] / s.c[t] - 1.0;
         let tt: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && ok(t)).collect();
         let mk = |lag: i64| -> Vec<[f64; NX]> {
-            let m = mac_feats(&mac, &s.t, lag);
+            let m = mac_feats(&mac, &wins, &s.t, lag);
             (0..n).map(|t| { let mut r = [0.0; NX]; r[..N4].copy_from_slice(&base[t]); r[N4..].copy_from_slice(&m[t]); r }).collect()
         };
         let real = mk(0);
@@ -2595,6 +2629,89 @@ fn macroml(a: &[String]) {
         if power >= 2 { "충분" } else { "부족" },
         t[0], t[1], t[2], t[5], t[6], t[7], if t1 { "**엄격 통과**" } else { "✗" }).unwrap();
     std::fs::write(format!("{dir}/macroml.md"), &md).unwrap();
+    println!("{md}");
+}
+
+/// macrocheck <b5 폴더> <매크로 폴더> -- macroml 전 자료 검증(사용자 «나스닥·S&P 는 바이낸스 데이터라 정확하지 않을 것 · 데이터 먼저 검증»)
+/// A 바이낸스 주식 선물(QQQ·SPY·SOXL USDT) ↔ 실제 ETF(야후 1시간봉, 정규장) · B 야후 연속 선물 ↔ 짝 ETF 16시 마감 일간 · C 빈 시간·중복·튀기
+fn macrocheck(a: &[String]) {
+    let (dir, mdir) = (&a[0], &a[1]);
+    let raw = rawpairs;
+    let ds = |ms: i64| { let (y, m, d) = rtbase::civil_from_days(ms.div_euclid(DAY)); format!("{y}-{m:02}-{d:02}") };
+    let q = |v: &mut Vec<f64>, p: f64| -> f64 { if v.is_empty() { return f64::NAN } v.sort_by(f64::total_cmp); v[((v.len() - 1) as f64 * p).round() as usize] };
+    let pear = |x: &[f64], y: &[f64]| { let (mx, my) = (mean(x), mean(y)); let (mut a, mut b, mut c) = (0.0, 0.0, 0.0); for i in 0..x.len() { a += (x[i] - mx) * (y[i] - my); b += (x[i] - mx).powi(2); c += (y[i] - my).powi(2) } (a / (b * c).sqrt(), a / c) };
+    // ETF 봉 끝: 다음 봉이 +1시간이면 +1시간, 아니면(그날 마지막 · 30분 봉) +30분
+    let ends = etf_ends;
+    let mut md = String::from("# macroml 자료 검증 (2026-12-12)\n\n## A. 바이낸스 주식 선물 ↔ 실제 ETF (야후 1시간봉 · 정규장)\n\n| 종목 | 비교 봉 | 가격 차 중앙 [5%, 95%] bp | \\|차\\| 99% · >50bp · >100bp | 시간 수익 상관 · 기울기 · 차이 σ bp | 밤사이(16시→다음 날 10:30) 상관 · 차이 σ bp | 5분봉 빠짐 · 거래량 0 정규장 / 장외 |\n|---|---|---|---|---|---|---|\n");
+    let mut monthly = String::new();
+    for (sym, etf) in [("QQQUSDT", "QQQ"), ("SPYUSDT", "SPY"), ("SOXLUSDT", "SOXL")] {
+        let s = load(&format!("{dir}/b5_{sym}.txt"));
+        let px = |x: i64| { let k = s.t.partition_point(|v| *v < x - M5); if k < s.t.len() && s.t[k] == x - M5 { s.c[k] } else { f64::NAN } };
+        let e = ends(&raw(&format!("{mdir}/etf_{etf}.txt")));
+        let (mut dev, mut by_m): (Vec<f64>, BTreeMap<String, Vec<f64>>) = (vec![], BTreeMap::new());
+        let (mut re, mut rb, mut oe, mut ob) = (vec![], vec![], vec![], vec![]);
+        for k in 0..e.len() {
+            let b = px(e[k].0);
+            if !b.is_finite() { continue }
+            let d = (b / e[k].1 - 1.0) * 1e4;
+            dev.push(d);
+            by_m.entry(ds(e[k].0)[..7].to_string()).or_default().push(d);
+            if k == 0 { continue }
+            let b0 = px(e[k - 1].0);
+            if !b0.is_finite() { continue }
+            let (x, y) = ((e[k].1 / e[k - 1].1).ln(), (b / b0).ln());
+            if e[k].0 - e[k - 1].0 == HOUR { re.push(x); rb.push(y) } else if e[k - 1].2 && e[k].0 - e[k - 1].0 < 4 * DAY { oe.push(x); ob.push(y) }
+        }
+        let mut ad: Vec<f64> = dev.iter().map(|v| v.abs()).collect();
+        let (c1, b1) = pear(&rb, &re);
+        let (c2, _) = pear(&ob, &oe);
+        let sdd = |x: &[f64], y: &[f64]| { let d: Vec<f64> = x.iter().zip(y).map(|(a, b)| (a - b) * 1e4).collect(); let m = mean(&d); (d.iter().map(|v| (v - m).powi(2)).sum::<f64>() / d.len() as f64).sqrt() };
+        // 빠진 5분봉 · 거래량 0 (정규장 = ETF 봉 구간 안)
+        let miss: i64 = s.t.windows(2).map(|w| (w[1] - w[0]) / M5 - 1).sum();
+        let rth = |t: i64| { let k = e.partition_point(|v| v.0 <= t); k < e.len() && t >= e[k].0 - if e[k].2 { HOUR / 2 } else { HOUR } };
+        let (mut z, mut zn) = ([0.0; 2], [0.0; 2]);
+        for i in 0..s.t.len() { let r = if rth(s.t[i]) { 0 } else { 1 }; zn[r] += 1.0; if s.v[i] == 0.0 { z[r] += 1.0 } }
+        let (mut d1, mut d2) = (dev.clone(), dev.clone());
+        writeln!(md, "| {sym}↔{etf} | {} ({} ~ {}) | {:+.1} [{:+.1}, {:+.1}] | {:.0} · {} · {} | {c1:.3} · {b1:.2} · {:.1} ({}) | {c2:.3} · {:.1} ({}) | {miss} · {:.1}% / {:.1}% |",
+            dev.len(), ds(s.t[0]), ds(*s.t.last().unwrap()), q(&mut d1, 0.5), q(&mut d2, 0.05), q(&mut dev.clone(), 0.95), q(&mut ad, 0.99), ad.iter().filter(|v| **v > 50.0).count(), ad.iter().filter(|v| **v > 100.0).count(),
+            sdd(&rb, &re), re.len(), sdd(&ob, &oe), oe.len(), 100.0 * z[0] / zn[0], 100.0 * z[1] / zn[1]).unwrap();
+        writeln!(monthly, "- {sym} 달별 가격 차 중앙(bp): {}", by_m.iter_mut().map(|(m, v)| format!("{} {:+.0}", &m[2..], q(v, 0.5))).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md.push_str(&monthly);
+    // B. 야후 연속 선물 ↔ 짝 ETF: ETF 그날 마지막 봉 끝(16시 ET) 기준 일간 수익 · 선물 봉 시작 = 끝 − 1시간 (+ 밀기 ±1시간 = 시각 검사)
+    md.push_str("\n## B. 야후 연속 선물 ↔ 짝 ETF (16시 ET 일간 수익)\n\n| 선물↔ETF | 일수 | 상관 밀기 −1h · 0 · +1h | 기울기 | 잔차 σ bp | 잔차 튐(>6 MAD) 날짜 · bp |\n|---|---|---|---|---|---|\n");
+    for (f, etf) in [("NQ", "QQQ"), ("ES", "SPY"), ("GC", "GLD"), ("SI", "SLV"), ("CL", "USO"), ("ZN", "IEF"), ("DXY", "UUP")] {
+        let cs: Vec<f64> = [-HOUR, 0, HOUR].iter().map(|&sh| { let (x, y, _, _) = daily_pair(mdir, f, etf, sh); pear(&y, &x).0 }).collect();
+        let (x, y, _, dd) = daily_pair(mdir, f, etf, 0);
+        let (_, beta) = pear(&y, &x);
+        let res: Vec<f64> = (0..x.len()).map(|i| (y[i] - beta * x[i]) * 1e4).collect();
+        let med = median(&res);
+        let mad = median(&res.iter().map(|v| (v - med).abs()).collect::<Vec<_>>()) * 1.4826;
+        let out: Vec<String> = (0..res.len()).filter(|&i| (res[i] - med).abs() > 6.0 * mad).map(|i| format!("{} {:+.0}", &ds(dd[i])[2..], res[i])).collect();
+        let sd = (res.iter().map(|v| (v - mean(&res)).powi(2)).sum::<f64>() / res.len() as f64).sqrt();
+        writeln!(md, "| {f}↔{etf} | {} | {:.3} · **{:.3}** · {:.3} | {beta:.2} | {sd:.0} | {} |", x.len(), cs[0], cs[1], cs[2], if out.is_empty() { "없음".to_string() } else { out.join(" · ") }).unwrap();
+    }
+    let wins = roll_wins(mdir);
+    md.push_str("\n월물 교체로 가린 구간(macroml 매크로 열 NaN): ");
+    md.push_str(&MAC.iter().zip(&wins).filter(|(_, w)| !w.is_empty()).map(|(m, w)| format!("{m} {}번 · {:.1}% 시간 ({})", w.len(), 100.0 * w.iter().map(|v| (v.1 - v.0) as f64).sum::<f64>() / (730.0 * DAY as f64), w.iter().map(|v| ds(v.1 - DAY)[2..].to_string()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join(" / "));
+    md.push('\n');
+    // C. 1시간봉 빈 시간(2시간 초과 · 48시간 미만 = 주말 아닌 구멍) · 중복 · 0 이하 · 시간 수익 튐(>10 × 중앙 |수익|)
+    md.push_str("\n## C. 야후 1시간봉 자체 점검\n\n| 종목 | 봉 | 처음 ~ 끝 | 중복·역순 · 0 이하 | 평일 구멍(2~48시간) 수 · 큰 것 | 시간 수익 튐(>10×중앙) 날짜 · bp |\n|---|---|---|---|---|---|\n");
+    for f in MAC {
+        let m = raw(&format!("{mdir}/mac_{f}.txt"));
+        let bad = m.windows(2).filter(|w| w[1].0 <= w[0].0).count();
+        let nonpos = m.iter().filter(|v| v.1 <= 0.0).count();
+        let mut gaps: Vec<(i64, i64)> = m.windows(2).map(|w| (w[1].0 - w[0].0, w[0].0)).filter(|g| g.0 > 2 * HOUR && g.0 < 48 * HOUR).collect();
+        gaps.sort_by(|a, b| b.0.cmp(&a.0));
+        let r: Vec<(f64, i64)> = m.windows(2).filter(|w| w[1].0 - w[0].0 <= 2 * HOUR).map(|w| ((w[1].1 / w[0].1).ln() * 1e4, w[1].0)).collect();
+        let mr = median(&r.iter().map(|v| v.0.abs()).collect::<Vec<_>>());
+        let mut jumps: Vec<&(f64, i64)> = r.iter().filter(|v| v.0.abs() > 10.0 * mr).collect();
+        jumps.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+        writeln!(md, "| {f} | {} | {} ~ {} | {bad} · {nonpos} | {} · {} | {} ({}개) |", m.len(), ds(m[0].0), ds(m.last().unwrap().0),
+            gaps.len(), gaps.iter().take(3).map(|g| format!("{} {}h", &ds(g.1)[2..], g.0 / HOUR)).collect::<Vec<_>>().join(" · "),
+            jumps.iter().take(4).map(|v| format!("{} {:+.0}", &ds(v.1)[2..], v.0)).collect::<Vec<_>>().join(" · "), jumps.len()).unwrap();
+    }
+    std::fs::write(format!("{mdir}/macrocheck.md"), &md).unwrap();
     println!("{md}");
 }
 
