@@ -417,6 +417,7 @@ pub fn run_cli(a: &[String]) {
         Some("radar") => radar(&a[1..]),
         Some("flowml") => flowml(&a[1..]),
         Some("dir4h") => dir4h(&a[1..]),
+        Some("macroml") => macroml(&a[1..]),
         Some("rev4h") => rev4h(&a[1..]),
         Some("sr1") => sr1(&a[1..]),
         Some("srflow") => srflow(&a[1..]),
@@ -2413,6 +2414,187 @@ fn dir4h(a: &[String]) {
         e[11], b[11], if trade_cand { "○ 후보" } else { "✗" }).unwrap();
     mflush();
     std::fs::write(format!("{dir}/zzentry_dir4h.md"), &md).unwrap();
+    println!("{md}");
+}
+
+// ── macroml: dir4h 24피쳐 + 매크로 10종 1시간봉 20피쳐 증분 (docs/prereg/macro_ml_dir4h_20261212.md) ──
+const MAC: [&str; 10] = ["GC", "SI", "CL", "NQ", "ES", "VIX", "DXY", "ZN", "JPY", "KRW"];
+const NX: usize = N4 + 20;
+const HOUR: i64 = 3_600_000;
+
+/// 야후 1시간봉 «시작 ms 종가» → (쓸 수 있는 시각 = 시작 + 1시간 + 15분, 종가) -- 15분 = 실시간 지연 여유
+fn load_mac(path: &str) -> Vec<(i64, f64)> {
+    std::fs::read_to_string(path).unwrap().lines().map(|l| { let mut x = l.split(' '); (x.next().unwrap().parse::<i64>().unwrap() + HOUR + 900_000, x.next().unwrap().parse().unwrap()) }).collect()
+}
+/// 시각 t 에 알려진 마지막 종가(없으면 NaN)
+fn mac_at(m: &[(i64, f64)], t: i64) -> f64 { let k = m.partition_point(|v| v.0 <= t); if k == 0 { f64::NAN } else { m[k - 1].1 } }
+/// 봉 마감 시각(열림 + 5분)에 알려진 매크로 20열(종목마다 4시간·24시간 로그 수익) · lag = 위약 밀기(0 = 실제)
+fn mac_feats(mac: &[Vec<(i64, f64)>], ts: &[i64], lag: i64) -> Vec<[f64; 20]> {
+    ts.iter().map(|&t0| {
+        let t = t0 + M5 - lag;
+        let mut r = [f64::NAN; 20];
+        for (j, m) in mac.iter().enumerate() { let c = mac_at(m, t); r[2 * j] = (c / mac_at(m, t - 4 * HOUR)).ln(); r[2 * j + 1] = (c / mac_at(m, t - DAY)).ln() }
+        r
+    }).collect()
+}
+/// 짝 IC 차 IC(pb,y) − IC(pa,y) · 같은 날 블록을 함께 재표집 → (차, 10% 하한, 90% 상한, p(≤0)) -- 행은 날 순서
+fn dic_boot(rows: &[(i64, f64, f64, f64)], rng: &mut Rng) -> (f64, f64, f64, f64) {
+    use crate::optfree::ranks;
+    let col = |k: usize| ranks(&rows.iter().map(|r| [r.1, r.2, r.3][k]).collect::<Vec<_>>());
+    let (ra, rb, ry) = (col(0), col(1), col(2));
+    let mut by: Vec<[f64; 9]> = vec![];
+    let mut last = i64::MIN;
+    for (k, r) in rows.iter().enumerate() {
+        if r.0 != last { by.push([0.0; 9]); last = r.0 }
+        let (a, b, y) = (ra[k], rb[k], ry[k]);
+        for (j, v) in [1.0, a, b, y, a * a, b * b, y * y, a * y, b * y].iter().enumerate() { by.last_mut().unwrap()[j] += v }
+    }
+    let d = |s: &[f64; 9]| {
+        let c = |x: usize, xx: usize, xy: usize| (s[xy] - s[x] * s[3] / s[0]) / ((s[xx] - s[x] * s[x] / s[0]) * (s[6] - s[3] * s[3] / s[0])).sqrt();
+        c(2, 5, 8) - c(1, 4, 7)
+    };
+    let tot = by.iter().fold([0.0; 9], |mut a, b| { for j in 0..9 { a[j] += b[j] } a });
+    let mut st: Vec<f64> = (0..NB).map(|_| { let mut a = [0.0; 9]; for _ in 0..by.len() { let b = by[rng.next(by.len())]; for j in 0..9 { a[j] += b[j] } } d(&a) }).collect();
+    st.sort_by(f64::total_cmp);
+    (d(&tot), st[NB / 10], st[NB * 9 / 10], st.iter().filter(|x| **x <= 0.0).count() as f64 / NB as f64)
+}
+
+fn macroml(a: &[String]) {
+    let (dir, mdir) = (&a[0], &a[1]);
+    let mut rng = Rng(0x5be0cd19137e2179);
+    let mac: Vec<Vec<(i64, f64)>> = MAC.iter().map(|m| load_mac(&format!("{mdir}/mac_{m}.txt"))).collect();
+    let fls: HashMap<&str, Fl> = SYM5.iter().map(|&s| (s, fl_of(load(&format!("{dir}/b5_{s}.txt"))))).collect();
+    let mut md = String::from("# 4시간 방향 ML + 매크로 10종 — 있음 vs 없음 (사전등록 docs/prereg/macro_ml_dir4h_20261212.md)\n\n");
+    // 시각 트립와이어: 야후 NQ·ES 1시간 수익 ↔ 바이낸스 QQQ·SPY 같은 시간(밀기 −1·0·+1시간) -- 0 이 최대가 아니면 중단
+    for (mi, sym) in [(3usize, "QQQUSDT"), (4, "SPYUSDT")] {
+        let s = &fls[sym].s;
+        let px = |x: i64| { let k = s.t.partition_point(|v| *v < x - M5); if k < s.t.len() && s.t[k] == x - M5 { s.c[k] } else { f64::NAN } };
+        let m = &mac[mi];
+        let cs: Vec<f64> = [-HOUR, 0, HOUR].iter().map(|&lag| {
+            let (mut u, mut w) = (vec![], vec![]);
+            for k in 1..m.len() {
+                let st = m[k].0 - HOUR - 900_000;
+                if m[k].0 - m[k - 1].0 != HOUR || st < s.t[0] { continue }
+                let q = (px(st + HOUR + lag) / px(st + lag)).ln();
+                if q.is_finite() { u.push((m[k].1 / m[k - 1].1).ln()); w.push(q) }
+            }
+            spear(&u, &w)
+        }).collect();
+        writeln!(md, "- 시각 트립와이어 {} ↔ {sym}: 밀기 −1h {:+.3} · 0 {:+.3} · +1h {:+.3}", MAC[mi], cs[0], cs[1], cs[2]).unwrap();
+        assert!(cs[1] > cs[0] && cs[1] > cs[2], "매크로 시각 어긋남");
+    }
+    let months: Vec<(i64, i64, String)> = (0..17).map(|k| {
+        let (y, m) = (2025 + (7 + k) / 12, (7 + k) % 12 + 1);
+        let (y2, m2) = (2025 + (8 + k) / 12, (8 + k) % 12 + 1);
+        (day0(y, m, 1), if (y, m) == (2026, 12) { day0(2026, 12, 7) } else { day0(y2, m2, 1) }, format!("{y}-{m:02}"))
+    }).collect();
+    let plant_rho: f64 = std::env::var("ZZ_PLANT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.03);
+    let variants = ["A 없음(24)", "B 매크로(44)", "P28 위약 28일 밀기", "P56 위약 56일 밀기", "P84 위약 84일 밀기", "PL1 심은 신호", "PL2 심은 신호", "PL3 심은 신호"];
+    // 자산 → 변형별 (IC, ΔIC vs A (차, 하한, 상한, p), 매매 (평균, 2.5, 97.5, p, 건수, −롱, −숏, 무작위 분위))
+    let mut res: BTreeMap<&str, Vec<(f64, (f64, f64, f64, f64), [f64; 8])>> = BTreeMap::new();
+    for sym in SYM5 {
+        let (me, ot) = (&fls[sym], &fls[match sym { "ETHUSDT" => "BTCUSDT", "BTCUSDT" => "ETHUSDT", "QQQUSDT" => "SPYUSDT", _ => "QQQUSDT" }]);
+        let s = &me.s;
+        let n = s.c.len();
+        let base = feats4(me, ot);
+        let t0 = t0_of(sym);
+        let ok = |t: usize| t + 49 < n && s.c[t].is_finite() && s.c[t + 48].is_finite() && me.sd_r12[t].is_finite() && me.sd_r12[t] > 0.0;
+        let y = |t: usize| s.c[t + 48] / s.c[t] - 1.0;
+        let tt: Vec<usize> = (0..n).filter(|&t| t % 3 == 0 && ok(t)).collect();
+        let mk = |lag: i64| -> Vec<[f64; NX]> {
+            let m = mac_feats(&mac, &s.t, lag);
+            (0..n).map(|t| { let mut r = [0.0; NX]; r[..N4].copy_from_slice(&base[t]); r[N4..].copy_from_slice(&m[t]); r }).collect()
+        };
+        let real = mk(0);
+        // 매달 최근 1년 재학습 전진 -- dir4h 와 같은 식(깊이 3 · 나무 200 · 두 표적)
+        let wf = |x: &[[f64; NX]], nf: usize| -> (Vec<(usize, f64)>, Vec<(usize, f64)>) {
+            let fs: Vec<usize> = (0..nf).collect();
+            let (mut oos, mut dec) = (vec![], vec![]);
+            for (m0, m1, _) in &months {
+                if *m0 - t0 < 60 * DAY { continue }
+                let tr: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= t0.max(m0 - 365 * DAY) && s.t[t + 48] < *m0).collect();
+                let ev: Vec<usize> = tt.iter().copied().filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1).collect();
+                let dc: Vec<usize> = (0..n).filter(|&t| s.t[t] >= *m0 && s.t[t] < *m1 && (s.t[t] / M5 + 1) % 48 == 0 && ok(t)).collect();
+                let cuts: Vec<Vec<f64>> = (0..NX).map(|f| if f < nf { bin_cuts(&tr.iter().map(|&t| x[t][f]).collect::<Vec<_>>()) } else { vec![] }).collect();
+                let xb = |ix: &[usize]| -> Vec<[u8; NX]> { ix.iter().map(|&t| { let mut b = [0u8; NX]; for f in 0..nf { b[f] = bin_of(x[t][f], &cuts[f]) } b }).collect() };
+                let (btr, bev, bdc) = (xb(&tr), xb(&ev), xb(&dc));
+                let ya: Vec<f64> = tr.iter().map(|&t| (y(t) / (me.sd_r12[t] * 2.0)).clamp(-2.0, 2.0)).collect();
+                let yb: Vec<f64> = tr.iter().map(|&t| y(t).signum() * (y(t) != 0.0) as u8 as f64).collect();
+                let (oa, _) = boost(&btr, &ya, &fs, 3, &[200], &[&btr, &bev, &bdc]);
+                let (ob, _) = boost(&btr, &yb, &fs, 3, &[200], &[&btr, &bev, &bdc]);
+                let sdv = |v: &[f64]| { let m = mean(v); (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt() };
+                let (sa, sb) = (sdv(&oa[0][0]), sdv(&ob[0][0]));
+                let comb = |k: usize| -> Vec<f64> { (0..oa[k][0].len()).map(|i| oa[k][0][i] / sa + ob[k][0][i] / sb).collect() };
+                oos.extend(ev.iter().copied().zip(comb(1)));
+                dec.extend(dc.iter().copied().zip(comb(2)));
+            }
+            (oos, dec)
+        };
+        // 매매: dir4h T1 과 같음(UTC 4시간 경계 · 이전 달까지 전진 예측 10·90% 분위 · 48봉 보유 · 10bp)
+        let trade = |oos: &[(usize, f64)], dec: &[(usize, f64)], rng: &mut Rng| -> [f64; 8] {
+            let (mut net, mut lg, mut sh, mut sides) = (vec![], vec![], vec![], vec![]);
+            for &(t, p) in dec {
+                let m0 = months.iter().find(|m| s.t[t] >= m.0 && s.t[t] < m.1).unwrap().0;
+                let mut prior: Vec<f64> = oos.iter().filter(|(u, _)| s.t[*u] < m0).map(|v| v.1).collect();
+                if prior.len() < 100 { continue }
+                prior.sort_by(f64::total_cmp);
+                let side = if p >= prior[prior.len() * 9 / 10] { 1.0 } else if p <= prior[prior.len() / 10] { -1.0 } else { continue };
+                let (Some(a), Some(l), Some(sv)) = (fl_trade(me, t, side, FX::Hold(48)), fl_trade(me, t, 1.0, FX::Hold(48)), fl_trade(me, t, -1.0, FX::Hold(48))) else { continue };
+                net.push((s.t[t] / DAY, a.0)); lg.push(l.0); sh.push(sv.0); sides.push((l.0, sv.0));
+            }
+            if net.is_empty() { return [f64::NAN; 8] }
+            let mut ud: Vec<i64> = dec.iter().map(|&(t, _)| s.t[t] / DAY).collect();
+            ud.dedup();
+            let (tm, tq, tp) = boot(&net, &ud, rng);
+            let rq = 100.0 * (0..1000).filter(|_| mean(&sides.iter().map(|v| if rng.next(2) == 0 { v.0 } else { v.1 }).collect::<Vec<_>>()) < tm).count() as f64 / 1000.0;
+            [tm, tq[0], tq[1], tp, net.len() as f64, tm - mean(&lg), tm - mean(&sh), rq]
+        };
+        let mut out: Vec<(Vec<(usize, f64)>, Vec<(usize, f64)>)> = vec![wf(&real, N4), wf(&real, NX)];
+        for d in [28, 56, 84] { out.push(wf(&mk(d * DAY), NX)) }
+        // 검정력 대조: 매크로 첫 열(금 4시간)을 «앞 4시간 수익과 상관 ρ» 인 가짜 열로 바꿈 -- 미래를 담은 열이라 판정에 안 씀
+        for k in 0..3u64 {
+            let mut r2 = Rng(0x9e3779b97f4a7c15 ^ k.wrapping_mul(0x2545f4914f6cdd1d));
+            let mut g = || { let u = (r2.next(1 << 30) as f64 + 0.5) / (1u64 << 30) as f64; let v = (r2.next(1 << 30) as f64 + 0.5) / (1u64 << 30) as f64; (-2.0 * u.ln()).sqrt() * (6.283185307179586 * v).cos() };
+            let mut x = real.clone();
+            for t in 0..n { x[t][N4] = if ok(t) { plant_rho * (y(t) / (me.sd_r12[t] * 2.0)).clamp(-3.0, 3.0) + (1.0 - plant_rho * plant_rho).sqrt() * g() } else { f64::NAN } }
+            out.push(wf(&x, NX));
+        }
+        let ya: Vec<f64> = out[0].0.iter().map(|&(t, _)| y(t)).collect();
+        let mut v = vec![];
+        for (k, (oos, dec)) in out.iter().enumerate() {
+            assert!(oos.iter().map(|o| o.0).eq(out[0].0.iter().map(|o| o.0)));
+            let rows: Vec<(i64, f64, f64, f64)> = (0..oos.len()).map(|i| (s.t[oos[i].0] / DAY, out[0].0[i].1, oos[i].1, ya[i])).collect();
+            let ic = spear(&oos.iter().map(|o| o.1).collect::<Vec<_>>(), &ya);
+            let d = if k == 0 { (0.0, 0.0, 0.0, 1.0) } else { dic_boot(&rows, &mut rng) };
+            v.push((ic, d, if k < 2 { trade(oos, dec, &mut rng) } else { [f64::NAN; 8] }));
+        }
+        writeln!(md, "\n## {sym} (전진 행 {})\n\n| 변형 | IC | ΔIC vs A [10%, 90%] p(≤0) | 매매 10bp 평균 [2.5, 97.5] p · 건 · −롱 · −숏 · 무작위 분위 |\n|---|---|---|---|", ya.len()).unwrap();
+        for (k, (ic, d, tr)) in v.iter().enumerate() {
+            let tcol = if tr[0].is_finite() { format!("{:+.1} [{:+.1}, {:+.1}] p {:.3} · {} · {:+.1} · {:+.1} · {:.0}", tr[0], tr[1], tr[2], tr[3], tr[4], tr[5], tr[6], tr[7]) } else { "-".into() };
+            writeln!(md, "| {} | {ic:+.4} | {} | {tcol} |", variants[k], if k == 0 { "-".into() } else { format!("{:+.4} [{:+.4}, {:+.4}] {:.3}", d.0, d.1, d.2, d.3) }).unwrap();
+        }
+        res.insert(sym, v);
+        eprintln!("{sym} 끝");
+    }
+    // 판정 (사전등록 §주 판정)
+    let e = &res["ETHUSDT"];
+    let others: Vec<&str> = SYM5[1..].to_vec();
+    let rep_ic = others.iter().filter(|s| res[*s][1].1 .0 > 0.0).count();
+    let rep_tr = others.iter().filter(|s| res[*s][1].2[0] > 0.0).count();
+    let pmax = (2..5).map(|k| e[k].1 .0).fold(f64::MIN, f64::max);
+    let power = (5..8).filter(|&k| e[k].1 .1 > 0.0).count();
+    let p1 = e[1].1 .1 > 0.0 && e[1].1 .0 > pmax && rep_ic >= 3;
+    let p1c = e[1].1 .0 > 0.0 && e[1].1 .0 > (2..5).map(|k| e[k].1 .0).sum::<f64>() / 3.0 && rep_ic >= 3;
+    let t = e[1].2;
+    let t1 = t[1] > 0.0 && t[5] > 0.0 && t[6] > 0.0 && t[7] >= 95.0 && rep_tr >= 3;
+    writeln!(md, "\n## 판정 (ETH 주 · 나머지 4종목 재현 ≥3/4)\n\n| 칸 | 값 | 판정 |\n|---|---|---|\n\
+        | P1 ΔIC(B−A) | {:+.4} [10% {:+.4}] · 위약 최대 {pmax:+.4} · 재현 {rep_ic}/4 | {} |\n\
+        | 검정력(심은 ρ {plant_rho}) | ETH 하한 > 0: {power}/3 | {} |\n\
+        | T1 B 매매 10bp | {:+.1} [{:+.1}, {:+.1}] · −롱 {:+.1} · −숏 {:+.1} · 무작위 {:.0} · 재현 {rep_tr}/4 | {} |",
+        e[1].1 .0, e[1].1 .1, if p1 { "**엄격 통과**" } else if p1c { "○ 후보" } else if power < 2 { "판정 불가(검정력 부족)" } else { "✗" },
+        if power >= 2 { "충분" } else { "부족" },
+        t[0], t[1], t[2], t[5], t[6], t[7], if t1 { "**엄격 통과**" } else { "✗" }).unwrap();
+    std::fs::write(format!("{dir}/macroml.md"), &md).unwrap();
     println!("{md}");
 }
 
