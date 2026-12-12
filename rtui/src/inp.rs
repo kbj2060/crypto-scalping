@@ -21,15 +21,16 @@ fn line_default() -> Value {
             "bb": false, "wvwap": false, "vsess": false, "ema5": false, "ema20": false, "vwma": false, "smma21": false, "smma50": false })
 }
 /// 6547 indOn 이 세는 것
-const IND_KEYS: [&str; 20] = ["zz", "ema5", "ema20", "vwma", "smma21", "smma50", "bb", "veto", "sma50", "sw1h", "sw30m", "vwap", "wvwap", "poc", "ob", "fvg", "orb", "cci", "rsi2", "rdiv"];
+const IND_KEYS: [&str; 21] = ["imb", "zz", "ema5", "ema20", "vwma", "smma21", "smma50", "bb", "veto", "sma50", "sw1h", "sw30m", "vwap", "wvwap", "poc", "ob", "fvg", "orb", "cci", "rsi2", "rdiv"];
 /// 팝업 칩(lineSw 차례 · 묶음 번호 · 이름 · 보조 칩 · 견본(선 색 · 점선)) -- 견본 없음 = None
-pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 21] = [
+pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 22] = [
     (0, "ema5", "EMA 5", false, Some((Col::Rgb(0xe6, 0xd3, 0x6e), false))), (0, "ema20", "EMA 20", false, Some((Col::Rgb(0xf0, 0x8f, 0xc6), false))),
     (0, "vwma", "VWMA 100", false, Some((Col::Rgb(0xd3, 0xc2, 0xff), false))), (0, "smma21", "SMMA 21", false, Some((Col::Rgb(0xc3, 0xe8, 0x8d), false))),
     (0, "smma50", "SMMA 50", false, Some((Col::Rgb(0x8e, 0xcb, 0xff), false))), (0, "bb", "볼린저", false, Some((Col::Muted, true))),
     (0, "veto", "추세 veto", false, Some((Col::Muted, false))), (0, "sma50", "일봉 SMA50", false, Some((Col::Muted, true))),
     (1, "vwap", "VWAP ±σ", false, Some((Col::Ink, false))), (1, "vsess", "세션 시작부터", true, None), (1, "wvwap", "주간·앵커 VWAP", false, Some((Col::Ink, true))),
     (2, "poc", "POC 선", false, Some((Col::Amber, false))), (2, "zz", "지그재그", false, Some((Col::Ink, false))), // zz = rtui 만(12-08 · zz.rs · 기본 꺼짐 -- 원본 JS 에 없음)
+    (2, "imb", "호가 불균형", false, None), // imb = rtui 만(12-13 · marks::stack 대각 불균형 스택 띠 · 기본 꺼짐)
     (3, "ob", "오더블록", false, None), (3, "fvg", "FVG 15m", false, None),
     (4, "sw1h", "1h 스윙", false, Some((Col::Ink, true))), (4, "sw30m", "30m 스윙", false, Some((Col::Ink, true))),
     (5, "orb", "뉴욕 개장 범위", false, None), (5, "cci", "CCI 1h", false, None), (5, "rsi2", "RSI2 눌림", false, None), (5, "rdiv", "RSI 다이버전스", false, None),
@@ -580,7 +581,7 @@ fn ind_btn(o: &mut Out, s: &St, row_x: f64, y: f64, m: Measure) -> (f64, f64, f6
     (x, iw, y)
 }
 /// 지표 팝업 줄(12-08 사용자 «전통 지표 / 규칙 지표 둘로 나눔 · 전통 지표는 트레이딩뷰처럼 직접 튜닝») -- 줄마다 칩 키
-const TRAD: [&[&str]; 3] = [&["ema5", "ema20", "vwma", "smma21", "smma50"], &["bb", "veto", "sma50", "poc"], &["vwap", "vsess", "wvwap", "zz"]];
+const TRAD: [&[&str]; 3] = [&["ema5", "ema20", "vwma", "smma21", "smma50"], &["bb", "veto", "sma50", "poc", "imb"], &["vwap", "vsess", "wvwap", "zz"]];
 const RULE: [&[&str]; 2] = [&["ob", "fvg", "sw1h", "sw30m"], &["orb", "cci", "rsi2", "rdiv"]];
 /// 칩 오른쪽 값 조절 칸 폭 · 값 칸(−·글·+) 폭
 const GW: f64 = 24.0;
@@ -1112,7 +1113,7 @@ mod t {
                 assert_eq!(s.line, r["line"], "{at} mcLine");
                 assert_eq!(s.count() as i64, r["indOn"].as_i64().unwrap(), "{at} 켠 개수");
                 let chips = r["chips"].as_array().unwrap();
-                let ours: Vec<_> = CHIPS.iter().filter(|q| q.1 != "zz").collect(); // 지그재그 칩은 rtui 만
+                let ours: Vec<_> = CHIPS.iter().filter(|q| q.1 != "zz" && q.1 != "imb").collect(); // 지그재그·호가 불균형 칩은 rtui 만
                 assert_eq!(chips.len(), ours.len(), "{at}");
                 for (q, e) in ours.into_iter().zip(chips) {
                     assert!(q.1 == e[0] && q.2 == e[1] && s.on(q.1) == e[2] && s.disabled(q.1) == e[3] && q.3 == e[4], "{at} 칩 {q:?} vs {e}");

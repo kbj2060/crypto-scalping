@@ -18,40 +18,24 @@ pub fn zone_hit(candles: &[Candle], i: usize, lo: f64, hi: f64) -> Option<usize>
     (i + 1..candles.len()).find(|&j| candles[j].low < hi && candles[j].high > lo)
 }
 
-/// 불균형 칸 = 봉 바깥 작은 점(매수 = 오른쪽 초록 · 매도 = 왼쪽 빨강) · 같은 쪽 3칸 이상 이어지면(스택) 바깥 세로 막대 + 그 가격 띠를 오른쪽으로 연장:
-/// 뒤 봉이 띠에 닿으면 그 봉에서 끊고 흐린 점선 · 끝까지 안 닿으면 진하게 + «스택 · 미회귀» 이름표.
-/// ponytail: 닿음은 보이는 봉만 본다 -- 과거로 끌어 본 창에서는 창 오른쪽 밖에서 닿았어도 «미회귀»로 보인다(필요하면 받은 봉 전체로).
+/// 같은 쪽 대각 불균형이 3칸 이상 이어지면(스택) 그 가격 띠를 봉 오른쪽부터 화면 끝까지 옅게 연장한다.
+/// 뒤 봉이 띠에 닿으면(되돌아옴) 그리지 않는다 -- 1~2칸 불균형은 호버 칸 줄에만(12-13 사용자 «더 심플하게»).
+/// ponytail: 닿음은 보이는 봉만 본다 -- 과거로 끌어 본 창에서는 창 오른쪽 밖에서 닿았어도 남아 보인다(필요하면 받은 봉 전체로).
 pub fn stack(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>]) -> Vec<Prim> {
-    let (mut v, mut zones) = (vec![], vec![]);
-    let right = g.ml + g.cw;
+    let mut v = vec![];
     for (i, rows) in bar_rows.iter().enumerate() {
-        let x = g.x_at(i);
-        for (s, col, dx, ex) in [(0, Col::Good, x + g.bw + 5.0, x + g.bw + 3.0), (1, Col::Bad, x - 5.0, x - 5.0)] {
+        for (s, col) in [(0, Col::Good), (1, Col::Bad)] {
             let ks: Vec<i64> = rows.keys().copied().filter(|&k| diag(rows, k)[s].is_some()).collect();
-            for &k in &ks { v.push(Prim::Circle { x: dx, y: g.y_at(g.row_lo(k) + g.row_size / 2.0), r: 1.8, c: col, a: 0.95, clip: Clip::Plot }); }
             let mut st = 0;
             for j in 1..=ks.len() {
                 if j < ks.len() && ks[j] == ks[j - 1] + 1 { continue; }
-                if j - st >= 3 {
-                    let (lo, hi) = (g.row_lo(ks[st]), g.row_lo(ks[j - 1] + 1));
-                    let (yt, yb) = (g.y_at(hi), g.y_at(lo));
-                    v.push(Prim::Rect { x: ex, y: yt, w: 2.0, h: yb - yt, c: col, a: 1.0, rx: 1.0, clip: Clip::Plot });
-                    let hit = zone_hit(candles, i, lo, hi);
-                    let end = hit.map_or(right, |j| g.x_at(j) + g.bw / 2.0);
-                    zones.push((x + g.bw + 6.0, end, yt, yb, col, hit.is_some(), s));
+                let (lo, hi) = (g.row_lo(ks[st]), g.row_lo(ks[j - 1] + 1));
+                if j - st >= 3 && zone_hit(candles, i, lo, hi).is_none() {
+                    let (x0, yt, yb) = (g.x_at(i) + g.bw + 2.0, g.y_at(hi), g.y_at(lo));
+                    v.push(Prim::Rect { x: x0, y: yt, w: (g.ml + g.cw - x0).max(0.0), h: yb - yt, c: col, a: 0.12, rx: 0.0, clip: Clip::Plot });
                 }
                 st = j;
             }
-        }
-    }
-    for (x0, x1, yt, yb, col, hit, s) in zones {
-        if x1 <= x0 { continue; }
-        v.push(Prim::Rect { x: x0, y: yt, w: x1 - x0, h: yb - yt, c: col, a: if hit { 0.05 } else { 0.13 }, rx: 0.0, clip: Clip::Plot });
-        if hit {
-            for y in [yt, yb] { v.push(Prim::Dashed { pts: vec![[x0, y], [x1, y]], c: col, a: 0.4, lw: 1.0, on: 3.0, off: 3.0, clip: Clip::Plot }); }
-        } else {
-            v.push(Prim::StrokeRect { x: x0, y: yt, w: x1 - x0, h: yb - yt, c: col, a: 0.7, lw: 1.0, clip: Clip::Plot });
-            v.push(Prim::Text { x: x1 - 4.0, y: yt - 3.0, s: format!("{} 스택 · 미회귀", if s == 0 { "매수" } else { "매도" }), size: 10.0, wt: 700, c: col, a: 1.0, anchor: crate::fp::Anchor::End, halo: true, clip: Clip::Plot });
         }
     }
     v
