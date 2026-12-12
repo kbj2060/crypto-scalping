@@ -1,29 +1,57 @@
-//! 차트 안 표식(fg 캔버스 · 가격 플롯 자르기): 스택 불균형 막대 · 청산 동그라미(청산 5분봉 응답).
+//! 차트 안 표식(fg 캔버스 · 가격 플롯 자르기): 대각 불균형 점·스택 연장 · 청산 동그라미(청산 5분봉 응답).
 use crate::data::Candle;
 use crate::fp::{Clip, Col, Geo, Prim};
 use std::collections::BTreeMap;
 
-/// 9769-9791 스택 불균형: 같은 봉에서 반대편의 3배 넘는 줄(FOOTPRINT_IMBALANCE_RATIO 150)이 같은 쪽으로 3줄 이상 이어지면 바깥에 굵은 막대(매수 = 봉 오른쪽 · 매도 = 왼쪽)
-pub fn stack(g: &Geo, bar_rows: &[BTreeMap<i64, [f64; 2]>]) -> Vec<Prim> {
-    let mut v = vec![];
+/// 12-13 사용자 «불균형 B 시안»: 대각 불균형(StrixCharts footprint.ts 규칙) -- 칸 k 매수 ≥ 3배 × 한 칸 아래(k−1) 매도 · 칸 k 매도 ≥ 3배 × 한 칸 위(k+1) 매수.
+/// 상대가 봉 최대 칸의 1% 밑이면 그 1%와 견준다(먼지와 견줘 «무한 배»가 되지 않게). 값 = [매수, 매도] 배수(상대 0 = 무한) · 불균형 아니면 None.
+pub const IMB_K: f64 = 3.0;
+pub fn diag(rows: &BTreeMap<i64, [f64; 2]>, k: i64) -> [Option<f64>; 2] {
+    let fl = rows.values().flat_map(|v| v.iter()).fold(0.0f64, |a, &b| a.max(b)) * 0.01;
+    let c = rows.get(&k).copied().unwrap_or([0.0; 2]);
+    let opp = [rows.get(&(k - 1)).map_or(0.0, |v| v[1]), rows.get(&(k + 1)).map_or(0.0, |v| v[0])];
+    std::array::from_fn(|s| (c[s] > 0.0 && c[s] >= IMB_K * opp[s].max(fl)).then(|| if opp[s] > 0.0 { c[s] / opp[s] } else { f64::INFINITY }))
+}
+
+/// 스택(가격 [lo, hi)) 뒤에 그 띠에 처음 닿는 봉 -- 고저가 띠와 겹치면 닿음
+pub fn zone_hit(candles: &[Candle], i: usize, lo: f64, hi: f64) -> Option<usize> {
+    (i + 1..candles.len()).find(|&j| candles[j].low < hi && candles[j].high > lo)
+}
+
+/// 불균형 칸 = 봉 바깥 작은 점(매수 = 오른쪽 초록 · 매도 = 왼쪽 빨강) · 같은 쪽 3칸 이상 이어지면(스택) 바깥 세로 막대 + 그 가격 띠를 오른쪽으로 연장:
+/// 뒤 봉이 띠에 닿으면 그 봉에서 끊고 흐린 점선 · 끝까지 안 닿으면 진하게 + «스택 · 미회귀» 이름표.
+/// ponytail: 닿음은 보이는 봉만 본다 -- 과거로 끌어 본 창에서는 창 오른쪽 밖에서 닿았어도 «미회귀»로 보인다(필요하면 받은 봉 전체로).
+pub fn stack(g: &Geo, candles: &[Candle], bar_rows: &[BTreeMap<i64, [f64; 2]>]) -> Vec<Prim> {
+    let (mut v, mut zones) = (vec![], vec![]);
+    let right = g.ml + g.cw;
     for (i, rows) in bar_rows.iter().enumerate() {
         let x = g.x_at(i);
-        for (s, o, ex, col) in [(0, 1, x + g.bw + 3.0, Col::Good), (1, 0, x - 5.0, Col::Bad)] {
-            let mut run: Vec<i64> = vec![];
-            let mut flush = |run: &mut Vec<i64>| {
-                if run.len() >= 3 {
-                    let y_top = g.mt.max(g.y_at(g.row_lo(run[run.len() - 1] + 1)));
-                    let y_bot = g.plot_bottom.min(g.y_at(g.row_lo(run[0])));
-                    if y_bot - y_top > 2.0 { v.push(Prim::Rect { x: ex, y: y_top, w: 2.0, h: y_bot - y_top, c: col, a: 1.0, rx: 1.0, clip: Clip::Plot }); }
+        for (s, col, dx, ex) in [(0, Col::Good, x + g.bw + 5.0, x + g.bw + 3.0), (1, Col::Bad, x - 5.0, x - 5.0)] {
+            let ks: Vec<i64> = rows.keys().copied().filter(|&k| diag(rows, k)[s].is_some()).collect();
+            for &k in &ks { v.push(Prim::Circle { x: dx, y: g.y_at(g.row_lo(k) + g.row_size / 2.0), r: 1.8, c: col, a: 0.95, clip: Clip::Plot }); }
+            let mut st = 0;
+            for j in 1..=ks.len() {
+                if j < ks.len() && ks[j] == ks[j - 1] + 1 { continue; }
+                if j - st >= 3 {
+                    let (lo, hi) = (g.row_lo(ks[st]), g.row_lo(ks[j - 1] + 1));
+                    let (yt, yb) = (g.y_at(hi), g.y_at(lo));
+                    v.push(Prim::Rect { x: ex, y: yt, w: 2.0, h: yb - yt, c: col, a: 1.0, rx: 1.0, clip: Clip::Plot });
+                    let hit = zone_hit(candles, i, lo, hi);
+                    let end = hit.map_or(right, |j| g.x_at(j) + g.bw / 2.0);
+                    zones.push((x + g.bw + 6.0, end, yt, yb, col, hit.is_some(), s));
                 }
-                run.clear();
-            };
-            for (&k, c) in rows { // BTreeMap = 키 오름차순(9773 sort)
-                let imb = c[s] > 0.0 && c[s] > c[o] * 3.0;
-                if imb && !run.is_empty() && k != run[run.len() - 1] + 1 { flush(&mut run); }
-                if imb { run.push(k); } else { flush(&mut run); }
+                st = j;
             }
-            flush(&mut run);
+        }
+    }
+    for (x0, x1, yt, yb, col, hit, s) in zones {
+        if x1 <= x0 { continue; }
+        v.push(Prim::Rect { x: x0, y: yt, w: x1 - x0, h: yb - yt, c: col, a: if hit { 0.05 } else { 0.13 }, rx: 0.0, clip: Clip::Plot });
+        if hit {
+            for y in [yt, yb] { v.push(Prim::Dashed { pts: vec![[x0, y], [x1, y]], c: col, a: 0.4, lw: 1.0, on: 3.0, off: 3.0, clip: Clip::Plot }); }
+        } else {
+            v.push(Prim::StrokeRect { x: x0, y: yt, w: x1 - x0, h: yb - yt, c: col, a: 0.7, lw: 1.0, clip: Clip::Plot });
+            v.push(Prim::Text { x: x1 - 4.0, y: yt - 3.0, s: format!("{} 스택 · 미회귀", if s == 0 { "매수" } else { "매도" }), size: 10.0, wt: 700, c: col, a: 1.0, anchor: crate::fp::Anchor::End, halo: true, clip: Clip::Plot });
         }
     }
     v
@@ -86,6 +114,24 @@ pub fn whale(g: &Geo, candles: &[Candle], big: &std::collections::HashMap<i64, V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diag_imbalance_and_stack_zone() {
+        // 칸 [매수, 매도]: 칸 1 매수 30 vs 칸 0 매도 10 = 3배(경계 포함) · 칸 2 매수 31 vs 칸 1 매도 11 → 2.8배 아님 · 칸 0 매도 10 vs 칸 1 매수 30 아님
+        let rows: BTreeMap<i64, [f64; 2]> = [(0, [5.0, 10.0]), (1, [30.0, 11.0]), (2, [31.0, 0.0]), (3, [0.0, 40.0])].into_iter().collect();
+        assert_eq!(diag(&rows, 1)[0], Some(3.0));
+        assert_eq!(diag(&rows, 2)[0], None);
+        assert_eq!(diag(&rows, 3)[1], Some(f64::INFINITY)); // 칸 3 매도 40 vs 칸 4 매수 없음 → 바닥(최대 칸 40 의 1%)과 견줌 = 일방
+        assert_eq!(diag(&rows, 0)[1], None); // 칸 0 매도 10 vs 칸 1 매수 30
+        let r2: BTreeMap<i64, [f64; 2]> = [(0, [0.0, 50.0]), (1, [1.0, 0.0])].into_iter().collect();
+        assert_eq!(diag(&r2, 1)[1], None);
+        assert_eq!(diag(&r2, 0)[1], Some(50.0)); // 칸 0 매도 50 vs 칸 1 매수 1(바닥 0.5 보다 큼) = 50배
+        // 같은 줄 규칙이면 칸 2(매수 31 vs 매도 0)가 불균형이지만 대각은 아님 -- 위 칸 2 None 이 그 차이
+        let cs = |l: f64, h: f64| Candle { low: l, high: h, ..Default::default() };
+        let c = [cs(100.0, 103.0), cs(104.0, 106.0), cs(101.5, 104.5), cs(99.0, 100.0)];
+        assert_eq!(zone_hit(&c, 0, 101.0, 102.0), Some(2)); // 봉 1 은 띠 위 · 봉 2 저가 101.5 가 띠 안
+        assert_eq!(zone_hit(&c, 0, 107.0, 108.0), None);
+        assert_eq!(zone_hit(&c, 2, 101.0, 102.0), None); // 자기 뒤만 본다
+    }
     #[test]
     fn whale_threshold_and_size() {
         let g = Geo { w: 1000.0, h: 600.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 1000.0, ch: 600.0, plot_bottom: 600.0, quad_y: 600.0, lane_top: 600.0,

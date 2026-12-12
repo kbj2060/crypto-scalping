@@ -113,8 +113,10 @@ pub fn hover(sc: &Scene, mx: f64, my: f64, at: [f64; 2], tz_off_min: i64, measur
         if my >= g.mt && my <= g.plot_bottom && g.draw_cells {
             let k = g.row_of(price_at);
             if let Some(&[bq, sq]) = sc.bar_rows[idx].get(&k) {
-                let imb = |v: f64, o: f64| if v > 0.0 && v > o * 3.0 { format!(" · 불균형 {}", if o > 0.0 { to_fixed(v / o, 1) + "배" } else { "일방".into() }) } else { String::new() };
-                lines.push(line(vec![w(format!("칸 {} · 매수 {}{} · 매도 {}{}{}", to_fixed(g.row_lo(k) + g.row_size / 2.0, sc.dp), to_fixed(bq, 1), imb(bq, sq), to_fixed(sq, 1), imb(sq, bq),
+                // 12-13 대각 불균형(marks::diag): 매수 = 한 칸 아래 매도와 · 매도 = 한 칸 위 매수와
+                let [ib, is] = crate::marks::diag(&sc.bar_rows[idx], k);
+                let imb = |r: Option<f64>| r.map_or(String::new(), |r| format!(" · 불균형 {}", if r.is_finite() { to_fixed(r, 1) + "배" } else { "일방".into() }));
+                lines.push(line(vec![w(format!("칸 {} · 매수 {}{} · 매도 {}{}{}", to_fixed(g.row_lo(k) + g.row_size / 2.0, sc.dp), to_fixed(bq, 1), imb(ib), to_fixed(sq, 1), imb(is),
                                                 if Some(k) == sc.pocs[idx] { " · POC(최다 체결)" } else { "" }))]));
             }
         }
