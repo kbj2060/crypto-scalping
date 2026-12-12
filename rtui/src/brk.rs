@@ -123,8 +123,6 @@ pub fn add(sc: &mut Scene, full: &[Candle], c: &[Candle], k: i64, map: Option<&V
     }
     // 라벨 = 뚫린 것 먼저 · 새것부터 열까지(빈 자리가 있을 때) · 나머지는 세모만
     let mut vis: Vec<&Hit> = hs.iter().filter(|q| top.vis(at(q.i))).collect();
-    let cnt = |d: i32| vis.iter().filter(|q| q.broke && q.dir == d).map(|q| q.lv.len()).sum::<usize>();
-    let s = format!("이 화면: 지지 {}개 깨짐 · 저항 {}개 뚫림", cnt(-1), cnt(1));
     vis.sort_by_key(|q| (!q.broke, std::cmp::Reverse(q.i)));
     for (j, q) in vis.iter().enumerate() {
         let x = top.x(at(q.i));
@@ -132,7 +130,6 @@ pub fn add(sc: &mut Scene, full: &[Candle], c: &[Candle], k: i64, map: Option<&V
         for l in &q.lv { let y = top.y(l.1); top.tri(x, y, (q.dir < 0) == q.broke, col); }
         if j < 10 { let y = top.y(q.lv.last().unwrap().1); top.pill(x, y, &q.name(sc.dp), col, q.dir < 0); }
     }
-    top.text(top.r() - 12.0, top.g.pb_price() - 44.0, &s, 13.0, 700, Col::Ink, Anchor::End, true);
     let (bg, top) = (bg.v, top.v);
     sc.insert_before("fg", "brk_bg", bg);
     sc.add("brk", top);

@@ -291,7 +291,7 @@ pub fn prep(inp: &Input, win: &Win, cfg: &Cfg, measure: &dyn Fn(&str, f64, u16) 
     let mut sc = Scene { prims: vec![], groups: vec![], g, gp, gp2, candles: vec![], bar_rows: vec![], pocs, lane: vec![], liq: vec![], dt: None, liqi: None, booki: None, bcol: None, dp: cfg.dp, unit: cfg.unit.clone() };
     sc.add("bg", bg);
     sc.add("fg", fg);
-    let mut stack = if sc.g.draw_cells { crate::marks::stack(&sc.g, &bar_rows) } else { vec![] };
+    let mut stack = if sc.g.draw_cells && crate::inp::line_on("imb") { crate::marks::stack(&sc.g, &candles, &bar_rows) } else { vec![] };
     if zz.is_some() { crate::zz::fade(&mut stack, 0.25); }
     sc.add("stack", stack);
     sc.add("zz", zz_price);
