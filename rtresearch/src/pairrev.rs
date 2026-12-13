@@ -5789,6 +5789,53 @@ pub fn run_brrwin(a: &[String]) {
     println!("{md}");
 }
 
+/// 할로윈 효과 (docs/prereg/halloween_effect_20261214.md)
+///   rtresearch hallo <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_hallo(a: &[String]) {
+    const E: [&str; 10] = ["SPY", "QQQ", "SOXL", "IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y * 12 + m as i64 - 1 };
+    let mc: Vec<BTreeMap<i64, f64>> = E.iter().map(|e| { let mut m = BTreeMap::new(); for l in std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines() { let w: Vec<&str> = l.split('\t').collect(); m.insert(ym(pd(w[0])), w[2].parse::<f64>().unwrap().ln()); } m }).collect();
+    // 시작 달 s(0 = 1월)로 나눈 반년: 겨울 = [Y·12 + s − 6, Y·12 + s) 끝 달 기준 · 여름 = 그 다음 6달
+    // 11~4월 기본: 겨울 끝 = Y 4월 말(인덱스 Y·12 + 3), 겨울 시작 = Y−1 10월 말(Y·12 − 3), 여름 끝 = Y 10월 말(Y·12 + 9)
+    let d_of = |k: usize, y: i64, sh: i64| -> Option<f64> { let c = &mc[k]; let (w0, w1, s1) = (y * 12 - 3 + sh, y * 12 + 3 + sh, y * 12 + 9 + sh); Some(((c.get(&w1)? - c.get(&w0)?) - (c.get(&s1)? - c.get(&w1)?)) * 100.0) };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let per = |ys: &[i64], sh: i64| -> Vec<f64> { (0..10).map(|k| mean(&ys.iter().filter_map(|&y| d_of(k, y, sh)).collect::<Vec<_>>())).collect() };
+    let pool = |v: &[f64]| mean(&v.iter().copied().filter(|x| x.is_finite()).collect::<Vec<_>>());
+    // 해별 묶음
+    let yr = |y: i64, sh: i64| -> Option<f64> { let v: Vec<f64> = (0..10).filter_map(|k| d_of(k, y, sh)).collect(); (!v.is_empty()).then(|| mean(&v)) };
+    let (dy, cy): (Vec<i64>, Vec<i64>) = ((2001..=2012).collect(), (2013..=2026).collect());
+    let f10 = |p: &[f64]| E.iter().zip(p).map(|(n, v)| format!("{n} {v:+.1}")).collect::<Vec<_>>().join(" · ");
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut rng = Rng(0x4a1_2026_1214);
+    let boot = |ys: &[i64], rng: &mut Rng| -> (f64, f64) { let v: Vec<f64> = ys.iter().filter_map(|&y| yr(y, 0)).collect(); let b: Vec<f64> = (0..2000).map(|_| mean(&(0..v.len()).map(|_| v[rng.next(v.len())]).collect::<Vec<_>>())).collect(); let m = mean(&b); ((b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / 2000.0).sqrt(), b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0) };
+    let (dp, cp) = (per(&dy, 0), per(&cy, 0));
+    let dm = mean(&dy.iter().filter_map(|&y| yr(y, 0)).collect::<Vec<_>>());
+    let cm = mean(&cy.iter().filter_map(|&y| yr(y, 0)).collect::<Vec<_>>());
+    let mut md = format!("# 할로윈 효과 결과 원표 (사전등록 docs/prereg/halloween_effect_20261214.md)\n\n%/년 · 겨울(11~4월) − 여름(5~10월)\n\n| 구간 | 묶음 | ETF 별 |\n|---|---|---|\n| 설계 2001~12 | {dm:+.2} | {} |\n", f10(&dp));
+    if !(dm > 0.0) { md += "\n설계 ≤ 0 → 확인 생략 · 예측 불통과\n" } else {
+        let (se, p) = boot(&cy, &mut rng);
+        let (h1, h2) = (mean(&cy[..7].iter().filter_map(|&y| yr(y, 0)).collect::<Vec<_>>()), mean(&cy[7..].iter().filter_map(|&y| yr(y, 0)).collect::<Vec<_>>()));
+        let pass = p < 0.10 && cp.iter().filter(|&&x| x > 0.0).count() >= 5 && h1 * h2 > 0.0;
+        writeln!(md, "| **확인 2013~26** | **{cm:+.2}** | {} |\n\n- 예측: 단측 p {p:.4} · se {se:.2} · 반 {h1:+.2}/{h2:+.2} · 검정력 {:.0}% → **{}**", f10(&cp), phi(dm / se - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매(해마다 d − 0.2%)
+    let all: Vec<f64> = (2001..=2026).filter_map(|y| yr(y, 0)).collect();
+    let mut b: Vec<f64> = (0..2000).map(|_| mean(&(0..all.len()).map(|_| all[rng.next(all.len())] - 0.2).collect::<Vec<_>>())).collect();
+    b.sort_by(|x, y| x.total_cmp(y));
+    let sa = mean(&all) - 0.2;
+    writeln!(md, "- 매매 엄격(0.2%/년 · %/년): 전 구간 {sa:+.2} [{:+.2}, {:+.2}] · 확인 {:+.2} → **{}**", b[50], b[1949], cm - 0.2, if sa > 0.0 && b[50] > 0.0 && cm - 0.2 > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let good = (0..10).filter(|&k| dp[k] > 0.0 && cp[k] > 0.0).count();
+    let shifts: Vec<f64> = (0..12).map(|sh| mean(&cy.iter().filter_map(|&y| yr(y, sh)).collect::<Vec<_>>())).collect();
+    let q = shifts.iter().filter(|&&x| x < cm).count() as f64 / 11.0 * 100.0;
+    writeln!(md, "- 매매 후보(비용 0): 설계 {dm:+.2} · 확인 {cm:+.2} · 두 구간 + {good}/10 · 반년 나누기 12가지 중 분위 {q:.0} → **{}**\n- 시작 달 밀기별 확인 값(0 = 11~4월): {}", if dm > 0.0 && cm > 0.0 && good >= 5 && q >= 50.0 { "통과" } else { "불통과" }, shifts.iter().enumerate().map(|(i, v)| format!("{i}:{v:+.1}")).collect::<Vec<_>>().join(" ")).unwrap();
+    // 보조: 겨울만 · 여름만 평균(확인)
+    let leg = |k: usize, y: i64, w: bool| -> Option<f64> { let c = &mc[k]; let (w0, w1, s1) = (y * 12 - 3, y * 12 + 3, y * 12 + 9); Some(if w { c.get(&w1)? - c.get(&w0)? } else { c.get(&s1)? - c.get(&w1)? } * 100.0) };
+    writeln!(md, "\n## 보조 — 확인 구간 반년 평균 수익(%)\n\n- 겨울 {:+.2} · 여름 {:+.2}", pool(&(0..10).map(|k| mean(&cy.iter().filter_map(|&y| leg(k, y, true)).collect::<Vec<_>>())).collect::<Vec<_>>()), pool(&(0..10).map(|k| mean(&cy.iter().filter_map(|&y| leg(k, y, false)).collect::<Vec<_>>())).collect::<Vec<_>>())).unwrap();
+    std::fs::write(format!("{}/hallo.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
