@@ -3460,6 +3460,66 @@ pub fn run_bd24(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 24h 30일 편차 부호 매매 (docs/prereg/bookdepth_24h_trade_20261213.md)
+///   rtresearch bd24t <m1t> <옛 parquet> <새 zip> <출력 폴더>
+pub fn run_bd24t(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 86_400_000;
+    let (d0, d1) = (rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2026, 8, 23));
+    // 날 → 종목별 (순수익, 비용 전, 롱?, y)
+    let mut per: Vec<BTreeMap<i64, (f64, f64, bool, f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let ts = bd_snaps(&a[1], &a[2], s).0;
+        let cs: Vec<f64> = std::iter::once(0.0).chain(ts.iter().scan(0.0, |acc, x| { *acc += x.1; Some(*acc) })).collect();
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut xs: BTreeMap<i64, f64> = BTreeMap::new();
+        for dd in d0 - 40..END / DAY {
+            let tau = dd * DAY;
+            let (i0, i1) = (ts.partition_point(|x| x.0 < tau - DAY), ts.partition_point(|x| x.0 <= tau - MINUTE));
+            if i1 >= i0 + 200 { xs.insert(dd, (cs[i1] - cs[i0]) / (i1 - i0) as f64); }
+        }
+        let mut o = BTreeMap::new();
+        let mut prev = 0.0;
+        for (&dd, &x) in xs.range(d0..) {
+            let tau = dd * DAY;
+            if tau + DAY > END { break }
+            let p: Vec<f64> = xs.range(dd - 30..dd).map(|e| *e.1).collect();
+            let y = lp(tau + DAY) - lp(tau);
+            if p.len() < 25 || !y.is_finite() { prev = 0.0; continue }
+            let sg = if x - p.iter().sum::<f64>() / p.len() as f64 >= 0.0 { 1.0 } else { -1.0 };
+            let g = sg * y;
+            o.insert(dd, (g - if sg != prev { 0.001 } else { 0.0 }, g, sg > 0.0, y));
+            prev = sg;
+        }
+        eprintln!("{s}: 날 {} · 롱 비율 {:.2}", o.len(), o.values().filter(|v| v.2).count() as f64 / o.len() as f64);
+        per.push(o);
+    }
+    let days = |lo: i64, hi: i64| -> Vec<i64> { per[0].keys().copied().filter(|d| *d >= lo && *d < hi && per[1].contains_key(d)).collect() };
+    let avg = |ds: &[i64], f: &dyn Fn(&(f64, f64, bool, f64)) -> f64| -> Vec<f64> { ds.iter().map(|d| (f(&per[0][d]) + f(&per[1][d])) / 2.0 * 1e4).collect() };
+    let mn = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let net = |v: &(f64, f64, bool, f64)| v.0; let gross = |v: &(f64, f64, bool, f64)| v.1; let lg = |v: &(f64, f64, bool, f64)| v.3 - 0.0;
+    let boot = |v: &[f64], seed: u64| -> (f64, f64) { let mut rng = Rng(seed); let bs: Vec<f64> = (0..2000).map(|_| mn(&(0..v.len()).map(|_| v[rng.next(v.len())]).collect::<Vec<_>>())).collect(); let mu = mn(&bs); let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt(); let lo = bs.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0; (se, (2.0 * lo.min(1.0 - lo)).min(1.0)) };
+    let (dd_, cd) = (days(d0, d1), days(d1, END / DAY + 1));
+    let dn = avg(&dd_, &net);
+    let mut md = format!("# 호가 24h 편차 부호 매매 결과 원표 (사전등록 docs/prereg/bookdepth_24h_trade_20261213.md)\n\n## 관문 — 설계 (~ 2026-08-22 · {}일)\n\n날 평균 순수익 {:+.2}bp · 비용 전 {:+.2}bp · 롱만 {:+.2}bp\n\n", dd_.len(), mn(&dn), mn(&avg(&dd_, &gross)), mn(&avg(&dd_, &lg)));
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    if !(mn(&dn) > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let cn = avg(&cd, &net);
+        let (se, p) = boot(&cn, 0xbd24_7_2026_1213);
+        let mut rng = Rng(0xbd24_8_2026_1213);
+        let rnd: Vec<f64> = (0..1000).map(|_| mn(&cd.iter().map(|d| { let s0 = if rng.next(2) == 0 { 1.0 } else { -1.0 }; let s1 = if rng.next(2) == 0 { 1.0 } else { -1.0 }; (s0 * per[0][d].3 + s1 * per[1][d].3) / 2.0 * 1e4 - 10.0 * 0.5 }).collect::<Vec<_>>())).collect();
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06 · {}일)\n\n| 날 평균 순수익 | 양측 p | se | 검정력(+10bp/날 심음) | 비용 전 | 롱만 | 숏만 | 무작위 부호 평균(뒤집힘 비용 ½ 어림) |\n|---|---|---|---|---|---|---|---|\n| {:+.2}bp | {p:.3} | {se:.2} | {:.0}% | {:+.2} | {:+.2} | {:+.2} | {:+.2} |\n", cd.len(), mn(&cn), phi(10.0 / se - 1.96) * 100.0, mn(&avg(&cd, &gross)), mn(&avg(&cd, &lg)), -mn(&avg(&cd, &lg)), mn(&rnd)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀) · 종목별 순수익 bp/날 · 롱 날 비율\n\n| 종목 | 설계 | 확인 |\n|---|---|---|\n";
+    for (i, s) in ["ETH", "BTC"].iter().enumerate() {
+        let f = |ds: &[i64]| -> String { let v: Vec<&(f64, f64, bool, f64)> = ds.iter().map(|d| &per[i][d]).collect(); format!("{:+.2} · 롱 {:.0}%", v.iter().map(|x| x.0).sum::<f64>() / v.len() as f64 * 1e4, v.iter().filter(|x| x.2).count() as f64 / v.len() as f64 * 100.0) };
+        writeln!(md, "| {s} | {} | {} |", f(&dd_), f(&cd)).unwrap();
+    }
+    std::fs::write(format!("{}/bd24t.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
