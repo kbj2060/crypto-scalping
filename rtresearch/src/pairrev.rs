@@ -5175,6 +5175,69 @@ pub fn run_prehol(a: &[String]) {
     println!("{md}");
 }
 
+/// 월말 연기금 리밸런싱 (docs/prereg/month_end_rebalancing_20261214.md)
+///   rtresearch rebal <fwd_mfe6 폴더(etfon_raw · repro)> <출력 폴더>
+pub fn run_rebal(a: &[String]) {
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let load = |e: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[2].parse::<f64>().unwrap().ln()) }).collect() };
+    let (spy, tlt) = (load("SPY"), load("TLT"));
+    let tgt = [load("SPY"), load("QQQ"), load("SOXL")];
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y * 12 + m as i64 - 1 };
+    let days: Vec<i64> = spy.keys().copied().collect();
+    let mut months: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for &d in &days { months.entry(ym(d)).or_default().push(d) }
+    let m16 = 2016 * 12;
+    let last = ym(rtbase::days_from_civil(2026, 12, 1)); // 2026-12 는 미완
+    // 달 → (s, 월말, x)
+    let mut ev: Vec<(i64, i64, i64, f64)> = vec![];
+    for (&m, ds) in &months {
+        if m >= last || ds.len() < 10 { continue }
+        let Some(prev) = months.get(&(m - 1)).and_then(|v| v.last().copied()) else { continue };
+        let (s, e) = (ds[ds.len() - 5], *ds.last().unwrap());
+        let (Some(a1), Some(a0), Some(b1), Some(b0)) = (spy.get(&s), spy.get(&prev), tlt.get(&s), tlt.get(&prev)) else { continue };
+        ev.push((m, s, e, (a1 - a0) - (b1 - b0)));
+    }
+    let rows = |lo: i64, hi: i64, sg: f64| -> Vec<Vec<(i64, f64, f64)>> { tgt.iter().map(|t| ev.iter().filter(|r| r.0 >= lo && r.0 < hi).filter_map(|r| { let y = t.get(&r.2)? - t.get(&r.1)?; Some((r.0, sg * r.3, y)) }).collect()).collect() };
+    let ic = |p: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { p.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let f3 = |p: &[f64]| format!("SPY {:+.3} · QQQ {:+.3} · SOXL {:+.3}", p[0], p[1], p[2]);
+    let dp = rows(0, m16, -1.0);
+    let di = ic(&dp);
+    let dm = mean(&di);
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut md = format!("# 월말 리밸런싱 결과 원표 (사전등록 docs/prereg/month_end_rebalancing_20261214.md)\n\n달 수: 설계 {} · 확인 {}\n\n| 구간 | 묶음 −IC | ETF 별 |\n|---|---|---|\n| 설계 | {dm:+.4} | {} |\n", dp[0].len(), rows(m16, last, -1.0)[0].len(), f3(&di));
+    if !(dm > 0.0) { md += "\n설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let (e, p, se, per, h1, h2, n) = day_pool(&rows(m16, last, -1.0), 0x7eb_2026_1214);
+        let pass = p < 0.10 && per.iter().filter(|&&x| x > 0.0).count() >= 2 && h1 * h2 > 0.0;
+        writeln!(md, "| **확인** ({n}달) | **{e:+.4}** | {} |\n\n- 예측: 단측 p {p:.4} · se {se:.4} · 반 {h1:+.4}/{h2:+.4} · 검정력 {:.0}% → **{}**", f3(&per), phi(dm / se - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매: 방향 −sign(x) · bp
+    let pnl = |lo: i64, hi: i64, sgn: &dyn Fn(usize) -> f64, cost: f64| -> [f64; 3] { [0, 1, 2].map(|k| mean(&ev.iter().enumerate().filter(|(_, r)| r.0 >= lo && r.0 < hi).filter_map(|(q, r)| Some(sgn(q) * (tgt[k].get(&r.2)? - tgt[k].get(&r.1)?) * 1e4 - cost)).collect::<Vec<_>>())) };
+    let pool = |p: [f64; 3]| mean(&p.iter().copied().filter(|x| x.is_finite()).collect::<Vec<_>>());
+    let rule = |q: usize| -ev[q].3.signum();
+    let mut rng = Rng(0x7ec_2026_1214);
+    let allm: Vec<usize> = (0..ev.len()).filter(|&q| ev[q].0 < last).collect();
+    let mut bs: Vec<f64> = (0..2000).map(|_| { let pick: Vec<usize> = (0..allm.len()).map(|_| allm[rng.next(allm.len())]).collect(); pool([0, 1, 2].map(|k| mean(&pick.iter().filter_map(|&q| { let r = &ev[q]; Some(rule(q) * (tgt[k].get(&r.2)? - tgt[k].get(&r.1)?) * 1e4 - 10.0) }).collect::<Vec<_>>()))) }).collect();
+    bs.sort_by(|x, y| x.total_cmp(y));
+    let (sa, sc) = (pool(pnl(0, last, &rule, 10.0)), pool(pnl(m16, last, &rule, 10.0)));
+    writeln!(md, "- 매매 엄격(10bp · bp/거래): 전 구간 {sa:+.2} [{:+.2}, {:+.2}] · 확인 {sc:+.2} → **{}**", bs[50], bs[1949], if sa > 0.0 && bs[50] > 0.0 && sc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let (cdp, ccp) = (pnl(0, m16, &rule, 0.0), pnl(m16, last, &rule, 0.0));
+    let good = (0..3).filter(|&k| cdp[k] > 0.0 && ccp[k] > 0.0).count();
+    let act = pool(ccp);
+    let q = (0..300).filter(|_| { let sg: Vec<f64> = (0..ev.len()).map(|_| if rng.next(2) == 0 { 1.0 } else { -1.0 }).collect(); pool(pnl(m16, last, &|q| sg[q], 0.0)) < act }).count() as f64 / 3.0;
+    writeln!(md, "- 매매 후보(비용 0): 설계 {:+.2} ({}) · 확인 {act:+.2} ({}) · 두 구간 + {good}/3 · 무작위 방향 분위 {q:.0} → **{}**", pool(cdp), f3(&cdp), f3(&ccp), if pool(cdp) > 0.0 && act > 0.0 && good >= 2 && q >= 50.0 { "통과" } else { "불통과" }).unwrap();
+    // 보조: 코인
+    md += "\n## 보조 — ETH·BTC (s 16:00 ET → 월말 16:00 ET · ETF 이후 · −IC)\n\n";
+    for (s, t0) in [("ETHUSDT", rtbase::days_from_civil(2024, 7, 23)), ("BTCUSDT", rtbase::days_from_civil(2024, 1, 11))] {
+        let m = M::load(&format!("{}/repro/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let v: Vec<(f64, f64)> = ev.iter().filter(|r| r.1 >= t0 && r.0 < last).map(|r| (-r.3, lp(crate::optfree::et_ms(r.2, 16, 0)) - lp(crate::optfree::et_ms(r.1, 16, 0)))).filter(|r| r.1.is_finite()).collect();
+        writeln!(md, "- {s}: −IC {:+.3} ({}달)", spear(&v), v.len()).unwrap();
+    }
+    std::fs::write(format!("{}/rebal.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());

@@ -1349,6 +1349,7 @@ fn main() {
         Some("cronprem") => pairrev::run_cronprem(&a[2..]),
         Some("onwk") => pairrev::run_onwk(&a[2..]),
         Some("prehol") => pairrev::run_prehol(&a[2..]),
+        Some("rebal") => pairrev::run_rebal(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
