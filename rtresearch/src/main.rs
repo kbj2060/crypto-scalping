@@ -1367,6 +1367,7 @@ fn main() {
         Some("pcr") => pairrev::run_pcr(&a[2..]),
         Some("crashb") => pairrev::run_crashb(&a[2..]),
         Some("secmom") => pairrev::run_secmom(&a[2..]),
+        Some("rebal5") => pairrev::run_rebal5(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
