@@ -3337,6 +3337,62 @@ pub fn run_illiqetf(a: &[String]) {
     println!("{md}");
 }
 
+/// 월말·월초 ETF 25년 재현 (docs/prereg/turn_of_month_etf_replication_20261213.md)
+///   rtresearch tometf <etfd 폴더(*_vol.tsv)> <출력 폴더>
+pub fn run_tometf(a: &[String]) {
+    let dd = |s: &str| -> Option<i64> { let v: Vec<i64> = s.split('-').filter_map(|x| x.parse().ok()).collect(); Some(rtbase::days_from_civil(*v.first()?, *v.get(1)?, *v.get(2)?)) };
+    let (lo, hi) = (dd("2000-01-03").unwrap(), dd("2025-01-01").unwrap());
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y as i64 * 12 + m as i64 - 1 };
+    // 종목별 (날, r, TOM, 묶음 달)
+    let mut ss: Vec<Vec<(i64, f64, bool, i64)>> = vec![];
+    for s in ["SPY", "QQQ", "SOXL"] {
+        let v: Vec<(i64, f64)> = std::fs::read_to_string(format!("{}/{s}_vol.tsv", a[0])).unwrap().lines().filter_map(|l| { let f: Vec<&str> = l.split('\t').collect(); Some((dd(f.first()?)?, f.get(3)?.parse().ok()?)) }).collect();
+        let mut o = vec![];
+        for i in 1..v.len() {
+            let d = v[i].0;
+            if d < lo || d >= hi { continue }
+            let last = i + 1 < v.len() && ym(v[i + 1].0) != ym(d);
+            // 이 달의 몇 번째 거래일
+            let k = (0..=i).rev().take_while(|&j| ym(v[j].0) == ym(d)).count();
+            let tom = last || k <= 3;
+            let grp = if k <= 3 { ym(d) - 1 } else { ym(d) };
+            o.push((d, (v[i].1 / v[i - 1].1).ln(), tom, grp));
+        }
+        eprintln!("{s}: 날 {} · TOM {}", o.len(), o.iter().filter(|x| x.2).count());
+        ss.push(o);
+    }
+    let dstat = |pick: &dyn Fn(i64) -> f64, lo2: i64, hi2: i64| -> Vec<Option<f64>> {
+        ss.iter().map(|u| {
+            let (mut st, mut nt, mut so, mut no, mut s1, mut s2, mut n) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for &(d, r, t, g) in u { if d < lo2 || d >= hi2 { continue } let w = pick(g); if w == 0.0 { continue } if t { st += w * r; nt += w } else { so += w * r; no += w } s1 += w * r; s2 += w * r * r; n += w; }
+            if nt < 16.0 || no < 16.0 { return None }
+            let sd = ((s2 - s1 * s1 / n) / (n - 1.0)).sqrt();
+            Some((st / nt - so / no) / sd)
+        }).collect()
+    };
+    let mean = |v: &[Option<f64>]| { let w: Vec<f64> = v.iter().flatten().copied().collect(); w.iter().sum::<f64>() / w.len() as f64 };
+    let one = |_: i64| 1.0;
+    let per = dstat(&one, lo, hi);
+    let e = mean(&per);
+    let months: Vec<i64> = { let mut m: Vec<i64> = ss.iter().flat_map(|u| u.iter().map(|x| x.3)).collect(); m.sort(); m.dedup(); m };
+    let mut rng = Rng(0x7031_2026_1213);
+    let bs: Vec<f64> = (0..2000).map(|_| { let mut c: BTreeMap<i64, f64> = BTreeMap::new(); for _ in 0..months.len() { *c.entry(months[rng.next(months.len())]).or_default() += 1.0 } mean(&dstat(&|g| c.get(&g).copied().unwrap_or(0.0), lo, hi)) }).collect();
+    let mu = bs.iter().sum::<f64>() / 2000.0;
+    let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt();
+    let p = bs.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let half = rtbase::days_from_civil(2013, 1, 1);
+    let (h1, h2) = (mean(&dstat(&one, lo, half)), mean(&dstat(&one, half, hi)));
+    let fo = |v: &[Option<f64>]| v.iter().map(|x| x.map_or("-".into(), |x| format!("{x:+.4}"))).collect::<Vec<_>>().join(" · ");
+    let mut md = format!("# 월말·월초 ETF 재현 결과 원표 (사전등록 docs/prereg/turn_of_month_etf_replication_20261213.md)\n\n## 주 판정 — 2000-01-03 ~ 2024-12-31 · 달 {}\n\n| 묶음 d | 단측 p | se | SPY · QQQ · SOXL | 2000~2012 · 2013~2024 |\n|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {} | {h1:+.4} · {h2:+.4} |\n\n## 보조 (판정에 안 씀)\n\n| 판 | 값 |\n|---|---|\n", months.len(), fo(&per));
+    for y in (2000..2025).step_by(5) { let v = dstat(&one, rtbase::days_from_civil(y, 1, 1), rtbase::days_from_civil(y + 5, 1, 1)); writeln!(md, "| {y}~{} | {:+.4} ({}) |", y + 4, mean(&v), fo(&v)).unwrap(); }
+    for (i, s) in ["SPY", "QQQ", "SOXL"].iter().enumerate() {
+        let (t, o): (Vec<f64>, Vec<f64>) = { let u = &ss[i]; (u.iter().filter(|x| x.2).map(|x| x.1).collect(), u.iter().filter(|x| !x.2).map(|x| x.1).collect()) };
+        writeln!(md, "| {s} 평균 bp TOM · 나머지 | {:+.1} · {:+.1} |", t.iter().sum::<f64>() / t.len() as f64 * 1e4, o.iter().sum::<f64>() / o.len() as f64 * 1e4).unwrap();
+    }
+    std::fs::write(format!("{}/tometf.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
