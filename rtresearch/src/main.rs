@@ -1273,6 +1273,7 @@ fn main() {
         Some("frog") => pairrev::run_frog(&a[2..]),
         Some("frog-check") => pairrev::run_frog_check(&a[2..]),
         Some("frog-fwd") => pairrev::run_frog_fwd(&a[2..]),
+        Some("volret") => pairrev::run_volret(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),

@@ -708,6 +708,49 @@ pub fn run_frog_fwd(a: &[String]) {
     println!("# 정보 이산성 전진 (결정 2026-12-07 ~ {})\n\n- 주(5종목 24h): {}\n- 참고(5종목 4h): {}", a[1], f(&y), f(&x));
 }
 
+/// 거래량 × 수익 상호작용 (docs/prereg/volume_return_interaction_20261213.md)
+///   rtresearch volret <m1t 폴더> -- 저장 z = −zV·sign(r) (stat 는 −sign(z)·y = d·y)
+pub fn run_volret(a: &[String]) {
+    let (mut main, mut hi, mut lo, mut mom) = (vec![], vec![], vec![], vec![]);
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let n = m.n();
+        let mut cq = vec![0.0f64; n + 1];
+        for i in 0..n { cq[i + 1] = cq[i] + if m.real[i] { m.v[i] * m.c[i] } else { 0.0 } }
+        let h0 = crate::zzentry::t0_of(s) - 32 * 86_400_000;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let nh = hrs.len();
+        let lq: Vec<f64> = hrs.iter().map(|&t| { let Some(e) = m.at(t) else { return f64::NAN }; if e + 1 < 1440 { return f64::NAN } let q = cq[e + 1] - cq[e + 1 - 1440]; if q > 0.0 { q.ln() } else { f64::NAN } }).collect();
+        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let (mut em, mut eh, mut el, mut eo) = (vec![], vec![], vec![], vec![]);
+        for t in 720..nh {
+            if !lq[t].is_finite() || !pa[t].is_finite() || !pa[t - 24].is_finite() || (h0 + t as i64 * HOUR) / 86_400_000 < d0 { continue }
+            let r = (pa[t] / pa[t - 24]).ln();
+            if r == 0.0 { continue }
+            let w: Vec<f64> = lq[t - 720..t].iter().copied().filter(|x| x.is_finite()).collect();
+            if w.len() < 576 { continue }
+            let mu = w.iter().sum::<f64>() / w.len() as f64;
+            let sd = (w.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (w.len() - 1) as f64).sqrt();
+            if !(sd > 0.0) { continue }
+            let zv = (lq[t] - mu) / sd;
+            let y = HS.map(|h| if t + h < nh { (pa[t + h] / pa[t]).ln() } else { f64::NAN });
+            let tt = h0 + t as i64 * HOUR;
+            let ev = |zz: f64| Ev { day: tt / 86_400_000, z: zz, y, hr: (tt.rem_euclid(86_400_000) / HOUR) as u8 };
+            em.push(ev(-zv * r.signum()));
+            if zv >= 0.0 { eh.push(ev(-zv * r.signum())) } else { el.push(ev(-zv * r.signum())) }
+            eo.push(ev(-zv.abs() * r.signum()));
+        }
+        let sdv = |ev: &[Ev]| [0, 1, 2].map(|q| { let v: Vec<f64> = ev.iter().filter(|e| e.z.abs() >= 1.5).map(|e| e.y[q]).filter(|x| x.is_finite()).collect(); let mu = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
+        let sm = sdv(&em);
+        eprintln!("{s}: 정시 {} · |zV|≥1.5 {} (많음 {} · 적음 {}) · sd 4h {:.1}bp 24h {:.1}bp", em.len(), em.iter().filter(|e| e.z.abs() >= 1.5).count(), eh.iter().filter(|e| e.z.abs() >= 1.5).count(), el.iter().filter(|e| e.z.abs() >= 1.5).count(), sm[0] * 1e4, sm[1] * 1e4);
+        main.push(Pair { ev: em, sd: sm }); hi.push(Pair { ev: eh, sd: sm }); lo.push(Pair { ev: el, sd: sm }); mom.push(Pair { ev: eo, sd: sm });
+    }
+    let md = report(&main, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 거래량 × 수익 상호작용 결과 원표 (사전등록 docs/prereg/volume_return_interaction_20261213.md)", 0x7e1e_0000_2026_1213, &[("많은 쪽만(이어짐)".into(), hi), ("적은 쪽만(되돌림)".into(), lo), ("고정 모멘텀(같은 사건)".into(), mom)]);
+    std::fs::write(format!("{}/volret.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
