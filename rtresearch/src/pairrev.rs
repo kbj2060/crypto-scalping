@@ -5647,7 +5647,10 @@ pub fn run_etffomc(a: &[String]) {
 /// FOMC 발표일 효과 재현 (docs/prereg/etf_fomc_day_replication_20261214.md)
 ///   rtresearch etffomc2 <fwd_mfe6 폴더(etfon_raw · fomc)> <출력 폴더>
 pub fn run_etffomc2(a: &[String]) {
-    const E: [&str; 3] = ["SMH", "SOXX", "XLK"];
+    // sec8 모드: docs/prereg/etf_fomc_day_sectors_20261214.md
+    let s8 = a.get(2).map(|s| s == "sec8").unwrap_or(false);
+    #[allow(non_snake_case)]
+    let E: Vec<&str> = if s8 { vec!["XLF", "XLE", "XLV", "XLI", "XLY", "XLP", "XLU", "XLB"] } else { vec!["SMH", "SOXX", "XLK"] };
     let pd = |s: &str| -> i64 { let w: Vec<i64> = s.trim().split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
     let ev: std::collections::BTreeSet<i64> = std::fs::read_to_string(format!("{}/fomc/fomc_dates.txt", a[0])).unwrap().lines().map(|l| pd(l)).collect();
     let px: Vec<Vec<(i64, f64, f64)>> = E.iter().map(|e| std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()) }).collect()).collect();
@@ -5662,14 +5665,15 @@ pub fn run_etffomc2(a: &[String]) {
     let ds: Vec<i64> = { let mut v: Vec<i64> = s.iter().flat_map(|u| u.0.iter().map(|r| r.0)).collect(); v.sort(); v.dedup(); v };
     let by: Vec<BTreeMap<i64, f64>> = s.iter().map(|u| u.0.iter().copied().collect()).collect();
     let mut rng = Rng(0xf2_2026_1214);
-    let b: Vec<f64> = (0..2000).map(|_| { let pk: Vec<i64> = (0..ds.len()).map(|_| ds[rng.next(ds.len())]).collect(); mean(&(0..3).map(|k| mean(&pk.iter().filter_map(|d| by[k].get(d).copied()).collect::<Vec<_>>()) - s[k].1).collect::<Vec<_>>()) }).collect();
+    let b: Vec<f64> = (0..2000).map(|_| { let pk: Vec<i64> = (0..ds.len()).map(|_| ds[rng.next(ds.len())]).collect(); mean(&(0..E.len()).map(|k| mean(&pk.iter().filter_map(|d| by[k].get(d).copied()).collect::<Vec<_>>()) - s[k].1).collect::<Vec<_>>()) }).collect();
     let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
-    let pass = p < 0.10 && est.iter().filter(|&&x| x > 0.0).count() >= 2;
-    let mut md = format!("# FOMC 발표일 재현 결과 원표 (사전등록 docs/prereg/etf_fomc_day_replication_20261214.md)\n\n## 주 판정 — 2016~ · 사건 {} · 사건 − 비사건 bp\n\n{} · 단측 p {p:.4} → **{}**\n\n## 보조\n\n| | 2000~2015 | 2016~ |\n|---|---|---|\n", ds.len(), f3(&est), if pass { "통과" } else { "불통과" });
+    let pass = p < 0.10 && est.iter().filter(|&&x| x > 0.0).count() >= (E.len() + 1) / 2;
+    let mut md = if s8 { String::from("# [sec8 모드 · 기술 외 섹터 8개 · docs/prereg/etf_fomc_day_sectors_20261214.md]\n\n") } else { String::new() };
+    md += &format!("# FOMC 발표일 재현 결과 원표 (사전등록 docs/prereg/etf_fomc_day_replication_20261214.md)\n\n## 주 판정 — 2016~ · 사건 {} · 사건 − 비사건 bp\n\n{} · 단측 p {p:.4} → **{}**\n\n## 보조\n\n| | 2000~2015 | 2016~ |\n|---|---|---|\n", ds.len(), f3(&est), if pass { "통과" } else { "불통과" });
     for (nm, k) in [("종가→종가", 0u8), ("전날 종가→시가", 1), ("시가→종가", 2)] {
         writeln!(md, "| {nm} | {} | {} |", f3(&diff(&split(0, d16, k))), f3(&diff(&split(d16, dend, k)))).unwrap();
     }
-    std::fs::write(format!("{}/etffomc2.md", a[1]), &md).unwrap();
+    std::fs::write(format!("{}/{}.md", a[1], if s8 { "etffomc2_sec8" } else { "etffomc2" }), &md).unwrap();
     println!("{md}");
 }
 
