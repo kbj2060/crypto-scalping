@@ -5836,6 +5836,67 @@ pub fn run_hallo(a: &[String]) {
     println!("{md}");
 }
 
+/// BLS 규칙 고용 보고서 날짜: 기준 주(12일이 든 일~토) 끝난 뒤 세 번째 금요일 (docs/prereg/nfp_day_premium_20261214.md)
+fn nfp_rule(y: i64, m: i64) -> i64 {
+    let d12 = rtbase::days_from_civil(y, m, 12);
+    d12 + (6 - (d12 + 4).rem_euclid(7)) + 20
+}
+
+/// 고용 보고서 발표일 주식 초과수익 (docs/prereg/nfp_day_premium_20261214.md)
+///   rtresearch nfpday <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_nfpday(a: &[String]) {
+    for (y, m, want) in [(2024, 2, (2024, 3, 8)), (2024, 7, (2024, 8, 2)), (2024, 8, (2024, 9, 6)), (2024, 9, (2024, 10, 4)), (2024, 11, (2024, 12, 6)), (2025, 1, (2025, 2, 7))] { assert_eq!(nfp_rule(y, m), rtbase::days_from_civil(want.0, want.1, want.2)) }
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let px: Vec<Vec<(i64, f64, f64)>> = ["SPY", "QQQ", "SOXL"].iter().map(|e| std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()) }).collect()).collect();
+    let td: std::collections::BTreeSet<i64> = px[0].iter().map(|r| r.0).collect();
+    let skip = [(2013, 10), (2013, 11), (2025, 10), (2025, 11), (2025, 12)];
+    let ev: std::collections::BTreeSet<i64> = (1999..=2026).flat_map(|y| (1..=12).map(move |m| (y, m))).map(|(y, m)| nfp_rule(y, m)).filter(|&r| { let (ry, rm, _) = rtbase::civil_from_days(r); td.contains(&r) && !skip.contains(&(ry, rm as i64)) }).collect();
+    let (d16, dend) = (rtbase::days_from_civil(2016, 1, 1), rtbase::days_from_civil(2026, 12, 12));
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    // kind 0 종가→종가 · 1 전날 종가→시가 · 2 시가→종가 · ctl: 사건 아닌 금요일만 비교군
+    let split = |lo: i64, hi: i64, kind: u8, ctl: bool| -> Vec<(Vec<(i64, f64)>, f64)> { px.iter().map(|p| { let (mut e, mut o) = (vec![], vec![]); for i in 1..p.len() { if p[i].0 < lo || p[i].0 >= hi { continue } let r = (match kind { 0 => p[i].2 - p[i - 1].2, 1 => p[i].1 - p[i - 1].2, _ => p[i].2 - p[i].1 }) * 1e4; if ev.contains(&p[i].0) { e.push((p[i].0, r)) } else if !ctl || (p[i].0 + 4).rem_euclid(7) == 5 { o.push(r) } } (e, mean(&o)) }).collect() };
+    let diff = |s: &[(Vec<(i64, f64)>, f64)]| -> Vec<f64> { s.iter().map(|(e, b)| mean(&e.iter().map(|r| r.1).collect::<Vec<_>>()) - b).collect() };
+    let f3 = |p: &[f64]| format!("{:+.1} (SPY {:+.1} · QQQ {:+.1} · SOXL {:+.1})", mean(p), p[0], p[1], p[2]);
+    let mut rng = Rng(0x0f9_2026_1214);
+    let boot = |s: &[(Vec<(i64, f64)>, f64)], c: f64, rng: &mut Rng| -> Vec<f64> { let ds: Vec<i64> = { let mut v: Vec<i64> = s.iter().flat_map(|u| u.0.iter().map(|r| r.0)).collect(); v.sort(); v.dedup(); v }; let by: Vec<BTreeMap<i64, f64>> = s.iter().map(|u| u.0.iter().copied().collect()).collect(); (0..2000).map(|_| { let pk: Vec<i64> = (0..ds.len()).map(|_| ds[rng.next(ds.len())]).collect(); mean(&(0..3).map(|k| mean(&pk.iter().filter_map(|d| by[k].get(d).copied()).collect::<Vec<_>>()) - c * s[k].1 - (1.0 - c) * 0.0).collect::<Vec<_>>()) }).collect() };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let sd = split(0, d16, 0, false);
+    let dp = diff(&sd);
+    let dm = mean(&dp);
+    let dse = { let b = boot(&sd, 1.0, &mut rng); let m = mean(&b); (b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / 2000.0).sqrt() };
+    let mut md = format!("# 고용 보고서 발표일 결과 원표 (사전등록 docs/prereg/nfp_day_premium_20261214.md)\n\n발표일 {}개(규칙 · 휴장·셧다운 제외) · bp/날 · 사건 − 비사건\n\n| 구간 | 사건 | 값 |\n|---|---|---|\n| 설계 2000~15 | {} | {} · se {dse:.1} |\n", ev.len(), sd[0].0.len(), f3(&dp));
+    let sc = split(d16, dend, 0, false);
+    if !(dm > 0.0) { md += "\n설계 ≤ 0 → 확인 생략 · 예측 불통과\n" } else {
+        let cp = diff(&sc);
+        let b = boot(&sc, 1.0, &mut rng);
+        let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+        let hd = sc[0].0[sc[0].0.len() / 2].0;
+        let (h1, h2) = (mean(&diff(&split(d16, hd, 0, false))), mean(&diff(&split(hd, dend, 0, false))));
+        let pass = p < 0.10 && cp.iter().filter(|&&x| x > 0.0).count() >= 2 && h1 * h2 > 0.0;
+        writeln!(md, "| **확인 2016~** | {} | **{}** |\n\n- 예측: 단측 p {p:.4} · 반 {h1:+.1}/{h2:+.1} · 검정력 {:.0}% → **{}**", sc[0].0.len(), f3(&cp), phi(dm / dse - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매: 사건일 롱(비교군 빼지 않음)
+    let tr = |s: &[(Vec<(i64, f64)>, f64)], c: f64| -> Vec<f64> { s.iter().map(|u| mean(&u.0.iter().map(|r| r.1 - c).collect::<Vec<_>>())).collect() };
+    let sa_ = split(0, dend, 0, false);
+    let mut ab = boot(&sa_, 0.0, &mut rng).into_iter().map(|x| x - 10.0).collect::<Vec<_>>();
+    ab.sort_by(|x, y| x.total_cmp(y));
+    let (sa, scc) = (mean(&tr(&sa_, 10.0)), mean(&tr(&sc, 10.0)));
+    writeln!(md, "- 매매 엄격(10bp · bp/거래): 전 구간 {sa:+.1} [{:+.1}, {:+.1}] · 확인 {scc:+.1} → **{}**", ab[50], ab[1949], if sa > 0.0 && ab[50] > 0.0 && scc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let (td_, tc_) = (tr(&sd, 0.0), tr(&sc, 0.0));
+    let good = (0..3).filter(|&k| td_[k] > 0.0 && tc_[k] > 0.0).count();
+    let act = mean(&tc_);
+    let nc = sc[0].0.len();
+    let poolr: Vec<Vec<f64>> = px.iter().map(|p| (1..p.len()).filter(|&i| p[i].0 >= d16 && p[i].0 < dend && !ev.contains(&p[i].0)).map(|i| (p[i].2 - p[i - 1].2) * 1e4).collect()).collect();
+    let q = (0..300).filter(|_| mean(&(0..3).map(|k| mean(&(0..nc).map(|_| poolr[k][rng.next(poolr[k].len())]).collect::<Vec<_>>())).collect::<Vec<_>>()) < act).count() as f64 / 3.0;
+    writeln!(md, "- 매매 후보(비용 0): 설계 {} · 확인 {} · 두 구간 + {good}/3 · 무작위 날 분위 {q:.0} → **{}**", f3(&td_), f3(&tc_), if mean(&td_) > 0.0 && act > 0.0 && good >= 2 && q >= 50.0 { "통과" } else { "불통과" }).unwrap();
+    md += "\n## 보조 (사건 − 비교군, 묶음 bp)\n\n| | 설계 | 확인 |\n|---|---|---|\n";
+    for (nm, k, c) in [("전날 종가→시가", 1u8, false), ("시가→종가", 2, false), ("종가→종가 · 비교군 = 고용 없는 금요일", 0, true)] {
+        writeln!(md, "| {nm} | {:+.1} | {:+.1} |", mean(&diff(&split(0, d16, k, c))), mean(&diff(&split(d16, dend, k, c)))).unwrap();
+    }
+    std::fs::write(format!("{}/nfpday.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
