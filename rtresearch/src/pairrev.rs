@@ -3394,11 +3394,13 @@ pub fn run_tometf(a: &[String]) {
 }
 
 /// 호가 불균형 24h 평균 → 다음 24h (docs/prereg/bookdepth_24h_20261213.md)
-///   rtresearch bd24 <m1t> <옛 parquet> <새 zip> <출력 폴더>
+///   rtresearch bd24 <m1t> <옛 parquet> <새 zip> <출력 폴더> [전진 끝 YYYY-MM-DD -- τ ≥ 2026-12-07 · τ+24h ≤ 끝 · 주 판정만 출력]
 pub fn run_bd24(a: &[String]) {
     const MINUTE: i64 = 60_000;
     const DAY: i64 = 86_400_000;
     let (d0, d1) = (rtbase::days_from_civil(2024, 7, 23) * DAY, rtbase::days_from_civil(2026, 8, 23) * DAY);
+    let fwd: Option<i64> = a.get(4).map(|e| { let w: Vec<i64> = e.split('-').map(|x| x.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) * DAY });
+    let end = fwd.unwrap_or(END);
     // 행 = (τ, 날, x평균, z, y24, x스냅)
     type R = (i64, i64, f64, f64, f64, f64);
     let mut rows: Vec<Vec<R>> = vec![];
@@ -3409,7 +3411,7 @@ pub fn run_bd24(a: &[String]) {
         let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
         let mut o = vec![];
         let mut tau = d0;
-        while tau + DAY <= END {
+        while tau + DAY <= end {
             let (i0, i1) = (ts.partition_point(|x| x.0 < tau - DAY), ts.partition_point(|x| x.0 <= tau - MINUTE));
             if i1 >= i0 + 200 {
                 let x = (cs[i1] - cs[i0]) / (i1 - i0) as f64;
@@ -3427,6 +3429,12 @@ pub fn run_bd24(a: &[String]) {
     let raw = |lo: i64, hi: i64| -> f64 { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect::<Vec<_>>())).sum::<f64>() / 2.0 };
     let xa = |r: &R| r.2; let xs = |r: &R| r.5;
     let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    if fwd.is_some() {
+        let mut rng = Rng(0xbd24_f_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&part(rtbase::days_from_civil(2026, 12, 7) * DAY, end, &xa), &[0, 1], 1.0, &mut rng);
+        println!("# 호가 불균형 24h 전진 (τ 2026-12-07 ~ · τ+24h ≤ {})\n\n묶음 편 IC {e:+.4} · 단측 p {p:.4} · se {se:.4} · ETH · BTC {} · 앞/뒤 반 {h1:+.4} · {h2:+.4}", a[4], fm(&per));
+        return;
+    }
     let (des, dper) = pt(&part(0, d1, &xa));
     let mut md = format!("# 호가 불균형 24h → 다음 24h 결과 원표 (사전등록 docs/prereg/bookdepth_24h_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(imb5 24h 평균, y24 | r24 과거)\n\n묶음 {des:+.4} · ETH · BTC {}\n\n", fm(&dper));
     if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {

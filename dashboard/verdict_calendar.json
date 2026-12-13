@@ -599,6 +599,24 @@
    "what": "5종목 묶음 편 IC > 0 · 날 부트스트랩 단측 p < .10 이면 통과",
    "how": "rtresearch i2o <m1t> <VIX.csv> <출력> 2027-12-07",
    "doc": "docs/prereg/intraday_to_overnight_fwd_20261213.md"
+  },
+  {
+   "id": "bd24_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "title": "호가 ±5% 불균형 24h 평균 → 다음 24h(ETH·BTC) — 전진 3개월",
+   "what": "τ 2026-12-07~ · ETH·BTC 묶음 편 IC ≤ 0 이면 기각·종료",
+   "how": "bookDepth·m1t 갱신 후 rtresearch bd24 <m1t> <옛 parquet> <새 zip> <출력> 2027-03-07",
+   "doc": "docs/prereg/bookdepth_imbalance_fwd_20261213.md"
+  },
+  {
+   "id": "bd24_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "title": "호가 ±5% 불균형 24h 평균 → 다음 24h(ETH·BTC) — 전진 6개월",
+   "what": "묶음 편 IC > 0 · 날 블록 단측 p < .10 이면 통과",
+   "how": "rtresearch bd24 <m1t> <옛 parquet> <새 zip> <출력> 2027-06-07",
+   "doc": "docs/prereg/bookdepth_imbalance_fwd_20261213.md"
   }
  ]
 }
