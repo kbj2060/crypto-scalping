@@ -1302,6 +1302,7 @@ fn main() {
         Some("oivol") => pairrev::run_oivol(&a[2..]),
         Some("toi") => pairrev::run_toi(&a[2..]),
         Some("asiacont") => pairrev::run_asiacont(&a[2..]),
+        Some("rkurt") => pairrev::run_rkurt(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),

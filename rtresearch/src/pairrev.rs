@@ -2302,6 +2302,77 @@ pub fn run_asiacont(a: &[String]) {
     println!("{md}");
 }
 
+/// 실현 첨도 → 다음 24h (docs/prereg/realized_kurtosis_20261213.md)
+///   rtresearch rkurt <출력 폴더> <kl 폴더>
+pub fn run_rkurt(a: &[String]) {
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, x, z, y24, y4, 왜도)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64)>> = vec![];
+    for sy in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let mut mins: BTreeMap<i64, f64> = BTreeMap::new();
+        for f in crate::mfex::files(&format!("{}/{sy}", a[1]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 5 { return }
+                if let (Ok(t), Ok(c)) = (v[0].parse::<i64>(), v[4].parse::<f64>()) { mins.insert(t, c); }
+            });
+        }
+        let (h0, h1) = (*mins.keys().next().unwrap() / HOUR + 1, *mins.keys().next_back().unwrap() / HOUR);
+        let nh = (h1 - h0) as usize;
+        let mut c = vec![f64::NAN; nh];
+        let mut s = vec![[0.0f64; 4]; nh]; // Σr² Σr³ Σr⁴ n
+        let mut prev: Option<(i64, f64)> = None;
+        for (&t, &cc) in &mins {
+            let k = t / HOUR - h0;
+            if k >= 0 && (k as usize) < nh {
+                let k = k as usize; c[k] = cc;
+                if let Some((pt, pc)) = prev { if pt == t - 60_000 && pc > 0.0 && cc > 0.0 { let r = (cc / pc).ln(); s[k][0] += r * r; s[k][1] += r * r * r; s[k][2] += r * r * r * r; s[k][3] += 1.0 } }
+            }
+            prev = Some((t, cc));
+        }
+        let win = |k: usize| -> [f64; 4] { let mut w = [0.0; 4]; for j in k - 23..=k { for q in 0..4 { w[q] += s[j][q] } } w };
+        let lk: Vec<f64> = (0..nh).map(|k| { if k < 23 { return f64::NAN } let w = win(k); if w[3] >= 1000.0 && w[0] > 0.0 { (w[3] * w[2] / (w[0] * w[0])).ln() } else { f64::NAN } }).collect();
+        let mut o = vec![];
+        for k in 744..nh.saturating_sub(24) {
+            let tau = (h0 + k as i64 + 1) * HOUR;
+            if tau < d0 || tau + 24 * HOUR > END || !lk[k].is_finite() { continue }
+            let past: Vec<f64> = lk[k - 720..k].iter().copied().filter(|v| v.is_finite()).collect();
+            if past.len() < 400 { continue }
+            let x = lk[k] - past.iter().sum::<f64>() / past.len() as f64;
+            let w = win(k);
+            let sk = w[3].sqrt() * w[1] / w[0].powf(1.5);
+            let (z, y24, y4) = ((c[k] / c[k - 24]).ln(), (c[k + 24] / c[k]).ln(), (c[k + 4] / c[k]).ln());
+            if z.is_finite() && y24.is_finite() { o.push((tau, tau.div_euclid(86_400_000), x, z, y24, y4, sk)) }
+        }
+        eprintln!("{sy}: 분 {} · 행 {}", mins.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64, f64);
+    let part = |lo: i64, hi: i64, cf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite() && cf(r).is_finite()).map(|r| (r.1, r.2, cf(r), yf(r))).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { v.iter().map(|u| if u.len() >= 500 { spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()) } else { f64::NAN }).collect() };
+    let mean = |v: &[f64]| { let f: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect(); f.iter().sum::<f64>() / f.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { mean(&rows.iter().map(|u| { let p: Vec<(f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect(); if p.len() >= 500 { spear(&p) } else { f64::NAN } }).collect::<Vec<_>>()) };
+    let z = |r: &R| r.3; let sk = |r: &R| r.6; let y24 = |r: &R| r.4; let y4 = |r: &R| r.5;
+    let fm = |v: &[f64]| v.iter().map(|x| if x.is_finite() { format!("{x:+.4}") } else { "—".into() }).collect::<Vec<_>>().join(" · ");
+    let dz = part(0, d1, &z, &y24);
+    let dper = el(&dz);
+    let des = mean(&dper);
+    let mut md = format!("# 실현 첨도 → 다음 24h 결과 원표 (사전등록 docs/prereg/realized_kurtosis_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(x, y24 | r24 과거) · 행 {}\n\n묶음(행 ≥ 500) {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dz.iter().map(|u| u.len() as f64).collect::<Vec<_>>()), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x4b07_2026_1213);
+        let (e, p, se, per, u, h1, h2) = pool_ic(&part(d1, END, &z, &y24), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | 종목 {u:?} | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 행 ≥ 500 종목 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 4h 편 IC | {:+.4} | {:+.4} |", mean(&el(&part(0, d1, &z, &y4))), mean(&el(&part(d1, END, &z, &y4)))).unwrap();
+    writeln!(md, "| 24h 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, END)).unwrap();
+    writeln!(md, "| 24h 왜도 통제(지난 수익 대신) | {:+.4} | {:+.4} |", mean(&el(&part(0, d1, &sk, &y24))), mean(&el(&part(d1, END, &sk, &y24)))).unwrap();
+    std::fs::write(format!("{}/rkurt.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
