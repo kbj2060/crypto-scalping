@@ -2934,6 +2934,72 @@ pub fn run_spotagg(a: &[String]) {
     println!("{md}");
 }
 
+/// 분기물 연율 기저 → 다음 24h (docs/prereg/quarterly_basis_carry_20261213.md)
+///   rtresearch qbasis <m1t 폴더> <qtr 폴더(SYM_YYMMDD 하위)> <출력 폴더>
+pub fn run_qbasis(a: &[String]) {
+    const DAY: i64 = 86_400_000;
+    let d0 = rtbase::days_from_civil(2024, 7, 23);
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    type R = (i64, f64, f64, f64, f64, f64);
+    let mut rows: Vec<Vec<R>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        // 계약별 (만기 ms, 봉 끝 시각 → 종가)
+        let mut ks: Vec<(i64, BTreeMap<i64, f64>)> = vec![];
+        for e in std::fs::read_dir(&a[1]).unwrap().flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Some(c) = n.strip_prefix(&format!("{s}_")) else { continue };
+            let p = |i: usize| c[i..i + 2].parse::<i64>().unwrap();
+            let exp = rtbase::days_from_civil(2000 + p(0), p(2), p(4)) * DAY + 8 * 3_600_000;
+            let mut m = BTreeMap::new();
+            for f in crate::mfex::files(&e.path().to_string_lossy(), ".zip") {
+                crate::mfex::zip_lines(&f, |l| { let v: Vec<&str> = l.split(',').collect(); if let (Some(Ok(mut t)), Some(Ok(c))) = (v.first().map(|x| x.parse::<i64>()), v.get(4).map(|x| x.parse::<f64>())) { if t > 100_000_000_000_000 { t /= 1000 } m.insert(t + 3_600_000, c); } });
+            }
+            ks.push((exp, m));
+        }
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut b: BTreeMap<i64, f64> = BTreeMap::new();
+        for dd in d0 - 40..END / DAY {
+            let tau = dd * DAY;
+            let best = ks.iter().filter(|k| k.0 - tau >= 14 * DAY && k.1.contains_key(&tau)).min_by_key(|k| k.0);
+            if let Some(k) = best { let v = (k.1[&tau].ln() - lp(tau)) * 365.0 * DAY as f64 / (k.0 - tau) as f64; if v.is_finite() { b.insert(dd, v); } }
+        }
+        let mut o = vec![];
+        for (&dd, &v) in b.range(d0..) {
+            let tau = dd * DAY;
+            if tau + DAY > END { break }
+            let (z, y) = (lp(tau) - lp(tau - 7 * DAY), lp(tau + DAY) - lp(tau));
+            let y7 = if tau + 7 * DAY <= END { lp(tau + 7 * DAY) - lp(tau) } else { f64::NAN };
+            let p: Vec<f64> = (1..=30).filter_map(|k| b.get(&(dd - k)).copied()).collect();
+            let xd = if p.len() >= 25 { -(v - p.iter().sum::<f64>() / p.len() as f64) } else { f64::NAN };
+            if z.is_finite() && y.is_finite() { o.push((dd, -v, z, y, y7, xd)) }
+        }
+        let bs: Vec<f64> = o.iter().map(|r| -r.1).collect();
+        eprintln!("{s}: 계약 {} · 날 {} · 기저 중앙 {:.4}", ks.len(), o.len(), { let mut v = bs.clone(); v.sort_by(|a, b| a.total_cmp(b)); v[v.len() / 2] });
+        rows.push(o);
+    }
+    let part = |lo: i64, hi: i64, xf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && xf(r).is_finite() && yf(r).is_finite()).map(|r| (r.0, xf(r), r.2, yf(r))).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> f64 { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).sum::<f64>() / v.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.1, r.3)).collect::<Vec<_>>())).sum::<f64>() / 2.0 };
+    let x = |r: &R| r.1; let xd = |r: &R| r.5; let y24 = |r: &R| r.3; let y7 = |r: &R| r.4;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let e = END / DAY;
+    let dz = part(0, d1, &x, &y24);
+    let (des, _, dse, dper, _, _, nd) = day_pool(&dz, 0x9ba5_2026_1213);
+    let mut md = format!("# 분기물 기저 → 다음 24h 결과 원표 (사전등록 docs/prereg/quarterly_basis_carry_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(−연율 기저, y24 | r7d) · 날 {nd}\n\n묶음 {des:+.4} (se {dse:.4}) · ETH · BTC {}\n\n", fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e2, p, se, per, h1, h2, n) = day_pool(&part(d1, e, &x, &y24), 0x9ba5_2026_1214);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06 · 날 {n})\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e2:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, e)).unwrap();
+    writeln!(md, "| 30일 편차판 | {:+.4} | {:+.4} |", el(&part(0, d1, &xd, &y24)), el(&part(d1, e, &xd, &y24))).unwrap();
+    writeln!(md, "| 7일 지평(겹침 · 점추정) | {:+.4} | {:+.4} |", el(&part(0, d1, &x, &y7)), el(&part(d1, e, &x, &y7))).unwrap();
+    std::fs::write(format!("{}/qbasis.md", a[2]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
