@@ -4979,7 +4979,8 @@ pub fn run_cronprem(a: &[String]) {
     let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
     let td: Vec<i64> = std::fs::read_to_string(format!("{}/etfon_raw/SPY.tsv", a[0])).unwrap().lines().map(|l| pd(l.split('\t').next().unwrap())).collect();
     let etf0 = [rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2024, 1, 11)];
-    let (c0, c9) = (rtbase::days_from_civil(2026, 8, 22), rtbase::days_from_civil(2026, 12, 5));
+    let fwd = a.get(2).map(|s| s.as_str()) == Some("fwd");
+    let (c0, c9) = (rtbase::days_from_civil(2026, 8, 22), if fwd { i64::MAX } else { rtbase::days_from_civil(2026, 12, 5) });
     // 종목별 날 → (on, id, 평일 밤인가)
     let mut by: Vec<BTreeMap<i64, (f64, f64, bool)>> = vec![];
     for (k, s) in SYMS.iter().enumerate() {
@@ -5010,6 +5011,18 @@ pub fn run_cronprem(a: &[String]) {
         let mut v: Vec<f64> = (0..2000).map(|_| { let p: Vec<i64> = (0..ws.len()).flat_map(|_| ws[rng.next(ws.len())].iter().copied()).collect(); f(&p) }).collect();
         v.sort_by(|x, y| x.total_cmp(y)); v
     };
+    if fwd {
+        // 전진(docs/prereg/crypto_us_session_split_fwd_20261214.md): 2026-12-07 이후 · 장외 − 장중 > 0
+        let fd = part(rtbase::days_from_civil(2026, 12, 7), i64::MAX);
+        if fd.len() < 20 { println!("전진 cronprem: 자료 부족({}일) · 판정 보류", fd.len()); return }
+        let (e, per) = st(&fd, &|r| Some(r.0 - r.1));
+        let b = boot(&fd, &|p| st(p, &|r| Some(r.0 - r.1)).0, 0xc7_2027_0307);
+        let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+        let h = fd.len() / 2;
+        let (h1, h2) = (st(&fd[..h], &|r| Some(r.0 - r.1)).0, st(&fd[h..], &|r| Some(r.0 - r.1)).0);
+        println!("전진 cronprem: 장외 − 장중 {e:+.2} bp/날 (ETH {:+.2} · BTC {:+.2}) · 단측 p {p:.4} · 반 {h1:+.2}/{h2:+.2} · {}일 → {}", per[0], per[1], fd.len(), if p < 0.10 && per.iter().all(|&x| x > 0.0) && h1 * h2 > 0.0 { "통과" } else { "불통과" });
+        return;
+    }
     let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
     let diff = |r: &(f64, f64, bool)| Some(r.0 - r.1);
     let on = |r: &(f64, f64, bool)| Some(r.0);
