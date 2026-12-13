@@ -229,6 +229,42 @@ pub fn run_periodic(a: &[String]) {
     println!("{md}");
 }
 
+/// 장중 모멘텀 (docs/prereg/market_intraday_momentum_20261213.md)
+///   rtresearch imom <m1t 폴더> <VIX.csv> -- y[q] = sign(P_q)·y/sd(y) · z = −2 · sd = 1
+pub fn run_imom(a: &[String]) {
+    use crate::optfree::et_ms;
+    let cal: Vec<i64> = std::fs::read_to_string(&a[1]).unwrap().lines().skip(1).filter_map(|l| {
+        let s = l.split(',').next()?;
+        let n = |x: usize, y: usize| s.get(x..y)?.parse::<i64>().ok();
+        Some(rtbase::days_from_civil(n(6, 10)?, n(0, 2)?, n(3, 5)?))
+    }).collect();
+    let dend = END / 86_400_000; // 2026-12-07 배타
+    let mut ps = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let ret = |x: i64, y: i64| (px(y) / px(x)).ln();
+        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let stock = !matches!(s, "ETHUSDT" | "BTCUSDT");
+        // (날, P1, P2, y)
+        let rows: Vec<(i64, f64, f64, f64)> = if stock {
+            cal.windows(2).filter(|w| w[1] >= d0 && w[1] < dend).map(|w| { let (p, d) = (w[0], w[1]); (d, ret(et_ms(p, 16, 0), et_ms(d, 10, 0)), ret(et_ms(d, 15, 0), et_ms(d, 15, 30)), ret(et_ms(d, 15, 30), et_ms(d, 16, 0))) }).collect()
+        } else {
+            (d0..dend).map(|d| { let b = d * 86_400_000; let hm = |h: i64, mi: i64| b + h * 3_600_000 + mi * 60_000; (d, ret(b, hm(0, 30)), ret(hm(23, 0), hm(23, 30)), ret(hm(23, 30), hm(24, 0))) }).collect()
+        };
+        let ys: Vec<f64> = rows.iter().map(|r| r.3).filter(|x| x.is_finite()).collect();
+        let mu = ys.iter().sum::<f64>() / ys.len() as f64;
+        let sd = (ys.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (ys.len() - 1) as f64).sqrt();
+        let f = |p: f64, y: f64| if p.is_finite() && p != 0.0 && y.is_finite() { p.signum() * y / sd } else { f64::NAN };
+        let ev: Vec<Ev> = rows.iter().map(|&(d, p1, p2, y)| Ev { day: d, z: -2.0, y: [f(p1, y), f(p2, y), f(p1 + p2, y)] }).collect();
+        eprintln!("{s}: 날 {} · y sd {:.1}bp", ev.len(), sd * 1e4);
+        ps.push(Pair { ev, sd: [1.0; 3] });
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 장중 모멘텀 결과 원표 (사전등록 docs/prereg/market_intraday_momentum_20261213.md) -- «4시간» = P1 · «24시간» = P2 · 보조 «1h» = P1+P2 · bp 열은 sd×1e4", 0x1e0e_7c55_2026_1213, &[]);
+    std::fs::write(format!("{}/imom.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
