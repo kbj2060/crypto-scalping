@@ -3103,6 +3103,61 @@ pub fn run_bfx(a: &[String]) {
     println!("{md}");
 }
 
+/// USDC 테이커 흐름 → 다음 60분 (docs/prereg/usdc_taker_flow_20261213.md)
+///   rtresearch usdcflow <m1t> <USDT kl 폴더> <USDC kl 폴더> <출력 폴더>
+pub fn run_usdcflow(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let load = |dir: &str| -> BTreeMap<i64, (f64, f64)> {
+        let mut m = BTreeMap::new();
+        for f in crate::mfex::files(dir, ".zip") {
+            crate::mfex::zip_lines(&f, |l| { let v: Vec<&str> = l.split(',').collect(); if v.len() < 11 { return } if let (Ok(mut t), Ok(q), Ok(b)) = (v[0].parse::<i64>(), v[7].parse::<f64>(), v[10].parse::<f64>()) { if t > 100_000_000_000_000 { t /= 1000 } m.insert(t, (q, b)); } });
+        }
+        m
+    };
+    let ti = |m: &BTreeMap<i64, (f64, f64)>, tau: i64| -> f64 { let (mut q, mut b, mut n) = (0.0, 0.0, 0); for (_, v) in m.range(tau - 60 * MINUTE..tau) { q += v.0; b += v.1; n += 1 } if n >= 50 && q > 0.0 { (2.0 * b - q) / q } else { f64::NAN } };
+    // 행 = (τ, 날, xC, xU, r60 과거, y60, y240)
+    type R = (i64, i64, f64, f64, f64, f64, f64);
+    let mut rows: Vec<Vec<R>> = vec![];
+    for (s, c) in [("ETHUSDT", "ETHUSDC"), ("BTCUSDT", "BTCUSDC")] {
+        let (um, cm) = (load(&format!("{}/{s}", a[1])), load(&format!("{}/{c}", a[2])));
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 240 * MINUTE <= END {
+            let (xc, xu) = (ti(&cm, tau), ti(&um, tau));
+            let (z, y) = (lp(tau) - lp(tau - 60 * MINUTE), lp(tau + 60 * MINUTE) - lp(tau));
+            if xc.is_finite() && xu.is_finite() && z.is_finite() && y.is_finite() { o.push((tau, tau.div_euclid(86_400_000), xc, xu, z, y, lp(tau + 240 * MINUTE) - lp(tau))) }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: USDC 분 {} · 행 {}", cm.len(), o.len());
+        rows.push(o);
+    }
+    let part = |lo: i64, hi: i64, f: &dyn Fn(&R) -> (f64, f64, f64)| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| { let (x, z, y) = f(r); (r.1, x, z, y) }).filter(|q| q.3.is_finite()).collect::<Vec<_>>())).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let main = |r: &R| (r.2, r.3, r.5);
+    let (des, dper) = pt(&part(0, d1, &main));
+    let mut md = format!("# USDC 테이커 흐름 → 다음 60분 결과 원표 (사전등록 docs/prereg/usdc_taker_flow_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(TI_USDC, y60 | TI_USDT) · 행 {} · {}\n\n묶음 {des:+.4} · ETH · BTC {}\n\n", rows[0].iter().filter(|r| r.0 < d1).count(), rows[1].iter().filter(|r| r.0 < d1).count(), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xc0f1_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&part(d1, END, &main), &[0, 1], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · ETH · BTC)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    let row = |name: &str, f: &dyn Fn(&R) -> (f64, f64, f64)| format!("| {name} | {} | {} |\n", fm(&pt(&part(0, d1, f)).1), fm(&pt(&part(d1, END, f)).1));
+    md += &row("USDT TI 단독(r60 통제) 60분", &|r| (r.3, r.4, r.5));
+    md += &row("USDC TI(r60 통제) 60분", &|r| (r.2, r.4, r.5));
+    md += &row("주 판정식 4시간", &|r| (r.2, r.3, r.6));
+    let cor = |lo: i64, hi: i64| -> Vec<f64> { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.3)).collect::<Vec<_>>())).collect() };
+    writeln!(md, "| 두 TI 상관 | {} | {} |", fm(&cor(0, d1)), fm(&cor(d1, END))).unwrap();
+    std::fs::write(format!("{}/usdcflow.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
