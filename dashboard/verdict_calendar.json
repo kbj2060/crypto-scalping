@@ -58,7 +58,8 @@
    "title": "청산지도 전진 판정 — 14단이 현행(6단)보다 실측 청산을 더 잘 가리키나",
    "what": "10-08~ 매시 «4시간 전 지도 vs 그 뒤 바이낸스·OKX·Bybit 실측 청산» 60일. B(14단) − A(현행) 초과 IC 짝 차이 일 블록 CI 하한 > 0 이면 지도 교체. D(테이커 쪽)·F(반감기 48h)는 보고만",
    "how": "python scripts/research_eth_liqmap_calibrate_realized_20261008.py --forward data/live/liqmap_score.jsonl  (서버)",
-   "doc": "scripts/live_liqmap_scorer_20261008.py"
+   "doc": "scripts/live_liqmap_scorer_20261008.py",
+   "done": "12-13 판정 불통과 — 60일(10-08~12-06·1,440시각) B 14단 − A 현행 초과 IC +0.011 [−0.007,+0.030] · 현행 초과 IC +0.049 유지 · D −0.003·F +0.001(보고만) → 지도 현행 유지 · docs/experiments/liqmap_forward_verdict_20261213.md"
   },
   {
    "id": "opt_info",
