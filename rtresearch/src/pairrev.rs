@@ -1692,6 +1692,71 @@ pub fn run_krvol(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 ±5% 극단 10% → 4h 보유 매매 (docs/prereg/bookdepth_trade_4h_20261213.md)
+///   rtresearch bdtrade <m1t> <옛 parquet> <새 zip>
+pub fn run_bdtrade(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 거래 = (진입 τ, 날, 종목, 방향, 총 bp)
+    let mut tr: Vec<(i64, i64, usize, f64, f64)> = vec![];
+    for (si, sy) in ["ETHUSDT", "BTCUSDT"].iter().enumerate() {
+        let bk = bd_snaps(&a[1], &a[2], sy).0;
+        let m = M::load(&format!("{}/m1t_{sy}.txt", a[0]));
+        let px = |t: i64| m.at(t).filter(|&i| m.real[i]).map_or(f64::NAN, |i| m.c[i]);
+        let t0 = d0 - 31 * 86_400_000;
+        let nh = ((END - t0) / HOUR) as usize;
+        let im: Vec<f64> = (0..nh).map(|k| { let tau = t0 + k as i64 * HOUR; let j = bk.partition_point(|x| x.0 <= tau - MINUTE); if j > 0 && bk[j - 1].0 >= tau - 10 * MINUTE { bk[j - 1].1 } else { f64::NAN } }).collect();
+        let mut busy_until = i64::MIN;
+        for k in 720..nh {
+            let tau = t0 + k as i64 * HOUR;
+            if tau < d0 || tau + 4 * HOUR > END || tau < busy_until || !im[k].is_finite() { continue }
+            let past: Vec<f64> = im[k - 720..k].iter().copied().filter(|v| v.is_finite()).collect();
+            if past.len() < 576 { continue }
+            let q = past.iter().filter(|&&v| v < im[k]).count() as f64 / past.len() as f64;
+            let dir = if q >= 0.9 { 1.0 } else if q <= 0.1 { -1.0 } else { continue };
+            let (p0, p1) = (px(tau), px(tau + 4 * HOUR));
+            if !(p0.is_finite() && p1.is_finite()) { continue }
+            tr.push((tau, tau.div_euclid(86_400_000), si, dir, dir * (p1 / p0 - 1.0) * 1e4));
+            busy_until = tau + 4 * HOUR;
+        }
+    }
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let mut rng = Rng(0xbd7_2026_1213);
+    let boot = |sel: &[&(i64, i64, usize, f64, f64)], cost: f64, rng: &mut Rng| -> (f64, f64, f64, f64) { // (평균, 하한, 상한, se)
+        let mut by: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
+        for t in sel { by.entry(t.1).or_default().push(t.4 - cost); }
+        let days: Vec<&Vec<f64>> = by.values().collect();
+        let all: Vec<f64> = days.iter().flat_map(|v| v.iter().copied()).collect();
+        let mut bs: Vec<f64> = (0..2000).map(|_| { let (mut s, mut n) = (0.0, 0usize); for _ in 0..days.len() { let v = days[rng.next(days.len())]; s += v.iter().sum::<f64>(); n += v.len(); } s / n as f64 }).collect();
+        bs.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        let mu = mean(&bs); let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt();
+        (mean(&all), bs[50], bs[1949], se)
+    };
+    let mut md = String::from("# 호가 ±5% 극단 10% → 4h 매매 결과 원표 (사전등록 docs/prereg/bookdepth_trade_4h_20261213.md)\n\n| 묶음 | 거래 | 총 bp/거래 | 순 bp (10bp) | 95% 구간 | 승률(순) |\n|---|---|---|---|---|---|\n");
+    let groups: Vec<(String, Box<dyn Fn(&(i64, i64, usize, f64, f64)) -> bool>)> = vec![
+        ("전체".into(), Box::new(|_| true)), ("ETH".into(), Box::new(|t| t.2 == 0)), ("BTC".into(), Box::new(|t| t.2 == 1)),
+        ("설계 ~08-22".into(), Box::new(move |t| t.0 < d1)), ("확인 08-23~".into(), Box::new(move |t| t.0 >= d1)),
+        ("2024H2".into(), Box::new(move |t| t.0 < d(2025, 1, 1))), ("2025".into(), Box::new(move |t| t.0 >= d(2025, 1, 1) && t.0 < d(2026, 1, 1))), ("2026".into(), Box::new(move |t| t.0 >= d(2026, 1, 1))),
+        ("롱만".into(), Box::new(|t| t.3 > 0.0)), ("숏만".into(), Box::new(|t| t.3 < 0.0))];
+    let mut se_all = f64::NAN;
+    for (nm, f) in &groups {
+        let sel: Vec<&(i64, i64, usize, f64, f64)> = tr.iter().filter(|t| f(t)).collect();
+        if sel.is_empty() { continue }
+        let (mu, lo, hi, se) = boot(&sel, 10.0, &mut rng);
+        if nm == "전체" { se_all = se }
+        let w = sel.iter().filter(|t| t.4 > 10.0).count();
+        writeln!(md, "| {nm} | {} | {:+.1} | {mu:+.1} | [{lo:+.1}, {hi:+.1}] | {w}/{} = {:.1}% |", sel.len(), mu + 10.0, sel.len(), 100.0 * w as f64 / sel.len() as f64).unwrap();
+    }
+    let g: Vec<f64> = tr.iter().map(|t| t.4).collect();
+    let actual = mean(&g);
+    let mut cnt = 0; for _ in 0..1000 { let r: Vec<f64> = tr.iter().map(|t| if rng.next(2) == 0 { t.4 } else { -t.4 }).collect(); if mean(&r) < actual { cnt += 1 } }
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    writeln!(md, "\n- 무작위 방향 대조(같은 시각 · 1000번): 실제 총손익이 {:.1}% 분위\n- 검정력(참 순 +5bp/거래 · 양측 95%): {:.0}% (se {se_all:.2}bp)", cnt as f64 / 10.0, phi(5.0 / se_all - 1.96) * 100.0).unwrap();
+    std::fs::write(format!("{}/bdtrade.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {

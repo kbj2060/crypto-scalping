@@ -1290,6 +1290,7 @@ fn main() {
         Some("impasym") => pairrev::run_impasym(&a[2..]),
         Some("kimp") => pairrev::run_kimp(&a[2..]),
         Some("krvol") => pairrev::run_krvol(&a[2..]),
+        Some("bdtrade") => pairrev::run_bdtrade(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
