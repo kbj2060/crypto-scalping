@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""지지·저항 «가까워짐» 텔레그램 워커 (2026-11-04 사용자 «닿는 게 아니라 가까워지면 알림»).
+"""지지·저항 «가까워짐»·«뚫림» 알림 워커 (2026-11-04 사용자 «닿는 게 아니라 가까워지면 알림»).
+
+2026-12-14 사용자 «텔레그램 대신 트레이딩룸 앱으로 · 텔레그램 쪽은 제거»: 보내기 = data/live/app_alerts.jsonl 한 줄(app_alert) →
+  rtserve GET /api/app-alerts(긴 대기) → 앱 상주 서비스(rtapp AlertService.java)가 휴대폰 알림. 텔레그램으로는 더 안 보낸다.
 
 2026-11-28 대시보드 밖으로 옮김(rtserve 전환 준비 -- 보내는 쪽은 늘 하나): 대시보드 안에 있던 sr_break_loop(뚫림 텔레그램 ·
 /api/sr-watch 보기)와 chip_score_loop(청산 급증 배지 채점 jsonl)이 이제 이 워커에서 돈다. 값·문구·간격(10초)은 원본 그대로.
@@ -23,6 +26,7 @@ ponytail: 상태는 메모리(재시작 직후 첫 폴링은 기준만 잡는다
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 import urllib.request
@@ -32,6 +36,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 SR_WATCH_PATH = REPO_ROOT / "data/live/sr_watch.json"
+APP_ALERTS_PATH = REPO_ROOT / "data/live/app_alerts.jsonl"
+APP_ALERTS_KEEP = 200   # 파일은 마지막 200줄만(폰은 since 뒤 최근 20줄만 받는다)
 POLL_S = 10
 STALE_S = 180          # 1초 마지막 체결이 이보다 오래됐으면 그 코인은 건너뛴다(멈춘 가격으로 «가까움» 을 말하지 않는다)
 REARM_X = 2.0
@@ -75,6 +81,19 @@ def message(asset: str, alerts: list[dict]) -> str:
     lines = [f"{'🔻' if a['name'].startswith('지지') else '🔺'} <b>{asset.upper()} {a['name']} 가까워짐</b> {a['level']:,.{dp}f} "
              f"({(a['level'] / px - 1) * 100:+.2f}% · 기준 {a['thr_bp'] / 100:.2f}%)" for a in alerts]
     return "\n".join(lines + [f"지금 {px:,.{dp}f}"])
+
+
+def app_alert(msg: str, path: Path = APP_ALERTS_PATH, now: float | None = None) -> bool:
+    """앱 알림 한 줄 {id, t, title, body}: 글 첫 줄 = 제목 · 나머지 = 본문(<b> 같은 꼬리표는 뺀다). id = 밀리초(앞 줄보다 늘 크게) -- 폰이 since 로 이어 받는다."""
+    lines = re.sub(r"<[^>]+>", "", msg).split("\n")
+    rows = path.read_text(encoding="utf-8").splitlines()[-(APP_ALERTS_KEEP - 1):] if path.exists() else []
+    last = json.loads(rows[-1])["id"] if rows else 0
+    t = time.time() if now is None else now
+    rows.append(json.dumps({"id": max(int(t * 1000), last + 1), "t": round(t, 3), "title": lines[0], "body": "\n".join(lines[1:])}, ensure_ascii=False))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return True
 
 
 def get(path: str) -> dict:
@@ -155,7 +174,6 @@ def chip_tick(srv, cs: dict, now: float, get=get) -> None:
 
 
 def run() -> None:
-    from scripts.ops_watchdog import send_telegram   # .env(TELEGRAM_BOT_TOKEN·CHAT_ID)를 읽는다
     from dashboard import server as srv              # 원본 판정 함수·상수(sr_breaks·sr_watch_view·LIQ_BURST_60S_USD·chip_score_path)
     assets = [a for a in srv.FLOW_SPECS if a == "eth" or a in srv.DASHBOARD_ASSETS]   # 원본 flows 와 같은 코인
     state: dict = {}
@@ -164,7 +182,7 @@ def run() -> None:
     cs: dict = {}
     print(f"[sr_proximity] start assets={assets} thr_bp={THR_BP}", flush=True)
     while True:
-        sr_tick(srv, assets, st, watch, send=send_telegram)
+        sr_tick(srv, assets, st, watch, send=app_alert)
         chip_tick(srv, cs, time.time())
         view = watch
         if view:
@@ -172,7 +190,7 @@ def run() -> None:
             alerts = decide(state, view, now)
             for asset in dict.fromkeys(a["asset"] for a in alerts):
                 mine = [a for a in alerts if a["asset"] == asset]
-                sent = send_telegram(message(asset, mine))
+                sent = app_alert(message(asset, mine))
                 print(f"[sr_proximity] {asset} {[a['name'] for a in mine]} sent={sent}", flush=True)
                 if sent is False:   # 보내기 실패 = 다시 무장해 다음 폴링에 재시도(설정이 없어 None 이면 재시도해도 소용없다 -- 그대로 둔다)
                     for a in mine:

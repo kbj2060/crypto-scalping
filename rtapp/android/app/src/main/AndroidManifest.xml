@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 주문 잠금: 지문·화면 잠금 확인 창(MainActivity.unlock) -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- 12-14 지지·저항 알림 상주 서비스(AlertService) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application
         android:label="트레이딩룸 A0"
         android:theme="@style/AppTheme">
@@ -15,6 +19,12 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/apk_paths" />
         </provider>
+        <service
+            android:name=".AlertService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="서버 지지·저항 알림 긴 대기 수신(개인 앱 · 푸시 서비스 없음)" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
