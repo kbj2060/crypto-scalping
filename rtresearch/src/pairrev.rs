@@ -4894,6 +4894,25 @@ pub fn run_onprem(a: &[String]) {
         }
     }
     let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    if a.get(2).map(|s| s.as_str()) == Some("fwd") {
+        // 전진(docs/prereg/overnight_premium_fwd_20261214.md): 바이낸스 주식 선물 · 2026-12-07 이후 ETF 거래일 · 장외 16:00 → 다음 거래일 09:31 ET · 장중 09:31 → 16:00
+        let f0 = rtbase::days_from_civil(2026, 12, 7);
+        let (mut on, mut id, mut lines) = (vec![], vec![], String::new());
+        for (k, s) in ["SPYUSDT", "QQQUSDT", "SOXLUSDT"].iter().enumerate() {
+            let m = M::load(&format!("{}/repro/m1t_{s}.txt", a[0]));
+            let lp = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+            let ds: Vec<i64> = by.keys().copied().filter(|&d| d >= f0 && by[&d][k].is_some()).collect();
+            let et = |d, h, mi| crate::optfree::et_ms(d, h, mi);
+            let o: Vec<f64> = ds.windows(2).map(|w| (lp(et(w[1], 9, 31)) - lp(et(w[0], 16, 0))) * 1e4).filter(|x| x.is_finite()).collect();
+            let i: Vec<f64> = ds.iter().map(|&d| (lp(et(d, 16, 0)) - lp(et(d, 9, 31))) * 1e4).filter(|x| x.is_finite()).collect();
+            lines += &format!("{s} 장외 {:+.2} ({}밤) · 장중 {:+.2} ({}일) · ", mean(&o), o.len(), mean(&i), i.len());
+            on.push(mean(&o)); id.push(mean(&i));
+        }
+        let (po, pi) = (mean(&on), mean(&id));
+        let pass = po > 0.0 && po > pi && on.iter().filter(|&&x| x > 0.0).count() >= 2 && on.iter().all(|x| x.is_finite());
+        println!("전진 onprem: {lines}묶음 장외 {po:+.2} · 장중 {pi:+.2} → {}", if pass { "통과" } else { "불통과" });
+        return;
+    }
     // 구간 통계: ETF 별 평균(on 또는 id, 비용 c 뺌) · 묶음 = 같은 가중
     let stat = |days: &[i64], which: u8, cost: f64| -> (f64, [f64; 3]) {
         let mut per = [0.0; 3];

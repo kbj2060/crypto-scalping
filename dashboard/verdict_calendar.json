@@ -725,6 +725,24 @@
    "title": "현물 ETF 마감 프리미엄 반대 부호(높으면 다음 24h 하락) · ETH·BTC — 전진",
    "doc": "docs/prereg/etf_close_premium_reverse_fwd_20261213.md",
    "how": "야후 IBIT·ETHA·Farside·m1t 갱신 후 rtresearch_etfprem_fwd etfprem <fwd_mfe6> <출력> fwd"
+  },
+  {
+   "id": "onprem_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "what": "2026-12-07~ · 묶음 장외 ≤ 0 이면 기각·종료",
+   "title": "미국 주식 선물 밤사이 프리미엄(16:00 → 09:31 ET 롱) · SPY·QQQ·SOXL — 전진 (통과 후보 등급)",
+   "doc": "docs/prereg/overnight_premium_fwd_20261214.md",
+   "how": "야후 etfon_raw·m1t 갱신 후 rtresearch_onprem_fwd onprem <fwd_mfe6> <출력> fwd · 펀딩 합계 함께"
+  },
+  {
+   "id": "onprem_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "what": "묶음 장외 > 0 · > 장중 · 2/3 종목 = 통과 · 펀딩 뺀 값 확인",
+   "title": "미국 주식 선물 밤사이 프리미엄(16:00 → 09:31 ET 롱) · SPY·QQQ·SOXL — 전진 (통과 후보 등급)",
+   "doc": "docs/prereg/overnight_premium_fwd_20261214.md",
+   "how": "야후 etfon_raw·m1t 갱신 후 rtresearch_onprem_fwd onprem <fwd_mfe6> <출력> fwd · 펀딩 합계 함께"
   }
  ]
 }
