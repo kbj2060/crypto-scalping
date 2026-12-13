@@ -1183,6 +1183,76 @@ pub fn run_bdexc(a: &[String]) {
     println!("{md}");
 }
 
+/// 내재 변동성 지수(BVOL) → 방향, 2026 만 (docs/prereg/implied_vol_direction_2026_20261213.md)
+///   rtresearch ivdir <m1t> <bvol 폴더(심볼별 하위 · 일별 zip)>
+pub fn run_ivdir(a: &[String]) {
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (w0, t0, t1) = (d(2025, 12, 1), d(2026, 1, 1), d(2026, 12, 6) + 86_400_000);
+    let nh = ((t1 + 25 * HOUR - w0) / HOUR) as usize;
+    // 행 = (τ, 날, z(S1), e(S2), y4, y24, r24)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64)>> = vec![];
+    for (s, b) in [("ETHUSDT", "ETHBVOLUSDT"), ("BTCUSDT", "BTCBVOLUSDT")] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let mut mins: BTreeMap<i64, (i64, f64)> = BTreeMap::new(); // 분 시작 → (마지막 계산 시각, 값)
+        for f in crate::mfex::files(&format!("{}/{b}", a[1]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 5 { return }
+                let (Ok(t), Ok(x)) = (v[0].parse::<i64>(), v[4].parse::<f64>()) else { return };
+                let e = mins.entry(t - t.rem_euclid(60_000)).or_insert((i64::MIN, f64::NAN));
+                if t > e.0 { *e = (t, x) }
+            });
+        }
+        let iv: Vec<f64> = (0..nh).map(|k| { let tau = w0 + k as i64 * HOUR; mins.range(tau - 600_000..=tau - 120_000).next_back().map_or(f64::NAN, |(_, v)| v.1) }).collect();
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let p: Vec<f64> = (0..nh).map(|k| px(w0 + k as i64 * HOUR)).collect();
+        let x: Vec<f64> = (0..nh).map(|k| if k >= 4 { (iv[k] / iv[k - 4]).ln() } else { f64::NAN }).collect();
+        let r4: Vec<f64> = (0..nh).map(|k| if k >= 4 { (p[k] / p[k - 4]).ln() } else { f64::NAN }).collect();
+        let mut o = vec![];
+        for k in 720..nh - 24 {
+            let tau = w0 + k as i64 * HOUR;
+            if tau < t0 || tau >= t1 { continue }
+            let past: Vec<usize> = (k - 720..k).collect();
+            let lv: Vec<f64> = past.iter().map(|&j| iv[j]).filter(|v| v.is_finite()).collect();
+            let z = if lv.len() >= 576 { let mu = lv.iter().sum::<f64>() / lv.len() as f64; let sd = (lv.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / (lv.len() - 1) as f64).sqrt(); (iv[k] - mu) / sd } else { f64::NAN };
+            let pr: Vec<(f64, f64)> = past.iter().filter(|&&j| x[j].is_finite() && r4[j].is_finite()).map(|&j| (r4[j], x[j])).collect();
+            let e = if pr.len() >= 576 {
+                let n = pr.len() as f64; let (mr, mx) = (pr.iter().map(|q| q.0).sum::<f64>() / n, pr.iter().map(|q| q.1).sum::<f64>() / n);
+                let (mut sxy, mut sxx) = (0.0, 0.0); for q in &pr { sxy += (q.0 - mr) * (q.1 - mx); sxx += (q.0 - mr).powi(2) }
+                let bb = sxy / sxx; x[k] - (mx - bb * mr) - bb * r4[k]
+            } else { f64::NAN };
+            o.push((tau, tau.div_euclid(86_400_000), z, e, p[k + 4] / p[k] - 1.0, p[k + 24] / p[k] - 1.0, p[k] / p[k - 24] - 1.0));
+        }
+        eprintln!("{s}: 정시 {} · iv 유효 {} · z 유효 {} · e 유효 {}", o.len(), iv.iter().filter(|v| v.is_finite()).count(), o.iter().filter(|r| r.2.is_finite()).count(), o.iter().filter(|r| r.3.is_finite()).count());
+        rows.push(o);
+    }
+    let ser = |f: &dyn Fn(&(i64, i64, f64, f64, f64, f64, f64)) -> (f64, f64)| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().map(|r| { let (x, y) = f(r); (r.1, x, y) }).filter(|r| r.1.is_finite() && r.2.is_finite()).collect()).collect() };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut rng = Rng(0x1fd1_2026_1213);
+    let mut md = String::from("# BVOL 내재 변동성 → 방향 결과 원표 (사전등록 docs/prereg/implied_vol_direction_2026_20261213.md)\n\n## 주 판정 (주장 방향으로 부호 맞춤)\n\n| 판정 | 묶음 IC | 단측 p | se | 검정력 .05 · .03 | ETH · BTC | 앞 반 · 뒤 반 | 행 |\n|---|---|---|---|---|---|---|---|\n");
+    let mut ps = [1.0f64; 2];
+    let mains: [(&str, f64, Vec<Vec<(i64, f64, f64)>>); 2] = [("S1 수준 z → 24h (IC>0)", 1.0, ser(&|r| (r.2, r.5))), ("S2 설명 안 된 상승 → 4h (IC<0)", -1.0, ser(&|r| (r.3, r.4)))];
+    for (j, (nm, sg, sr)) in mains.iter().enumerate() {
+        let (e, p, se, per, _, h1, h2) = pool_ic(sr, &[0, 1], *sg, &mut rng);
+        ps[j] = p;
+        writeln!(md, "| {nm} | {e:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} | {} |", phi(0.05 / se - 1.2816) * 100.0, phi(0.03 / se - 1.2816) * 100.0, per.first().copied().unwrap_or(f64::NAN), per.get(1).copied().unwrap_or(f64::NAN), sr[0].len()).unwrap();
+    }
+    let (lo, hi) = if ps[0] <= ps[1] { (0, 1) } else { (1, 0) };
+    let mut sv = [false; 2]; sv[lo] = ps[lo] < 0.05; sv[hi] = ps[lo] < 0.05 && ps[hi] < 0.10;
+    writeln!(md, "\nHolm 2(α .10): S1 {} · S2 {}\n\n## 보조 (판정에 안 씀 · 주장 방향 부호)\n", if sv[0] { "생존" } else { "—" }, if sv[1] { "생존" } else { "—" }).unwrap();
+    for (nm, sg, sr) in [("S1 → 4h", 1.0, ser(&|r| (r.2, r.4))), ("S2 → 24h", -1.0, ser(&|r| (r.3, r.5)))] {
+        let (e, p, _, per, _, _, _) = pool_ic(&sr, &[0, 1], sg, &mut rng);
+        writeln!(md, "- {nm}: {e:+.4} (p {p:.3}) · ETH {:+.4} · BTC {:+.4}", per.first().copied().unwrap_or(f64::NAN), per.get(1).copied().unwrap_or(f64::NAN)).unwrap();
+    }
+    for k in 0..2 {
+        let t: Vec<(i64, f64, f64, f64)> = rows[k].iter().filter(|r| r.2.is_finite() && r.6.is_finite() && r.5.is_finite()).map(|r| (r.1, r.2, r.6, r.5)).collect();
+        let pz = partial_ser(&t);
+        writeln!(md, "- S1 직전 24h 수익 통제 편 IC({}): {:+.4} · IC(z, 직전 24h) {:+.4}", ["ETH", "BTC"][k], spear(&pz.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()), spear(&t.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).unwrap();
+    }
+    std::fs::write(format!("{}/ivdir.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
