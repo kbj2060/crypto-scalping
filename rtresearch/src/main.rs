@@ -1300,6 +1300,7 @@ fn main() {
         Some("bddepth") => pairrev::run_bddepth(&a[2..]),
         Some("prefomc") => pairrev::run_prefomc(&a[2..]),
         Some("oivol") => pairrev::run_oivol(&a[2..]),
+        Some("toi") => pairrev::run_toi(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
