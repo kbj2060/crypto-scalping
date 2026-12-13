@@ -1355,7 +1355,7 @@ pub fn run_bdstk(a: &[String]) {
                 let p0 = px(tau);
                 let day = tau.div_euclid(86_400_000);
                 let ms = tau.rem_euclid(86_400_000);
-                let rth = (day + 4).rem_euclid(7) < 5 && ms >= 13 * HOUR + 30 * MINUTE && ms < 20 * HOUR; // ponytail: 미국 휴장일·서머타임 무시(UTC 13:30~20:00 고정)
+                let rth = (1..=5).contains(&(day + 4).rem_euclid(7)) && ms >= 13 * HOUR + 30 * MINUTE && ms < 20 * HOUR; // ponytail: 미국 휴장일·서머타임 무시(UTC 13:30~20:00 고정) · 12-13 요일 고침(전엔 일~목)
                 if p0.is_finite() { o.push((tau, day, (e + b) / 2.0, cr15(tau), [15i64, 60, 240].map(|h| px(tau + h * MINUTE) - p0), rth)) }
             }
             tau += 15 * MINUTE;
@@ -1409,7 +1409,7 @@ pub fn run_bdstk1(a: &[String]) {
                 let p0 = px(tau);
                 let ms = tau.rem_euclid(86_400_000);
                 let day = tau.div_euclid(86_400_000);
-                let rth = (day + 4).rem_euclid(7) < 5 && ms >= 13 * HOUR + 30 * MINUTE && ms < 20 * HOUR; // ponytail: 휴장·서머타임 무시
+                let rth = (1..=5).contains(&(day + 4).rem_euclid(7)) && ms >= 13 * HOUR + 30 * MINUTE && ms < 20 * HOUR; // ponytail: 휴장·서머타임 무시 · 12-13 요일 고침(전엔 일~목)
                 let y = px(tau + 60 * MINUTE) - p0;
                 if y.is_finite() { o.push((tau, day, (q[0] - q[5]) / (q[0] + q[5]), (q[4] - q[9]) / (q[4] + q[9]), p0 - px(tau - 60 * MINUTE), y, rth)) }
             }
@@ -1906,6 +1906,68 @@ pub fn run_bdtouch(a: &[String]) {
     md += "\n## 보조 문턱 (Spearman 묶음)\n\n| 문턱 | 설계 | 확인 |\n|---|---|---|\n";
     for (q, nm) in [(1usize, "±0.5%"), (2, "±2%")] { writeln!(md, "| {nm} | {:+.4} | {:+.4} |", pt(&ser(0, d1, q)).0, pt(&ser(d1, END, q)).0).unwrap(); }
     std::fs::write(format!("{}/bdtouch.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+/// 미국 장외 코인 수익 → 주식 선물 본장 (docs/prereg/crypto_overnight_to_stock_session_20261213.md)
+///   rtresearch onxfer <m1t>
+pub fn run_onxfer(a: &[String]) {
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let d1 = d(2026, 8, 23);
+    let load = |s: &str| M::load(&format!("{}/m1t_{s}.txt", a[0]));
+    let coins = [load("ETHUSDT"), load("BTCUSDT")];
+    let lp = |m: &M, t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+    let open_of = |day: i64| crate::optfree::et_ms(day, 9, 30); // 뉴욕 09:30 (서머타임 반영) · ponytail: 휴장일 무시
+    let wk = |day: i64| (1..=5).contains(&(day + 4).rem_euclid(7)); // 0 = 일요일
+    // 행 = (날, x, z, y, y1h, 월요일?)
+    let mut rows: Vec<Vec<(i64, f64, f64, f64, f64, bool)>> = vec![];
+    for s in ["SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = load(s);
+        let t0 = crate::zzentry::t0_of(s).div_euclid(86_400_000) + 1;
+        let mut o = vec![];
+        for day in t0..END.div_euclid(86_400_000) {
+            if !wk(day) { continue }
+            let mut pd = day - 1; while !wk(pd) { pd -= 1 }
+            let (o0, c_prev) = (open_of(day), crate::optfree::et_ms(pd, 16, 0));
+            let c0 = crate::optfree::et_ms(day, 16, 0);
+            if c0 > END { continue }
+            let x = coins.iter().map(|c| lp(c, o0) - lp(c, c_prev)).sum::<f64>() / 2.0;
+            let (z, y, y1) = (lp(&m, o0) - lp(&m, c_prev), lp(&m, c0) - lp(&m, o0), lp(&m, o0 + HOUR) - lp(&m, o0));
+            if [x, z, y].iter().all(|v| v.is_finite()) { o.push((day, x, z, y, y1, (day + 4).rem_euclid(7) == 1)) }
+        }
+        eprintln!("{s}: 날 {}", o.len());
+        rows.push(o);
+    }
+    type R = (i64, f64, f64, f64, f64, bool);
+    let part = |lo: i64, hi: i64, f: &dyn Fn(&R) -> bool, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 * 86_400_000 >= lo && r.0 * 86_400_000 < hi && f(r) && yf(r).is_finite()).map(|r| (r.0, r.1, r.2, yf(r))).collect::<Vec<_>>())).collect() };
+    let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| ic(u)).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let all = |_: &R| true; let nomon = |r: &R| !r.5;
+    let y = |r: &R| r.3; let y1 = |r: &R| r.4;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let (des, dper) = pt(&part(0, d1, &all, &y));
+    let mut md = format!("# 장외 코인 → 주식 선물 본장 결과 원표 (사전등록 docs/prereg/crypto_overnight_to_stock_session_20261213.md)\n\n## 설계 (상장 ~ 2026-08-22) · 편 IC(x, y | z)\n\n묶음 {des:+.4} · SOXL·QQQ·SPY {}\n\n", fm(&dper));
+    if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let cf = part(d1, END, &all, &y);
+        let (e, per) = pt(&cf);
+        let days: Vec<i64> = { let mut v: Vec<i64> = cf.iter().flatten().map(|r| r.0).collect(); v.sort(); v.dedup(); v };
+        let byd: Vec<BTreeMap<i64, (f64, f64)>> = cf.iter().map(|u| u.iter().map(|r| (r.0, (r.1, r.2))).collect()).collect();
+        let mut rng = Rng(0x0f_2026_1213);
+        let mut bs: Vec<f64> = (0..2000).map(|_| { let pick: Vec<i64> = (0..days.len()).map(|_| days[rng.next(days.len())]).collect(); byd.iter().map(|m| spear(&pick.iter().filter_map(|dd| m.get(dd).copied()).collect::<Vec<_>>())).sum::<f64>() / byd.len() as f64 }).collect();
+        bs.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        let mu = bs.iter().sum::<f64>() / 2000.0; let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt();
+        let p = bs.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+        let half = days[days.len() / 2];
+        let h = |lo: i64, hi: i64| cf.iter().map(|u| ic(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).copied().collect::<Vec<_>>())).sum::<f64>() / 3.0;
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06) · 날 {}\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | SOXL·QQQ·SPY | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {:+.4} · {:+.4} |\n", days.len(), phi(des / se - 1.2816) * 100.0, fm(&per), h(i64::MIN, half), h(half, i64::MAX)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 세 종목 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 개장 첫 1h 편 IC | {:+.4} | {:+.4} |", pt(&part(0, d1, &all, &y1)).0, pt(&part(d1, END, &all, &y1)).0).unwrap();
+    writeln!(md, "| 월요일 제외 편 IC | {:+.4} | {:+.4} |", pt(&part(0, d1, &nomon, &y)).0, pt(&part(d1, END, &nomon, &y)).0).unwrap();
+    let raw = |lo: i64, hi: i64| rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 * 86_400_000 >= lo && r.0 * 86_400_000 < hi).map(|r| (r.1, r.3)).collect::<Vec<_>>())).sum::<f64>() / 3.0;
+    writeln!(md, "| x 단독 IC | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, END)).unwrap();
+    std::fs::write(format!("{}/onxfer.md", a[0]), &md).unwrap();
     println!("{md}");
 }
 
