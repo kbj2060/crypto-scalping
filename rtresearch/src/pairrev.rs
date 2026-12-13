@@ -5113,6 +5113,68 @@ pub fn run_onwk(a: &[String]) {
     println!("{md}");
 }
 
+/// 미국 휴장 전날 효과 (docs/prereg/pre_holiday_effect_20261214.md)
+///   rtresearch prehol <fwd_mfe6 폴더(etfon_raw · repro)> <출력 폴더>
+pub fn run_prehol(a: &[String]) {
+    const ETFS: [&str; 3] = ["SPY", "QQQ", "SOXL"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let (c0, c9) = (rtbase::days_from_civil(2016, 1, 1), rtbase::days_from_civil(2026, 12, 12));
+    let dw = |d: i64| (d + 4).rem_euclid(7); // 5 = 금
+    let spy: Vec<i64> = std::fs::read_to_string(format!("{}/etfon_raw/SPY.tsv", a[0])).unwrap().lines().map(|l| pd(l.split('\t').next().unwrap())).collect();
+    let pre: std::collections::BTreeSet<i64> = spy.windows(2).filter(|w| { let g = w[1] - w[0]; g >= 2 && !(dw(w[0]) == 5 && g == 3) }).map(|w| w[0]).collect();
+    // 날 → [ETF 별 r]
+    let mut by: BTreeMap<i64, [Option<f64>; 3]> = BTreeMap::new();
+    for (k, e) in ETFS.iter().enumerate() {
+        let rows: Vec<(i64, f64)> = std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[2].parse().unwrap()) }).collect();
+        for i in 1..rows.len() { let r = (rows[i].1 / rows[i - 1].1).ln() * 1e4; if r.is_finite() && r.abs() <= 2500.0 { by.entry(rows[i].0).or_insert([None; 3])[k] = Some(r) } }
+    }
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let per = |days: &[i64], cost: f64| -> [f64; 3] { [0, 1, 2].map(|k| mean(&days.iter().filter_map(|d| by.get(d).and_then(|r| r[k])).map(|x| x - cost).collect::<Vec<_>>())) };
+    let pool = |p: [f64; 3]| mean(&p.iter().copied().filter(|x| x.is_finite()).collect::<Vec<_>>());
+    let split = |lo: i64, hi: i64| -> (Vec<i64>, Vec<i64>) { let d: Vec<i64> = by.range(lo..hi).map(|(d, _)| *d).collect(); (d.iter().copied().filter(|x| pre.contains(x)).collect(), d.iter().copied().filter(|x| !pre.contains(x)).collect()) };
+    let diff = |e: &[i64], o: &[i64]| -> (f64, [f64; 3]) { let (pe, po) = (per(e, 0.0), per(o, 0.0)); let d = [0, 1, 2].map(|k| pe[k] - po[k]); (pool(d), d) };
+    let f3 = |p: [f64; 3]| format!("SPY {:+.2} · QQQ {:+.2} · SOXL {:+.2}", p[0], p[1], p[2]);
+    let (de, dn) = split(0, c0);
+    let (ce, cn) = split(c0, c9);
+    let (dd, dp) = diff(&de, &dn);
+    let mut rng = Rng(0x7e_2026_1214);
+    let mut md = format!("# 미국 휴장 전날 효과 결과 원표 (사전등록 docs/prereg/pre_holiday_effect_20261214.md)\n\nbp/날 · 휴장 전날 수 설계 {} · 확인 {}\n\n| 구간 | 휴장 전날 − 보통 날 | 휴장 전날 평균 | 보통 날 평균 |\n|---|---|---|---|\n| 설계 | {dd:+.2} ({}) | {:+.2} | {:+.2} |\n", de.len(), ce.len(), f3(dp), pool(per(&de, 0.0)), pool(per(&dn, 0.0)));
+    if !(dd > 0.0) { md += "\n설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let (cdv, cp) = diff(&ce, &cn);
+        writeln!(md, "| **확인** | **{cdv:+.2}** ({}) | {:+.2} | {:+.2} |", f3(cp), pool(per(&ce, 0.0)), pool(per(&cn, 0.0))).unwrap();
+        let b: Vec<f64> = (0..2000).map(|_| { let e: Vec<i64> = (0..ce.len()).map(|_| ce[rng.next(ce.len())]).collect(); let o: Vec<i64> = (0..cn.len()).map(|_| cn[rng.next(cn.len())]).collect(); diff(&e, &o).0 }).collect();
+        let se = { let m = mean(&b); (b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / b.len() as f64).sqrt() };
+        let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+        let h = ce.len() / 2;
+        let (h1, h2) = (diff(&ce[..h], &cn).0, diff(&ce[h..], &cn).0);
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let pass = p < 0.10 && cp.iter().filter(|&&x| x > 0.0).count() >= 2 && h1 * h2 > 0.0;
+        writeln!(md, "\n- 예측: 단측 p {p:.4} · se {se:.2} · 반 {h1:+.2}/{h2:+.2} · 검정력 {:.0}% → **{}**", phi(dd / se - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매
+    let (ae, _) = split(0, c9);
+    let bs = { let mut v: Vec<f64> = (0..2000).map(|_| { let e: Vec<i64> = (0..ae.len()).map(|_| ae[rng.next(ae.len())]).collect(); pool(per(&e, 10.0)) }).collect(); v.sort_by(|x, y| x.total_cmp(y)); v };
+    let (sa, sc) = (pool(per(&ae, 10.0)), pool(per(&ce, 10.0)));
+    writeln!(md, "- 매매 엄격(10bp): 전 구간 {sa:+.2} [{:+.2}, {:+.2}] · 확인 {sc:+.2} → **{}**", bs[50], bs[1949], if sa > 0.0 && bs[50] > 0.0 && sc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let (pdp, pcp) = (per(&de, 0.0), per(&ce, 0.0));
+    let good = (0..3).filter(|&k| pdp[k] > 0.0 && pcp[k] > 0.0).count();
+    let act = pool(pcp);
+    let q = (0..300).filter(|_| { let r: Vec<i64> = (0..ce.len()).map(|_| cn[rng.next(cn.len())]).collect(); pool(per(&r, 0.0)) < act }).count() as f64 / 3.0;
+    writeln!(md, "- 매매 후보(비용 0): 설계 {:+.2} · 확인 {act:+.2} · 두 구간 + ETF {good}/3 · 무작위 보통 날 분위 {q:.0} → **{}**", pool(pdp), if pool(pdp) > 0.0 && act > 0.0 && good >= 2 && q >= 50.0 { "통과" } else { "불통과" }).unwrap();
+    // 보조: 코인
+    md += "\n## 보조 — ETH·BTC 휴장 전날 24h(16:00→16:00 ET) − 보통 평일\n\n";
+    for (s, t0) in [("ETHUSDT", rtbase::days_from_civil(2024, 7, 23)), ("BTCUSDT", rtbase::days_from_civil(2024, 1, 11))] {
+        let m = M::load(&format!("{}/repro/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let r = |w: &[i64]| (lp(crate::optfree::et_ms(w[1], 16, 0)) - lp(crate::optfree::et_ms(w[0], 16, 0))) * 1e4;
+        let (mut e, mut o) = (vec![], vec![]);
+        for w in spy.windows(2).filter(|w| w[0] >= t0 && w[1] < c9) { let v = r(w); if v.is_finite() { if pre.contains(&w[1]) { e.push(v) } else { o.push(v) } } }
+        writeln!(md, "- {s}: 휴장 전날 {:+.2} ({}건) · 보통 {:+.2} ({}) · 차이 {:+.2}", mean(&e), e.len(), mean(&o), o.len(), mean(&e) - mean(&o)).unwrap();
+    }
+    std::fs::write(format!("{}/prehol.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
