@@ -2079,6 +2079,62 @@ pub fn run_bddepth(a: &[String]) {
     println!("{md}");
 }
 
+/// FOMC 발표 전 24h 흐름 (docs/prereg/pre_fomc_drift_20261213.md)
+///   rtresearch prefomc <m1t>
+pub fn run_prefomc(a: &[String]) {
+    const DAYMS: i64 = 86_400_000;
+    let dd = |y, m, d| rtbase::days_from_civil(y, m, d);
+    let ev: Vec<i64> = [(2024, 7, 31), (2024, 9, 18), (2024, 11, 7), (2024, 12, 18), (2025, 1, 29), (2025, 3, 19), (2025, 5, 7), (2025, 6, 18), (2025, 7, 30), (2025, 9, 17), (2025, 10, 29), (2025, 12, 10), (2026, 1, 28), (2026, 3, 18), (2026, 4, 29), (2026, 6, 17), (2026, 7, 29), (2026, 9, 16), (2026, 10, 28)].iter().map(|&(y, m, d)| dd(y, m, d)).collect();
+    let (d0, d1) = (dd(2024, 7, 23), dd(2026, 12, 7));
+    let wk = |d: i64| (1..=5).contains(&(d + 4).rem_euclid(7));
+    let syms = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    let wins: [(i64, i64, &str); 3] = [(-24, 0, "발표 전 24h(주)"), (0, 24, "발표 뒤 24h"), (-2, 0, "발표 직전 2h")];
+    // z[창][종목][날 − d0]
+    let nd = (d1 - d0) as usize;
+    let mut z = vec![vec![vec![f64::NAN; nd]; syms.len()]; wins.len()];
+    for (k, s) in syms.iter().enumerate() {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        for (w, &(h0, h1, _)) in wins.iter().enumerate() {
+            let r = |d: i64| { let t = crate::optfree::et_ms(d, 14, 0); if t + h1 * HOUR > d1 * DAYMS { return f64::NAN } lp(t + h1 * HOUR) - lp(t + h0 * HOUR) };
+            for d in d0..d1 {
+                if !wk(d) { continue }
+                let past: Vec<f64> = (d - 60..d).filter(|&e| wk(e) && !ev.contains(&e)).map(r).filter(|v| v.is_finite()).collect();
+                if past.len() < 30 { continue }
+                let mu = past.iter().sum::<f64>() / past.len() as f64;
+                let sd = (past.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / (past.len() - 1) as f64).sqrt();
+                z[w][k][(d - d0) as usize] = r(d) / sd;
+            }
+        }
+    }
+    let score = |w: usize, d: i64, ks: &[usize]| { let v: Vec<f64> = ks.iter().map(|&k| z[w][k][(d - d0) as usize]).filter(|x| x.is_finite()).collect(); if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 } };
+    let mean = |v: &[f64]| { let f: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect(); (f.iter().sum::<f64>() / f.len() as f64, f.len()) };
+    let stat = |w: usize, ks: &[usize]| -> (f64, f64, f64, Vec<f64>, usize) {
+        let e: Vec<f64> = ev.iter().map(|&d| score(w, d, ks)).collect();
+        let (m0, n0) = mean(&(d0..d1).filter(|&d| wk(d) && !ev.contains(&d)).map(|d| score(w, d, ks)).collect::<Vec<_>>());
+        let x: Vec<f64> = e.iter().copied().filter(|v| v.is_finite()).map(|v| v - m0).collect();
+        let obs: f64 = x.iter().sum();
+        let n = x.len();
+        let ge = (0u32..1 << n).filter(|&mask| (0..n).map(|i| if mask >> i & 1 == 1 { -x[i] } else { x[i] }).sum::<f64>() >= obs - 1e-12).count();
+        (obs / n as f64, ge as f64 / (1u64 << n) as f64, m0, e, n0)
+    };
+    let fm = |v: &[f64]| v.iter().map(|x| if x.is_finite() { format!("{x:+.2}") } else { "—".into() }).collect::<Vec<_>>().join(" ");
+    let all = [0, 1, 2, 3, 4];
+    let (est, p, m0, e, n0) = stat(0, &all);
+    let sd = { let x: Vec<f64> = e.iter().copied().filter(|v| v.is_finite()).collect(); let mu = x.iter().sum::<f64>() / x.len() as f64; (x.iter().map(|v| (v - mu).powi(2)).sum::<f64>() / (x.len() - 1) as f64).sqrt() };
+    let se = sd / (e.iter().filter(|v| v.is_finite()).count() as f64).sqrt();
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let (ec, pc, _, _, _) = stat(0, &[0, 1]);
+    let (es, ps, _, es_v, _) = stat(0, &[2, 3, 4]);
+    let mut md = format!("# FOMC 발표 전 24h 결과 원표 (사전등록 docs/prereg/pre_fomc_drift_20261213.md)\n\n## 주 판정 — ETF 이후 19사건 · 발표 전 24h(전날 14:00 → 당일 14:00 ET)\n\n| 사건 평균 − 위약 (sd) | 단측 p(부호 뒤집기 전수) | 위약 m₀(비사건 평일 {n0}) | se | 검정력 +0.5sd · +0.25sd | 코인 평균(p) | 주식 선물 평균(p · 사건 {}) |\n|---|---|---|---|---|---|---|\n| {est:+.3} | {p:.4} | {m0:+.3} | {se:.3} | {:.0}% · {:.0}% | {ec:+.3} ({pc:.3}) | {es:+.3} ({ps:.3}) |\n\n사건 점수(5종목 평균 z, 시간순): {}\n\n", es_v.iter().filter(|v| v.is_finite()).count(), phi(0.5 / se - 1.2816) * 100.0, phi(0.25 / se - 1.2816) * 100.0, fm(&e));
+    md += "## 보조 (판정에 안 씀)\n\n| 창 | 사건 − 위약 | 단측 p |\n|---|---|---|\n";
+    for w in 1..wins.len() { let (x, pp, _, _, _) = stat(w, &all); writeln!(md, "| {} | {x:+.3} | {pp:.4} |", wins[w].2).unwrap() }
+    md += "\n| 종목(발표 전 24h) | 사건 − 위약 | 단측 p |\n|---|---|---|\n";
+    for (k, s) in syms.iter().enumerate() { let (x, pp, _, _, _) = stat(0, &[k]); writeln!(md, "| {s} | {x:+.3} | {pp:.4} |").unwrap() }
+    std::fs::write(format!("{}/prefomc.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
