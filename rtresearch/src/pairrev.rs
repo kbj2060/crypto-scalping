@@ -2658,6 +2658,55 @@ pub fn run_wiki(a: &[String]) {
     println!("{md}");
 }
 
+/// BTC 온체인 활동 → 다음 24h (docs/prereg/btc_onchain_activity_20261213.md)
+///   rtresearch chain <m1t 폴더> <addr.tsv> <출력 폴더>
+pub fn run_chain(a: &[String]) {
+    const DAY: i64 = 86_400_000;
+    let d0 = rtbase::days_from_civil(2024, 7, 23);
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let u: BTreeMap<i64, f64> = std::fs::read_to_string(&a[1]).unwrap().lines().filter_map(|l| { let mut it = l.split('\t'); let d = it.next()?.parse::<i64>().ok()? / 86_400; let v = it.next()?.parse::<f64>().ok()?; (v > 0.0).then(|| (d, v.ln())) }).collect();
+    let avg = |lo: i64, hi: i64| -> f64 { let v: Vec<f64> = (lo..=hi).filter_map(|d| u.get(&d).copied()).collect(); if v.len() as f64 >= 0.8 * (hi - lo + 1) as f64 { v.iter().sum::<f64>() / v.len() as f64 } else { f64::NAN } };
+    let xof = |dd: i64| avg(dd - 6, dd) - avg(dd - 36, dd - 7);
+    let mut rows: Vec<Vec<(i64, f64, f64, f64, f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        for dd in d0.max(m.t0.div_euclid(DAY) + 31) - 6..END / DAY {
+            let tau = (dd + 6) * DAY;
+            if tau + DAY > END { break }
+            let x = xof(dd);
+            let (z, y) = (lp(tau) - lp(tau - 7 * DAY), lp(tau + DAY) - lp(tau));
+            let y7 = if tau + 7 * DAY <= END { lp(tau + 7 * DAY) - lp(tau) } else { f64::NAN };
+            if x.is_finite() && z.is_finite() && y.is_finite() { o.push((tau / DAY, x, z, y, y7)) }
+        }
+        eprintln!("{s}: 날 {}", o.len());
+        rows.push(o);
+    }
+    type R = (i64, f64, f64, f64, f64);
+    let part = |lo: i64, hi: i64, yf: &dyn Fn(&R) -> f64, ix: &[usize]| -> Vec<Vec<(i64, f64, f64)>> { ix.iter().map(|&i| partial_ser(&rows[i].iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite()).map(|r| (r.0, r.1, r.2, yf(r))).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> f64 { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).sum::<f64>() / v.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { (0..5).map(|i| spear(&rows[i].iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.1, r.3)).collect::<Vec<_>>())).sum::<f64>() / 5.0 };
+    let y24 = |r: &R| r.3; let y7 = |r: &R| r.4;
+    let all = [0usize, 1, 2, 3, 4];
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let e = END / DAY;
+    let dz = part(0, d1, &y24, &all);
+    let (des, _, dse, dper, _, _, nd) = day_pool(&dz, 0xc4a1_2026_1213);
+    let mut md = format!("# BTC 온체인 활동 → 다음 24h 결과 원표 (사전등록 docs/prereg/btc_onchain_activity_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(x, y24 | r7d) · 날 {nd} · 종목 날 {:?}\n\n묶음 {des:+.4} (se {dse:.4}) · ETH·BTC·SOXL·QQQ·SPY {}\n\n", dz.iter().map(|u| u.len()).collect::<Vec<_>>(), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e2, p, se, per, h1, h2, n) = day_pool(&part(d1, e, &y24, &all), 0xc4a1_2026_1214);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06 · 날 {n})\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | 종목 | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e2:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 코인 2종 | {:+.4} | {:+.4} |", el(&part(0, d1, &y24, &[0, 1])), el(&part(d1, e, &y24, &[0, 1]))).unwrap();
+    writeln!(md, "| 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, e)).unwrap();
+    writeln!(md, "| 7일 지평(겹침 · 점추정) | {:+.4} | {:+.4} |", el(&part(0, d1, &y7, &all)), el(&part(d1, e, &y7, &all))).unwrap();
+    std::fs::write(format!("{}/chain.md", a[2]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
