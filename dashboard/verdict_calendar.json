@@ -707,6 +707,24 @@
    "what": "묶음 −IC > 0 · 단측 p < .10 · 두 종목 > 0 이면 약한 통과 확정(표시용 보조)",
    "how": "rtresearch thinrev <m1t 폴더> <출력> 2027-06-07",
    "doc": "docs/prereg/thin_volume_reversal_weekday_fwd_20261213.md"
+  },
+  {
+   "id": "etfprem_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "what": "d 2026-12-07~ · −편 IC ≤ 0 이면 기각·종료",
+   "title": "현물 ETF 마감 프리미엄 반대 부호(높으면 다음 24h 하락) · ETH·BTC — 전진",
+   "doc": "docs/prereg/etf_close_premium_reverse_fwd_20261213.md",
+   "how": "야후 IBIT·ETHA·Farside·m1t 갱신 후 rtresearch_etfprem_fwd etfprem <fwd_mfe6> <출력> fwd"
+  },
+  {
+   "id": "etfprem_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "what": "단측 p<.10 + 두 종목 > 0 + 반 같은 부호 = 통과",
+   "title": "현물 ETF 마감 프리미엄 반대 부호(높으면 다음 24h 하락) · ETH·BTC — 전진",
+   "doc": "docs/prereg/etf_close_premium_reverse_fwd_20261213.md",
+   "how": "야후 IBIT·ETHA·Farside·m1t 갱신 후 rtresearch_etfprem_fwd etfprem <fwd_mfe6> <출력> fwd"
   }
  ]
 }

@@ -4716,6 +4716,7 @@ pub fn run_wktail(a: &[String]) {
 pub fn run_etfprem(a: &[String]) {
     const DAY: i64 = 86_400_000;
     let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let fwd = a.get(2).map(|s| s.as_str()) == Some("fwd");
     let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
     let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
     // 행 = (날, x, z, y, 흐름 z)
@@ -4736,7 +4737,7 @@ pub fn run_etfprem(a: &[String]) {
             w.sort_by(|a, b| a.total_cmp(b));
             let x = q[k].1 - w[w.len() / 2];
             let tau = et(q[k].0, 16, 5);
-            if tau + DAY > END { break }
+            if tau + DAY > if fwd { i64::MAX } else { END } { break }
             let (z, y) = (lp(tau) - lp(tau - DAY), lp(tau + DAY) - lp(tau));
             if z.is_finite() && y.is_finite() { o.push((q[k].0, x, z, y, fz.get(&q[k].0).copied().unwrap_or(f64::NAN))) }
         }
@@ -4747,6 +4748,14 @@ pub fn run_etfprem(a: &[String]) {
     }
     let part = |lo: i64, hi: i64, ctl: bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| { let v: Vec<(i64, f64, f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.0, r.1, r.2, r.3)).collect(); if ctl { partial_ser(&v) } else { v.iter().map(|r| (r.0, r.1, r.3)).collect() } }).collect() };
     let pt = |v: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    if fwd {
+        // 전진(docs/prereg/etf_close_premium_reverse_fwd_20261213.md): 반대 부호 가설 · x 뒤집어 day_pool
+        if rows.iter().any(|u| u.iter().filter(|r| r.0 >= rtbase::days_from_civil(2026, 12, 7)).count() < 20) { println!("전진 etfprem: 자료 부족(종목당 20일 미만) · 판정 보류"); return }
+        let p: Vec<Vec<(i64, f64, f64)>> = part(rtbase::days_from_civil(2026, 12, 7), i64::MAX, true).into_iter().map(|u| u.into_iter().map(|r| (r.0, -r.1, r.2)).collect()).collect();
+        let (e, pv, se, per, h1, h2, n) = day_pool(&p, 0xe7b_2027_0307);
+        println!("전진 etfprem 반대 부호: −편 IC {e:+.4} · 단측 p {pv:.4} · se {se:.4} · ETH {:+.4} · BTC {:+.4} · 반 {h1:+.4}/{h2:+.4} · {n}일 · 통과 = p<.10 + 두 종목 > 0 + 반 같은 부호 → {}", per[0], per[1], if pv < 0.10 && per[0] > 0.0 && per[1] > 0.0 && h1 * h2 > 0.0 { "통과" } else { "불통과" });
+        return;
+    }
     let fm = |v: &[f64]| format!("{:+.4} (ETH {:+.4} · BTC {:+.4})", (v[0] + v[1]) / 2.0, v[0], v[1]);
     let des = pt(&part(0, d1, true));
     let dm = (des[0] + des[1]) / 2.0;
