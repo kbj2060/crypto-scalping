@@ -5642,6 +5642,35 @@ pub fn run_etffomc(a: &[String]) {
     println!("{md}");
 }
 
+/// FOMC 발표일 효과 재현 (docs/prereg/etf_fomc_day_replication_20261214.md)
+///   rtresearch etffomc2 <fwd_mfe6 폴더(etfon_raw · fomc)> <출력 폴더>
+pub fn run_etffomc2(a: &[String]) {
+    const E: [&str; 3] = ["SMH", "SOXX", "XLK"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.trim().split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let ev: std::collections::BTreeSet<i64> = std::fs::read_to_string(format!("{}/fomc/fomc_dates.txt", a[0])).unwrap().lines().map(|l| pd(l)).collect();
+    let px: Vec<Vec<(i64, f64, f64)>> = E.iter().map(|e| std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()) }).collect()).collect();
+    let (d16, dend) = (rtbase::days_from_civil(2016, 1, 1), rtbase::days_from_civil(2026, 12, 10));
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    // kind 0 = 종가→종가 · 1 = 전날 종가→시가 · 2 = 시가→종가 → (ETF 별 [(날, r)], 비사건 평균)
+    let split = |lo: i64, hi: i64, kind: u8| -> Vec<(Vec<(i64, f64)>, f64)> { px.iter().map(|p| { let (mut e, mut o) = (vec![], vec![]); for i in 1..p.len() { if p[i].0 < lo || p[i].0 >= hi { continue } let r = (match kind { 0 => p[i].2 - p[i - 1].2, 1 => p[i].1 - p[i - 1].2, _ => p[i].2 - p[i].1 }) * 1e4; if ev.contains(&p[i].0) { e.push((p[i].0, r)) } else { o.push(r) } } (e, mean(&o)) }).collect() };
+    let diff = |s: &[(Vec<(i64, f64)>, f64)]| -> Vec<f64> { s.iter().map(|(e, b)| mean(&e.iter().map(|r| r.1).collect::<Vec<_>>()) - b).collect() };
+    let f3 = |p: &[f64]| format!("{:+.1} ({})", mean(p), E.iter().zip(p).map(|(n, v)| format!("{n} {v:+.1}")).collect::<Vec<_>>().join(" · "));
+    let s = split(d16, dend, 0);
+    let est = diff(&s);
+    let ds: Vec<i64> = { let mut v: Vec<i64> = s.iter().flat_map(|u| u.0.iter().map(|r| r.0)).collect(); v.sort(); v.dedup(); v };
+    let by: Vec<BTreeMap<i64, f64>> = s.iter().map(|u| u.0.iter().copied().collect()).collect();
+    let mut rng = Rng(0xf2_2026_1214);
+    let b: Vec<f64> = (0..2000).map(|_| { let pk: Vec<i64> = (0..ds.len()).map(|_| ds[rng.next(ds.len())]).collect(); mean(&(0..3).map(|k| mean(&pk.iter().filter_map(|d| by[k].get(d).copied()).collect::<Vec<_>>()) - s[k].1).collect::<Vec<_>>()) }).collect();
+    let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let pass = p < 0.10 && est.iter().filter(|&&x| x > 0.0).count() >= 2;
+    let mut md = format!("# FOMC 발표일 재현 결과 원표 (사전등록 docs/prereg/etf_fomc_day_replication_20261214.md)\n\n## 주 판정 — 2016~ · 사건 {} · 사건 − 비사건 bp\n\n{} · 단측 p {p:.4} → **{}**\n\n## 보조\n\n| | 2000~2015 | 2016~ |\n|---|---|---|\n", ds.len(), f3(&est), if pass { "통과" } else { "불통과" });
+    for (nm, k) in [("종가→종가", 0u8), ("전날 종가→시가", 1), ("시가→종가", 2)] {
+        writeln!(md, "| {nm} | {} | {} |", f3(&diff(&split(0, d16, k))), f3(&diff(&split(d16, dend, k)))).unwrap();
+    }
+    std::fs::write(format!("{}/etffomc2.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());

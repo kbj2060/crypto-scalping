@@ -1357,6 +1357,7 @@ fn main() {
         Some("etftsmom") => pairrev::run_etftsmom(&a[2..]),
         Some("vixts") => pairrev::run_vixts(&a[2..]),
         Some("etffomc") => pairrev::run_etffomc(&a[2..]),
+        Some("etffomc2") => pairrev::run_etffomc2(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
