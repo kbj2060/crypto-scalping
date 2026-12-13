@@ -1909,6 +1909,52 @@ pub fn run_bdtouch(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 불균형 차이(ETH − BTC) → ETH/BTC 상대 수익 (docs/prereg/bookdepth_relative_eth_btc_20261213.md)
+///   rtresearch bdrel <m1t> <옛 parquet> <새 zip>
+pub fn run_bdrel(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let syms = ["ETHUSDT", "BTCUSDT"];
+    let ms: Vec<M> = syms.iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    let ts: Vec<Vec<(i64, f64)>> = syms.iter().map(|s| bd_snaps(&a[1], &a[2], s).0).collect();
+    let at = |k: usize, tau: i64| { let v = &ts[k]; let j = v.partition_point(|x| x.0 <= tau - MINUTE); (j > 0 && v[j - 1].0 >= tau - 10 * MINUTE).then(|| v[j - 1].1) };
+    // 행 = (τ, 날, imbE, imbB, [rE60, rB60, rE240, rB240])
+    let mut rows = vec![];
+    let mut tau = d0;
+    while tau + 240 * MINUTE <= END {
+        if let (Some(e), Some(b)) = (at(0, tau), at(1, tau)) {
+            let y = |k: usize, h: i64| { let px = |t: i64| ms[k].at(t).map_or(f64::NAN, |i| ms[k].c[i]); (px(tau + h * MINUTE) / px(tau)).ln() };
+            let r = [y(0, 60), y(1, 60), y(0, 240), y(1, 240)];
+            if r.iter().all(|v| v.is_finite()) { rows.push((tau, tau.div_euclid(86_400_000), e, b, r)) }
+        }
+        tau += 15 * MINUTE;
+    }
+    eprintln!("행 {}", rows.len());
+    type Row = (i64, i64, f64, f64, [f64; 4]);
+    let ser = |lo: i64, hi: i64, f: &dyn Fn(&Row) -> (f64, f64)| -> Vec<(i64, f64, f64)> { rows.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| { let (x, y) = f(r); (r.1, x, y) }).collect() };
+    let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let main = |r: &Row| (r.2 - r.3, r.4[2] - r.4[3]);
+    let des = ic(&ser(d0, d1, &main));
+    let mut md = format!("# 호가 차이 → ETH/BTC 상대 수익 결과 원표 (사전등록 docs/prereg/bookdepth_relative_eth_btc_20261213.md)\n\n## 설계 (2024-07-23 ~ 2026-08-22) · Spearman(imbE − imbB, rE − rB 4h) · 행 {}\n\n{des:+.4}\n\n", ser(d0, d1, &main).len());
+    if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let mut rng = Rng(0xbd2e_2026_1213);
+        let (e, p, se, _, _, h1, h2) = pool_ic(&[ser(d1, END, &main)], &[0], 1.0, &mut rng);
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| IC | 단측 p | se | 검정력 설계 | 앞 반 · 뒤 반 | 행 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {h1:+.4} · {h2:+.4} | {} |\n", phi(des / se - 1.2816) * 100.0, ser(d1, END, &main).len()).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    let aux: [(&str, &dyn Fn(&Row) -> (f64, f64)); 4] = [
+        ("60분 차이 → 상대", &|r: &Row| (r.2 - r.3, r.4[0] - r.4[1])),
+        ("차이 → ETH 4h", &|r: &Row| (r.2 - r.3, r.4[2])),
+        ("차이 → −BTC 4h", &|r: &Row| (r.2 - r.3, -r.4[3])),
+        ("공통 평균 → 평균 4h", &|r: &Row| ((r.2 + r.3) / 2.0, (r.4[2] + r.4[3]) / 2.0)),
+    ];
+    for (nm, f) in aux { writeln!(md, "| {nm} | {:+.4} | {:+.4} |", ic(&ser(d0, d1, f)), ic(&ser(d1, END, f))).unwrap() }
+    std::fs::write(format!("{}/bdrel.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
