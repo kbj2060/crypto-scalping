@@ -2714,7 +2714,9 @@ pub fn run_chain(a: &[String]) {
 pub fn run_bdusdc(a: &[String]) {
     const MINUTE: i64 = 60_000;
     let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
-    let d0 = d(2024, 7, 23);
+    // 선택 a[4] = 끝 YYYY-MM-DD → 전진 판정(2026-12-07 ~ 끝 · 주 표만 · 파일 안 씀)
+    let fwd = a.get(4).map(|x| { let w: Vec<i64> = x.split('-').map(|v| v.parse().unwrap()).collect(); d(w[0], w[1], w[2]) });
+    let (d0, end) = fwd.map_or((d(2024, 7, 23), END), |e| (d(2026, 12, 7), e));
     let pick = |ts: &[(i64, f64)], tau: i64| -> f64 { let k = ts.partition_point(|x| x.0 <= tau - MINUTE); if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE { ts[k - 1].1 } else { f64::NAN } };
     // 행 = (τ, 날, imb USDC, imb USDT, y60, y240)
     let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64)>> = vec![];
@@ -2725,7 +2727,7 @@ pub fn run_bdusdc(a: &[String]) {
         let (tc, _) = bd_snaps(&a[1], &a[2], c);
         let mut o = vec![];
         let mut tau = d0;
-        while tau + 240 * MINUTE <= END {
+        while tau + 240 * MINUTE <= end {
             let (xc, xu, p0) = (pick(&tc, tau), pick(&tu, tau), px(tau));
             if xc.is_finite() && p0.is_finite() { o.push((tau, tau.div_euclid(86_400_000), xc, xu, px(tau + 60 * MINUTE) / p0 - 1.0, px(tau + 240 * MINUTE) / p0 - 1.0)) }
             tau += 15 * MINUTE;
@@ -2739,7 +2741,7 @@ pub fn run_bdusdc(a: &[String]) {
     let xc = |r: &R| r.2; let xu = |r: &R| r.3; let y60 = |r: &R| r.4; let y240 = |r: &R| r.5;
     let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
     let mut rng = Rng(0xbd_05dc_2026_1213);
-    let (e1, p1, se1, per1, _, a1, b1) = pool_ic(&ser(d0, END, &xc, &y60), &[0, 1], 1.0, &mut rng);
+    let (e1, p1, se1, per1, _, a1, b1) = pool_ic(&ser(d0, end, &xc, &y60), &[0, 1], 1.0, &mut rng);
     let (e2, p2, se2, per2, _, a2, b2) = pool_ic(&p2s, &[0, 1], 1.0, &mut rng);
     let (lo, hi) = (p1.min(p2), p1.max(p2));
     let holm = lo < 0.05 && hi < 0.10;
@@ -2755,7 +2757,7 @@ pub fn run_bdusdc(a: &[String]) {
     writeln!(md, "- 같은 행 USDT IC(60분) ETH · BTC {}", fm(&el(&ser(d0, END, &xu, &y60)))).unwrap();
     for (nm, lo, hi) in [("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026", d(2026, 1, 1), END)] { writeln!(md, "- P1 {nm}: ETH · BTC {}", fm(&el(&ser(lo, hi, &xc, &y60)))).unwrap(); }
     writeln!(md, "- 4시간 P1: ETH · BTC {}", fm(&el(&ser(d0, END, &xc, &y240)))).unwrap();
-    std::fs::write(format!("{}/bdusdc.md", a[3]), &md).unwrap();
+    if fwd.is_none() { std::fs::write(format!("{}/bdusdc.md", a[3]), &md).unwrap() }
     println!("{md}");
 }
 

@@ -538,6 +538,24 @@
    "doc": "docs/prereg/bookdepth_imbalance_fwd_20261213.md"
   },
   {
+   "id": "bdusdc_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "title": "USDC 선물 호가 ±5% 불균형 → 60분(ETH·BTC) — 전진 3개월",
+   "what": "2026-12-07~ 15분 격자 · USDC 호가 단독 P1 묶음 IC ≤ 0 이면 기각",
+   "how": "rtresearch bdusdc <m1t> <옛 parquet> <bd> <출력> 2027-03-07 (P1 줄)",
+   "doc": "docs/prereg/bookdepth_imbalance_fwd_20261213.md"
+  },
+  {
+   "id": "bdusdc_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "title": "USDC 선물 호가 ±5% 불균형 → 60분(ETH·BTC) — 전진 6개월",
+   "what": "P1(USDC 단독)·P2(USDT 통제 편) 모두 IC > 0 · Holm 2(.05/.10) 면 통과",
+   "how": "rtresearch bdusdc <m1t> <옛 parquet> <bd> <출력> 2027-06-07 (P1·P2 줄)",
+   "doc": "docs/prereg/bookdepth_imbalance_fwd_20261213.md"
+  },
+  {
    "id": "bdimb60_fwd2",
    "date": "2027-06-07",
    "kind": "최종",
