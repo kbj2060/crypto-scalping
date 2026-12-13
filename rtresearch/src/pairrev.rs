@@ -265,6 +265,44 @@ pub fn run_imom(a: &[String]) {
     println!("{md}");
 }
 
+/// 실현 왜도 (docs/prereg/realized_skewness_20261213.md)
+///   rtresearch rskew <m1t 폴더>
+pub fn run_rskew(a: &[String]) {
+    let mut ps = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        // 분 로그수익 누적합(2·3제곱·개수) -- r_i = ln c_i / c_{i−1}, 둘 다 실제 봉일 때만
+        let n = m.n();
+        let (mut c2, mut c3, mut cn) = (vec![0.0f64; n + 1], vec![0.0f64; n + 1], vec![0usize; n + 1]);
+        for i in 0..n {
+            let r = if i > 0 && m.real[i] && m.real[i - 1] { (m.c[i] / m.c[i - 1]).ln() } else { f64::NAN };
+            let ok = r.is_finite();
+            c2[i + 1] = c2[i] + if ok { r * r } else { 0.0 };
+            c3[i + 1] = c3[i] + if ok { r * r * r } else { 0.0 };
+            cn[i + 1] = cn[i] + ok as usize;
+        }
+        let h0 = crate::zzentry::t0_of(s) - 31 * 86_400_000;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let sk: Vec<f64> = hrs.iter().map(|&t| {
+            let Some(e) = m.at(t) else { return f64::NAN };
+            if e + 1 < 1440 { return f64::NAN }
+            let b = e + 1 - 1440;
+            let k = cn[e + 1] - cn[b];
+            let (s2, s3) = (c2[e + 1] - c2[b], c3[e + 1] - c3[b]);
+            if k * 5 < 1440 * 4 || s2 <= 0.0 { return f64::NAN }
+            (k as f64).sqrt() * s3 / s2.powf(1.5)
+        }).collect();
+        let t0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let p = from_signal(&pa, &sk, h0, false, t0);
+        eprintln!("{s}: 정시 {} · |z|≥1.5 {}", p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count());
+        ps.push(p);
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 실현 왜도 결과 원표 (사전등록 docs/prereg/realized_skewness_20261213.md)", 0x5e3e_4a11_2026_1213, &[]);
+    std::fs::write(format!("{}/rskew.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
