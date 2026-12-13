@@ -3265,6 +3265,39 @@ pub fn run_usdtprem(a: &[String]) {
     println!("{md}");
 }
 
+/// 본장 → 그날 밤 장외 ETF 25년 재현 (docs/prereg/intraday_to_overnight_etf_replication_20261213.md)
+///   rtresearch i2oetf <etfd 폴더(SPY·QQQ·SOXL.tsv)> <출력 폴더>
+pub fn run_i2oetf(a: &[String]) {
+    let dd = |s: &str| -> Option<i64> { let v: Vec<i64> = s.split('-').filter_map(|x| x.parse().ok()).collect(); Some(rtbase::days_from_civil(*v.first()?, *v.get(1)?, *v.get(2)?)) };
+    let (lo, hi, half) = (dd("2000-01-03").unwrap(), dd("2025-01-01").unwrap(), dd("2013-01-01").unwrap());
+    // 행 = (d, x, z, y, 다음날 배당락)
+    type R = (i64, f64, f64, f64, bool);
+    let mut rows: Vec<Vec<R>> = vec![];
+    for s in ["SPY", "QQQ", "SOXL"] {
+        let v: Vec<(i64, f64, f64, bool)> = std::fs::read_to_string(format!("{}/{s}.tsv", a[0])).unwrap().lines().filter_map(|l| { let f: Vec<&str> = l.split('\t').collect(); Some((dd(f.first()?)?, f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?, *f.get(3)? == "1")) }).collect();
+        let o: Vec<R> = v.windows(3).filter(|w| w[1].0 >= lo && w[2].0 < hi).map(|w| (w[1].0, -(w[1].2 / w[1].1).ln(), (w[1].1 / w[0].2).ln(), (w[2].1 / w[1].2).ln(), w[2].3)).filter(|r| r.1.is_finite() && r.2.is_finite() && r.3.is_finite()).collect();
+        eprintln!("{s}: 날 {}", o.len());
+        rows.push(o);
+    }
+    let part = |a0: i64, a1: i64, keep: &dyn Fn(&R) -> bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= a0 && r.0 < a1 && keep(r)).map(|r| (r.0, r.1, r.2, r.3)).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> f64 { let w: Vec<f64> = v.iter().filter(|u| u.len() >= 100).map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); w.iter().sum::<f64>() / w.len() as f64 };
+    let nodiv = |r: &R| !r.4;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let (e, p, se, per, h1, h2, n) = day_pool(&part(lo, hi, &nodiv), 0x1e7f_2026_1213);
+    let (a1, b1) = (el(&part(lo, half, &nodiv)), el(&part(half, hi, &nodiv)));
+    let mut md = format!("# 본장 → 그날 밤 장외 ETF 재현 결과 원표 (사전등록 docs/prereg/intraday_to_overnight_etf_replication_20261213.md)\n\n## 주 판정 — 2000-01-03 ~ 2024-12-31 · 배당락 밤 제외 · 날 {n}\n\n| 묶음 편 IC | 단측 p | se | SPY · QQQ · SOXL | 2000~2012 · 2013~2024 | (부트 반) |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {} | {a1:+.4} · {b1:+.4} | {h1:+.4} · {h2:+.4} |\n\n## 보조 (판정에 안 씀)\n\n| 판 | 값 |\n|---|---|\n", fm(&per));
+    for y in (2000..2025).step_by(5) { writeln!(md, "| {y}~{} | {:+.4} |", y + 4, el(&part(rtbase::days_from_civil(y, 1, 1), rtbase::days_from_civil(y + 5, 1, 1), &nodiv))).unwrap(); }
+    let raw: f64 = rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && !r.4).map(|r| (r.1, r.3)).collect::<Vec<_>>())).sum::<f64>() / 3.0;
+    writeln!(md, "| 통제 없음 | {raw:+.4} |").unwrap();
+    // 큰 본장: 종목별 |x| 상위 20% (전 기간 분위 · 보조라 사후 분위 허용)
+    let big: Vec<f64> = rows.iter().map(|u| { let mut v: Vec<f64> = u.iter().map(|r| r.1.abs()).collect(); v.sort_by(f64::total_cmp); v[v.len() * 4 / 5] }).collect();
+    let bigv: Vec<Vec<(i64, f64, f64)>> = rows.iter().zip(&big).map(|(u, &b)| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && !r.4 && r.1.abs() >= b).map(|r| (r.0, r.1, r.2, r.3)).collect::<Vec<_>>())).collect();
+    writeln!(md, "| 큰 본장(상위 20%)만 | {:+.4} |", el(&bigv)).unwrap();
+    writeln!(md, "| 배당락 밤 포함 | {:+.4} |", el(&part(lo, hi, &|_| true))).unwrap();
+    std::fs::write(format!("{}/i2oetf.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
