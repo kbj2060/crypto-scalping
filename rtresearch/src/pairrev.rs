@@ -2503,6 +2503,60 @@ pub fn run_tom(a: &[String]) {
     println!("{md}");
 }
 
+/// MAX 효과 → 다음 24h (docs/prereg/max_effect_20261213.md)
+///   rtresearch maxeff <m1t 폴더> <출력 폴더>
+pub fn run_maxeff(a: &[String]) {
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    type R = (i64, i64, f64, f64, f64, f64, f64);
+    let mut rows: Vec<Vec<R>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let h0 = m.t0.div_euclid(HOUR) + 1;
+        let nh = ((END / HOUR) - h0).max(0) as usize;
+        let c: Vec<f64> = (0..nh).map(|k| m.at((h0 + k as i64) * HOUR).map_or(f64::NAN, |i| m.c[i])).collect();
+        let h: Vec<f64> = (0..nh).map(|k| if k == 0 { f64::NAN } else { (c[k] / c[k - 1]).ln() }).collect();
+        let ext = |k: usize, mx: bool| -> f64 { if k < 167 { return f64::NAN } let v: Vec<f64> = h[k - 167..=k].iter().copied().filter(|x| x.is_finite()).collect(); if v.len() < 150 { return f64::NAN } v.iter().copied().fold(if mx { f64::MIN } else { f64::MAX }, |a, b| if mx { a.max(b) } else { a.min(b) }) };
+        let mx: Vec<f64> = (0..nh).map(|k| ext(k, true)).collect();
+        let mn: Vec<f64> = (0..nh).map(|k| ext(k, false)).collect();
+        let dev = |v: &[f64], k: usize| -> f64 { let p: Vec<f64> = v[k - 720..k].iter().copied().filter(|x| x.is_finite()).collect(); if p.len() < 400 || !v[k].is_finite() { return f64::NAN } v[k] - p.iter().sum::<f64>() / p.len() as f64 };
+        let start = d0.max((m.t0.div_euclid(86_400_000) + 31) * 86_400_000);
+        let mut o = vec![];
+        for k in 888..nh.saturating_sub(168) {
+            let tau = (h0 + k as i64) * HOUR;
+            if tau < start || tau + 24 * HOUR > END { continue }
+            let x = -dev(&mx, k);
+            let (z, y24) = ((c[k] / c[k - 168]).ln(), (c[k + 24] / c[k]).ln());
+            let y168 = if tau + 168 * HOUR <= END { (c[k + 168] / c[k]).ln() } else { f64::NAN };
+            if x.is_finite() && z.is_finite() && y24.is_finite() { o.push((tau, tau.div_euclid(86_400_000), x, z, y24, y168, dev(&mn, k))) }
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    let part = |lo: i64, hi: i64, xf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite() && xf(r).is_finite()).map(|r| (r.1, xf(r), r.3, yf(r))).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { v.iter().map(|u| if u.len() >= 500 { spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()) } else { f64::NAN }).collect() };
+    let mean = |v: &[f64]| { let f: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect(); f.iter().sum::<f64>() / f.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { mean(&rows.iter().map(|u| { let p: Vec<(f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect(); if p.len() >= 500 { spear(&p) } else { f64::NAN } }).collect::<Vec<_>>()) };
+    let xm = |r: &R| r.2; let xn = |r: &R| r.6; let y24 = |r: &R| r.4; let y168 = |r: &R| r.5;
+    let fm = |v: &[f64]| v.iter().map(|x| if x.is_finite() { format!("{x:+.4}") } else { "—".into() }).collect::<Vec<_>>().join(" · ");
+    let dz = part(0, d1, &xm, &y24);
+    let dper = el(&dz);
+    let des = mean(&dper);
+    let mut md = format!("# MAX 효과 → 다음 24h 결과 원표 (사전등록 docs/prereg/max_effect_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(−MAX 편차, y24 | r7d 과거) · 행 {}\n\n묶음(행 ≥ 500) {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dz.iter().map(|u| u.len() as f64).collect::<Vec<_>>()), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x3a7_2026_1213);
+        let (e, p, se, per, u, h1, h2) = pool_ic(&part(d1, END, &xm, &y24), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | 종목 {u:?} | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 행 ≥ 500 종목 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 7일 지평 편 IC | {:+.4} | {:+.4} |", mean(&el(&part(0, d1, &xm, &y168))), mean(&el(&part(d1, END, &xm, &y168)))).unwrap();
+    writeln!(md, "| 24h 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, END)).unwrap();
+    writeln!(md, "| MIN 편차(부호 그대로) 24h 편 IC | {:+.4} | {:+.4} |", mean(&el(&part(0, d1, &xn, &y24))), mean(&el(&part(d1, END, &xn, &y24)))).unwrap();
+    std::fs::write(format!("{}/maxeff.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
