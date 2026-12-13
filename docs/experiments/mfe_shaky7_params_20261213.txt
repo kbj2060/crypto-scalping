@@ -1,0 +1,20 @@
+ETHUSDT rsi2 Rsi(5, 3, 10.0, 200) 1
+BTCUSDT rsi2 Rsi(5, 3, 10.0, 0) 1
+SOXLUSDT rsi2 Rsi(15, 5, 25.0, 50) 1
+QQQUSDT rsi2 Rsi(15, 3, 15.0, 100) 1
+SPYUSDT rsi2 Rsi(5, 2, 30.0, 0) 1
+ETHUSDT orb_s Orb(45, 144) 1
+BTCUSDT orb_s Orb(30, 24) 1
+SOXLUSDT orb_s Orb(15, 144) -1
+QQQUSDT orb_s Orb(30, 24) -1
+SPYUSDT orb_s Orb(20, 24) -1
+ETHUSDT d_rsi2 Rsi(15, 2, 10.0, 200) 1
+BTCUSDT d_rsi2 Rsi(15, 2, 10.0, 200) 1
+SOXLUSDT d_rsi2 Rsi(15, 2, 10.0, 200) 1
+QQQUSDT d_rsi2 Rsi(15, 2, 10.0, 200) 1
+SPYUSDT d_rsi2 Rsi(15, 2, 10.0, 200) 1
+ETHUSDT d_bb Bb(20, 2.0) 1
+BTCUSDT d_bb Bb(20, 2.0) 1
+SOXLUSDT d_bb Bb(20, 2.0) 1
+QQQUSDT d_bb Bb(20, 2.0) 1
+SPYUSDT d_bb Bb(20, 2.0) 1

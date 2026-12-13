@@ -454,6 +454,24 @@
    "what": "묶음 A > 0 이고 날 블록 재표집 단측 p < .10 이면 통과(예측 등급) · 칸별은 2027-12-07 Holm 보조",
    "how": "개발기 data/fwd_mfe6/rtresearch fwd6 look data/live/mfe_robust6_forward.tsv",
    "doc": "docs/experiments/mfe_robust6_fwd_prereg_20261209.md"
+  },
+  {
+   "id": "mfe7_fwd1",
+   "date": "2027-03-07",
+   "kind": "전진 판정",
+   "title": "4시간 MFE «흔들림 7» 묶음 — 중간 점검(기각만)",
+   "what": "RSI2 칩·뉴욕 개장 범위 45분·CCI 1h·RSI2 기본·볼린저 칩·호가 ±5% 쏠림·샹들리에 7칸 같은 가중 묶음 A. 2026-12-07~2027-03-06 사건 · A ≤ 0 이면 기각·종료, 아니면 계속",
+   "how": "개발기 FWD6_SET=shaky7 data/fwd_mfe6/rtresearch7 fwd6 look data/live/mfe_shaky7_forward.tsv (점검일 전 거부)",
+   "doc": "docs/experiments/mfe_shaky7_fwd_prereg_20261213.md"
+  },
+  {
+   "id": "mfe7_fwd2",
+   "date": "2027-06-05",
+   "kind": "전진 판정",
+   "title": "4시간 MFE «흔들림 7» 묶음 — 최종(180일)",
+   "what": "묶음 A > 0 이고 날 블록 재표집 단측 p < .10 이면 통과(예측 등급) · A > 0 인데 p ≥ .10 이면 불통과(검정력 부족) · 칸별은 2027-12-07 Holm 보조",
+   "how": "개발기 FWD6_SET=shaky7 data/fwd_mfe6/rtresearch7 fwd6 look data/live/mfe_shaky7_forward.tsv",
+   "doc": "docs/experiments/mfe_shaky7_fwd_prereg_20261213.md"
   }
  ]
 }
