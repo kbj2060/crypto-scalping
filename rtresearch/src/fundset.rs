@@ -52,7 +52,9 @@ fn build(m: &M, fund: &[(i64, f64)], t0: i64, t1: i64) -> Vec<Ev> {
 
 struct St { e: f64, p: f64, per: Vec<Option<f64>>, n: Vec<(usize, usize)> }
 /// 창 w · 극단 ext · 거르개 keep · 심은 효과 plant(bp, E 가 그만큼 커지게)
-fn stat(ss: &[Vec<Ev>], w: usize, ext: bool, keep: &dyn Fn(usize, &Ev) -> bool, plant: f64, nb: usize, rng: &mut Rng) -> St {
+fn stat(ss: &[Vec<Ev>], w: usize, ext: bool, keep: &dyn Fn(usize, &Ev) -> bool, plant: f64, nb: usize, rng: &mut Rng) -> St { stat_v(ss, w, ext, keep, &vec![plant; ss.len()], nb, rng) }
+/// 종목별 심은 효과 -- 영 중심 검정력은 plant_s = δ − 관측 E_s
+fn stat_v(ss: &[Vec<Ev>], w: usize, ext: bool, keep: &dyn Fn(usize, &Ev) -> bool, plant: &[f64], nb: usize, rng: &mut Rng) -> St {
     let pre = WIN[w].1;
     let (gi, sg) = (if pre { 0 } else { 1 }, if pre { -1.0 } else { 1.0 });
     // 날 → 종목별 [합 r 높음, 수 높음, 합 r 낮음, 수 낮음, 합 c 높음, 합 c 낮음]
@@ -61,7 +63,7 @@ fn stat(ss: &[Vec<Ev>], w: usize, ext: bool, keep: &dyn Fn(usize, &Ev) -> bool, 
         for e in es.iter().filter(|e| keep(s, e)) {
             let g = if ext { e.x[gi] } else { e.g[gi] };
             if g == 0 || !e.r[w].is_finite() || !e.c[w].is_finite() { continue }
-            let r = e.r[w] + sg * g as f64 * plant / 2.0;
+            let r = e.r[w] + sg * g as f64 * plant[s] / 2.0;
             let a = &mut by.entry(e.day).or_insert_with(|| vec![[0.0; 6]; ss.len()])[s];
             if g > 0 { a[0] += r; a[1] += 1.0; a[4] += e.c[w] } else { a[2] += r; a[3] += 1.0; a[5] += e.c[w] }
         }
@@ -129,6 +131,19 @@ pub fn run(a: &[String]) {
 
     // ② 주 판정
     let main = [stat(&ss, 0, false, &all, 0.0, 2000, &mut rng), stat(&ss, 3, false, &all, 0.0, 2000, &mut rng)];
+    // ①' 영 중심 검정력(보조 · 사전등록 뒤 추가): 관측 E 를 빼고 δ 를 심음 -- 위 ① 은 실제 효과가 섞여 부풀 수 있음
+    md += "\n### 1'. 영 중심 검정력 (보조 · 사전등록 뒤 추가 · 관측 E_s 를 빼고 δ 를 심음)\n\n| δ bp | 정산 전 30분 | 정산 후 60분 |\n|---|---|---|\n";
+    for d in [2.0, 4.0, 8.0] {
+        let mut pass = [0usize; 2];
+        for seed in 0..20u64 {
+            let mut r = Rng(0x2545f4914f6cdd1d ^ (seed + 1) * 0x100000001b3);
+            let pl = |k: usize| main[k].per.iter().map(|x| d - x.unwrap_or(0.0)).collect::<Vec<_>>();
+            let (a, b) = (stat_v(&ss, 0, false, &all, &pl(0), 500, &mut r), stat_v(&ss, 3, false, &all, &pl(1), 500, &mut r));
+            let h = holm2(a.p, b.p);
+            for (k, s) in [a, b].iter().enumerate() { let (pp, nn) = npos(s); if h[k] && s.e > 0.0 && pp >= need(nn) { pass[k] += 1 } }
+        }
+        writeln!(md, "| {d} | {:.0}% | {:.0}% |", pass[0] as f64 * 5.0, pass[1] as f64 * 5.0).unwrap();
+    }
     let h = holm2(main[0].p, main[1].p);
     // 앞·뒤 반: 종목별 사건 날짜 중앙
     let med: Vec<i64> = ss.iter().map(|es| { let mut d: Vec<i64> = es.iter().map(|e| e.day).collect(); d.sort(); d.get(d.len() / 2).copied().unwrap_or(0) }).collect();
@@ -188,5 +203,8 @@ pub fn selftest() {
     assert!((s.e - 2.0).abs() < 1e-9 && s.p == 0.0, "E_pre {}", s.e);
     assert!((stat(&[es.clone()], 3, false, &all, 0.0, 10, &mut Rng(5)).e - 2.0).abs() < 1e-9);
     assert!((stat(&[es], 0, false, &all, 3.0, 10, &mut Rng(5)).e - 5.0).abs() < 1e-9, "심은 3bp 가 E 에 그대로 더해짐");
+    let es2: Vec<Ev> = (0..100).flat_map(|d| [mk(d, 1), mk(d, -1)]).collect();
+    let s0 = stat(&[es2.clone()], 0, false, &all, 0.0, 10, &mut Rng(5));
+    assert!((stat_v(&[es2], 0, false, &all, &[4.0 - s0.per[0].unwrap()], 10, &mut Rng(5)).e - 4.0).abs() < 1e-9, "영 중심 = δ");
     eprintln!("fundset selftest OK");
 }
