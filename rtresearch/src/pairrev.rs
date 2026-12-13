@@ -2442,6 +2442,67 @@ pub fn run_roll(a: &[String]) {
     println!("{md}");
 }
 
+/// 월말·월초(TOM) 효과 (docs/prereg/turn_of_month_20261213.md)
+///   rtresearch tom <m1t 폴더> <출력 폴더>
+pub fn run_tom(a: &[String]) {
+    const DAY: i64 = 86_400_000;
+    let d0 = rtbase::days_from_civil(2024, 7, 23);
+    // 날 행 = (날, 달 키, TOM 종류 0 = 아님 · 1 = 마지막 날 · 2..4 = 1~3일, r)
+    let mut rows: Vec<Vec<(i64, i64, usize, f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let start = d0.max(m.t0.div_euclid(DAY) + 31);
+        let mut o = vec![];
+        let mut dd = start;
+        while (dd + 1) * DAY <= END {
+            let r = lp((dd + 1) * DAY) - lp(dd * DAY);
+            let (y, mo, da) = rtbase::civil_from_days(dd);
+            let (y1, mo1, da1) = rtbase::civil_from_days(dd + 1);
+            let (kind, key) = if da1 == 1 { (1, y1 * 12 + mo1) } else if da <= 3 { (da as usize + 1, y * 12 + mo) } else { (0, y * 12 + mo) };
+            if r.is_finite() { o.push((dd, key, kind, r)) }
+            dd += 1;
+        }
+        rows.push(o);
+    }
+    let sd: Vec<f64> = rows.iter().map(|u| { let n = u.len() as f64; let mu = u.iter().map(|r| r.3).sum::<f64>() / n; (u.iter().map(|r| (r.3 - mu).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() }).collect();
+    let nwin: Vec<usize> = rows.iter().map(|u| { let mut k: Vec<i64> = u.iter().filter(|r| r.2 > 0).map(|r| r.1).collect(); k.sort(); k.dedup(); k.len() }).collect();
+    let use_: Vec<usize> = (0..5).filter(|&i| nwin[i] >= 4).collect();
+    // 종목 i 의 d (달 키 → 곱수)
+    let dof = |i: usize, w: &dyn Fn(i64) -> f64, sel: &dyn Fn(usize) -> bool| -> f64 {
+        let (mut st, mut nt, mut so, mut no) = (0.0, 0.0, 0.0, 0.0);
+        for r in &rows[i] { let k = w(r.1); if k == 0.0 { continue } if r.2 > 0 && sel(r.2) { st += k * r.3; nt += k } else if r.2 == 0 { so += k * r.3; no += k } }
+        if nt > 0.0 && no > 0.0 { (st / nt - so / no) / sd[i] } else { f64::NAN }
+    };
+    let all = |_k: i64| 1.0;
+    let anyk = |_: usize| true;
+    let per: Vec<f64> = (0..5).map(|i| dof(i, &all, &anyk)).collect();
+    let mean = |v: &[f64]| { let f: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect(); f.iter().sum::<f64>() / f.len() as f64 };
+    let pool = |w: &dyn Fn(i64) -> f64, sel: &dyn Fn(usize) -> bool, ix: &[usize]| mean(&ix.iter().map(|&i| dof(i, w, sel)).collect::<Vec<_>>());
+    let e = pool(&all, &anyk, &use_);
+    let keys: Vec<i64> = { let mut v: Vec<i64> = rows.iter().flatten().map(|r| r.1).collect(); v.sort(); v.dedup(); v };
+    let mut rng = Rng(0x70_2026_1213);
+    let bs: Vec<f64> = (0..2000).map(|_| { let mut cnt: BTreeMap<i64, f64> = BTreeMap::new(); for _ in 0..keys.len() { *cnt.entry(keys[rng.next(keys.len())]).or_default() += 1.0 } pool(&|k| cnt.get(&k).copied().unwrap_or(0.0), &anyk, &use_) }).collect();
+    let mu = bs.iter().sum::<f64>() / 2000.0;
+    let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt();
+    let p = bs.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let half = { let mut d: Vec<i64> = rows.iter().flatten().map(|r| r.0).collect(); d.sort(); d[d.len() / 2] };
+    let hk = |lo: i64, hi: i64| { let rs = &rows; mean(&use_.iter().map(|&i| { let (mut st, mut nt, mut so, mut no) = (0.0, 0.0, 0.0, 0.0); for r in rs[i].iter().filter(|r| r.0 >= lo && r.0 < hi) { if r.2 > 0 { st += r.3; nt += 1.0 } else { so += r.3; no += 1.0 } } (st / nt - so / no) / sd[i] }).collect::<Vec<_>>()) };
+    let (h1, h2) = (hk(i64::MIN, half), hk(half, i64::MAX));
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let fm = |v: &[f64]| v.iter().map(|x| if x.is_finite() { format!("{x:+.4}") } else { "—".into() }).collect::<Vec<_>>().join(" · ");
+    let mut md = format!("# 월말·월초(TOM) 결과 원표 (사전등록 docs/prereg/turn_of_month_20261213.md)\n\n- 날 수 ETH·BTC·SOXL·QQQ·SPY {:?} · TOM 창 수 {nwin:?} · 넣은 종목 {use_:?} · 하루 sd {}\n\n", rows.iter().map(|u| u.len()).collect::<Vec<_>>(), fm(&sd));
+    writeln!(md, "## 주 판정 (2024-07-23 ~ 2026-12-06 · 1판정)\n\n| 묶음 d | 단측 p | se | 검정력(0.15 sd) | 종목 d | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(0.15 / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    md += "## 보조 (판정에 안 씀)\n\n";
+    writeln!(md, "- 코인 2종 {:+.4} · 주식 3종 {:+.4}", pool(&all, &anyk, &[0, 1]), pool(&all, &anyk, &use_.iter().copied().filter(|&i| i >= 2).collect::<Vec<_>>())).unwrap();
+    for (nm, kd) in [("마지막 날", 1usize), ("1일", 2), ("2일", 3), ("3일", 4)] { writeln!(md, "- {nm}: 종목 d {}", fm(&(0..5).map(|i| dof(i, &all, &|k| k == kd)).collect::<Vec<_>>())).unwrap(); }
+    md += "- 매매 환산(TOM 4일 롱, 창마다 1회, 왕복 10bp 뺌): ";
+    for i in 0..5 { let mut w: BTreeMap<i64, f64> = BTreeMap::new(); for r in rows[i].iter().filter(|r| r.2 > 0) { *w.entry(r.1).or_default() += r.3 } let v: Vec<f64> = w.values().map(|x| x * 1e4 - 10.0).collect(); write!(md, "{} {:+.1}bp/{}창 · ", ["ETH", "BTC", "SOXL", "QQQ", "SPY"][i], v.iter().sum::<f64>() / v.len() as f64, v.len()).unwrap(); }
+    md += "\n";
+    std::fs::write(format!("{}/tom.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
