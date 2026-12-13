@@ -459,6 +459,58 @@ pub fn run_leadlag(a: &[String]) {
     println!("{md}");
 }
 
+/// 시간가변 자기상관 (docs/prereg/adaptive_autocorr_20261213.md)
+///   rtresearch acreg <m1t 폴더> -- y = [1h, 4h, 24h] · 저장 z = −d·|r|/σ (stat 는 −sign(z)·y)
+pub fn run_acreg(a: &[String]) {
+    let (mut main, mut fixed, mut zero) = (vec![], vec![], vec![]);
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let h0 = m.t0 + HOUR;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let n = pa.len();
+        let r: Vec<f64> = (0..n).map(|t| if t > 0 { (pa[t] / pa[t - 1]).ln() } else { f64::NAN }).collect();
+        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let (mut rho_sum, mut rho_n) = (0.0f64, 0usize);
+        let (mut em, mut ef, mut ez) = (vec![], vec![], vec![]);
+        for t in 720..n {
+            // ρ: 짝 (r[j−1], r[j]), j ∈ (t−720, t]
+            let pr: Vec<(f64, f64)> = ((t - 718)..=t).map(|j| (r[j - 1], r[j])).filter(|(x, y)| x.is_finite() && y.is_finite()).collect();
+            if pr.len() < 576 { continue }
+            let k = pr.len() as f64;
+            let (mx, my) = (pr.iter().map(|p| p.0).sum::<f64>() / k, pr.iter().map(|p| p.1).sum::<f64>() / k);
+            let (sxy, sxx, syy) = pr.iter().fold((0.0, 0.0, 0.0), |a, p| (a.0 + (p.0 - mx) * (p.1 - my), a.1 + (p.0 - mx).powi(2), a.2 + (p.1 - my).powi(2)));
+            let rho = sxy / (sxx * syy).sqrt();
+            if !rho.is_finite() { continue }
+            let (bar, ok) = (if rho_n > 0 { rho_sum / rho_n as f64 } else { f64::NAN }, rho_n >= 720);
+            rho_sum += rho; rho_n += 1; // ρ̄ 는 τ 이전 ρ 의 평균(자기 제외)
+            if !ok || !r[t].is_finite() || (h0 + t as i64 * HOUR) / 86_400_000 < d0 { continue }
+            let w: Vec<f64> = r[t - 720..t].iter().copied().filter(|x| x.is_finite()).collect();
+            let mu = w.iter().sum::<f64>() / w.len() as f64;
+            let sg = (w.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (w.len() - 1) as f64).sqrt();
+            let mag = r[t].abs() / sg;
+            if !(mag >= 1.0) { continue }
+            let y = [1usize, 4, 24].map(|h| if t + h < n { (pa[t + h] / pa[t]).ln() } else { f64::NAN });
+            let tt = h0 + t as i64 * HOUR;
+            let ev = |d: f64| Ev { day: tt / 86_400_000, z: -d * mag, y, hr: (tt.rem_euclid(86_400_000) / HOUR) as u8 };
+            let sr = r[t].signum();
+            em.push(ev((rho - bar).signum() * sr));
+            ef.push(ev(sr));
+            ez.push(ev(rho.signum() * sr));
+        }
+        let sd = |ev: &[Ev]| [0, 1, 2].map(|q| { let v: Vec<f64> = ev.iter().filter(|e| e.z.abs() >= 1.5).map(|e| e.y[q]).filter(|x| x.is_finite()).collect(); let mu = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
+        let sdm = sd(&em);
+        let up = em.iter().filter(|e| e.z.abs() >= 1.5).count();
+        eprintln!("{s}: 사건 ≥1σ {} · ≥1.5σ {} · ρ̄ 끝 {:+.3} · sd 1h {:.1}bp 4h {:.1}bp", em.len(), up, rho_sum / rho_n.max(1) as f64, sdm[0] * 1e4, sdm[1] * 1e4);
+        main.push(Pair { ev: em, sd: sdm });
+        fixed.push(Pair { ev: ef, sd: sdm });
+        zero.push(Pair { ev: ez, sd: sdm });
+    }
+    let md = report(&main, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 시간가변 자기상관 결과 원표 (사전등록 docs/prereg/adaptive_autocorr_20261213.md) -- «4시간» = 1h · «24시간» = 4h · 보조 «1h» = 24h · extra 4h/24h = 1h/4h", 0xac7e_6000_2026_1213, &[("고정 이어짐(ρ 무시)".into(), fixed), ("0 기준 sign(ρ)".into(), zero)]);
+    std::fs::write(format!("{}/acreg.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
