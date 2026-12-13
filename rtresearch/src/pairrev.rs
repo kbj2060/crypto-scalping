@@ -1956,10 +1956,12 @@ pub fn run_bdrel(a: &[String]) {
 }
 
 /// 아미후드 비유동성 충격 → 다음 24h (docs/prereg/amihud_illiquidity_20261213.md)
-///   rtresearch illiq <출력 폴더> <kl 폴더>
+///   rtresearch illiq <출력 폴더> <kl 폴더> [전진 끝 YYYY-MM-DD(배타) -- 결정 ≥ 2026-12-07 · 주 판정만]
 pub fn run_illiq(a: &[String]) {
     let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
     let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let fwd: Option<i64> = a.get(2).map(|e| { let w: Vec<i64> = e.split('-').map(|x| x.parse().unwrap()).collect(); d(w[0], w[1], w[2]) });
+    let end = fwd.unwrap_or(END);
     // 행 = (τ, 날, x, z=r24 과거, y24, y4)
     let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64)>> = vec![];
     for sy in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
@@ -1985,7 +1987,7 @@ pub fn run_illiq(a: &[String]) {
         let mut o = vec![];
         for k in 744..nh.saturating_sub(24) {
             let tau = (h0 + k as i64 + 1) * HOUR;
-            if tau < d0 || tau + 24 * HOUR > END { continue }
+            if tau < d0 || tau + 24 * HOUR > end { continue }
             let past: Vec<f64> = (k - 720..k).map(|j| li[j]).filter(|v| v.is_finite()).collect();
             if past.len() < 576 || !li[k].is_finite() { continue }
             let x = li[k] - past.iter().sum::<f64>() / past.len() as f64;
@@ -2001,6 +2003,13 @@ pub fn run_illiq(a: &[String]) {
     let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
     let y24 = |r: &R| r.4; let y4 = |r: &R| r.5;
     let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    if let Some(e) = fwd {
+        let f0 = d(2026, 12, 7);
+        let mut rng = Rng(0xf111_9_2026_1213);
+        let (est, p, se, per, el, h1, h2) = pool_ic(&part(f0, e, &y24), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        println!("# 아미후드 비유동성 전진 (결정 2026-12-07 ~ {})\n\n묶음 편 IC {est:+.4} · 단측 p {p:.4} · se {se:.4} · 종목(행 ≥ 500 인 것만 {el:?}) {} · 앞/뒤 반 {h1:+.4} · {h2:+.4}", a[2], fm(&per));
+        return;
+    }
     let (des, dper) = pt(&part(0, d1, &y24));
     let mut md = format!("# 아미후드 비유동성 → 다음 24h 결과 원표 (사전등록 docs/prereg/amihud_illiquidity_20261213.md)\n\n## 설계 (ETF 이후·상장 ~ 2026-08-22) · 편 IC(x, y24 | r24 과거)\n\n묶음 {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dper));
     if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
