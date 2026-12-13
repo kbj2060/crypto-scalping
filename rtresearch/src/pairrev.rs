@@ -751,7 +751,20 @@ pub fn run_volret(a: &[String]) {
     println!("{md}");
 }
 
-fn rk(v: &[f64]) -> Vec<f64> { let mut ix: Vec<usize> = (0..v.len()).collect(); ix.sort_by(|&a, &b| v[a].total_cmp(&v[b])); let mut r = vec![0.0; v.len()]; for (k, &i) in ix.iter().enumerate() { r[i] = k as f64 } r }
+/// 순위(같은 값은 평균 순위). 12-13 전엔 같은 값을 입력 순서(=시간순)로 갈라 이산 라벨·0 수익에서 Spearman 이 틀렸다.
+fn rk(v: &[f64]) -> Vec<f64> {
+    let mut ix: Vec<usize> = (0..v.len()).collect();
+    ix.sort_by(|&a, &b| v[a].total_cmp(&v[b]));
+    let mut r = vec![0.0; v.len()];
+    let mut k = 0;
+    while k < ix.len() {
+        let mut e = k + 1;
+        while e < ix.len() && v[ix[e]] == v[ix[k]] { e += 1 }
+        for &i in &ix[k..e] { r[i] = (k + e - 1) as f64 / 2.0 }
+        k = e;
+    }
+    r
+}
 fn spear(p: &[(f64, f64)]) -> f64 {
     if p.len() < 3 { return f64::NAN }
     let (a, b): (Vec<f64>, Vec<f64>) = p.iter().cloned().unzip();
@@ -760,6 +773,13 @@ fn spear(p: &[(f64, f64)]) -> f64 {
     let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
     for i in 0..ra.len() { let (x, y) = (ra[i] - ma, rb[i] - mb); sab += x * y; saa += x * x; sbb += y * y }
     sab / (saa * sbb).sqrt()
+}
+#[test]
+fn rk_ties_average() {
+    assert_eq!(rk(&[1.0, 0.0, 1.0, 0.0]), vec![2.5, 0.5, 2.5, 0.5]);
+    // 이산 라벨이 시간순 피쳐와 상관 0 이어야 함(옛 버그는 정렬 순서 따라 치우쳤다)
+    let p: Vec<(f64, f64)> = (0..1000).map(|i| (i as f64, if i % 2 == 0 { 1.0 } else { -1.0 })).collect();
+    assert!(spear(&p).abs() < 0.01, "{}", spear(&p));
 }
 fn erf(x: f64) -> f64 { let t = 1.0 / (1.0 + 0.3275911 * x.abs()); let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-x * x).exp(); if x >= 0.0 { y } else { -y } }
 
