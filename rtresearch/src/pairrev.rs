@@ -753,11 +753,20 @@ pub fn run_volret(a: &[String]) {
 
 /// 호가 ±5% 불균형 확인 검정 (docs/prereg/bookdepth_imbalance_confirm_20261213.md)
 ///   rtresearch bdconf <m1t 폴더> <bookDepth 폴더(심볼별 하위 · 일별 zip)>
-pub fn run_bdconf(a: &[String]) {
+pub fn run_bdconf(a: &[String]) { bdconf(a, rtbase::days_from_civil(2026, 8, 23) * 86_400_000, END, false) }
+
+/// 전진 판정(docs/prereg/bookdepth_imbalance_fwd_20261213.md · 동결)
+///   rtresearch bdconf-fwd <m1t 폴더> <bookDepth 폴더> <끝 YYYY-MM-DD(배타)> -- 결정 ≥ 2026-12-07 · 주 = P1(ETH·BTC) 줄만 본다
+pub fn run_bdconf_fwd(a: &[String]) {
+    let w: Vec<i64> = a[2].split('-').map(|x| x.parse().unwrap()).collect();
+    bdconf(a, rtbase::days_from_civil(2026, 12, 7) * 86_400_000, rtbase::days_from_civil(w[0], w[1], w[2]) * 86_400_000, true)
+}
+
+fn bdconf(a: &[String], p1_from: i64, end: i64, fwd: bool) {
     const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
-    let p1_from = rtbase::days_from_civil(2026, 8, 23) * 86_400_000;
     // obs[k] = (날, [imb5, imb1], [y1, y4, y12])
     let mut obs: Vec<Vec<(i64, [f64; 2], [f64; 3])>> = vec![];
+    let mut obs_t: Vec<Vec<(i64, f64, f64)>> = vec![];
     for (k, s) in SYMS.iter().enumerate() {
         let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
         let mut hb: BTreeMap<i64, [f64; 4]> = BTreeMap::new(); // 시 버킷 → 마지막 스냅숏 [n-5, n5, n-1, n1]
@@ -770,21 +779,22 @@ pub fn run_bdconf(a: &[String]) {
                 hb.entry(t.div_euclid(HOUR)).or_insert([f64::NAN; 4])[j] = no;
             });
         }
-        let t_from = if k < 2 { p1_from } else { crate::zzentry::t0_of(s) };
+        let t_from = if k < 2 || fwd { p1_from } else { crate::zzentry::t0_of(s) };
         let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
         let imb = |b: f64, x: f64| (b - x) / (b + x);
-        let mut o = vec![];
+        let (mut o, mut ot) = (vec![], vec![]);
         let mut tau = t_from - t_from.rem_euclid(HOUR);
-        while tau + 12 * HOUR <= END {
+        while tau + 12 * HOUR <= end {
             if let Some(q) = hb.get(&(tau / HOUR - 1)) {
                 let p0 = px(tau);
                 let y = [1i64, 4, 12].map(|h| px(tau + h * HOUR) / p0 - 1.0);
                 let x = [imb(q[0], q[1]), imb(q[2], q[3])];
-                if p0.is_finite() && x[0].is_finite() { o.push((tau.div_euclid(86_400_000), x, y)); }
+                if p0.is_finite() && x[0].is_finite() { o.push((tau.div_euclid(86_400_000), x, y)); ot.push((tau, x[0], y[1])); }
             }
             tau += HOUR;
         }
         eprintln!("{s}: 호가 시 {} · 유효 정시 {} · 첫 날 {:?}", hb.len(), o.len(), o.first().map(|r| r.0));
+        obs_t.push(ot);
         obs.push(o);
     }
     fn rk(v: &[f64]) -> Vec<f64> { let mut ix: Vec<usize> = (0..v.len()).collect(); ix.sort_by(|&a, &b| v[a].total_cmp(&v[b])); let mut r = vec![0.0; v.len()]; for (k, &i) in ix.iter().enumerate() { r[i] = k as f64 } r }
@@ -836,7 +846,18 @@ pub fn run_bdconf(a: &[String]) {
             writeln!(md, "| {nm} {xn} {qn} | {e:+.4} ({p:.3}) · {} |", el.iter().zip(&per).map(|(k, v)| format!("{} {v:+.4}", &SYMS[*k][..3])).collect::<Vec<_>>().join(" · ")).unwrap();
         }
     }
-    std::fs::write(format!("{}/bdconf.md", a[0]), &md).unwrap();
+    // 사후 점검(판정 바꾸지 않음): 직전 4h 수익 z 통제 편상관 -- 되돌림의 다른 모양인지
+    md += "\n## 사후 점검 — 직전 4h 수익 통제 (판정 바꾸지 않음)\n\n| 종목 | IC(imb, y4) | IC(imb, 직전 4h) | IC(직전 4h, y4) | 편 IC |\n|---|---|---|---|---|\n";
+    for k in 0..5 {
+        let m = M::load(&format!("{}/m1t_{}.txt", a[0], SYMS[k]));
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let trip: Vec<(f64, f64, f64)> = obs_t[k].iter().filter_map(|&(tau, x, y)| { let z = px(tau) / px(tau - 4 * HOUR) - 1.0; (y.is_finite() && z.is_finite()).then_some((x, z, y)) }).collect();
+        let c = |f: &dyn Fn(&(f64, f64, f64)) -> (f64, f64)| spear(&trip.iter().map(f).collect::<Vec<_>>());
+        let (xy, xz, zy) = (c(&|t| (t.0, t.2)), c(&|t| (t.0, t.1)), c(&|t| (t.1, t.2)));
+        let pc = (xy - xz * zy) / ((1.0 - xz * xz) * (1.0 - zy * zy)).sqrt();
+        writeln!(md, "| {} | {xy:+.4} | {xz:+.4} | {zy:+.4} | {pc:+.4} |", SYMS[k]).unwrap();
+    }
+    if !fwd { std::fs::write(format!("{}/bdconf.md", a[0]), &md).unwrap() }
     println!("{md}");
 }
 
