@@ -4819,6 +4819,63 @@ pub fn run_opex(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 불균형 60분 IC 주말 − 평일 (docs/prereg/bookdepth_weekend_interaction_20261214.md)
+///   rtresearch bdwk <m1t> <옛 parquet> <bd 폴더> <출력 폴더>
+pub fn run_bdwk(a: &[String]) {
+    const SYMS: [&str; 2] = ["ETHUSDT", "BTCUSDT"];
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 86_400_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * DAY;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, imb, y60)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64)>> = vec![];
+    for s in SYMS {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let (ts, _) = bd_snaps(&a[1], &a[2], s);
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 60 * MINUTE <= END {
+            let k = ts.partition_point(|x| x.0 <= tau - MINUTE);
+            if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE {
+                let y = px(tau + 60 * MINUTE) / px(tau) - 1.0;
+                if y.is_finite() { o.push((tau, tau.div_euclid(DAY), ts[k - 1].1, y)) }
+            }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    let wk = |t: i64| { let w = (t.div_euclid(DAY) + 4).rem_euclid(7); w == 6 || w == 0 };
+    let rth = |t: i64| { let h = t.rem_euclid(DAY); h >= 13 * HOUR + 30 * MINUTE && h < 20 * HOUR };
+    let ser = |lo: i64, hi: i64, f: &dyn Fn(i64) -> bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && f(r.0)).map(|r| (r.1, r.2, r.3)).collect()).collect() };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut rng = Rng(0xbd_77c_2026_1214);
+    let mut cmp = |lo: i64, hi: i64, f: &dyn Fn(i64) -> bool, g: &dyn Fn(i64) -> bool| {
+        let (a1, _, s1, p1, _, _, _) = pool_ic(&ser(lo, hi, f), &[0, 1], 1.0, &mut rng);
+        let (a2, _, s2, p2, _, _, _) = pool_ic(&ser(lo, hi, g), &[0, 1], 1.0, &mut rng);
+        let sd = (s1 * s1 + s2 * s2).sqrt();
+        (a1, a2, a1 - a2, sd, 1.0 - phi((a1 - a2) / sd), p1, p2)
+    };
+    let fmt = |r: &(f64, f64, f64, f64, f64, Vec<f64>, Vec<f64>)| format!("| {:+.4} | {:+.4} | {:+.4} | {:.4} | {:.4} | ETH {:+.4} · BTC {:+.4} |", r.0, r.1, r.2, r.3, r.4, r.5[0] - r.6[0], r.5[1] - r.6[1]);
+    let des = cmp(d0, d1, &wk, &|t| !wk(t));
+    let mut md = String::from("# 호가 불균형 60분 IC 주말 − 평일 결과 원표 (사전등록 docs/prereg/bookdepth_weekend_interaction_20261214.md)\n\n| 구간 | IC 주말 | IC 평일 | D | se_D | 단측 p | 종목별 D |\n|---|---|---|---|---|---|---|\n");
+    writeln!(md, "{}", fmt(&des).replacen("| ", "| 설계 | ", 1)).unwrap();
+    if !(des.2 > 0.0) { md += "\n설계 D ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let c = cmp(d1, END, &wk, &|t| !wk(t));
+        writeln!(md, "{}", fmt(&c).replacen("| ", "| **확인** | ", 1)).unwrap();
+        let pass = c.4 < 0.10 && c.5[0] > c.6[0] && c.5[1] > c.6[1];
+        writeln!(md, "\n검정력(설계 D / 확인 se_D) {:.0}% · 결과 {}", phi(des.2 / c.3 - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    md += "\n## 보조 — 평일 안 미국 정규장(13:30~20:00 UTC) − 그 밖 (판정에 안 씀)\n\n| 구간 | IC 정규장 | IC 그 밖 | D | se_D | 단측 p | 종목별 D |\n|---|---|---|---|---|---|---|\n";
+    for (lab, lo, hi) in [("설계", d0, d1), ("확인", d1, END)] {
+        let r = cmp(lo, hi, &|t| !wk(t) && rth(t), &|t| !wk(t) && !rth(t));
+        writeln!(md, "{}", fmt(&r).replacen("| ", &format!("| {lab} | "), 1)).unwrap();
+    }
+    std::fs::write(format!("{}/bdwk.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
