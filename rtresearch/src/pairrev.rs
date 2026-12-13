@@ -925,10 +925,13 @@ fn bdshort(a: &[String], fwd: Option<(i64, i64)>) {
 /// bookDepth 누적 명목 [N(−1..−5), N(+1..+5)] -- 옛 parquet + 새 일별 zip(겹치면 zip) → (계열, 옛 스냅숏 수)
 fn bd_levels(old: &str, new: &str, s: &str) -> (Vec<(i64, [f64; 10])>, usize) {
     let mut snap: BTreeMap<i64, [f64; 10]> = BTreeMap::new();
+    let has_old = std::fs::read_dir(old).map_or(false, |d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with(&format!("{s}_bookDepth_"))));
+    if has_old {
     let db = duckdb::Connection::open_in_memory().unwrap();
     let mut st = db.prepare(&format!("select epoch_ms(timestamp), \"n-1\", \"n-2\", \"n-3\", \"n-4\", \"n-5\", \"n1\", \"n2\", \"n3\", \"n4\", \"n5\" from read_parquet('{old}/{s}_bookDepth_*.parquet', union_by_name=true)")).unwrap();
     let mut rs = st.query([]).unwrap();
     while let Some(r) = rs.next().unwrap() { let g = |q: usize| r.get::<_, Option<f64>>(q).unwrap().unwrap_or(f64::NAN); snap.insert(r.get(0).unwrap(), std::array::from_fn(|q| g(q + 1))); }
+    }
     let n_old = snap.len();
     for f in crate::mfex::files(&format!("{new}/{s}"), ".zip") {
         crate::mfex::zip_lines(&f, |l| {
