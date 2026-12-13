@@ -6056,6 +6056,49 @@ pub fn run_crashb(a: &[String]) {
     println!("{md}");
 }
 
+/// 섹터 모멘텀 단면 (docs/prereg/sector_momentum_20261214.md)
+///   rtresearch secmom <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_secmom(a: &[String]) {
+    const E: [&str; 9] = ["XLK", "XLF", "XLE", "XLV", "XLI", "XLY", "XLP", "XLU", "XLB"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y * 12 + m as i64 - 1 };
+    // 달 → (첫 시가, 마지막 종가) 로그
+    let mo: Vec<BTreeMap<i64, (f64, f64)>> = E.iter().map(|e| { let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new(); for l in std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines() { let w: Vec<&str> = l.split('\t').collect(); let (d, o, c) = (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()); m.entry(ym(d)).and_modify(|v| v.1 = c).or_insert((o, c)); } m }).collect();
+    // kind 0 = 6개월 · 1 = 12−1 · 2 = 1개월
+    let month = |m: i64, kind: u8| -> Option<Vec<(f64, f64)>> { (0..9).map(|k| { let c = |i: i64| mo[k].get(&i).map(|v| v.1); let x = match kind { 0 => c(m)? - c(m - 6)?, 1 => c(m - 1)? - c(m - 12)?, _ => c(m)? - c(m - 1)? }; let (o, cl) = mo[k].get(&(m + 1))?; Some((x, (cl - o) * 1e4)) }).collect() };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let ics = |lo: i64, hi: i64, kind: u8| -> Vec<f64> { (lo..=hi).filter_map(|m| month(m, kind).map(|p| spear(&p))).collect() };
+    let ls = |p: &[(f64, f64)]| -> f64 { let mut v = p.to_vec(); v.sort_by(|a, b| b.0.total_cmp(&a.0)); (v[..3].iter().map(|r| r.1).sum::<f64>() - v[6..].iter().map(|r| r.1).sum::<f64>()) / 3.0 };
+    let lss = |lo: i64, hi: i64| -> Vec<f64> { (lo..=hi).filter_map(|m| month(m, 0).map(|p| ls(&p))).collect() };
+    let (d0, d1, c0, c1) = (2000 * 12 + 6, 2012 * 12 + 11, 2013 * 12, 2026 * 12 + 9);
+    let mut rng = Rng(0x5ec_2026_1214);
+    let bootp = |v: &[f64], rng: &mut Rng| -> (f64, f64, f64, f64) { let mut b: Vec<f64> = (0..2000).map(|_| mean(&(0..v.len()).map(|_| v[rng.next(v.len())]).collect::<Vec<_>>())).collect(); let m = mean(&b); let se = (b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / 2000.0).sqrt(); b.sort_by(|x, y| x.total_cmp(y)); (se, b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0, b[50], b[1949]) };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let (di, ci) = (ics(d0, d1, 0), ics(c0, c1, 0));
+    let (dm, cm) = (mean(&di), mean(&ci));
+    let (dse, ..) = bootp(&di, &mut rng);
+    let mut md = format!("# 섹터 모멘텀 결과 원표 (사전등록 docs/prereg/sector_momentum_20261214.md)\n\n## 예측 (달별 9섹터 순위상관 평균)\n\n- 설계 ({}달): IC {dm:+.4} · se {dse:.4}\n", di.len());
+    if !(dm > 0.0) { md += "- 설계 ≤ 0 → 확인 생략 · **예측 불통과**\n" } else {
+        let (se, p, ..) = bootp(&ci, &mut rng);
+        let (h1, h2) = (mean(&ci[..ci.len() / 2]), mean(&ci[ci.len() / 2..]));
+        writeln!(md, "- 확인 ({}달): IC **{cm:+.4}** · 단측 p {p:.4} · se {se:.4} · 반 {h1:+.4}/{h2:+.4} · 검정력 {:.0}% → **{}**", ci.len(), phi(dm / se - 1.2816) * 100.0, if cm > 0.0 && p < 0.10 && h1 * h2 > 0.0 { "통과" } else { "불통과" }).unwrap();
+    }
+    let all: Vec<f64> = lss(d0, c1).into_iter().map(|x| x - 20.0).collect();
+    let (_, _, lo, hi) = bootp(&all, &mut rng);
+    let (ld, lc) = (lss(d0, d1), lss(c0, c1));
+    let (sa, sc) = (mean(&all), mean(&lc) - 20.0);
+    writeln!(md, "\n## 매매 (상위3 − 하위3 · bp/달)\n\n- 엄격(20bp/달): 전 구간 {sa:+.1} [{lo:+.1}, {hi:+.1}] · 확인 {sc:+.1} → **{}**", if sa > 0.0 && lo > 0.0 && sc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let (dl, cl) = (mean(&ld), mean(&lc));
+    let (h1, h2) = (mean(&lc[..lc.len() / 2]), mean(&lc[lc.len() / 2..]));
+    let cms: Vec<Vec<(f64, f64)>> = (c0..=c1).filter_map(|m| month(m, 0)).collect();
+    let q = (0..300).filter(|_| mean(&cms.iter().map(|p| { let mut v = p.clone(); for i in (1..9).rev() { let j = rng.next(i + 1); let t = v[i].0; v[i].0 = v[j].0; v[j].0 = t; } ls(&v) }).collect::<Vec<_>>()) < cl).count() as f64 / 3.0;
+    writeln!(md, "- 후보(비용 0): 설계 {dl:+.1} · 확인 {cl:+.1} · 확인 반 {h1:+.1}/{h2:+.1} · 무작위 순위 분위 {q:.0} → **{}**", if dl > 0.0 && cl > 0.0 && h1 > 0.0 && h2 > 0.0 && q >= 50.0 { "통과" } else { "불통과" }).unwrap();
+    md += "\n## 보조 (IC 평균)\n\n| 신호 | 설계 | 확인 |\n|---|---|---|\n";
+    for (nm, k) in [("12−1개월", 1u8), ("1개월", 2)] { writeln!(md, "| {nm} | {:+.4} | {:+.4} |", mean(&ics(d0, d1, k)), mean(&ics(c0, c1, k))).unwrap(); }
+    std::fs::write(format!("{}/secmom.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
