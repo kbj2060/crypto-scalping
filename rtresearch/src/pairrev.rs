@@ -5708,6 +5708,34 @@ pub fn run_rebal4(a: &[String]) {
     println!("{md}");
 }
 
+/// 밤사이 수익 프리미엄 재현 (docs/prereg/overnight_premium_replication_20261214.md)
+///   rtresearch onprem2 <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_onprem2(a: &[String]) {
+    const E: [&str; 7] = ["IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    // ETF 별 (날, r_on, r_id) bp
+    let rows: Vec<Vec<(i64, f64, f64)>> = E.iter().map(|e| { let v: Vec<(i64, f64, f64)> = std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()) }).collect(); v.windows(2).map(|w| (w[1].0, (w[1].1 - w[0].2) * 1e4, (w[1].2 - w[1].1) * 1e4)).filter(|r| r.1.abs() < 2500.0 && r.2.abs() < 2500.0).collect() }).collect();
+    let (d16, dend) = (rtbase::days_from_civil(2016, 1, 1), rtbase::days_from_civil(2026, 12, 12));
+    let wk = |d: i64| (d + 3).div_euclid(7);
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let per = |lo: i64, hi: i64, on: bool| -> Vec<f64> { rows.iter().map(|u| mean(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| if on { r.1 } else { r.2 }).collect::<Vec<_>>())).collect() };
+    let pool = |v: &[f64]| mean(&v.iter().copied().filter(|x| x.is_finite()).collect::<Vec<_>>());
+    let f7 = |p: &[f64]| E.iter().zip(p).map(|(n, v)| format!("{n} {v:+.1}")).collect::<Vec<_>>().join(" · ");
+    let (con, cid) = (per(d16, dend, true), per(d16, dend, false));
+    // 주 블록 재표집: 주 → ETF 별 (합, 개수)
+    let mut wsum: BTreeMap<i64, Vec<(f64, usize)>> = BTreeMap::new();
+    for (k, u) in rows.iter().enumerate() { for r in u.iter().filter(|r| r.0 >= d16 && r.0 < dend) { let e = wsum.entry(wk(r.0)).or_insert(vec![(0.0, 0); 7]); e[k].0 += r.1; e[k].1 += 1 } }
+    let ws: Vec<&Vec<(f64, usize)>> = wsum.values().collect();
+    let mut rng = Rng(0x0e2_2026_1214);
+    let b: Vec<f64> = (0..2000).map(|_| { let mut t = vec![(0.0, 0usize); 7]; for _ in 0..ws.len() { let w = ws[rng.next(ws.len())]; for k in 0..7 { t[k].0 += w[k].0; t[k].1 += w[k].1 } } pool(&t.iter().map(|x| x.0 / x.1.max(1) as f64).collect::<Vec<_>>()) }).collect();
+    let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let (pon, pid) = (pool(&con), pool(&cid));
+    let pass = p < 0.10 && con.iter().filter(|&&x| x > 0.0).count() >= 5 && pon > pid;
+    let md = format!("# 밤사이 프리미엄 재현 결과 원표 (사전등록 docs/prereg/overnight_premium_replication_20261214.md)\n\nbp/날\n\n## 주 판정 — 확인 2016~\n\n- 장외 묶음 **{pon:+.2}** ({}) · 단측 p {p:.4}\n- 장중 묶음 {pid:+.2} ({})\n- → **{}**\n\n## 보조 — 2000~2015(자료 시작부터)\n\n- 장외 {:+.2} ({})\n- 장중 {:+.2} ({})\n", f7(&con), f7(&cid), if pass { "통과" } else { "불통과" }, pool(&per(0, d16, true)), f7(&per(0, d16, true)), pool(&per(0, d16, false)), f7(&per(0, d16, false)));
+    std::fs::write(format!("{}/onprem2.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
