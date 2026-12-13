@@ -1257,6 +1257,7 @@ fn main() {
         Some("fundset") => fundset::run(&a[2..]),
         Some("ongap") => ongap::run(&a[2..]),
         Some("pairrev") => pairrev::run(&a[2..]),
+        Some("smartdiv") => pairrev::run_smartdiv(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),

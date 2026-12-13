@@ -12,8 +12,8 @@ const HOUR: i64 = 3_600_000;
 const HS: [usize; 3] = [4, 24, 1]; // 0·1 = 주 · 2 = 보조
 const END: i64 = 1_796_601_600_000; // 2026-12-07 00:00 UTC
 
-struct Ev { day: i64, z: f64, y: [f64; 3] }
-struct Pair { ev: Vec<Ev>, sd: [f64; 3] }
+pub(crate) struct Ev { day: i64, z: f64, y: [f64; 3] }
+pub(crate) struct Pair { ev: Vec<Ev>, sd: [f64; 3] }
 
 /// 정시 가격 열 → 사건 열(모든 정시 · z 는 |z| 거르기 전) + y sd
 fn build(pa: &[f64], pb: &[f64], h0: i64) -> Pair {
@@ -84,47 +84,101 @@ pub fn run(a: &[String]) {
         eprintln!("{nm}: 정시 {} · |z|≥1.5 {} · sd 4h {:.1}bp 24h {:.1}bp", p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count(), p.sd[0] * 1e4, p.sd[1] * 1e4);
         p
     }).collect();
+    let md = report(&ps, &["ETH–BTC", "SOXL–QQQ", "QQQ–SPY"], "# 짝 잔차 되돌림 결과 원표 (사전등록 docs/prereg/pair_residual_reversion_20261213.md)", 0x9a12_0e5e_2026_1213, &[]);
+    std::fs::write(format!("{}/pairrev.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+/// 단일 종목: 정시 신호 sig → 직전 30일(720개, 자기 제외) z · 저장 z = flip ? −z : z (stat 는 −sign(z)·y 를 셈)
+fn from_signal(pa: &[f64], sig: &[f64], h0: i64, flip: bool, d0: i64) -> Pair {
+    let n = pa.len();
+    let mut ev = vec![];
+    let mut all: [Vec<f64>; 3] = [vec![], vec![], vec![]];
+    for t in 720..n {
+        if !sig[t].is_finite() || !pa[t].is_finite() || (h0 + t as i64 * HOUR) / 86_400_000 < d0 { continue }
+        let w: Vec<f64> = sig[t - 720..t].iter().copied().filter(|x| x.is_finite()).collect();
+        if w.len() < 576 { continue }
+        let m = w.iter().sum::<f64>() / w.len() as f64;
+        let sd = (w.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (w.len() - 1) as f64).sqrt();
+        if sd <= 0.0 { continue }
+        let z = (sig[t] - m) / sd;
+        let y = HS.map(|h| if t + h < n { (pa[t + h] / pa[t]).ln() } else { f64::NAN });
+        for q in 0..3 { if y[q].is_finite() { all[q].push(y[q]) } }
+        ev.push(Ev { day: (h0 + t as i64 * HOUR) / 86_400_000, z: if flip { -z } else { z }, y });
+    }
+    let sd = [0, 1, 2].map(|q| { let v = &all[q]; let m = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
+    Pair { ev, sd }
+}
+
+/// 상위 트레이더 vs 군중 롱숏비 엇갈림 (docs/prereg/smart_retail_divergence_20261213.md)
+///   rtresearch smartdiv <m1t 폴더> <metrics 폴더>
+pub fn run_smartdiv(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    let (mut ps, mut rv) = (vec![], vec![]);
+    for s in SYMS {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let [_, crowd, top, _] = crate::mfex::metrics(&a[1], s);
+        let h0 = crate::zzentry::t0_of(s) - 31 * 86_400_000; // z 창 30일 + 24h 변화 적재(사건은 t0 부터)
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let lv = |x: &[(i64, f64)], t: i64| crate::mfex::asof(x, t, 30 * 60_000).filter(|v| *v > 0.0).map_or(f64::NAN, f64::ln);
+        let d: Vec<f64> = hrs.iter().map(|&t| (lv(&top, t) - lv(&top, t - 24 * HOUR)) - (lv(&crowd, t) - lv(&crowd, t - 24 * HOUR))).collect();
+        let r24: Vec<f64> = (0..pa.len()).map(|i| if i >= 24 { (pa[i] / pa[i - 24]).ln() } else { f64::NAN }).collect();
+        let t0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let p = from_signal(&pa, &d, h0, true, t0);
+        eprintln!("{s}: 정시 {} · |z|≥1.5 {}", p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count());
+        ps.push(p);
+        rv.push(from_signal(&pa, &r24, h0, false, t0));
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 상위 vs 군중 롱숏비 엇갈림 결과 원표 (사전등록 docs/prereg/smart_retail_divergence_20261213.md)", 0x5a42_7d17_2026_1213, &[("되돌림 대리(지난 24h 수익 z 반대)".into(), rv)]);
+    std::fs::write(format!("{}/smartdiv.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
+/// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
+pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
     let all = |_: usize, _: &Ev| true;
-    let z0 = vec![0.0; 3];
-    let mut rng = Rng(0x9a12_0e5e_2026_1213);
-    let main = [stat(&ps, 0, 1.5, &all, &z0, 2000, &mut rng), stat(&ps, 1, 1.5, &all, &z0, 2000, &mut rng)];
-    let mut md = String::from("# 짝 잔차 되돌림 결과 원표 (사전등록 docs/prereg/pair_residual_reversion_20261213.md)\n\n## 1. 검정력 대조 (영 중심 · 판정 1·2 · 씨앗 20)\n\n| δ (sd) | 4시간 | 24시간 |\n|---|---|---|\n");
+    let z0 = vec![0.0; ps.len()];
+    let mut rng = Rng(seed);
+    let main = [stat(ps, 0, 1.5, &all, &z0, 2000, &mut rng), stat(ps, 1, 1.5, &all, &z0, 2000, &mut rng)];
+    let mut md = format!("{title}\n\n## 1. 검정력 대조 (영 중심 · 판정 1·2 · 씨앗 20)\n\n| δ (sd) | 4시간 | 24시간 |\n|---|---|---|\n");
     let mut pw10 = [0.0; 2];
     for d in [0.05, 0.10, 0.20] {
         let mut pass = [0usize; 2];
         for seed in 0..20u64 {
             let mut r = Rng(0x2545f4914f6cdd1d ^ (seed + 1) * 0x100000001b3);
             let pl = |k: usize| main[k].per.iter().map(|x| d - x.unwrap_or(0.0)).collect::<Vec<_>>();
-            let (x, y) = (stat(&ps, 0, 1.5, &all, &pl(0), 500, &mut r), stat(&ps, 1, 1.5, &all, &pl(1), 500, &mut r));
+            let (x, y) = (stat(ps, 0, 1.5, &all, &pl(0), 500, &mut r), stat(ps, 1, 1.5, &all, &pl(1), 500, &mut r));
             let h = holm2(x.p, y.p);
-            for (k, s) in [x, y].iter().enumerate() { let (pp, nn) = npos(s); if h[k] && s.e > 0.0 && pp == nn { pass[k] += 1 } }
+            for (k, s) in [x, y].iter().enumerate() { let (pp, nn) = npos(s); if h[k] && s.e > 0.0 && pp >= need(nn) { pass[k] += 1 } }
         }
         if d == 0.10 { pw10 = [pass[0] as f64 / 20.0, pass[1] as f64 / 20.0] }
         writeln!(md, "| {d} | {}% | {}% |", pass[0] * 5, pass[1] * 5).unwrap();
     }
     let med: Vec<i64> = ps.iter().map(|p| { let v: Vec<i64> = p.ev.iter().filter(|e| e.z.abs() >= 1.5).map(|e| e.day).collect(); v.get(v.len() / 2).copied().unwrap_or(0) }).collect();
-    md += "\n## 2. 주 판정 (E = sd 단위 · + 되돌림 · 단측 p)\n\n| 지평 | 묶음 E | 단측 p | Holm | 양수 짝 | 앞 반 · 뒤 반 | 검정력 δ.10 | 판정 | 후보 |\n|---|---|---|---|---|---|---|---|---|\n";
+    md += "\n## 2. 주 판정 (E = sd 단위 · + = 가설 방향 · 단측 p)\n\n| 지평 | 묶음 E | 단측 p | Holm | 양수 단위 | 앞 반 · 뒤 반 | 검정력 δ.10 | 판정 | 후보 |\n|---|---|---|---|---|---|---|---|---|\n";
     let h = holm2(main[0].p, main[1].p);
     for k in 0..2 {
         let s = &main[k];
         let h1 = |i: usize, e: &Ev| e.day < med[i];
         let h2 = |i: usize, e: &Ev| e.day >= med[i];
-        let (a1, a2) = (stat(&ps, k, 1.5, &h1, &z0, 1, &mut rng).e, stat(&ps, k, 1.5, &h2, &z0, 1, &mut rng).e);
+        let (a1, a2) = (stat(ps, k, 1.5, &h1, &z0, 1, &mut rng).e, stat(ps, k, 1.5, &h2, &z0, 1, &mut rng).e);
         let (pp, nn) = npos(s);
-        let strict = h[k] && s.e > 0.0 && pp == nn && a1 > 0.0 && a2 > 0.0;
+        let strict = h[k] && s.e > 0.0 && pp >= need(nn) && a1 > 0.0 && a2 > 0.0;
         let cand = s.p < 0.10 && s.e > 0.0 && pp * 2 > nn;
         let v = if strict { "**통과**" } else if pw10[k] < 0.8 { "불통과(판정 불가 · 검정력 부족)" } else { "불통과" };
         writeln!(md, "| {} | {:+.3} | {:.4} | {} | {pp}/{nn} | {a1:+.3} · {a2:+.3} | {:.0}% | {v} | {} |", ["4시간", "24시간"][k], s.e, s.p, if h[k] { "생존" } else { "—" }, pw10[k] * 100.0, if cand { "○" } else { "✗" }).unwrap();
     }
-    md += "\n짝별 E (sd) · bp · 사건\n\n| 지평 | ETH–BTC | SOXL–QQQ | QQQ–SPY |\n|---|---|---|---|\n";
+    writeln!(md, "\n단위별 E (sd) · bp · 사건\n\n| 지평 | {} |\n|---|{}", names.join(" | "), "---|".repeat(names.len() + 1).trim_start_matches("---|")).unwrap();
     for (k, s) in main.iter().enumerate() {
-        writeln!(md, "| {} | {} |", ["4시간", "24시간"][k], (0..3).map(|i| format!("{} · {} · {}", s.per[i].map_or("—".into(), |v| format!("{v:+.3}")), s.bp[i].map_or("—".into(), |v| format!("{v:+.1}")), s.n[i])).collect::<Vec<_>>().join(" | ")).unwrap();
+        writeln!(md, "| {} | {} |", ["4시간", "24시간"][k], (0..ps.len()).map(|i| format!("{} · {} · {}", s.per[i].map_or("—".into(), |v| format!("{v:+.3}")), s.bp[i].map_or("—".into(), |v| format!("{v:+.1}")), s.n[i])).collect::<Vec<_>>().join(" | ")).unwrap();
     }
-    md += "\n## 3. 보조 (판정에 안 씀 · 묶음 E (p) · 짝 E · 짝 bp)\n\n| 판 | 값 |\n|---|---|\n";
-    let mut row = |nm: String, s: St| { writeln!(md, "| {nm} | {:+.3} ({:.3}) · 짝 {} · bp {} |", s.e, s.p, s.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"), s.bp.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.1}"))).collect::<Vec<_>>().join("/")).unwrap() };
-    for (q, hn) in [(0, "4h"), (1, "24h"), (2, "1h")] { for thr in [1.0, 1.5, 2.0] { row(format!("{hn} |z|≥{thr}"), stat(&ps, q, thr, &all, &z0, 2000, &mut rng)) } }
-    std::fs::write(format!("{}/pairrev.md", a[0]), &md).unwrap();
-    println!("{md}");
+    md += "\n## 3. 보조 (판정에 안 씀 · 묶음 E (p) · 단위 E · 단위 bp)\n\n| 판 | 값 |\n|---|---|\n";
+    let mut row = |nm: String, s: St| { writeln!(md, "| {nm} | {:+.3} ({:.3}) · 단위 {} · bp {} |", s.e, s.p, s.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"), s.bp.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.1}"))).collect::<Vec<_>>().join("/")).unwrap() };
+    for (q, hn) in [(0, "4h"), (1, "24h"), (2, "1h")] { for thr in [1.0, 1.5, 2.0] { row(format!("{hn} |z|≥{thr}"), stat(ps, q, thr, &all, &z0, 2000, &mut rng)) } }
+    for (nm, xs) in extra { for (q, hn) in [(0, "4h"), (1, "24h")] { row(format!("{nm} {hn} |z|≥1.5"), stat(xs, q, 1.5, &all, &z0, 2000, &mut rng)) } }
+    md
 }
 
 pub fn selftest() {
@@ -144,5 +198,13 @@ pub fn selftest() {
     assert!(p.ev.len() > 1500);
     let s = stat(&[p], 1, 0.5, &|_, _| true, &[0.0], 200, &mut Rng(3));
     assert!(s.e > 0.3 && s.p < 0.01, "E {} p {}", s.e, s.p);
+    // 단일 신호: y 가 sign(sig) 방향이면 flip=true 로 E > 0
+    let mut r2 = Rng(17);
+    let mut px = vec![100.0f64; 3000];
+    let sig: Vec<f64> = (0..3000).map(|_| r2.next(1000) as f64 / 500.0 - 1.0).collect();
+    for i in 1..3000 { px[i] = px[i - 1] * (0.002 * sig[i - 1] + (r2.next(1000) as f64 / 1000.0 - 0.5) * 0.002).exp() }
+    let q = from_signal(&px, &sig, 0, true, 0);
+    let s3 = stat(&[q], 2, 1.0, &|_, _| true, &[0.0], 100, &mut Rng(3));
+    assert!(s3.e > 0.3, "신호 방향 E {}", s3.e);
     eprintln!("pairrev selftest OK");
 }
