@@ -1365,6 +1365,59 @@ pub fn run_bdstk(a: &[String]) {
     println!("{md}");
 }
 
+/// 주식 선물 자기 호가 ±1% → 60분 (docs/prereg/stock_own_near_book_20261213.md)
+///   rtresearch bdstk1 <m1t> <옛 parquet> <새 zip>
+pub fn run_bdstk1(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23) * 86_400_000;
+    // 행 = (τ, 날, imb1, imb5, r60, y60, 정규장?)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, bool)>> = vec![];
+    for s in ["SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let lv: Vec<(i64, [f64; 10])> = bd_levels(&a[1], &a[2], s).0.into_iter().filter(|x| x.1.iter().all(|v| v.is_finite() && *v > 0.0)).collect();
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| m.at(t).filter(|&i| m.real[i]).map_or(f64::NAN, |i| m.c[i].ln());
+        let t0 = crate::zzentry::t0_of(s);
+        let mut o = vec![];
+        let mut tau = t0 - t0.rem_euclid(15 * MINUTE) + 15 * MINUTE;
+        while tau + 60 * MINUTE <= END {
+            let j = lv.partition_point(|x| x.0 <= tau - MINUTE);
+            if j > 0 && lv[j - 1].0 >= tau - 10 * MINUTE {
+                let q = &lv[j - 1].1;
+                let p0 = px(tau);
+                let ms = tau.rem_euclid(86_400_000);
+                let day = tau.div_euclid(86_400_000);
+                let rth = (day + 4).rem_euclid(7) < 5 && ms >= 13 * HOUR + 30 * MINUTE && ms < 20 * HOUR; // ponytail: 휴장·서머타임 무시
+                let y = px(tau + 60 * MINUTE) - p0;
+                if y.is_finite() { o.push((tau, day, (q[0] - q[5]) / (q[0] + q[5]), (q[4] - q[9]) / (q[4] + q[9]), p0 - px(tau - 60 * MINUTE), y, rth)) }
+            }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 스냅숏 {} · 행 {}", lv.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64, bool);
+    let ser = |lo: i64, hi: i64, f: &dyn Fn(&R) -> Option<f64>| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi).filter_map(|r| f(r).map(|x| (r.1, x, r.5))).collect()).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let x1 = |r: &R| Some(r.2);
+    let (des, dper) = pt(&ser(0, d1, &x1));
+    let mut md = format!("# 주식 선물 자기 호가 ±1% → 60분 결과 원표 (사전등록 docs/prereg/stock_own_near_book_20261213.md)\n\n## 설계 (상장 ~ 2026-08-22)\n\n묶음 {des:+.4} · SOXL {:+.4} · QQQ {:+.4} · SPY {:+.4}\n\n", dper[0], dper[1], dper[2]);
+    if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xbd51_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&ser(d1, END, &x1), &[0, 1, 2], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 IC | 단측 p | se | 검정력 설계 | SOXL · QQQ · SPY | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, per.iter().map(|v| format!("{v:+.4}")).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 묶음 점 IC)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    let rth = |r: &R| r.6.then_some(r.2); let off = |r: &R| (!r.6).then_some(r.2); let x5 = |r: &R| Some(r.3);
+    for (nm, f) in [("±1% 정규장", &rth as &dyn Fn(&R) -> Option<f64>), ("±1% 장외", &off), ("±5% 60분", &x5)] {
+        writeln!(md, "| {nm} | {:+.4} | {:+.4} |", pt(&ser(0, d1, f)).0, pt(&ser(d1, END, f)).0).unwrap();
+    }
+    let parts = |lo: i64, hi: i64| -> f64 { rows.iter().map(|u| { let t: Vec<(i64, f64, f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.4.is_finite()).map(|r| (r.1, r.2, r.4, r.5)).collect(); spear(&partial_ser(&t).iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()) }).sum::<f64>() / 3.0 };
+    writeln!(md, "| ±1% 직전 60분 수익 통제 편 | {:+.4} | {:+.4} |", parts(0, d1), parts(d1, END)).unwrap();
+    std::fs::write(format!("{}/bdstk1.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
