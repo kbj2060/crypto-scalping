@@ -4595,6 +4595,50 @@ pub fn run_thinrev(a: &[String]) {
     println!("{md}");
 }
 
+/// 평일 밤 미국 휴장 2h 되돌림 (docs/prereg/us_closed_night_reversal_20261213.md)
+///   rtresearch nightrev <m1t 폴더> <출력 폴더>
+pub fn run_nightrev(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    const DAY: i64 = 86_400_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let dend = rtbase::days_from_civil(2026, 12, 6);
+    let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
+    let ms: Vec<M> = SYMS.iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    let dw = |d: i64| (d + 4).rem_euclid(7); // 0 = 일
+    // kind 0 = 평일 밤 · 1 = 정규장 · 2 = 주말
+    let build = |kind: u8, lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> {
+        ms.iter().enumerate().map(|(k, m)| {
+            let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+            let mut o = vec![];
+            for d in (crate::zzentry::t0_of(SYMS[k]) / DAY + 1).max(lo)..hi.min(dend) {
+                let taus: Vec<i64> = match kind {
+                    0 if (1..=4).contains(&dw(d)) => [22, 23, 24, 25, 26].iter().map(|&h| et(d, h, 0)).collect(),
+                    1 if (1..=5).contains(&dw(d)) => [(11, 30), (12, 0), (12, 30), (13, 0), (13, 30), (14, 0)].iter().map(|&(h, mi)| et(d, h, mi)).collect(),
+                    2 if dw(d) == 6 || dw(d) == 0 => (if dw(d) == 6 { 2..24 } else { 0..23 }).step_by(2).map(|h| d * DAY + h * HOUR).filter(|t| t + 2 * HOUR <= (d + if dw(d) == 6 { 2 } else { 1 }) * DAY).collect(),
+                    _ => vec![],
+                };
+                for t in taus { let (x, y) = (px(t) - px(t - 2 * HOUR), px(t + 2 * HOUR) - px(t)); if x.is_finite() && y.is_finite() { o.push((d, -x, y)) } }
+            }
+            o
+        }).collect()
+    };
+    let per = |p: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { p.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let fm = |p: &[Vec<(i64, f64, f64)>]| { let v = per(p); format!("{:+.4} · {}", v.iter().sum::<f64>() / v.len() as f64, v.iter().zip(p).map(|(x, u)| format!("{x:+.3}({})", u.len())).collect::<Vec<_>>().join(" · ")) };
+    let dp = build(0, 0, d1);
+    let dv = per(&dp);
+    let dm = dv.iter().sum::<f64>() / dv.len() as f64;
+    let mut md = format!("# 평일 밤 미국 휴장 2h 되돌림 결과 원표 (사전등록 docs/prereg/us_closed_night_reversal_20261213.md)\n\n값은 −IC(+ = 되돌림) · 괄호 = 행 수\n\n## 설계 (~ 2026-08-22)\n\n묶음 {}\n\n", fm(&dp));
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e, p, se, pv, h1, h2, n) = day_pool(&build(0, d1, i64::MAX), 0x41e_2026_1213);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ · 날 {n})\n\n| 묶음 −IC | 단측 p | se | 검정력 설계 | 종목별 | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(dm / se - 1.2816) * 100.0, pv.iter().map(|x| format!("{x:+.3}")).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 2h → 2h | 설계 | 확인 |\n|---|---|---|\n";
+    for (lab, k) in [("평일 밤 휴장", 0u8), ("평일 정규장", 1), ("주말", 2)] { writeln!(md, "| {lab} | {} | {} |", fm(&build(k, 0, d1)), fm(&build(k, d1, i64::MAX))).unwrap(); }
+    std::fs::write(format!("{}/nightrev.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
