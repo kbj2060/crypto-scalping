@@ -4532,6 +4532,61 @@ pub fn run_wkmon(a: &[String]) {
     println!("{md}");
 }
 
+/// 평일 얇은 거래 4h 되돌림 (docs/prereg/thin_volume_reversal_weekday_20261213.md)
+///   rtresearch thinrev <m1t 폴더> <출력 폴더>
+pub fn run_thinrev(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    const DAY: i64 = 86_400_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23) * DAY;
+    let dow = |t: i64| (t.div_euclid(DAY) + 4).rem_euclid(7); // 0 = 일
+    let wkday = |t: i64| { let d = dow(t); (1..=5).contains(&d) };
+    // 행 = (τ, 날, −x, y, 얇음 비, 주말?)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, bool)>> = vec![];
+    for s in SYMS {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let pc: Vec<f64> = std::iter::once(0.0).chain((0..m.n()).scan(0.0, |acc, i| { if m.real[i] { *acc += m.v[i] * m.c[i] } Some(*acc) })).collect();
+        let vol = |t: i64| -> f64 { match (m.at(t - 4 * HOUR), m.at(t)) { (Some(j0), Some(j1)) => pc[j1 + 1] - pc[j0 + 1], _ => f64::NAN } };
+        let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let mut o = vec![];
+        let mut t = crate::zzentry::t0_of(s).div_euclid(HOUR) * HOUR + 30 * DAY;
+        while t + 4 * HOUR <= END {
+            let (a0, b0) = (t - 4 * HOUR, t + 4 * HOUR - 1);
+            let is_wd = wkday(a0) && wkday(b0) && a0.div_euclid(DAY) / 7 == b0.div_euclid(DAY) / 7 || (wkday(a0) && wkday(b0) && dow(a0) <= dow(b0));
+            let is_we = { let d = dow(t); (d == 6 || d == 0) && { let mon = (t.div_euclid(DAY) + if d == 6 { 2 } else { 1 }) * DAY; t + 4 * HOUR <= mon } };
+            if is_wd || is_we {
+                let v = vol(t);
+                // 기준: 평일 = 직전 20 평일 같은 시각 · 주말 = 직전 8주 같은 요일·시각
+                let past: Vec<f64> = if is_wd { (1..=40).map(|k| t - k * DAY).filter(|&u| wkday(u - 4 * HOUR) && wkday(u - 1)).take(20).map(|u| vol(u)).filter(|x| x.is_finite() && *x > 0.0).collect() } else { (1..=8).map(|k| vol(t - k * 7 * DAY)).filter(|x| x.is_finite() && *x > 0.0).collect() };
+                let need = if is_wd { 15 } else { 6 };
+                let (x, y) = (px(t) - px(t - 4 * HOUR), px(t + 4 * HOUR) - px(t));
+                if past.len() >= need && v > 0.0 && x.is_finite() && y.is_finite() { o.push((t, t.div_euclid(DAY), -x, y, v / (past.iter().sum::<f64>() / past.len() as f64), is_we)) }
+            }
+            t += HOUR;
+        }
+        eprintln!("{s}: 행 {} (평일 {})", o.len(), o.iter().filter(|r| !r.5).count());
+        rows.push(o);
+    }
+    let sel = |lo: i64, hi: i64, we: bool, f: &dyn Fn(f64) -> bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.5 == we && f(r.4)).map(|r| (r.1, r.2, r.3)).collect()).collect() };
+    let ic = |p: &[Vec<(i64, f64, f64)>]| -> (f64, String) { let v: Vec<(f64, bool)> = p.iter().map(|u| (spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()), u.len() >= 500)).collect(); let el: Vec<f64> = v.iter().filter(|x| x.1).map(|x| x.0).collect(); (el.iter().sum::<f64>() / el.len().max(1) as f64, v.iter().zip(p).map(|(x, u)| if x.1 { format!("{:+.4}", x.0) } else { format!("({:+.3} · {}행)", x.0, u.len()) }).collect::<Vec<_>>().join(" · ")) };
+    let thin = |r: f64| r < 0.75; let thick = |r: f64| r > 1.33; let all = |_: f64| true;
+    let (dm, ds) = ic(&sel(0, d1, false, &thin));
+    let mut md = format!("# 평일 얇은 거래 4h 되돌림 결과 원표 (사전등록 docs/prereg/thin_volume_reversal_weekday_20261213.md)\n\n값은 −IC(+ = 되돌림)\n\n## 설계 (~ 2026-08-22) · 평일 얇음 비 < 0.75\n\n묶음 {dm:+.4} · ETH·BTC·SOXL·QQQ·SPY {ds}\n\n");
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x7e1_2026_1213);
+        let (e, p, se, per, el, h1, h2) = pool_ic(&sel(d1, END, false, &thin), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~)\n\n| 묶음 −IC | 단측 p | se | 검정력 설계 | 종목별(들어간 {:?}) | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", el.iter().map(|&k| &SYMS[k][..3]).collect::<Vec<_>>(), phi(dm / se - 1.2816) * 100.0, per.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · −IC · 괄호 = 500행 미만)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    for (lab, we, f) in [("평일 얇음 < 0.75", false, &thin as &dyn Fn(f64) -> bool), ("평일 두꺼움 > 1.33", false, &thick), ("평일 전체", false, &all), ("주말 얇음 < 0.75", true, &thin), ("주말 두꺼움 > 1.33", true, &thick), ("주말 전체", true, &all)] {
+        writeln!(md, "| {lab} | {} | {} |", { let (m, s) = ic(&sel(0, d1, we, f)); format!("{m:+.4} · {s}") }, { let (m, s) = ic(&sel(d1, END, we, f)); format!("{m:+.4} · {s}") }).unwrap();
+    }
+    let share: Vec<String> = rows.iter().map(|u| { let w: Vec<_> = u.iter().filter(|r| !r.5).collect(); format!("{:.2}", w.iter().filter(|r| r.4 < 0.75).count() as f64 / w.len().max(1) as f64) }).collect();
+    writeln!(md, "\n평일 얇음 비율(종목별): {}", share.join(" · ")).unwrap();
+    std::fs::write(format!("{}/thinrev.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
