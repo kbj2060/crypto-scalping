@@ -17,7 +17,7 @@ grep -qi microsoft /proc/version && die "WSL 이다 -- 새로 깐 우분투에�
 disk() {
   root
   [[ -z $(blkid -L work || true) ]] || { echo "이미 있다: $(blkid -L work)"; return; }
-  command -v sgdisk >/dev/null || apt-get install -y gdisk
+  command -v sgdisk >/dev/null || { apt-get update; apt-get install -y gdisk; }
   local ids d a e gib
   ids=$(ls /dev/disk/by-id/ata-ST1000DM010* 2>/dev/null | grep -v -- -part || true)
   [[ $(wc -w <<<"$ids") == 1 ]] || die "ST1000DM010 이 정확히 1개여야 한다: «$ids»"
@@ -53,7 +53,7 @@ base() {
   findmnt --verify || die "fstab 오류 -- 재부팅 금지, /etc/fstab.before_migration 과 비교"
 
   apt-get update
-  apt-get install -y cron openssh-server chrony ufw git curl rsync tmux jq sqlite3 build-essential ripgrep smartmontools zstd python3-venv net-tools bubblewrap ubuntu-drivers-common
+  apt-get install -y cron openssh-server chrony ufw git curl rsync tmux jq sqlite3 build-essential ripgrep bc lsof smartmontools zstd python3-venv net-tools bubblewrap ubuntu-drivers-common
 
   # ssh 2222 -- dev 의 handoff.hosts.conf 를 안 바꾸려고. 24.04 부터 ssh.socket 이 포트를 쥐므로 소켓도 다시 띄운다.
   printf 'Port 2222\n' > /etc/ssh/sshd_config.d/10-crypto-port.conf
@@ -75,6 +75,9 @@ EOF
 
   ufw default deny incoming; ufw allow from "${GATEWAY%.*}.0/24" to any port 2222 proto tcp; ufw --force enable
   systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target     # 절전 금지
+  # 데스크톱판에 딸려 오는 systemd-oomd 는 메모리가 빠듯하면 묶음째 죽인다 -- 매매 작업이 전부 cron.service 한 묶음이라 통째로 꺼진다.
+  systemctl mask --now systemd-oomd.service systemd-oomd.socket 2>/dev/null || true
+  loginctl enable-linger $U                                            # 옛 서버와 같게(마지막 ssh 가 끊겨도 사용자 세션·공유 메모리를 안 치운다)
 
   # 자동 재시작 금지(이 이전의 이유). 커널·NVIDIA 는 자동 갱신에서도 뺀다 -- 재부팅 없이 라이브러리만 바뀌면 CUDA 가 깨진다 → 한가할 때 손으로.
   cat > /etc/apt/apt.conf.d/52crypto-no-reboot <<'EOF'
@@ -86,6 +89,10 @@ EOF
 
   # 보안 부팅이 켜져 있어 우분투 서명 모듈만 쓴다. ollaya 의 CUDA 13 은 580 이상. nvidia-cuda-toolkit 은 깔지 말 것(옛 서버 사고 원인).
   ubuntu-drivers install
+  # 원격 화면(사용자 결정 12-10 = RustDesk). 1.5.4 부터 Wayland 로그인 화면까지 된다(설정의 «DRM 화면 캡처»). 실패해도 ssh 가 있으니 멈추지 않는다.
+  local rd=/tmp/rustdesk.deb
+  { curl -fsSL -o $rd https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.deb \
+    && echo "351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f  $rd" | sha256sum -c - && apt-get install -y $rd; } || echo "⚠️ RustDesk 설치 실패 -- 나중에 손으로"
   systemctl enable chrony 2>/dev/null || true
   echo "✅ base 끝. «sudo reboot» 뒤 nvidia-smi(580 이상)·ssh 2222·chronyc tracking 을 보고 restore 로."
 }
@@ -146,11 +153,12 @@ check() {
   t "원시 호가가 10분 안에 바뀜" '[[ -n $(find -L '$R'/data/live/orderflow/depthdiff -newermt "-600 seconds" -type f | head -1) ]]'
   t "ops-watchdog" "systemctl is-active -q ops-watchdog"
   t "크론 줄 수 = 저장본 이상" '(( $(crontab -l | grep -vcE "^#|^$") >= $(grep -vcE "^#|^$" '$C'/crontab.txt) ))'
+  t "oomd 막힘" '[[ $(systemctl is-enabled systemd-oomd) != enabled ]]'
   t "절전 막힘" '[[ $(systemctl is-enabled suspend.target) == masked ]]'
   t "자동 재시작 꺼짐" 'apt-config dump | grep -q "Automatic-Reboot \"false\""'
   local diff; diff=$(rsync -aHAX -n -c --itemize-changes --from0 --files-from="$C/conf_list.nul" "$M/home_llewyn/" $H/ 2>&1 | grep -v '^\.d' || true)
   t "키·설정 파일이 이전 전과 같음(내용·권한)" '[[ -z $diff ]]'; [[ -z $diff ]] || head -20 <<<"$diff"     # 다르면 이름만
-  local a b s; a=$(date +%s%3N); s=$(curl -s -m 5 https://fapi.binance.com/fapi/v1/time | grep -oE '[0-9]{13}'); b=$(date +%s%3N)
+  local a b s; a=$(( $(date +%s%N) / 1000000 )); s=$(curl -s -m 5 https://fapi.binance.com/fapi/v1/time | grep -oE '[0-9]{13}'); b=$(( $(date +%s%N) / 1000000 ))     # 26.04 의 date(Rust 판)는 %3N 이 안 먹는다
   echo "ℹ️  바이낸스와 시계 차이 $(( (a + b) / 2 - s ))ms (왕복 $((b - a))ms · ±200ms 안이면 정상)"
   echo "ℹ️  감독 프로세스 $(pgrep -fc 'scripts/ops/_supervise.sh')개 (이전 전 $(grep -c '_supervise.sh' $C/ps.txt)개)"
   echo "👤 사람이 볼 것: dev 에서 «bash scripts/ops/check_deploy_drift.sh» 0 · 텔레그램 알림이 새로 오는지 · 휴대폰에서 thesan.xyz · BIOS «Restore AC Power Loss = Power On»"
