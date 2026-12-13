@@ -5363,6 +5363,47 @@ pub fn run_etfwkrev(a: &[String]) {
     println!("{md}");
 }
 
+/// 월말 리밸런싱 기제 점검 (docs/prereg/month_end_rebalancing_mechanism_20261214.md)
+///   rtresearch rebal2 <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_rebal2(a: &[String]) {
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let load = |e: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[2].parse::<f64>().unwrap().ln()) }).collect() };
+    let (spy, tlt) = (load("SPY"), load("TLT"));
+    const EQ: [&str; 4] = ["IWM", "DIA", "EFA", "EEM"];
+    let eq: Vec<BTreeMap<i64, f64>> = EQ.iter().map(|e| load(e)).collect();
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y * 12 + m as i64 - 1 };
+    let mut months: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for &d in spy.keys() { months.entry(ym(d)).or_default().push(d) }
+    let (m16, last) = (2016 * 12, ym(rtbase::days_from_civil(2026, 12, 1)));
+    let mut ev: Vec<(i64, i64, i64, f64)> = vec![];
+    for (&m, ds) in &months {
+        if m >= last || ds.len() < 10 { continue }
+        let Some(prev) = months.get(&(m - 1)).and_then(|v| v.last().copied()) else { continue };
+        let (s, e) = (ds[ds.len() - 5], *ds.last().unwrap());
+        let (Some(a1), Some(a0), Some(b1), Some(b0)) = (spy.get(&s), spy.get(&prev), tlt.get(&s), tlt.get(&prev)) else { continue };
+        ev.push((m, s, e, (a1 - a0) - (b1 - b0)));
+    }
+    let rows = |t: &BTreeMap<i64, f64>, lo: i64, sg: f64| -> Vec<(i64, f64, f64)> { ev.iter().filter(|r| r.0 >= lo).filter_map(|r| Some((r.0, sg * r.3, t.get(&r.2)? - t.get(&r.1)?))).collect() };
+    let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    // P1 거울: IC(x, TLT) 그대로(sg +1)
+    let (e1, p1, se1, _, h1a, h1b, n1) = day_pool(&[rows(&tlt, 0, 1.0)], 0x7ed_2026_1214);
+    let c1 = ic(&rows(&tlt, m16, 1.0));
+    // P2 재현: −IC
+    let all2: Vec<Vec<(i64, f64, f64)>> = eq.iter().map(|t| rows(t, 0, -1.0)).collect();
+    let (e2, p2, se2, per2, h2a, h2b, n2) = day_pool(&all2, 0x7ee_2026_1214);
+    let c2: Vec<f64> = eq.iter().map(|t| ic(&rows(t, m16, -1.0))).collect();
+    let c2m = c2.iter().sum::<f64>() / 4.0;
+    // Holm 2
+    let (pa, pb) = if p1 <= p2 { (p1, p2) } else { (p2, p1) };
+    let holm = |p: f64| if p == pa { p < 0.05 } else { pa < 0.05 && pb < 0.10 };
+    let pass1 = holm(p1) && c1 > 0.0;
+    let pass2 = holm(p2) && c2m > 0.0 && per2.iter().filter(|&&x| x > 0.0).count() >= 3;
+    let mut md = format!("# 월말 리밸런싱 기제 점검 결과 원표 (사전등록 docs/prereg/month_end_rebalancing_mechanism_20261214.md)\n\n## P1 채권 거울 — IC(x, TLT 월말 4거래일)\n\n| 전체 IC | 단측 p | se | 반 | 달 | 확인(2016~) IC | Holm 결과 |\n|---|---|---|---|---|---|---|\n| {e1:+.4} | {p1:.4} | {se1:.4} | {h1a:+.4}/{h1b:+.4} | {n1} | {c1:+.4} | **{}** |\n\n", if pass1 { "통과" } else { "불통과" });
+    writeln!(md, "## P2 다른 주식 ETF — −IC(x, 월말 4거래일)\n\n| 전체 묶음 −IC | 단측 p | se | 반 | 달 | ETF 별(전체) | 확인 묶음 · ETF 별 | Holm 결과 |\n|---|---|---|---|---|---|---|---|\n| {e2:+.4} | {p2:.4} | {se2:.4} | {h2a:+.4}/{h2b:+.4} | {n2} | {} | {c2m:+.4} · {} | **{}** |", EQ.iter().zip(&per2).map(|(n, v)| format!("{n} {v:+.3}")).collect::<Vec<_>>().join(" · "), EQ.iter().zip(&c2).map(|(n, v)| format!("{n} {v:+.3}")).collect::<Vec<_>>().join(" · "), if pass2 { "통과" } else { "불통과" }).unwrap();
+    std::fs::write(format!("{}/rebal2.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
