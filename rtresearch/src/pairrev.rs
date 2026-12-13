@@ -751,6 +751,103 @@ pub fn run_volret(a: &[String]) {
     println!("{md}");
 }
 
+fn rk(v: &[f64]) -> Vec<f64> { let mut ix: Vec<usize> = (0..v.len()).collect(); ix.sort_by(|&a, &b| v[a].total_cmp(&v[b])); let mut r = vec![0.0; v.len()]; for (k, &i) in ix.iter().enumerate() { r[i] = k as f64 } r }
+fn spear(p: &[(f64, f64)]) -> f64 {
+    if p.len() < 3 { return f64::NAN }
+    let (a, b): (Vec<f64>, Vec<f64>) = p.iter().cloned().unzip();
+    let (ra, rb) = (rk(&a), rk(&b));
+    let n = ra.len() as f64; let (ma, mb) = (ra.iter().sum::<f64>() / n, rb.iter().sum::<f64>() / n);
+    let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
+    for i in 0..ra.len() { let (x, y) = (ra[i] - ma, rb[i] - mb); sab += x * y; saa += x * x; sbb += y * y }
+    sab / (saa * sbb).sqrt()
+}
+fn erf(x: f64) -> f64 { let t = 1.0 / (1.0 + 0.3275911 * x.abs()); let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-x * x).exp(); if x >= 0.0 { y } else { -y } }
+
+/// 묶음 IC(종목 Spearman 평균 × sg) · 날 블록 공동 재표집 2000 · 자격 = 행 500+ → (E, 단측 p, se, 종목 IC, 자격 종목, 앞 반, 뒤 반)
+fn pool_ic(obs: &[Vec<(i64, f64, f64)>], units: &[usize], sg: f64, rng: &mut Rng) -> (f64, f64, f64, Vec<f64>, Vec<usize>, f64, f64) {
+    let el: Vec<usize> = units.iter().copied().filter(|&k| obs[k].len() >= 500).collect();
+    let bd: Vec<BTreeMap<i64, Vec<(f64, f64)>>> = el.iter().map(|&k| { let mut d: BTreeMap<i64, Vec<(f64, f64)>> = BTreeMap::new(); for &(dy, x, y) in &obs[k] { d.entry(dy).or_default().push((x, y)) } d }).collect();
+    let days: Vec<i64> = { let mut v: Vec<i64> = bd.iter().flat_map(|m| m.keys().copied()).collect(); v.sort(); v.dedup(); v };
+    let ic_of = |pick: &[i64]| -> f64 { let v: Vec<f64> = bd.iter().map(|m| { let p: Vec<(f64, f64)> = pick.iter().filter_map(|d| m.get(d)).flatten().copied().collect(); sg * spear(&p) }).collect(); v.iter().sum::<f64>() / v.len().max(1) as f64 };
+    let per: Vec<f64> = bd.iter().map(|m| sg * spear(&m.values().flatten().copied().collect::<Vec<_>>())).collect();
+    let e = ic_of(&days);
+    let bs: Vec<f64> = (0..2000).map(|_| { let pick: Vec<i64> = (0..days.len()).map(|_| days[rng.next(days.len())]).collect(); ic_of(&pick) }).collect();
+    let p = bs.iter().filter(|x| !(**x > 0.0)).count() as f64 / bs.len() as f64;
+    let mu = bs.iter().sum::<f64>() / bs.len() as f64;
+    let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (bs.len() - 1) as f64).sqrt();
+    let mid = days.get(days.len() / 2).copied().unwrap_or(0);
+    let (a, b): (Vec<i64>, Vec<i64>) = days.iter().partition(|&&d| d < mid);
+    (e, p, se, per, el, ic_of(&a), ic_of(&b))
+}
+
+/// 24h 가치영역 위치 확인 검정 (docs/prereg/value_area_position_confirm_20261213.md)
+///   rtresearch vaconf <m1t 폴더>
+pub fn run_vaconf(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    let p1_from = rtbase::days_from_civil(2026, 8, 23) * 86_400_000;
+    // 행 = (τ, 날, 가치영역 위치, POC 거리, 직전 24h 수익, [y1, y4, y12])
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, [f64; 3])>> = vec![];
+    for (k, s) in SYMS.iter().enumerate() {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let t_from = if k < 2 { p1_from } else { crate::zzentry::t0_of(s) };
+        let mut o = vec![];
+        let mut tau = t_from - t_from.rem_euclid(HOUR);
+        while tau + 12 * HOUR <= END {
+            if let Some(i) = m.at(tau).filter(|&i| i >= 1440) {
+                let mut prof: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
+                let mut s2 = 0.0;
+                for j in i - 1439..=i {
+                    if m.real[j] && m.v[j] > 0.0 { *prof.entry((m.c[j].ln() / 1.001f64.ln()).floor() as i64).or_default() += m.v[j] }
+                    s2 += (m.c[j] / m.c[j - 1]).ln().powi(2);
+                }
+                let p0 = m.c[i];
+                if let (Some((lo, hi)), Some((&poc, _))) = (crate::ind::value_area(&prof), prof.iter().max_by(|a, b| a.1.partial_cmp(b.1).unwrap().then(b.0.cmp(a.0)))) {
+                    let (val, vah) = (1.001f64.powi(lo as i32), 1.001f64.powi(hi as i32 + 1));
+                    let sig = (s2 / 24.0).sqrt();
+                    let x = (p0 - val) / (vah - val);
+                    let pd = (p0 - 1.001f64.powf(poc as f64 + 0.5)) / p0 / (sig * 24f64.sqrt());
+                    let y = [1i64, 4, 12].map(|h| px(tau + h * HOUR) / p0 - 1.0);
+                    if x.is_finite() && p0.is_finite() { o.push((tau, tau.div_euclid(86_400_000), x, if sig > 0.0 { pd } else { f64::NAN }, p0 / px(tau - 24 * HOUR) - 1.0, y)) }
+                }
+            }
+            tau += HOUR;
+        }
+        eprintln!("{s}: 유효 정시 {} · 첫 날 {:?}", o.len(), o.first().map(|r| r.1));
+        rows.push(o);
+    }
+    let pick = |f: &dyn Fn(&(i64, i64, f64, f64, f64, [f64; 3])) -> (f64, f64)| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().map(|r| { let (x, y) = f(r); (r.1, x, y) }).filter(|r| r.1.is_finite() && r.2.is_finite()).collect()).collect() };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let lab = |el: &[usize], per: &[f64]| el.iter().zip(per).map(|(k, v)| format!("{} {v:+.4}", &SYMS[*k][..3])).collect::<Vec<_>>().join(" · ");
+    let mut rng = Rng(0x7a_c0f1_2026_1213);
+    let mut md = String::from("# 24h 가치영역 위치 확인 검정 결과 원표 (사전등록 docs/prereg/value_area_position_confirm_20261213.md)\n\n## 주 판정 (4h · 주장 IC<0 → 표는 −IC)\n\n| 판정 | 묶음 −IC | 단측 p | se | 검정력 .030 · .015 | 종목 −IC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|---|\n");
+    let main = pick(&|r| (r.2, r.5[1]));
+    let mut ps = vec![];
+    for (nm, u) in [("P1 ETH·BTC(08-23~)", vec![0usize, 1]), ("P2 SOXL·QQQ·SPY", vec![2, 3, 4])] {
+        let (e, p, se, per, el, h1, h2) = pool_ic(&main, &u, -1.0, &mut rng);
+        ps.push(p);
+        writeln!(md, "| {nm} | {e:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {} | {h1:+.4} · {h2:+.4} |", phi(0.030 / se - 1.2816) * 100.0, phi(0.015 / se - 1.2816) * 100.0, lab(&el, &per)).unwrap();
+    }
+    let (lo, hi) = if ps[0] <= ps[1] { (0, 1) } else { (1, 0) };
+    let mut sv = [false; 2]; sv[lo] = ps[lo] < 0.05; sv[hi] = ps[lo] < 0.05 && ps[hi] < 0.10;
+    writeln!(md, "\nHolm 2(α .10): P1 {} · P2 {}\n\n## 보조 (판정에 안 씀 · −IC)\n\n| 판 | 묶음 −IC (p) · 종목 |\n|---|---|", if sv[0] { "생존" } else { "—" }, if sv[1] { "생존" } else { "—" }).unwrap();
+    for (nm, u) in [("ETH·BTC", vec![0usize, 1]), ("주식 3", vec![2, 3, 4])] {
+        for (vn, ser) in [("POC 거리 4h", pick(&|r| (r.3, r.5[1]))), ("가치영역 1h", pick(&|r| (r.2, r.5[0]))), ("가치영역 12h", pick(&|r| (r.2, r.5[2]))), ("직전 24h 수익 4h", pick(&|r| (r.4, r.5[1])))] {
+            let (e, p, _, per, el, _, _) = pool_ic(&ser, &u, -1.0, &mut rng);
+            writeln!(md, "| {nm} {vn} | {e:+.4} ({p:.3}) · {} |", lab(&el, &per)).unwrap();
+        }
+    }
+    md += "\n## 사후 점검 — 직전 24h 수익 통제 (미리 지정 · 판정 바꾸지 않음)\n\n| 종목 | IC(x, y4) | IC(x, r24) | IC(r24, y4) | 편 IC |\n|---|---|---|---|---|\n";
+    for k in 0..5 {
+        let t: Vec<(f64, f64, f64)> = rows[k].iter().filter(|r| r.4.is_finite() && r.5[1].is_finite()).map(|r| (r.2, r.4, r.5[1])).collect();
+        let c = |f: &dyn Fn(&(f64, f64, f64)) -> (f64, f64)| spear(&t.iter().map(f).collect::<Vec<_>>());
+        let (xy, xz, zy) = (c(&|t| (t.0, t.2)), c(&|t| (t.0, t.1)), c(&|t| (t.1, t.2)));
+        writeln!(md, "| {} | {xy:+.4} | {xz:+.4} | {zy:+.4} | {:+.4} |", SYMS[k], (xy - xz * zy) / ((1.0 - xz * xz) * (1.0 - zy * zy)).sqrt()).unwrap();
+    }
+    std::fs::write(format!("{}/vaconf.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 불균형 확인 검정 (docs/prereg/bookdepth_imbalance_confirm_20261213.md)
 ///   rtresearch bdconf <m1t 폴더> <bookDepth 폴더(심볼별 하위 · 일별 zip)>
 pub fn run_bdconf(a: &[String]) { bdconf(a, rtbase::days_from_civil(2026, 8, 23) * 86_400_000, END, false) }
@@ -797,16 +894,6 @@ fn bdconf(a: &[String], p1_from: i64, end: i64, fwd: bool) {
         obs_t.push(ot);
         obs.push(o);
     }
-    fn rk(v: &[f64]) -> Vec<f64> { let mut ix: Vec<usize> = (0..v.len()).collect(); ix.sort_by(|&a, &b| v[a].total_cmp(&v[b])); let mut r = vec![0.0; v.len()]; for (k, &i) in ix.iter().enumerate() { r[i] = k as f64 } r }
-    fn spear(p: &[(f64, f64)]) -> f64 {
-        if p.len() < 3 { return f64::NAN }
-        let (a, b): (Vec<f64>, Vec<f64>) = p.iter().cloned().unzip();
-        let (ra, rb) = (rk(&a), rk(&b));
-        let n = ra.len() as f64; let (ma, mb) = (ra.iter().sum::<f64>() / n, rb.iter().sum::<f64>() / n);
-        let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
-        for i in 0..ra.len() { let (x, y) = (ra[i] - ma, rb[i] - mb); sab += x * y; saa += x * x; sbb += y * y }
-        sab / (saa * sbb).sqrt()
-    }
     // 묶음 IC: units 의 종목별 Spearman 평균 · 날 블록 재표집(모든 종목 같은 날)
     let pooled = |units: &[usize], xi: usize, q: usize, rng: &mut Rng| -> (f64, f64, f64, Vec<f64>, Vec<usize>, f64, f64) {
         let el: Vec<usize> = units.iter().copied().filter(|&k| obs[k].iter().filter(|r| r.2[q].is_finite()).count() >= 500).collect();
@@ -827,7 +914,6 @@ fn bdconf(a: &[String], p1_from: i64, end: i64, fwd: bool) {
         (e, p, se, per, el, half(&|d| d < mid), half(&|d| d >= mid))
     };
     let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
-    fn erf(x: f64) -> f64 { let t = 1.0 / (1.0 + 0.3275911 * x.abs()); let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-x * x).exp(); if x >= 0.0 { y } else { -y } }
     let mut rng = Rng(0xbdc0_f1e5_2026_1213);
     let mut md = String::from("# 호가 ±5% 불균형 확인 검정 결과 원표 (사전등록 docs/prereg/bookdepth_imbalance_confirm_20261213.md)\n\n## 주 판정 (4h · ±5%)\n\n| 판정 | 묶음 IC | 단측 p | se | 검정력 IC.037 · .019 | 종목 IC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|---|\n");
     let mut ps = vec![];

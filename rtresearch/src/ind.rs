@@ -127,7 +127,7 @@ fn exhaustion(v: &[(i64, f64, f64)], ext: i64) -> Option<bool> {
 }
 
 /// T4: 거래량 프로파일 → (VAL 칸, VAH 칸) 70%
-fn value_area(prof: &HashMap<i64, f64>) -> Option<(i64, i64)> {
+pub(crate) fn value_area(prof: &HashMap<i64, f64>) -> Option<(i64, i64)> {
     let tot: f64 = prof.values().sum();
     if tot <= 0.0 { return None }
     let (&poc, _) = prof.iter().max_by(|a, b| a.1.partial_cmp(b.1).unwrap().then(b.0.cmp(a.0)))?;
