@@ -1421,6 +1421,65 @@ pub fn run_bdstk1(a: &[String]) {
     println!("{md}");
 }
 
+/// 평균 체결 크기 × 4h 움직임 → 다음 4h (docs/prereg/avg_trade_size_continuation_20261213.md)
+///   rtresearch tsize <출력 폴더> <kl 폴더(심볼별 1분 klines zip)>
+pub fn run_tsize(a: &[String]) {
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, x=r4·s, r4, s, y4, y24)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64)>> = vec![];
+    for sy in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let mut mins: BTreeMap<i64, (f64, f64, f64)> = BTreeMap::new(); // 분 시작 → (종가, 대금, 건수)
+        for f in crate::mfex::files(&format!("{}/{sy}", a[1]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 9 { return }
+                if let (Ok(t), Ok(c), Ok(q), Ok(n)) = (v[0].parse::<i64>(), v[4].parse::<f64>(), v[7].parse::<f64>(), v[8].parse::<f64>()) { mins.insert(t, (c, q, n)); }
+            });
+        }
+        let (h0, h1) = (*mins.keys().next().unwrap() / HOUR + 1, *mins.keys().next_back().unwrap() / HOUR);
+        let nh = (h1 - h0) as usize;
+        let mut c = vec![f64::NAN; nh]; let mut q = vec![0.0; nh]; let mut n = vec![0.0; nh];
+        for (&t, &(cc, qq, nn)) in &mins { let k = t / HOUR - h0; if k >= 0 && (k as usize) < nh { let k = k as usize; c[k] = cc; q[k] += qq; n[k] += nn; } } // c = 그 시간 마지막 분 종가
+        // 칸 k = [h0+k, h0+k+1) 시간 · τ = 칸 k 끝 → 창 [k-3, k]
+        let la: Vec<f64> = (0..nh).map(|k| if k >= 3 { let (sq, sn): (f64, f64) = (k - 3..=k).fold((0.0, 0.0), |a, j| (a.0 + q[j], a.1 + n[j])); if sn > 0.0 { (sq / sn).ln() } else { f64::NAN } } else { f64::NAN }).collect();
+        let mut o = vec![];
+        for k in 724..nh.saturating_sub(24) {
+            let tau = (h0 + k as i64 + 1) * HOUR;
+            if tau < d0 { continue }
+            let past: Vec<f64> = (k - 720..k).map(|j| la[j]).filter(|v| v.is_finite()).collect();
+            if past.len() < 576 || !la[k].is_finite() { continue }
+            let s = la[k] - past.iter().sum::<f64>() / past.len() as f64;
+            let r4 = (c[k] / c[k - 4]).ln();
+            o.push((tau, tau.div_euclid(86_400_000), r4 * s, r4, s, (c[k + 4] / c[k]).ln(), (c[k + 24] / c[k]).ln()));
+        }
+        o.retain(|r| r.3.is_finite() && r.5.is_finite() && r.0 + 4 * HOUR <= END);
+        eprintln!("{sy}: 분 {} · 행 {}", mins.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64, f64);
+    let part = |lo: i64, hi: i64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| { let t: Vec<(i64, f64, f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite()).map(|r| (r.1, r.2, r.3, yf(r))).collect(); partial_ser(&t) }).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let y4 = |r: &R| r.5; let y24 = |r: &R| r.6;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let (des, dper) = pt(&part(0, d1, &y4));
+    let mut md = format!("# 평균 체결 크기 × 4h → 4h 결과 원표 (사전등록 docs/prereg/avg_trade_size_continuation_20261213.md)\n\n## 설계 (ETF 이후·상장 ~ 2026-08-22) · 편 IC(r4·s, y4 | r4)\n\n묶음 {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dper));
+    if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x75_12e_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&part(d1, END, &y4), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH·BTC·SOXL·QQQ·SPY | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 5종목 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 편 IC 24h | {:+.4} | {:+.4} |", pt(&part(0, d1, &y24)).0, pt(&part(d1, END, &y24)).0).unwrap();
+    let split = |lo: i64, hi: i64, top: bool| -> f64 { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && (r.4 > 0.0) == top).map(|r| (r.3, r.5)).collect::<Vec<_>>())).sum::<f64>() / 5.0 };
+    writeln!(md, "| IC(r4,y4) 큰 체결 반 | {:+.4} | {:+.4} |\n| IC(r4,y4) 작은 체결 반 | {:+.4} | {:+.4} |", split(0, d1, true), split(d1, END, true), split(0, d1, false), split(d1, END, false)).unwrap();
+    let sol = |lo: i64, hi: i64| rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.4, r.5)).collect::<Vec<_>>())).sum::<f64>() / 5.0;
+    writeln!(md, "| s 단독 IC 4h | {:+.4} | {:+.4} |", sol(0, d1), sol(d1, END)).unwrap();
+    std::fs::write(format!("{}/tsize.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
