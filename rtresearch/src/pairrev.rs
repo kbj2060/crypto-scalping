@@ -2256,6 +2256,52 @@ pub fn run_toi(a: &[String]) {
     println!("{md}");
 }
 
+/// 아시아 세션 → 그날 나머지 (docs/prereg/asia_session_continuation_20261213.md)
+///   rtresearch asiacont <m1t>
+pub fn run_asiacont(a: &[String]) {
+    const DAY: i64 = 86_400_000;
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * DAY;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 판[0 = 주(아시아→나머지), 1 = 유럽→미국][종목] = (날, x, z, y)
+    let mut rows: Vec<Vec<Vec<(i64, f64, f64, f64)>>> = vec![vec![], vec![]];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let (mut r0, mut r1) = (vec![], vec![]);
+        let mut t = d0;
+        while t + DAY <= END {
+            let z = lp(t) - lp(t - DAY);
+            let (x, y) = (lp(t + 8 * HOUR) - lp(t), lp(t + DAY) - lp(t + 8 * HOUR));
+            if [x, y, z].iter().all(|v| v.is_finite()) { r0.push((t / DAY, x, z, y)) }
+            let (xe, ye) = (lp(t + 13 * HOUR + 30 * MINUTE) - lp(t + 8 * HOUR), lp(t + 20 * HOUR) - lp(t + 13 * HOUR + 30 * MINUTE));
+            if [xe, ye, z].iter().all(|v| v.is_finite()) { r1.push((t / DAY, xe, z, ye)) }
+            t += DAY;
+        }
+        eprintln!("{s}: 날 {}", r0.len());
+        rows[0].push(r0); rows[1].push(r1);
+    }
+    let part = |v: usize, ks: &[usize], lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { ks.iter().map(|&k| partial_ser(&rows[v][k].iter().filter(|r| r.0 * DAY >= lo && r.0 * DAY < hi).copied().collect::<Vec<_>>())).collect() };
+    let pt = |c: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = c.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let raw = |ks: &[usize], lo: i64, hi: i64| ks.iter().map(|&k| spear(&rows[0][k].iter().filter(|r| r.0 * DAY >= lo && r.0 * DAY < hi).map(|r| (r.1, r.3)).collect::<Vec<_>>())).sum::<f64>() / ks.len() as f64;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let all = [0, 1, 2, 3, 4];
+    let dz = part(0, &all, 0, d1);
+    let (des, dper) = pt(&dz);
+    let mut md = format!("# 아시아 세션 → 그날 나머지 결과 원표 (사전등록 docs/prereg/asia_session_continuation_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(x 00~08, y 08~24 | 전날) · 날 {}\n\n묶음 {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dz.iter().map(|u| u.len() as f64).collect::<Vec<_>>()), fm(&dper));
+    if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let (e, p, se, per, h1, h2, nd) = day_pool(&part(0, &all, d1, END), 0xa51a_2026_1213);
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06) · 날 {nd}\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH·BTC·SOXL·QQQ·SPY | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 코인 2종 편 IC | {:+.4} | {:+.4} |", pt(&part(0, &[0, 1], 0, d1)).0, pt(&part(0, &[0, 1], d1, END)).0).unwrap();
+    writeln!(md, "| 유럽 08~13:30 → 미국 13:30~20 (5종목 편) | {:+.4} | {:+.4} |", pt(&part(1, &all, 0, d1)).0, pt(&part(1, &all, d1, END)).0).unwrap();
+    writeln!(md, "| 통제 없음 5종목 | {:+.4} | {:+.4} |", raw(&all, 0, d1), raw(&all, d1, END)).unwrap();
+    std::fs::write(format!("{}/asiacont.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
