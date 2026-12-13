@@ -5900,7 +5900,10 @@ pub fn run_nfpday(a: &[String]) {
 /// VIX 기간구조 재현 (docs/prereg/vix_term_structure_replication_20261214.md)
 ///   rtresearch vixts2 <fwd_mfe6 폴더(etfon_raw · opt)> <출력 폴더>
 pub fn run_vixts2(a: &[String]) {
-    const E: [&str; 7] = ["IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"];
+    // fwd 모드: 전진 판정(docs/prereg/vix_term_structure_fwd_20261214.md) · 10 ETF · 2026-12-07 주 이후
+    let fwd = a.get(2).map(|s| s == "fwd").unwrap_or(false);
+    #[allow(non_snake_case)]
+    let E: Vec<&str> = if fwd { vec!["SPY", "QQQ", "SOXL", "IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"] } else { vec!["IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"] };
     let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
     let wk = |d: i64| (d + 3).div_euclid(7);
     let cboe = |n: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/opt/{n}_cboe.csv", a[0])).unwrap().lines().skip(1).filter_map(|l| { let w: Vec<&str> = l.split(',').collect(); let m: Vec<i64> = w[0].split('/').map(|v| v.parse().unwrap()).collect(); Some((rtbase::days_from_civil(m[2], m[0], m[1]), w.get(4)?.parse::<f64>().ok()?)) }).collect() };
@@ -5911,6 +5914,16 @@ pub fn run_vixts2(a: &[String]) {
     let (w0, w18, wend) = (wk(rtbase::days_from_civil(2009, 10, 1)), wk(rtbase::days_from_civil(2018, 1, 1)), wk(rtbase::days_from_civil(2026, 12, 4)));
     let part = |lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { ow.iter().map(|m| xw.iter().filter(|(&w, _)| w >= lo.max(w0) && w < hi).filter_map(|(&w, &x)| { let (o, c) = m.get(&(w + 1))?; Some((w, x, (c - o) * 1e4)) }).collect()).collect() };
     let f7 = |p: &[f64]| E.iter().zip(p).map(|(n, v)| format!("{n} {v:+.3}")).collect::<Vec<_>>().join(" · ");
+    if fwd {
+        let lo = wk(rtbase::days_from_civil(2026, 12, 7));
+        let pt = part(lo, i64::MAX);
+        let n0 = pt[0].len();
+        if n0 < 20 { println!("vixts fwd: 주 {n0} → 주 부족"); return; }
+        let (e, p, se, per, _, _, n) = day_pool(&pt, 0x7f_2026_1214);
+        let pass = n0 >= 20 && p < 0.10 && per.iter().filter(|&&x| x > 0.0).count() >= 5;
+        println!("vixts fwd: 주 {n} · IC 평균 {e:+.4} · 단측 p {p:.4} · se {se:.4} · {} → {}", f7(&per), if n0 < 20 { "주 부족" } else if pass { "통과" } else { "불통과" });
+        return;
+    }
     let (de, _, dse, dper, _, _, dn) = day_pool(&part(0, w18), 0x7d_2026_1214);
     let (e, p, se, per, h1, h2, n) = day_pool(&part(w18, wend), 0x7e_2026_1214);
     let pass = p < 0.10 && per.iter().filter(|&&x| x > 0.0).count() >= 5;
