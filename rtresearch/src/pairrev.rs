@@ -2026,6 +2026,59 @@ pub fn run_illiq(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 총 깊이 얇아짐 → 다음 24h (docs/prereg/book_depth_thinness_20261213.md)
+///   rtresearch bddepth <m1t> <옛 parquet> <새 zip>
+pub fn run_bddepth(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let h0 = d(2023, 12, 1) / HOUR;
+    let nh = ((END - d(2023, 12, 1)) / HOUR) as usize;
+    // 행 = (τ, 날, x, z, y24, y4)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lv: Vec<(i64, f64)> = bd_levels(&a[1], &a[2], s).0.into_iter().filter_map(|(t, q)| { let v = q[4] + q[9]; (v.is_finite() && v > 0.0).then(|| (t, v.ln())) }).collect();
+        let at = |tau: i64| { let j = lv.partition_point(|x| x.0 <= tau - MINUTE); (j > 0 && lv[j - 1].0 >= tau - 10 * MINUTE).then(|| lv[j - 1].1).unwrap_or(f64::NAN) };
+        let dh: Vec<f64> = (0..nh).map(|k| at((h0 + k as i64) * HOUR)).collect();
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        for k in 720..nh {
+            let tau = (h0 + k as i64) * HOUR;
+            if tau < d0 || tau + 24 * HOUR > END || !dh[k].is_finite() { continue }
+            let past: Vec<f64> = dh[k - 720..k].iter().copied().filter(|v| v.is_finite()).collect();
+            if past.len() < 400 { continue }
+            let x = -(dh[k] - past.iter().sum::<f64>() / past.len() as f64);
+            let (z, y24, y4) = (lp(tau) - lp(tau - 24 * HOUR), lp(tau + 24 * HOUR) - lp(tau), lp(tau + 4 * HOUR) - lp(tau));
+            if z.is_finite() && y24.is_finite() { o.push((tau, tau.div_euclid(86_400_000), x, z, y24, y4)) }
+        }
+        eprintln!("{s}: 스냅샷 {} · 행 {}", lv.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64);
+    let part = |lo: i64, hi: i64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite()).map(|r| (r.1, r.2, r.3, yf(r))).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { v.iter().map(|u| if u.len() >= 500 { spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()) } else { f64::NAN }).collect() };
+    let mean = |v: &[f64]| { let f: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect(); f.iter().sum::<f64>() / f.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { mean(&rows.iter().map(|u| { let p: Vec<(f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect(); if p.len() >= 500 { spear(&p) } else { f64::NAN } }).collect::<Vec<_>>()) };
+    let y24 = |r: &R| r.4; let y4 = |r: &R| r.5;
+    let fm = |v: &[f64]| v.iter().map(|x| if x.is_finite() { format!("{x:+.4}") } else { "—".into() }).collect::<Vec<_>>().join(" · ");
+    let dz = part(0, d1, &y24);
+    let dper = el(&dz);
+    let des = mean(&dper);
+    let mut md = format!("# 호가 총 깊이 얇아짐 → 다음 24h 결과 원표 (사전등록 docs/prereg/book_depth_thinness_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(−깊이 편차, y24 | r24 과거) · 행 {}\n\n묶음(행 ≥ 500) {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dz.iter().map(|u| u.len() as f64).collect::<Vec<_>>()), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xde9_2026_1213);
+        let (e, p, se, per, u, h1, h2) = pool_ic(&part(d1, END, &y24), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | 종목 {u:?} | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 행 ≥ 500 종목 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 4h 편 IC | {:+.4} | {:+.4} |", mean(&el(&part(0, d1, &y4))), mean(&el(&part(d1, END, &y4)))).unwrap();
+    writeln!(md, "| 24h 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, END)).unwrap();
+    std::fs::write(format!("{}/bddepth.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
