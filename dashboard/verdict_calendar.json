@@ -617,6 +617,24 @@
    "what": "묶음 편 IC > 0 · 날 블록 단측 p < .10 이면 통과",
    "how": "rtresearch bd24 <m1t> <옛 parquet> <새 zip> <출력> 2027-06-07",
    "doc": "docs/prereg/bookdepth_imbalance_fwd_20261213.md"
+  },
+  {
+   "id": "combo_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "title": "일 단위 신호 3개 합성(호가 USDT·USDC 24h · 아미후드) → 매일 24h 보유(ETH·BTC) — 전진 3개월",
+   "what": "τ 2026-12-07~ · 통과 후보 비용(지정가 30분·미체결 10bp) 순 평균 ≤ 0 이면 기각·종료",
+   "how": "bookDepth·m1t 갱신 후 rtresearch combo <m1t> <옛 parquet> <새 zip> <출력> 2027-03-07",
+   "doc": "docs/prereg/composite_daily_trade_fwd_20261213.md"
+  },
+  {
+   "id": "combo_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "title": "일 단위 신호 3개 합성 → 매일 24h 보유(ETH·BTC) — 전진 6개월",
+   "what": "후보 순 > 0 · 합성 묶음 IC > 0 · 날 부트 단측 p < .10 이면 통과 후보 확정(엄격은 보고만)",
+   "how": "rtresearch combo <m1t> <옛 parquet> <새 zip> <출력> 2027-06-07",
+   "doc": "docs/prereg/composite_daily_trade_fwd_20261213.md"
   }
  ]
 }
