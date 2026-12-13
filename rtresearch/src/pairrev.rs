@@ -4789,7 +4789,7 @@ pub fn run_opex(a: &[String]) {
             let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
             let start = if k < 2 { etf0[k] } else { crate::zzentry::t0_of(SYMS[k]) / DAY + 1 };
             let mut o = vec![];
-            for d in start.max(lo)..hi {
+            for d in start.max(lo)..hi.min(END / DAY + 1) {
                 let ok = match sel { 0 => dw(d) == 5, 1 => (1..=4).contains(&dw(d)), _ => dw(d) == 5 && rtbase::civil_from_days(d + 7).1 != rtbase::civil_from_days(d).1 };
                 if !ok { continue }
                 let t = if k < 2 { d * DAY + 8 * HOUR } else { crate::optfree::et_ms(d, 16, 0) };
