@@ -4971,6 +4971,83 @@ pub fn run_onprem(a: &[String]) {
     println!("{md}");
 }
 
+/// 코인 미국 정규장/장외 쪼개기 (docs/prereg/crypto_us_session_split_20261214.md)
+///   rtresearch cronprem <fwd_mfe6 폴더(etfon_raw · repro)> <출력 폴더>
+pub fn run_cronprem(a: &[String]) {
+    const SYMS: [&str; 2] = ["ETHUSDT", "BTCUSDT"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
+    let td: Vec<i64> = std::fs::read_to_string(format!("{}/etfon_raw/SPY.tsv", a[0])).unwrap().lines().map(|l| pd(l.split('\t').next().unwrap())).collect();
+    let etf0 = [rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2024, 1, 11)];
+    let (c0, c9) = (rtbase::days_from_civil(2026, 8, 22), rtbase::days_from_civil(2026, 12, 5));
+    // 종목별 날 → (on, id, 평일 밤인가)
+    let mut by: Vec<BTreeMap<i64, (f64, f64, bool)>> = vec![];
+    for (k, s) in SYMS.iter().enumerate() {
+        let m = M::load(&format!("{}/repro/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let mut b = BTreeMap::new();
+        for w in td.windows(2) {
+            if w[0] < etf0[k] || w[1] >= c9 { continue }
+            let (on, id) = ((lp(et(w[1], 9, 30)) - lp(et(w[0], 16, 0))) * 1e4, (lp(et(w[1], 16, 0)) - lp(et(w[1], 9, 30))) * 1e4);
+            if on.is_finite() && id.is_finite() { b.insert(w[1], (on, id, w[1] - w[0] == 1)); }
+        }
+        by.push(b);
+    }
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    // f: (on, id) → 값 · 날 목록 → [종목 평균] · 묶음
+    let st = |days: &[i64], f: &dyn Fn(&(f64, f64, bool)) -> Option<f64>| -> (f64, [f64; 2]) {
+        let per = [0, 1].map(|k| mean(&days.iter().filter_map(|d| by[k].get(d)).filter_map(f).collect::<Vec<_>>()));
+        (mean(&per.iter().copied().filter(|x| x.is_finite()).collect::<Vec<_>>()), per)
+    };
+    let all: Vec<i64> = { let mut v: Vec<i64> = by.iter().flat_map(|b| b.keys().copied()).collect(); v.sort(); v.dedup(); v };
+    let part = |lo: i64, hi: i64| -> Vec<i64> { all.iter().copied().filter(|&d| d >= lo && d < hi).collect() };
+    let (dd, cd) = (part(0, c0), part(c0, c9));
+    let boot = |days: &[i64], f: &dyn Fn(&[i64]) -> f64, seed: u64| -> Vec<f64> {
+        let mut wk: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for &d in days { wk.entry((d + 3).div_euclid(7)).or_default().push(d) }
+        let ws: Vec<&Vec<i64>> = wk.values().collect();
+        let mut rng = Rng(seed);
+        let mut v: Vec<f64> = (0..2000).map(|_| { let p: Vec<i64> = (0..ws.len()).flat_map(|_| ws[rng.next(ws.len())].iter().copied()).collect(); f(&p) }).collect();
+        v.sort_by(|x, y| x.total_cmp(y)); v
+    };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let diff = |r: &(f64, f64, bool)| Some(r.0 - r.1);
+    let on = |r: &(f64, f64, bool)| Some(r.0);
+    let id = |r: &(f64, f64, bool)| Some(r.1);
+    let f2 = |p: [f64; 2]| format!("ETH {:+.2} · BTC {:+.2}", p[0], p[1]);
+    let (ddf, dpdf) = st(&dd, &diff);
+    let mut md = format!("# 코인 미국 정규장/장외 쪼개기 결과 원표 (사전등록 docs/prereg/crypto_us_session_split_20261214.md)\n\nbp/날 · 날 수 설계 {} · 확인 {}\n\n| 구간 | 장외 − 장중 | 장외 | 장중 |\n|---|---|---|---|\n| 설계 | {ddf:+.2} ({}) | {:+.2} ({}) | {:+.2} ({}) |\n", dd.len(), cd.len(), f2(dpdf), st(&dd, &on).0, f2(st(&dd, &on).1), st(&dd, &id).0, f2(st(&dd, &id).1));
+    if !(ddf > 0.0) { md += "\n설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let (cdf, cpdf) = st(&cd, &diff);
+        writeln!(md, "| **확인** | **{cdf:+.2}** ({}) | {:+.2} ({}) | {:+.2} ({}) |", f2(cpdf), st(&cd, &on).0, f2(st(&cd, &on).1), st(&cd, &id).0, f2(st(&cd, &id).1)).unwrap();
+        let b = boot(&cd, &|p| st(p, &diff).0, 0xc5_2026_1214);
+        let se = { let m = mean(&b); (b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / b.len() as f64).sqrt() };
+        let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+        let h = cd.len() / 2;
+        let (h1, h2) = (st(&cd[..h], &diff).0, st(&cd[h..], &diff).0);
+        let pass = p < 0.10 && cpdf.iter().all(|&x| x > 0.0) && h1 * h2 > 0.0;
+        writeln!(md, "\n- 예측: 단측 p {p:.4} · se {se:.2} · 반 {h1:+.2}/{h2:+.2} · 검정력 {:.0}% → **{}**", phi(ddf / se - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매 (판정은 설계 관문과 무관하게 사전등록대로 계산)
+    let alln = part(0, c9);
+    let trade = |lab: &str, f: &dyn Fn(&(f64, f64, bool)) -> Option<f64>, g: &dyn Fn(&(f64, f64, bool)) -> Option<f64>, md: &mut String| {
+        let stf = |p: &[i64]| st(p, &|r| f(r).map(|x| x - 10.0)).0;
+        let bs = boot(&alln, &stf, 0xc6_2026_1214);
+        let (s_all, s_con) = (stf(&alln), stf(&cd));
+        let (d0, dp) = st(&dd, f); let (c0v, cp) = st(&cd, f);
+        let good = (0..2).filter(|&k| dp[k] > 0.0 && cp[k] > 0.0).count();
+        let cand = d0 > 0.0 && c0v > 0.0 && good >= 1 && d0 > st(&dd, g).0 && c0v > st(&cd, g).0;
+        writeln!(md, "| {lab} | {s_all:+.2} [{:+.2}, {:+.2}] · 확인 {s_con:+.2} → {} | 설계 {d0:+.2} · 확인 {c0v:+.2} · 두 구간 + {good}/2 · 대조 {:+.2}/{:+.2} → {} |", bs[50], bs[1949], if s_all > 0.0 && bs[50] > 0.0 && s_con > 0.0 { "통과" } else { "불통과" }, st(&dd, g).0, st(&cd, g).0, if cand { "통과" } else { "불통과" }).unwrap();
+    };
+    md += "\n## 매매 (bp/거래)\n\n| 규칙 | 엄격(10bp · 전 구간) | 후보(비용 0) |\n|---|---|---|\n";
+    trade("장외 롱(주 판정)", &on, &id, &mut md);
+    trade("장중 숏(보조)", &|r| Some(-r.1), &|r| Some(-r.0), &mut md);
+    let wd = |r: &(f64, f64, bool)| if r.2 { Some(r.0 - r.1) } else { None };
+    writeln!(md, "\n## 보조 — 평일 밤만 장외 − 장중\n\n설계 {:+.2} ({}) · 확인 {:+.2} ({})", st(&dd, &wd).0, f2(st(&dd, &wd).1), st(&cd, &wd).0, f2(st(&cd, &wd).1)).unwrap();
+    std::fs::write(format!("{}/cronprem.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
