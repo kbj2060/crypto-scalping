@@ -4320,6 +4320,70 @@ pub fn run_howseas(a: &[String]) {
     println!("{md}");
 }
 
+/// ETH − BTC ETF 상대 순유입 → 24h 상대 수익 (docs/prereg/etf_flow_relative_20261213.md)
+///   rtresearch etfrel <fwd_mfe6 폴더(repro · etfflow_raw)> <출력 폴더>
+pub fn run_etfrel(a: &[String]) {
+    const DAY: i64 = 86_400_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23) * DAY;
+    let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let load = |c: &str| -> Vec<(i64, f64)> { std::fs::read_to_string(format!("{}/etfflow_raw/{c}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); let d: Vec<i64> = w[0].split('-').map(|v| v.parse().unwrap()).collect(); (rtbase::days_from_civil(d[0], d[1], d[2]), w[1].parse().unwrap()) }).collect() };
+    // 날 → z (20일 |F| 정규화)
+    let zs = |fl: &[(i64, f64)]| -> BTreeMap<i64, f64> { (20..fl.len()).filter_map(|k| { let sc = mean(&fl[k - 20..k].iter().map(|x| x.1.abs()).collect::<Vec<_>>()); if sc > 0.0 { Some((fl[k].0, fl[k].1 / sc)) } else { None } }).collect() };
+    let (fe, fb) = (load("ETH"), load("BTC"));
+    let (ze, zb) = (zs(&fe), zs(&fb));
+    let me = M::load(&format!("{}/repro/m1t_ETHUSDT.txt", a[0]));
+    let mb = M::load(&format!("{}/repro/m1t_BTCUSDT.txt", a[0]));
+    let lp = |m: &M, t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+    let days: Vec<i64> = fe.iter().map(|x| x.0).collect();
+    // 행 = (τ, 날, x, 통제, y)
+    let mut rows: Vec<(i64, i64, f64, f64, f64)> = vec![];
+    for w in days.windows(2) {
+        let (Some(a1), Some(b1)) = (ze.get(&w[0]), zb.get(&w[0])) else { continue };
+        let tau = et(w[1], 9, 30);
+        if tau + DAY > END { break }
+        let rel = |t0: i64, t1: i64| (lp(&me, t1) - lp(&me, t0)) - (lp(&mb, t1) - lp(&mb, t0));
+        let (z, y) = (rel(tau - DAY, tau), rel(tau, tau + DAY));
+        if z.is_finite() && y.is_finite() { rows.push((tau, tau.div_euclid(DAY), a1 - b1, z, y)) }
+    }
+    eprintln!("행 {}", rows.len());
+    let part = |lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { vec![partial_ser(&rows.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.1, r.2, r.3, r.4)).collect::<Vec<_>>())] };
+    let raw = |lo: i64, hi: i64| spear(&rows.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect::<Vec<_>>());
+    let dp = part(0, d1);
+    let dm = spear(&dp[0].iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let mut md = format!("# ETH − BTC ETF 상대 순유입 → 24h 상대 수익 결과 원표 (사전등록 docs/prereg/etf_flow_relative_20261213.md)\n\n## 설계 (τ ~ 2026-08-22 · {}일)\n\n편 IC {dm:+.4}\n\n", dp[0].len());
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e, p, se, _, h1, h2, n) = day_pool(&part(d1, END), 0xe1e_2026_1213);
+        writeln!(md, "## 주 판정 — 확인 (τ 2026-08-23 ~ · {n}일)\n\n| 편 IC | 단측 p | se | 검정력 설계 | 앞 반 · 뒤 반 |\n|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {h1:+.4} · {h2:+.4} |\n", phi(dm / se - 1.2816) * 100.0).unwrap();
+    }
+    writeln!(md, "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n| 통제 없는 IC | {:+.4} | {:+.4} |\n", raw(0, d1), raw(d1, END)).unwrap();
+    // 짝 매매: 다리 하나 모의(방향 s) → (bp, 비용)
+    let leg = |m: &M, tau: i64, s: f64| -> Option<f64> {
+        let (k0, k1) = (m.at(tau)?, m.at(tau + DAY)?);
+        let p0 = m.c[k0];
+        let fill = (k0 + 1..=k0 + 30).any(|j| m.real[j] && if s > 0.0 { m.l[j] < p0 } else { m.h[j] > p0 });
+        let (pin, cin) = if fill { (p0, 0.0) } else { (m.c[k0 + 30], 5.0) };
+        let x = m.c[k1];
+        let mk = (k1 + 1..=k1 + 5).any(|j| m.real[j] && if s > 0.0 { m.h[j] > x } else { m.l[j] < x });
+        Some(s * ((if mk { x } else { m.c[k1 + 5] }) / pin - 1.0) * 1e4 - cin - if mk { 0.0 } else { 5.0 })
+    };
+    md += "## 짝 매매 (sign(x): ETH 롱·BTC 숏 또는 반대 · 24h · bp/짝)\n\n| 구간 | 건 | 비용 전 | 엄격(20bp) [95%] | 후보 | 무작위 방향 분위(후보) |\n|---|---|---|---|---|---|\n";
+    for (lab, lo, hi) in [("설계", 0, d1), ("확인", d1, END)] {
+        let rs: Vec<&(i64, i64, f64, f64, f64)> = rows.iter().filter(|r| r.0 >= lo && r.0 < hi).collect();
+        let sim = |sg: &dyn Fn(usize) -> f64| -> Vec<f64> { rs.iter().enumerate().filter_map(|(k, r)| { let s = sg(k); Some(leg(&me, r.0, s)? + leg(&mb, r.0, -s)?) }).collect() };
+        let g: Vec<f64> = rs.iter().map(|r| r.2.signum() * r.4 * 1e4 - 20.0).collect();
+        let mut rng = Rng(0xe1f_2026_1213);
+        let mut bs: Vec<f64> = (0..2000).map(|_| mean(&(0..g.len()).map(|_| g[rng.next(g.len())]).collect::<Vec<_>>())).collect();
+        bs.sort_by(|x, y| x.total_cmp(y));
+        let cand = mean(&sim(&|k| rs[k].2.signum()));
+        let rnd: Vec<f64> = (0..300).map(|_| { let sg: Vec<f64> = (0..rs.len()).map(|_| if rng.next(2) == 0 { 1.0 } else { -1.0 }).collect(); mean(&sim(&|k| sg[k])) }).collect();
+        writeln!(md, "| {lab} | {} | {:+.2} | {:+.2} [{:+.1}, {:+.1}] | {cand:+.2} | {:.0} |", rs.len(), mean(&g) + 20.0, mean(&g), bs[50], bs[1949], rnd.iter().filter(|&&x| x < cand).count() as f64 / 3.0).unwrap();
+    }
+    std::fs::write(format!("{}/etfrel.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
