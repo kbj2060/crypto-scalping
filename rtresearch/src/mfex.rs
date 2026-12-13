@@ -99,7 +99,7 @@ fn book(x: &str, sym: &str) -> [Vec<(i64, f64)>; 2] {
     let imb = |a: f64, b: f64| (a - b) / (a + b);
     [snap.iter().map(|(&t, s)| (t, imb(s[0], s[1]))).collect(), snap.iter().map(|(&t, s)| (t, imb(s[2], s[3]))).collect()]
 }
-fn funding(x: &str, sym: &str) -> Vec<(i64, f64)> {
+pub fn funding(x: &str, sym: &str) -> Vec<(i64, f64)> {
     let mut v = vec![];
     for f in files(&format!("{x}/fund/{sym}"), "-fundingRate-") {
         zip_lines(&f, |l| { let w: Vec<&str> = l.split(',').collect(); if let (Ok(t), Ok(r)) = (w[0].parse::<i64>(), w[2].parse::<f64>()) { v.push((ceil_min(t), r)) } });
