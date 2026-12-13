@@ -594,6 +594,60 @@ pub fn run_prem(a: &[String]) {
     println!("{md}");
 }
 
+/// 정보 이산성 (docs/prereg/info_discreteness_20261213.md)
+///   rtresearch frog <m1t 폴더> -- 저장 z = z_ID·sign(PRET) (stat 는 −sign(z)·y = d·y)
+pub fn run_frog(a: &[String]) {
+    let (mut main, mut cont, mut disc, mut mom) = (vec![], vec![], vec![], vec![]);
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let n = m.n();
+        // 분 부호 누적합(양·음·0 아님)
+        let (mut cp, mut cm) = (vec![0usize; n + 1], vec![0usize; n + 1]);
+        for i in 0..n {
+            let r = if i > 0 && m.real[i] && m.real[i - 1] { (m.c[i] / m.c[i - 1]).ln() } else { f64::NAN };
+            cp[i + 1] = cp[i] + (r > 0.0) as usize; cm[i + 1] = cm[i] + (r < 0.0) as usize;
+        }
+        let h0 = crate::zzentry::t0_of(s) - 32 * 86_400_000;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let nh = hrs.len();
+        let pret: Vec<f64> = (0..nh).map(|t| if t >= 24 { (pa[t] / pa[t - 24]).ln() } else { f64::NAN }).collect();
+        let id: Vec<f64> = (0..nh).map(|t| {
+            let Some(e) = m.at(hrs[t]) else { return f64::NAN };
+            if e + 1 < 1440 || !pret[t].is_finite() || pret[t] == 0.0 { return f64::NAN }
+            let b = e + 1 - 1440;
+            let (p, q) = ((cp[e + 1] - cp[b]) as f64, (cm[e + 1] - cm[b]) as f64);
+            if p + q < 1152.0 { return f64::NAN }
+            pret[t].signum() * (q - p) / (p + q)
+        }).collect();
+        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let (mut em, mut ec, mut ed, mut eo) = (vec![], vec![], vec![], vec![]);
+        for t in 720..nh {
+            if !id[t].is_finite() || !pa[t].is_finite() || (h0 + t as i64 * HOUR) / 86_400_000 < d0 { continue }
+            let w: Vec<f64> = id[t - 720..t].iter().copied().filter(|x| x.is_finite()).collect();
+            if w.len() < 576 { continue }
+            let mu = w.iter().sum::<f64>() / w.len() as f64;
+            let sd = (w.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (w.len() - 1) as f64).sqrt();
+            if !(sd > 0.0) { continue }
+            let z = (id[t] - mu) / sd;
+            let y = HS.map(|h| if t + h < nh { (pa[t + h] / pa[t]).ln() } else { f64::NAN });
+            let tt = h0 + t as i64 * HOUR;
+            let sg = pret[t].signum();
+            let ev = |zz: f64| Ev { day: tt / 86_400_000, z: zz, y, hr: (tt.rem_euclid(86_400_000) / HOUR) as u8 };
+            em.push(ev(z * sg));
+            if z <= 0.0 { ec.push(ev(z * sg)) } else { ed.push(ev(z * sg)) }
+            eo.push(ev(-z.abs() * sg)); // 고정 모멘텀: d = sign(PRET), 같은 |z| 사건
+        }
+        let sdv = |ev: &[Ev]| [0, 1, 2].map(|q| { let v: Vec<f64> = ev.iter().filter(|e| e.z.abs() >= 1.5).map(|e| e.y[q]).filter(|x| x.is_finite()).collect(); let mu = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
+        let sm = sdv(&em);
+        eprintln!("{s}: 정시 {} · |z|≥1.5 {} (연속 {} · 이산 {}) · sd 4h {:.1}bp 24h {:.1}bp", em.len(), em.iter().filter(|e| e.z.abs() >= 1.5).count(), ec.iter().filter(|e| e.z.abs() >= 1.5).count(), ed.iter().filter(|e| e.z.abs() >= 1.5).count(), sm[0] * 1e4, sm[1] * 1e4);
+        main.push(Pair { ev: em, sd: sm }); cont.push(Pair { ev: ec, sd: sm }); disc.push(Pair { ev: ed, sd: sm }); mom.push(Pair { ev: eo, sd: sm });
+    }
+    let md = report(&main, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 정보 이산성 결과 원표 (사전등록 docs/prereg/info_discreteness_20261213.md)", 0xf0e9_0000_2026_1213, &[("연속 쪽만(이어짐)".into(), cont), ("이산 쪽만(되돌림)".into(), disc), ("고정 모멘텀(같은 사건)".into(), mom)]);
+    std::fs::write(format!("{}/frog.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
