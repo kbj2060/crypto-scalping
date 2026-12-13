@@ -1555,6 +1555,68 @@ pub fn run_impasym(a: &[String]) {
     println!("{md}");
 }
 
+/// 업비트 김치 프리미엄 4h 변화 → 바이낸스 다음 4h (docs/prereg/kimchi_premium_intraday_20261213.md)
+///   rtresearch kimp <출력 폴더> <kl 폴더> <업비트 폴더(KRW-*.tsv)>
+pub fn run_kimp(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let up = |m: &str| -> std::collections::HashMap<i64, f64> { // 봉 끝 시각 → 종가
+        std::fs::read_to_string(format!("{}/{m}.tsv", a[2])).unwrap().lines().filter_map(|l| {
+            let (t, p) = l.split_once('\t')?;
+            let g = |i: usize, j: usize| t.get(i..j)?.parse::<i64>().ok();
+            Some((d(g(0, 4)?, g(5, 7)?, g(8, 10)?) + g(11, 13)? * HOUR + HOUR, p.parse().ok()?))
+        }).collect()
+    };
+    let usdt = up("KRW-USDT");
+    // 행 = (τ, 날, x, r4, K, y4, y1, y24, 한국 낮?)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64, f64, bool)>> = vec![];
+    for (sy, um) in [("ETHUSDT", "KRW-ETH"), ("BTCUSDT", "KRW-BTC")] {
+        let mut cl: std::collections::HashMap<i64, f64> = std::collections::HashMap::new(); // 분 끝 → 종가
+        for f in crate::mfex::files(&format!("{}/{sy}", a[1]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| { let v: Vec<&str> = l.split(',').collect(); if v.len() > 4 { if let (Ok(t), Ok(c)) = (v[0].parse::<i64>(), v[4].parse::<f64>()) { cl.insert(t + MINUTE, c); } } });
+        }
+        let kc = up(um);
+        let px = |t: i64| cl.get(&t).map_or(f64::NAN, |c| c.ln());
+        let kk = |t: i64| match (kc.get(&t), usdt.get(&t)) { (Some(k), Some(u)) => (k / u).ln() - px(t), _ => f64::NAN };
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 24 * HOUR <= END {
+            let x = kk(tau) - kk(tau - 4 * HOUR);
+            let p0 = px(tau);
+            let kst = (tau.rem_euclid(86_400_000) / HOUR + 9) % 24; // τ 의 KST 시
+            if x.is_finite() && p0.is_finite() { o.push((tau, tau.div_euclid(86_400_000), x, p0 - px(tau - 4 * HOUR), kk(tau), px(tau + 4 * HOUR) - p0, px(tau + HOUR) - p0, px(tau + 24 * HOUR) - p0, (9..18).contains(&kst))) }
+            tau += HOUR;
+        }
+        o.retain(|r| r.3.is_finite() && r.5.is_finite());
+        eprintln!("{sy}: 바이낸스 분 {} · 업비트 시 {} · 행 {}", cl.len(), kc.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64, f64, f64, bool);
+    let part = |k: usize, lo: i64, hi: i64, xf: &dyn Fn(&R) -> Option<f64>, yf: &dyn Fn(&R) -> f64| partial_ser(&rows[k].iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite()).filter_map(|r| xf(r).map(|x| (r.1, x, r.3, yf(r)))).collect::<Vec<_>>());
+    let ic3 = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let both = |lo: i64, hi: i64, xf: &dyn Fn(&R) -> Option<f64>, yf: &dyn Fn(&R) -> f64| (ic3(&part(0, lo, hi, xf, yf)) + ic3(&part(1, lo, hi, xf, yf))) / 2.0;
+    let xg = |r: &R| Some(r.2); let lv = |r: &R| Some(r.4); let day = |r: &R| r.8.then_some(r.2); let night = |r: &R| (!r.8).then_some(r.2);
+    let y4 = |r: &R| r.5; let y1 = |r: &R| r.6; let y24 = |r: &R| r.7;
+    let des = both(0, d1, &xg, &y4);
+    let mut md = format!("# 김치 프리미엄 4h 변화 → 4h 결과 원표 (사전등록 docs/prereg/kimchi_premium_intraday_20261213.md)\n\n## 설계 (2024-07-23 ~ 2026-08-22) · 편 IC(ΔK4h, y4 | r4)\n\n묶음 {des:+.4} · ETH {:+.4} · BTC {:+.4}\n\n", ic3(&part(0, 0, d1, &xg, &y4)), ic3(&part(1, 0, d1, &xg, &y4)));
+    if des.abs() < 0.005 { writeln!(md, "|설계| {:.4} < .005 → 사전등록대로 불통과(확인 생략)", des.abs()).unwrap() } else {
+        let sg = des.signum();
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x41_3_2026_1213);
+        let (pe, pb) = (part(0, d1, END, &xg, &y4), part(1, d1, END, &xg, &y4));
+        let (ie, ib) = (sg * ic3(&pe), sg * ic3(&pb));
+        let (e, p, se, _, _, h1, h2) = pool_ic(&[pe, pb], &[0, 1], sg, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06) · 부호 s = {sg:+}\n\n| s×편 IC | 단측 p | se | 검정력 \\|설계\\| | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {ie:+.4} · {ib:+.4} | {h1:+.4} · {h2:+.4} |\n", phi(des.abs() / se - 1.2816) * 100.0).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · ETH·BTC 평균 편 IC | r4)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    for (nm, xf, yf) in [("ΔK → 1h", &xg as &dyn Fn(&R) -> Option<f64>, &y1 as &dyn Fn(&R) -> f64), ("ΔK → 24h", &xg, &y24), ("K 수준 → 4h", &lv, &y4), ("ΔK 한국 낮 → 4h", &day, &y4), ("ΔK 한국 밤 → 4h", &night, &y4)] {
+        writeln!(md, "| {nm} | {:+.4} | {:+.4} |", both(0, d1, xf, yf), both(d1, END, xf, yf)).unwrap();
+    }
+    std::fs::write(format!("{}/kimp.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
