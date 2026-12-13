@@ -4639,6 +4639,78 @@ pub fn run_nightrev(a: &[String]) {
     println!("{md}");
 }
 
+/// 주말 큰 4h 움직임 되돌림 매매 (docs/prereg/weekend_reversal_tail_trade_20261213.md)
+///   rtresearch wktail <m1t 폴더> <출력 폴더>
+pub fn run_wktail(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    const DAY: i64 = 86_400_000;
+    const MIN: i64 = 60_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23) * DAY;
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let dow = |t: i64| (t.div_euclid(DAY) + 4).rem_euclid(7);
+    let ok_wk = |t: i64| { let d = dow(t); (d == 6 || d == 0) && { let mon = (t.div_euclid(DAY) + if d == 6 { 2 } else { 1 }) * DAY; t + 4 * HOUR <= mon } };
+    let ms: Vec<M> = SYMS.iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    // 종목별 사건: (τ, x, 큰가)
+    let evs: Vec<Vec<(i64, f64)>> = ms.iter().enumerate().map(|(k, m)| {
+        let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let mut all: Vec<(i64, f64)> = vec![];
+        let mut t = crate::zzentry::t0_of(SYMS[k]).div_euclid(HOUR) * HOUR;
+        while t + 4 * HOUR + 10 * MIN <= END { if ok_wk(t) { let x = px(t) - px(t - 4 * HOUR); if x.is_finite() { all.push((t, x)) } } t += HOUR; }
+        all.iter().filter_map(|&(t, x)| {
+            let lo = all.partition_point(|e| e.0 < t - 8 * 7 * DAY); let hi = all.partition_point(|e| e.0 < t - 2 * DAY);
+            if hi < lo + 100 { return None }
+            let mut v: Vec<f64> = all[lo..hi].iter().map(|e| e.1.abs()).collect(); v.sort_by(|a, b| a.total_cmp(b));
+            if x.abs() >= v[(v.len() * 9) / 10] { Some((t, x)) } else { None }
+        }).collect()
+    }).collect();
+    // 모의: 방향 함수 → 거래 (종목, 날, τ, 비용 전 bp(P0→X), 후보 bp)
+    let sim = |sg: &dyn Fn(usize, usize) -> f64| -> Vec<(usize, i64, i64, f64, f64)> {
+        let mut out = vec![];
+        for (k, m) in ms.iter().enumerate() {
+            let mut free = i64::MIN;
+            for (q, &(t, _)) in evs[k].iter().enumerate() {
+                if t < free { continue }
+                let (Some(i0), Some(i1)) = (m.at(t), m.at(t + 4 * HOUR)) else { continue };
+                let s = sg(k, q); let p0 = m.c[i0];
+                if !(i0 + 1..=i0 + 30).any(|j| m.real[j] && if s > 0.0 { m.l[j] < p0 } else { m.h[j] > p0 }) { continue }
+                let x = m.c[i1];
+                let mk = (i1 + 1..=i1 + 5).any(|j| m.real[j] && if s > 0.0 { m.h[j] > x } else { m.l[j] < x });
+                let g = s * (x / p0 - 1.0) * 1e4;
+                out.push((k, t.div_euclid(DAY), t, g, s * ((if mk { x } else { m.c[i1 + 5] }) / p0 - 1.0) * 1e4 - if mk { 0.0 } else { 5.0 }));
+                free = t + 4 * HOUR + 5 * MIN;
+            }
+        }
+        out
+    };
+    let main = sim(&|k, q| -evs[k][q].1.signum());
+    let part = |v: &[(usize, i64, i64, f64, f64)], lo: i64, hi: i64| -> Vec<(usize, i64, i64, f64, f64)> { v.iter().filter(|r| r.2 >= lo && r.2 < hi).copied().collect() };
+    let (des, con) = (part(&main, 0, d1), part(&main, d1, END));
+    let st = |v: &[(usize, i64, i64, f64, f64)]| mean(&v.iter().map(|r| r.3 - 10.0).collect::<Vec<_>>());
+    let cd = |v: &[(usize, i64, i64, f64, f64)]| mean(&v.iter().map(|r| r.4).collect::<Vec<_>>());
+    // 엄격 날 블록 부트
+    let days: Vec<i64> = { let mut d: Vec<i64> = main.iter().map(|r| r.1).collect(); d.sort(); d.dedup(); d };
+    let byd: BTreeMap<i64, Vec<f64>> = { let mut b: BTreeMap<i64, Vec<f64>> = BTreeMap::new(); for r in &main { b.entry(r.1).or_default().push(r.3 - 10.0) } b };
+    let mut rng = Rng(0x7a1_2026_1213);
+    let mut bs: Vec<f64> = (0..2000).map(|_| { let v: Vec<f64> = (0..days.len()).flat_map(|_| byd[&days[rng.next(days.len())]].clone()).collect(); mean(&v) }).collect();
+    bs.sort_by(|x, y| x.total_cmp(y));
+    let strict_pass = st(&main) > 0.0 && bs[50] > 0.0 && st(&con) > 0.0;
+    let per_sym = |v: &[(usize, i64, i64, f64, f64)], k: usize| -> (f64, usize) { let w: Vec<f64> = v.iter().filter(|r| r.0 == k).map(|r| r.4).collect(); (mean(&w), w.len()) };
+    let good = (0..5).filter(|&k| per_sym(&des, k).0 > 0.0 && per_sym(&con, k).0 > 0.0).count();
+    let actual = cd(&main);
+    let rnd: Vec<f64> = (0..300).map(|_| { let sg: Vec<Vec<f64>> = evs.iter().map(|e| e.iter().map(|_| if rng.next(2) == 0 { 1.0 } else { -1.0 }).collect()).collect(); cd(&sim(&|k, q| sg[k][q])) }).collect();
+    let qn = rnd.iter().filter(|&&x| x < actual).count() as f64 / 3.0;
+    let cand_pass = cd(&des) > 0.0 && cd(&con) > 0.0 && good * 2 >= 5 && qn >= 50.0;
+    let lo_only = |v: &[(usize, i64, i64, f64, f64)], s: f64| mean(&v.iter().map(|r| { let m = &ms[r.0]; let (i0, i1) = (m.at(r.2).unwrap(), m.at(r.2 + 4 * HOUR).unwrap()); s * (m.c[i1] / m.c[i0] - 1.0) * 1e4 }).collect::<Vec<_>>());
+    let mut md = format!("# 주말 큰 4h 움직임 되돌림 매매 결과 원표 (사전등록 docs/prereg/weekend_reversal_tail_trade_20261213.md)\n\n## 판정 (bp/거래 · 5종목 모음)\n\n| 등급 | 설계 ({}건) | 확인 ({}건) | 전 구간 | 결과 |\n|---|---|---|---|---|\n", des.len(), con.len());
+    writeln!(md, "| 엄격(10bp) | {:+.2} | {:+.2} | {:+.2} [{:+.2}, {:+.2}] | {} |", st(&des), st(&con), st(&main), bs[50], bs[1949], if strict_pass { "통과" } else { "불통과" }).unwrap();
+    writeln!(md, "| 통과 후보(메이커 0) | {:+.2} | {:+.2} | {actual:+.2} · 무작위 분위 {qn:.0} · 두 구간 + 종목 {good}/5 | {} |\n", cd(&des), cd(&con), if cand_pass { "통과" } else { "불통과" }).unwrap();
+    md += "## 종목별 (후보 bp · 건)\n\n| 종목 | 설계 | 확인 |\n|---|---|---|\n";
+    for k in 0..5 { let (a1, n1) = per_sym(&des, k); let (a2, n2) = per_sym(&con, k); writeln!(md, "| {} | {a1:+.2} ({n1}) | {a2:+.2} ({n2}) |", &SYMS[k][..SYMS[k].len() - 4]).unwrap(); }
+    writeln!(md, "\n## 대조 (같은 τ · 비용 전 bp)\n\n| | 설계 | 확인 |\n|---|---|---|\n| 모델(되돌림) | {:+.2} | {:+.2} |\n| 롱만 | {:+.2} | {:+.2} |\n| 숏만 | {:+.2} | {:+.2} |", mean(&des.iter().map(|r| r.3).collect::<Vec<_>>()), mean(&con.iter().map(|r| r.3).collect::<Vec<_>>()), lo_only(&des, 1.0), lo_only(&con, 1.0), lo_only(&des, -1.0), lo_only(&con, -1.0)).unwrap();
+    std::fs::write(format!("{}/wktail.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
