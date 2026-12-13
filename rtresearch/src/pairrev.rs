@@ -12,7 +12,7 @@ const HOUR: i64 = 3_600_000;
 const HS: [usize; 3] = [4, 24, 1]; // 0·1 = 주 · 2 = 보조
 const END: i64 = 1_796_601_600_000; // 2026-12-07 00:00 UTC
 
-pub(crate) struct Ev { day: i64, z: f64, y: [f64; 3] }
+pub(crate) struct Ev { day: i64, z: f64, y: [f64; 3], hr: u8 }
 pub(crate) struct Pair { ev: Vec<Ev>, sd: [f64; 3] }
 
 /// 정시 가격 열 → 사건 열(모든 정시 · z 는 |z| 거르기 전) + y sd
@@ -40,7 +40,7 @@ fn build(pa: &[f64], pb: &[f64], h0: i64) -> Pair {
         let t = i + 1;
         let y = HS.map(|h| if t + h < n { (pa[t + h] / pa[t]).ln() - beta * (pb[t + h] / pb[t]).ln() } else { f64::NAN });
         for q in 0..3 { if y[q].is_finite() { all[q].push(y[q]) } }
-        ev.push(Ev { day: (h0 + t as i64 * HOUR) / 86_400_000, z, y });
+        ev.push(Ev { day: (h0 + t as i64 * HOUR) / 86_400_000, z, y, hr: ((h0 + t as i64 * HOUR).rem_euclid(86_400_000) / HOUR) as u8 });
     }
     let sd = [0, 1, 2].map(|q| { let v = &all[q]; let m = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
     Pair { ev, sd }
@@ -104,7 +104,7 @@ fn from_signal(pa: &[f64], sig: &[f64], h0: i64, flip: bool, d0: i64) -> Pair {
         let z = (sig[t] - m) / sd;
         let y = HS.map(|h| if t + h < n { (pa[t + h] / pa[t]).ln() } else { f64::NAN });
         for q in 0..3 { if y[q].is_finite() { all[q].push(y[q]) } }
-        ev.push(Ev { day: (h0 + t as i64 * HOUR) / 86_400_000, z: if flip { -z } else { z }, y });
+        ev.push(Ev { day: (h0 + t as i64 * HOUR) / 86_400_000, z: if flip { -z } else { z }, y, hr: ((h0 + t as i64 * HOUR).rem_euclid(86_400_000) / HOUR) as u8 });
     }
     let sd = [0, 1, 2].map(|q| { let v = &all[q]; let m = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
     Pair { ev, sd }
@@ -219,7 +219,7 @@ pub fn run_periodic(a: &[String]) {
             let f = |l: usize| { let s = sig(j, k, l); if s.is_finite() && s != 0.0 { s.signum() * y } else { f64::NAN } };
             let yy = [f(5), f(20), f(1)];
             if yy.iter().all(|x| x.is_nan()) { continue }
-            ev.push(Ev { day: d0 + j as i64, z: -2.0, y: yy });
+            ev.push(Ev { day: d0 + j as i64, z: -2.0, y: yy, hr: (k / 2) as u8 });
         } }
         eprintln!("{s}: 칸-날 {}", ev.len());
         ps.push(Pair { ev, sd: [1.0; 3] });
@@ -256,7 +256,7 @@ pub fn run_imom(a: &[String]) {
         let mu = ys.iter().sum::<f64>() / ys.len() as f64;
         let sd = (ys.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (ys.len() - 1) as f64).sqrt();
         let f = |p: f64, y: f64| if p.is_finite() && p != 0.0 && y.is_finite() { p.signum() * y / sd } else { f64::NAN };
-        let ev: Vec<Ev> = rows.iter().map(|&(d, p1, p2, y)| Ev { day: d, z: -2.0, y: [f(p1, y), f(p2, y), f(p1 + p2, y)] }).collect();
+        let ev: Vec<Ev> = rows.iter().map(|&(d, p1, p2, y)| Ev { day: d, z: -2.0, y: [f(p1, y), f(p2, y), f(p1 + p2, y)], hr: 0 }).collect();
         eprintln!("{s}: 날 {} · y sd {:.1}bp", ev.len(), sd * 1e4);
         ps.push(Pair { ev, sd: [1.0; 3] });
     }
@@ -268,9 +268,40 @@ pub fn run_imom(a: &[String]) {
 /// 실현 왜도 (docs/prereg/realized_skewness_20261213.md)
 ///   rtresearch rskew <m1t 폴더>
 pub fn run_rskew(a: &[String]) {
+    let ps = rskew_pairs(&a[0], false, 0, END);
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 실현 왜도 결과 원표 (사전등록 docs/prereg/realized_skewness_20261213.md)", 0x5e3e_4a11_2026_1213, &[]);
+    std::fs::write(format!("{}/rskew.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+/// 통과 뒤 다른 경로 점검(사후 · 판정 바꾸지 않음): ① 왜도 독립 재계산 ② 주 블록 재표집 ③ 하루 한 시각만(겹침 없음) ④ 크립토·주식 따로
+pub fn run_rskew_check(a: &[String]) {
+    let ps = rskew_pairs(&a[0], true, 0, END);
+    let all = |_: usize, _: &Ev| true;
+    let z0 = vec![0.0; 5];
+    let mut rng = Rng(0xc4ec_0001);
+    let mut md = String::from("# 실현 왜도 사후 점검 (판정 바꾸지 않음)\n\n| 판 | 24h 묶음 E (단측 p) · 종목 E · 사건 |\n|---|---|\n");
+    let mut row = |nm: String, s: St| { writeln!(md, "| {nm} | {:+.3} ({:.3}) · {} · {} |", s.e, s.p, s.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"), s.n.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("/")).unwrap() };
+    row("원판(날 블록)".into(), stat(&ps, 1, 1.5, &all, &z0, 2000, &mut rng));
+    let wk: Vec<Pair> = ps.iter().map(|p| Pair { ev: p.ev.iter().map(|e| Ev { day: e.day.div_euclid(7), z: e.z, y: e.y, hr: e.hr }).collect(), sd: p.sd }).collect();
+    row("주 블록 재표집".into(), stat(&wk, 1, 1.5, &all, &z0, 2000, &mut rng));
+    let mo: Vec<Pair> = ps.iter().map(|p| Pair { ev: p.ev.iter().map(|e| Ev { day: e.day.div_euclid(28), z: e.z, y: e.y, hr: e.hr }).collect(), sd: p.sd }).collect();
+    row("4주 블록 재표집".into(), stat(&mo, 1, 1.5, &all, &z0, 2000, &mut rng));
+    for h in [0u32, 6, 12, 15, 18, 21] {
+        let one: Vec<Pair> = ps.iter().map(|p| Pair { ev: p.ev.iter().filter(|e| e.hr as u32 == h).map(|e| Ev { day: e.day, z: e.z, y: e.y, hr: e.hr }).collect(), sd: p.sd }).collect();
+        row(format!("하루 한 번 {h:02}시 UTC(겹침 없음)"), stat(&one, 1, 1.5, &all, &z0, 2000, &mut rng));
+    }
+    let only = |keep: [bool; 5]| -> Vec<Pair> { ps.iter().zip(keep).map(|(p, k)| Pair { ev: if k { p.ev.iter().map(|e| Ev { day: e.day, z: e.z, y: e.y, hr: e.hr }).collect() } else { vec![] }, sd: p.sd }).collect() };
+    row("크립토만(ETH·BTC)".into(), stat(&only([true, true, false, false, false]), 1, 1.5, &all, &z0, 2000, &mut rng));
+    row("주식만(SOXL·QQQ·SPY)".into(), stat(&only([false, false, true, true, true]), 1, 1.5, &all, &z0, 2000, &mut rng));
+    std::fs::write(format!("{}/rskew_check.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+fn rskew_pairs(dir: &str, check: bool, d_from: i64, end: i64) -> Vec<Pair> {
     let mut ps = vec![];
     for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
-        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let m = M::load(&format!("{dir}/m1t_{s}.txt"));
         // 분 로그수익 누적합(2·3제곱·개수) -- r_i = ln c_i / c_{i−1}, 둘 다 실제 봉일 때만
         let n = m.n();
         let (mut c2, mut c3, mut cn) = (vec![0.0f64; n + 1], vec![0.0f64; n + 1], vec![0usize; n + 1]);
@@ -282,7 +313,7 @@ pub fn run_rskew(a: &[String]) {
             cn[i + 1] = cn[i] + ok as usize;
         }
         let h0 = crate::zzentry::t0_of(s) - 31 * 86_400_000;
-        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= end).collect();
         let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
         let sk: Vec<f64> = hrs.iter().map(|&t| {
             let Some(e) = m.at(t) else { return f64::NAN };
@@ -293,14 +324,49 @@ pub fn run_rskew(a: &[String]) {
             if k * 5 < 1440 * 4 || s2 <= 0.0 { return f64::NAN }
             (k as f64).sqrt() * s3 / s2.powf(1.5)
         }).collect();
-        let t0 = crate::zzentry::t0_of(s) / 86_400_000;
+        if check {
+            // ① 독립 재계산: 다른 경로(분 하나씩 at() 로 직접) 50 시각
+            let mut rg = Rng(0x5eed ^ s.len() as u64);
+            let (mut nchk, mut worst) = (0, 0.0f64);
+            for _ in 0..200 {
+                let j = rg.next(hrs.len());
+                if !sk[j].is_finite() { continue }
+                let t = hrs[j];
+                let mut v = vec![];
+                for k in 0..1440i64 {
+                    let (a1, a0) = (m.at(t - k * 60_000), m.at(t - (k + 1) * 60_000));
+                    if let (Some(x), Some(y)) = (a1, a0) { if m.real[x] && m.real[y] { v.push((m.c[x] / m.c[y]).ln()) } }
+                }
+                let (q2, q3): (f64, f64) = (v.iter().map(|r| r * r).sum(), v.iter().map(|r| r * r * r).sum());
+                let alt = (v.len() as f64).sqrt() * q3 / q2.powf(1.5);
+                worst = worst.max((alt - sk[j]).abs());
+                nchk += 1;
+                if nchk == 50 { break }
+            }
+            eprintln!("{s}: 왜도 독립 재계산 {nchk}개 · 최대 차 {worst:.2e}");
+        }
+        let t0 = (crate::zzentry::t0_of(s) / 86_400_000).max(d_from);
         let p = from_signal(&pa, &sk, h0, false, t0);
         eprintln!("{s}: 정시 {} · |z|≥1.5 {}", p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count());
         ps.push(p);
     }
-    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 실현 왜도 결과 원표 (사전등록 docs/prereg/realized_skewness_20261213.md)", 0x5e3e_4a11_2026_1213, &[]);
-    std::fs::write(format!("{}/rskew.md", a[0]), &md).unwrap();
-    println!("{md}");
+    ps
+}
+
+/// 실현 왜도 전진 판정(docs/prereg/realized_skewness_fwd_20261213.md · 동결)
+///   rtresearch rskew-fwd <m1t 폴더(새로 받은 1분봉)> <끝 YYYY-MM-DD(배타)>
+/// 사건 = 결정 정시 ≥ 2026-12-07 · y 는 끝 전에 완결된 것만(from_signal 이 끝 밖 y 를 NaN 으로) · 주 = 주식 3종 24h 묶음
+pub fn run_rskew_fwd(a: &[String]) {
+    let w: Vec<i64> = a[1].split('-').map(|x| x.parse().unwrap()).collect();
+    let end = rtbase::days_from_civil(w[0], w[1], w[2]) * 86_400_000;
+    let ps = rskew_pairs(&a[0], false, rtbase::days_from_civil(2026, 12, 7), end);
+    let all = |_: usize, _: &Ev| true;
+    let stocks: Vec<Pair> = ps.iter().enumerate().map(|(i, p)| Pair { ev: if i >= 2 { p.ev.iter().map(|e| Ev { day: e.day, z: e.z, y: e.y, hr: e.hr }).collect() } else { vec![] }, sd: p.sd }).collect();
+    let mut rng = Rng(0xf0d5_4e3e_2026_1213);
+    let z0 = vec![0.0; 5];
+    let (st, al) = (stat(&stocks, 1, 1.5, &all, &z0, 2000, &mut rng), stat(&ps, 1, 1.5, &all, &z0, 2000, &mut rng));
+    let f = |s: &St| format!("{:+.3} (단측 p {:.3}) · 종목 {} · 사건 {}", s.e, s.p, s.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"), s.n.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("/"));
+    println!("# 실현 왜도 전진 (결정 2026-12-07 ~ {})\n\n- 주(주식 3종 24h): {}\n- 참고(5종목 24h): {}", a[1], f(&st), f(&al));
 }
 
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }

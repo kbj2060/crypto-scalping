@@ -473,6 +473,24 @@
    "what": "묶음 A > 0 이고 날 블록 재표집 단측 p < .10 이면 통과(예측 등급) · A > 0 인데 p ≥ .10 이면 불통과(검정력 부족) · 칸별은 2027-12-07 Holm 보조",
    "how": "개발기 FWD6_SET=shaky7 data/fwd_mfe6/rtresearch7 fwd6 look data/live/mfe_shaky7_forward.tsv",
    "doc": "docs/experiments/mfe_shaky7_fwd_prereg_20261213.md"
+  },
+  {
+   "id": "rskew_fwd1",
+   "date": "2027-06-07",
+   "kind": "중간",
+   "title": "실현 왜도 → 24시간 되돌림(주식 선물 3종) — 전진 6개월",
+   "what": "2026-12-07~ 결정 정시 · 주식 3종 24h 묶음 E ≤ 0 이면 기각·종료",
+   "how": "1분봉 새로 받아 rtresearch rskew-fwd <폴더> 2027-06-07",
+   "doc": "docs/prereg/realized_skewness_fwd_20261213.md"
+  },
+  {
+   "id": "rskew_fwd2",
+   "date": "2027-12-07",
+   "kind": "최종",
+   "title": "실현 왜도 → 24시간 되돌림(주식 선물 3종) — 전진 12개월",
+   "what": "주식 3종 24h 묶음 E > 0 · 날 블록 단측 p < .10 이면 통과",
+   "how": "1분봉 새로 받아 rtresearch rskew-fwd <폴더> 2027-12-07",
+   "doc": "docs/prereg/realized_skewness_fwd_20261213.md"
   }
  ]
 }
