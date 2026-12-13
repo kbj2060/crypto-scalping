@@ -4029,10 +4029,12 @@ pub fn run_combo(a: &[String]) {
 }
 
 /// 미국 개장 1시간 코인 하락 (docs/prereg/us_open_crypto_dump_20261213.md)
-///   rtresearch usopen <m1t> <etfd2> <출력 폴더>
+///   rtresearch usopen <m1t> <etfd2> <출력 폴더> [전진 끝 YYYY-MM-DD]
 pub fn run_usopen(a: &[String]) {
     let days: Vec<i64> = std::fs::read_to_string(format!("{}/QQQ.tsv", a[1])).unwrap().lines().map(|l| { let w: Vec<i64> = l.split('\t').next().unwrap().split('-').map(|x| x.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) }).collect();
-    let (d0, d1, d2) = (rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2026, 8, 22), rtbase::days_from_civil(2026, 12, 5));
+    // 선택 a[3] = 끝 YYYY-MM-DD → 전진 판정(거래일 2026-12-07 ~ 끝 · 판정 줄만 · 파일 안 씀)
+    let fwd: Option<i64> = a.get(3).map(|x| { let w: Vec<i64> = x.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) });
+    let (d0, d1, d2) = match fwd { Some(e) => (rtbase::days_from_civil(2026, 12, 7), e + 1, e + 1), None => (rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2026, 8, 22), rtbase::days_from_civil(2026, 12, 5)) };
     let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
     let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
     let syms = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
@@ -4042,6 +4044,19 @@ pub fn run_usopen(a: &[String]) {
     let ret = |m: &M, d: i64, k: usize, nd: i64| -> f64 { let (h0, m0, h1, m1) = (slots[k].1, slots[k].2, slots[k].3, slots[k].4); let t1 = if k == 7 { et(nd, h1, m1) } else { et(d, h1, m1) }; match (m.at(et(d, h0, m0)), m.at(t1)) { (Some(i), Some(j)) if m.real[i] && m.real[j] => (m.c[j] / m.c[i]).ln() * 1e4, _ => f64::NAN } };
     let ser = |si: usize, k: usize, lo: i64, hi: i64| -> Vec<(i64, f64)> { days.windows(2).filter(|w| w[0] >= lo && w[0] < hi && w[0] >= crate::zzentry::t0_of(syms[si]) / 86_400_000).map(|w| (w[0], ret(&ms[si], w[0], k, w[1]))).filter(|x| x.1.is_finite()).collect() };
     let dmean = |lo: i64, hi: i64, k: usize| -> (f64, Vec<f64>) { let per: Vec<f64> = (0..2).map(|si| mean(&ser(si, k, lo, hi).iter().map(|x| x.1).collect::<Vec<_>>())).collect(); ((per[0] + per[1]) / 2.0, per) };
+    if fwd.is_some() {
+        let mut out = String::new();
+        for si in 0..2 {
+            let v: Vec<f64> = ser(si, 0, d0, d2).iter().map(|x| x.1).collect();
+            let mut rng = Rng(0x05_0b_2026_1213 + si as u64);
+            let bs: Vec<f64> = (0..2000).map(|_| mean(&(0..v.len()).map(|_| v[rng.next(v.len())]).collect::<Vec<_>>())).collect();
+            let m = &ms[si];
+            let cand: Vec<f64> = days.iter().filter(|d| **d >= d0 && **d < d2).filter_map(|&d| { let k0 = m.at(et(d, 9, 30))?; let k1 = m.at(et(d, 10, 30))?; let p0 = m.c[k0]; (k0 + 1..=k0 + 5).find(|&j| m.real[j] && m.h[j] > p0)?; let x = m.c[k1]; let mk = (k1 + 1..=k1 + 5).any(|j| m.real[j] && m.l[j] < x); Some(-((if mk { x } else { m.c[k1 + 5] }) / p0 - 1.0) * 1e4 - if mk { 0.0 } else { 5.0 }) }).collect();
+            out += &format!("{} 날 {} · 개장 1시간 평균 {:+.2}bp · 단측 p(<0) {:.4} · 숏 후보 순 {:+.2}bp/거래({}건)\n", syms[si], v.len(), mean(&v), bs.iter().filter(|&&x| x >= 0.0).count() as f64 / 2000.0, mean(&cand), cand.len());
+        }
+        println!("# 미국 개장 1시간 전진 (거래일 2026-12-07 ~ {})\n\n{out}", a[3]);
+        return;
+    }
     let (des, dper) = dmean(d0, d1, 0);
     let mut md = format!("# 미국 개장 1시간 코인 결과 원표 (사전등록 docs/prereg/us_open_crypto_dump_20261213.md)\n\n## 설계 (~ 2026-08-21) · 09:30→10:30 평균 bp\n\n묶음 {des:+.2} · ETH {:+.2} · BTC {:+.2}\n\n", dper[0], dper[1]);
     let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
