@@ -443,7 +443,7 @@ pub fn build(i: &In, m: Measure) -> Out {
     o.tags = tags(g, &o.notes, i.cur, i.lv, i.board, i.dp, m); // 가격 꼬리표 -- OB·방향 표식 알약이 그 글을 피한다(.edge-l)
     obfvg(i, &mut o, m);
     marks(i, &mut o, m);
-    sg_rows(i, &mut o);
+    sg_rows(i, &mut o, m);
     if crate::inp::line_on("veto") { veto(i, &mut o); }
     o
 }
@@ -452,10 +452,14 @@ pub fn build(i: &In, m: Measure) -> Out {
 ///   wkrev(docs/experiments/weekend_reversal_4h_20261213.md · 우연 검증 chance_audit_new_passes_20261214.md): 토·일 UTC 매시 τ 의 직전 4h 움직임 x → 다음 4h 는 −x 쪽
 ///   (순위 IC +.10 · 5종목 · 평일 ≈0 · 크기는 비용보다 작음 = 매매 아님). 표식 = 주말 4시간 눈금(UTC 0·4·…·20시)에서 |x| ≥ 매시 4h 움직임의 1σ(받은 5분봉 전체) 인 것만 · 판 줄 = 마지막 마감 시각.
 ///   bd5 = ±1%·±5% 같은 쪽일 때만(60분~4h 순위 IC +.03~.05) · btcob = |OBI-25| ≥ .1(ETH 1~60초 편상관 +.015).
-fn sg_rows(i: &In, o: &mut Out) {
+fn sg_rows(i: &In, o: &mut Out, m: Measure) {
     let on = crate::inp::line_on;
-    if on("wkrev") && i.c5.len() >= 60 { wkrev(i, o); }
+    let mut placed: Vec<[f64; 4]> = o.tags.edge.iter().map(|e| [e[0], e[1], e[2], 0.0]).chain(rx_boxes(&o.ob_marks)).chain(rx_boxes(&o.marks)).collect(); // marks 와 같이 + 이미 붙은 이름표
+    placed.push(i.board);
+    if on("wkrev") && i.c5.len() >= 60 { let ev = wkrev(i, o); sg_marks(i, o, &mut placed, &ev, "주말 4h 되돌림", m); }
     if i.asset != "eth" { return; }
+    if on("bd5") { sg_marks(i, o, &mut placed, &crate::sg::book_flips(), "호가 깊이", m); }
+    if on("btcob") { sg_marks(i, o, &mut placed, &crate::sg::btc_flips(), "BTC 호가 기울기", m); }
     if on("bd5") { if let Some([d1, _, d5]) = crate::sg::book() { if d1 * d5 > 0.0 {
         o.rows.push(Row { d: d1.signum() as i8, name: "호가 깊이".into(), sub: format!("±1% {:+.0}% · ±5% {:+.0}%", d1 * 100.0, d5 * 100.0) });
     } } }
@@ -465,34 +469,38 @@ fn sg_rows(i: &In, o: &mut Out) {
 }
 /// 주말(토·일 UTC)이고 τ+4h 가 월요일 0시를 안 넘는가(rtresearch wkrev ok_wk 와 같은 정의 · τ = 초)
 pub fn weekend4(t: i64) -> bool { let d = (t.div_euclid(86_400) + 4).rem_euclid(7); (d == 6 || d == 0) && t + 4 * 3600 <= (t.div_euclid(86_400) + if d == 6 { 2 } else { 1 }) * 86_400 }
-fn wkrev(i: &In, o: &mut Out) {
+/// 판 줄 + 사건(4h 마감 초, 되돌림 방향) -- 화면 창 5분봉 안 주말 4h 눈금 중 |4h| ≥ 1σ
+fn wkrev(i: &In, o: &mut Out) -> Vec<(i64, i8)> {
     let cl: std::collections::HashMap<i64, f64> = i.c5.iter().map(|c| (c.time + 300, c.close)).collect(); // 마감 시각 → 종가
     let x_at = |t: i64| Some((cl.get(&t)? / cl.get(&(t - 4 * 3600))?).ln());
     let (t0, t1) = (i.c5[0].time + 300, i.c5[i.c5.len() - 1].time + 300);
     let xs: Vec<f64> = (t0.div_euclid(3600)..=t1.div_euclid(3600)).filter_map(|k| x_at(k * 3600)).collect(); // 매시 4h 움직임(겹침)
-    if xs.len() < 24 { return; }
+    if xs.len() < 24 { return vec![]; }
     let sd = (xs.iter().map(|x| x * x).sum::<f64>() / xs.len() as f64).sqrt(); // 4h 움직임 크기(평균 0 가정 · ponytail: 화면 창 안 5분봉 기준)
     let th = t1.div_euclid(3600) * 3600;
     if let Some(x) = x_at(th).filter(|x| weekend4(th) && x.abs() >= sd) {
         o.rows.push(Row { d: -x.signum() as i8, name: "주말 4h 되돌림".into(), sub: format!("직전 4h {:+.1}% · 다음 4h 반대 쪽", x * 100.0) });
     }
+    (t0.div_euclid(14_400)..=t1.div_euclid(14_400)).map(|k| k * 14_400).filter(|&t| weekend4(t)).filter_map(|t| x_at(t).filter(|x| x.abs() >= sd).map(|x| (t, -x.signum() as i8))).collect()
+}
+/// 연구 칩 사건(마감 초, 방향) → 그 봉 ▲(저가 아래)·▼(고가 위) + 가장 최근 것에 이름표 -- marks(RSI2 등)와 같은 모양
+fn sg_marks(i: &In, o: &mut Out, placed: &mut Vec<[f64; 4]>, ev: &[(i64, i8)], name: &str, m: Measure) {
     let (g, bars) = (i.g, i.bars);
     if bars.is_empty() || !(g.y_max > g.y_min) { return; }
     let step = match i.tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
     let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
     let (ml, mt, cw, pb) = (g.ml, g.mt, g.cw, g.plot_bottom);
     let y_p = |v: f64| mt + (g.y_max - v) * (pb - mt) / (g.y_max - g.y_min);
-    for k in (tv0 as i64).div_euclid(14_400)..=(tv1 as i64).div_euclid(14_400) {
-        let t = k * 14_400;
-        if (t as f64) <= tv0 || (t as f64) > tv1 || !weekend4(t) { continue; }
-        let Some(x) = x_at(t).filter(|x| x.abs() >= sd) else { continue };
-        let d = -x.signum() as i8;
-        let xx = ml + (meas_idx(bars, t as f64 - 1.0).floor() + g.x0b + 0.5) * g.slot;
-        let (bh, bl) = i.c5.iter().filter(|c| c.time >= t - step as i64 && c.time < t).fold((f64::MIN, f64::MAX), |a, c| (a.0.max(c.high), a.1.min(c.low))); // 그 봉(지금 tf) 고·저
-        let y = if d > 0 { y_p(bl) + 5.0 } else { y_p(bh) - 5.0 }; // marks 처럼 ▲ = 저가 아래 · ▼ = 고가 위
+    let pg = Pg { ml, mt, cw, pb };
+    let vis: Vec<(i64, i8)> = ev.iter().copied().filter(|e| e.0 as f64 > tv0 && e.0 as f64 <= tv1).collect();
+    for (n, &(t, d)) in vis.iter().enumerate() {
+        let k = meas_idx(bars, t as f64 - 1.0).floor();
+        let Some(b) = bars.get(k as usize) else { continue };
+        let (xx, y) = (ml + (k + g.x0b + 0.5) * g.slot, if d > 0 { y_p(b.low) + 5.0 } else { y_p(b.high) - 5.0 });
         if xx <= ml || xx >= ml + cw || y <= mt || y >= pb { continue; }
         let pts = if d > 0 { [[xx - 5.0, y + 7.0], [xx + 5.0, y + 7.0], [xx, y]] } else { [[xx - 5.0, y - 7.0], [xx + 5.0, y - 7.0], [xx, y]] };
         o.body.push(E::Tri { pts, fill: dcol(d), stroke: Some((BG, 1.0)) });
+        if n == vis.len() - 1 { pill(&mut o.marks, &pg, Some(placed), xx, if d > 0 { y + 20.0 } else { y - 20.0 }, d, name, "", Anchor::Middle, cw < 520.0, false, m); }
     }
 }
 /// renderDirMarks -- 사건은 chartFull 로 · 보이는 창(과거로 옮기면 그 끝까지 알려진 것만)
@@ -816,10 +824,7 @@ pub fn tags(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, lv: &[Lv], boa
     // (rawY, realY, 무엇) -- 넣은 차례 = 현재가 → 레벨 → 선 이름(동점 = 이 차례)
     let mut l: Vec<(f64, f64, K)> = cur.filter(|c| *c > 0.0).map(|c| { let r = g.y_at(c); (r, clampy(r), K::Cur(c)) }).into_iter().collect();
     for (j, p) in lv.iter().enumerate() {
-        if let Some(b) = p.band { // 옅은 띠(화면에 걸친 몫 · 띠가 화면의 35% 넘게 덮으면 점선만) -- 칩 빼기 전에 센다
-            let (ya, yb) = (mt.max(g.y_at(b[1])), pb.min(g.y_at(b[0])));
-            if yb - ya > 0.5 && yb - ya < (pb - mt) * 0.35 { t.band.push(E::Rect { x: g.ml, y: ya, w: g.cw, h: yb - ya, rx: 0.0, fill: p.c, fa: 0.13, stroke: None, dash: None }); }
-        }
+        // 12-14 사용자 «띠 → 중간 굵은 선»: 고통 ±0.5% 띠는 안 그린다(band 는 화면 밖 칩 빼기 판정에만 · t.band 는 빈 채)
         let r = g.y_at(p.val);
         if (r < mt || r > pb) && (p.band.is_some() || p.label.starts_with("지지") || p.label.starts_with("저항")) { continue; } // 11-12 화면 밖 칩 안 단다
         l.push((r, clampy(r), K::Lv(j)));
@@ -860,12 +865,8 @@ pub fn tags(g: &Geo, ns: &[(f64, String, Col)], cur: Option<f64>, lv: &[Lv], boa
                 // 12-03 펜 메모 «지지/저항 라인이 호가 프로파일과 같은 띠라 호가가 안 보인다 → 차트 안에서만»: 기둥이 왼쪽(시안 B)이면 오른쪽 끝 = 플롯 끝(호가 띠 위로 안 감)
                 let x_r = if g.cols_left().is_some() { g.ml + g.cw } else { g.x_rr + 2.0 };
                 if !q.marker && x_r > x_l {
-                    if q.label.starts_with("지지") || q.label.starts_with("저항") { // 반투명 띠(세기 = 두께)
-                        let hh = 3.0 + 2.0 * q.width;
-                        v.push(E::Tag { x: x_l, y: real_y - hh / 2.0, w: x_r - x_l, h: hh, rx: 0.0, fill: q.c, fa: 0.22 * op, stroke: q.c, sa: 0.55 * op, sw: 0.8 });
-                    } else {
-                        v.push(E::Poly { pts: vec![[x_l, real_y], [x_r, real_y]], c: q.c, a: op, w: q.width, dash: Some([4.0, 4.0]) });
-                    }
+                    // 12-14 사용자 «지지·저항·고통 띠 → 중간 굵은 선»: 실선 2px(전엔 지지·저항 = 세기만큼 두꺼운 반투명 띠 · 고통 = 점선 + ±0.5% 띠)
+                    v.push(E::Poly { pts: vec![[x_l, real_y], [x_r, real_y]], c: q.c, a: op, w: 2.0, dash: None });
                 }
                 let tl = tag_l(label_y);
                 if (label_y - real_y).abs() > 2.0 { v.push(E::Poly { pts: vec![[tl + 1.0, f1(real_y)], [tl + 1.0, f1(label_y)]], c: q.c, a: 0.6, w: 1.0, dash: None }); }
@@ -1429,11 +1430,20 @@ mod t {
             same(k, "표식", &[o.body.clone(), o.marks.clone()].concat(), &d["dirmk"]);
             same(k, "추세 veto", &o.veto, &d["veto"]);
             same(k, "오더블록", &[o.ob_body.clone(), o.ob_marks.clone()].concat(), &d["obfvg"]);
-            same(k, "꼬리표 칸", &o.tags.v, &d["notes"]);
-            same(k, "고통 띠", &o.tags.band, &d["band"]);
+            // 12-14 «지지·저항·고통 띠 → 중간 굵은 선»: 원본의 레벨 띠(rx 0 · 칠 .22×op) → 가운데 2px 실선 · 레벨 점선(4,4) → 2px 실선 · 고통 띠 없음
+            let notes: Vec<Value> = d["notes"].as_array().unwrap().iter().map(|e| {
+                let n: Vec<f64> = e[1].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+                let c = e[2].as_str().unwrap().split('|').next().unwrap();
+                if e[0] == "rect" && n.len() == 8 && n[4] == 0.0 && n[7] == 0.8 { serde_json::json!(["poly", [n[0], n[1] + n[3] / 2.0, n[0] + n[2], n[1] + n[3] / 2.0, n[5] / 0.22, 2.0], c]) }
+                else if e[0] == "poly" && n.len() == 8 && n[6] == 4.0 && n[7] == 4.0 { serde_json::json!(["poly", [n[0], n[1], n[2], n[3], n[4], 2.0], e[2]]) }
+                else { e.clone() }
+            }).collect();
+            same(k, "꼬리표 칸", &o.tags.v, &serde_json::json!(notes));
+            assert!(o.tags.band.is_empty(), "입력 {k} 고통 띠는 안 그림");
+            n_bd += d["band"].as_array().unwrap().len();
             let jy = d["curY"].as_f64().map(|y| (g.mt + 9.0).max((g.plot_bottom - 9.0).min(y)));
             assert!(match (o.tags.cur_y, jy) { (Some(a), Some(b)) => (a - b).abs() < 1e-9, (None, None) => true, _ => false }, "입력 {k} 현재가 꼬리표 {:?} vs {jy:?}", o.tags.cur_y);
-            n_nt += o.tags.v.len(); n_bd += o.tags.band.len();
+            n_nt += o.tags.v.len();
             n_ob += o.ob_marks.len(); n_vt += o.veto.len();
             assert!(!prims(&o.body, Clip::Plot).is_empty() || o.body.is_empty());
         }
