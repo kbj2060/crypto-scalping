@@ -569,6 +569,31 @@ pub fn run_rskew_mech(a: &[String]) {
     println!("{md}");
 }
 
+/// 선물 프리미엄 (docs/prereg/perp_premium_20261213.md)
+///   rtresearch prem <m1t 폴더> <prem 폴더(심볼별 하위 · daily 하위 포함)>
+pub fn run_prem(a: &[String]) {
+    let mut ps = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        // open_time → 종가 (월별 + 일별, 겹치면 하나)
+        let mut pm: BTreeMap<i64, f64> = BTreeMap::new();
+        let dir = format!("{}/{s}", a[1]);
+        for f in crate::mfex::files(&dir, ".zip").into_iter().chain(crate::mfex::files(&format!("{dir}/daily"), ".zip")) {
+            crate::mfex::zip_lines(&f, |l| { let v: Vec<&str> = l.split(',').collect(); if let (Some(Ok(t)), Some(Ok(c))) = (v.first().map(|x| x.parse::<i64>()), v.get(4).map(|x| x.parse::<f64>())) { pm.insert(t, c); } });
+        }
+        let h0 = crate::zzentry::t0_of(s) - 31 * 86_400_000;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let sig: Vec<f64> = hrs.iter().map(|&t| pm.get(&(t - HOUR)).copied().unwrap_or(f64::NAN)).collect();
+        let p = from_signal(&pa, &sig, h0, false, crate::zzentry::t0_of(s) / 86_400_000);
+        eprintln!("{s}: 프리미엄 시각 {} · 사건 정시 {} · |z|≥1.5 {} · 첫 사건 날 {:?}", pm.len(), p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count(), p.ev.first().map(|e| e.day));
+        ps.push(p);
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 선물 프리미엄 결과 원표 (사전등록 docs/prereg/perp_premium_20261213.md)", 0x9e31_0000_2026_1213, &[]);
+    std::fs::write(format!("{}/prem.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
