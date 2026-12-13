@@ -1023,6 +1023,64 @@ pub fn run_bdring(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 불균형 신선도: τ−30분 호가 통제 τ−1분 호가 (docs/prereg/bookdepth_freshness_20261213.md)
+///   rtresearch bdfresh <m1t> <옛 parquet> <새 zip>
+pub fn run_bdfresh(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    const LAGS: [i64; 6] = [1, 5, 15, 30, 60, 120];
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let imb = |b: f64, x: f64| (b - x) / (b + x);
+    // 행 = (τ, 날, [±5% 지연별 6], [±1% 지연별 6], y60)
+    let mut rows: Vec<Vec<(i64, i64, [f64; 6], [f64; 6], f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lv: Vec<(i64, [f64; 10])> = bd_levels(&a[1], &a[2], s).0;
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let snap = |t: i64| { let j = lv.partition_point(|x| x.0 <= t); (j > 0 && lv[j - 1].0 >= t - 9 * MINUTE).then(|| lv[j - 1].1) };
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 60 * MINUTE <= END {
+            let q: Vec<Option<[f64; 10]>> = LAGS.iter().map(|l| snap(tau - l * MINUTE)).collect();
+            let f5: [f64; 6] = std::array::from_fn(|k| q[k].map_or(f64::NAN, |q| imb(q[4], q[9])));
+            let f1: [f64; 6] = std::array::from_fn(|k| q[k].map_or(f64::NAN, |q| imb(q[0], q[5])));
+            let y = px(tau + 60 * MINUTE) / px(tau) - 1.0;
+            if y.is_finite() && f5.iter().chain(&f1).all(|v| v.is_finite()) { o.push((tau, tau.div_euclid(86_400_000), f5, f1, y)) }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    let sl = |k: usize, lo: i64, hi: i64| rows[k].iter().filter(move |r| r.0 >= lo && r.0 < hi);
+    let ic3 = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let part = |k: usize, lo: i64, hi: i64, b1: bool| partial_ser(&sl(k, lo, hi).map(|r| { let f = if b1 { &r.3 } else { &r.2 }; (r.1, f[0], f[3], r.4) }).collect::<Vec<_>>());
+    let lagic = |lo: i64, hi: i64, b1: bool, j: usize| (0..2).map(|k| spear(&sl(k, lo, hi).map(|r| (if b1 { r.3[j] } else { r.2[j] }, r.4)).collect::<Vec<_>>())).sum::<f64>() / 2.0;
+    let yrs = [("설계 전체", d0, d1), ("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026~08", d(2026, 1, 1), d1), ("확인(보조)", d1, END)];
+    let mut md = String::from("# 호가 불균형 신선도 결과 원표 (사전등록 docs/prereg/bookdepth_freshness_20261213.md)\n\n## 지연별 단독 IC (60분 · ETH·BTC 평균)\n\n| 띠 · 구간 | 1분 | 5분 | 15분 | 30분 | 60분 | 120분 |\n|---|---|---|---|---|---|---|\n");
+    for b1 in [false, true] { for &(nm, lo, hi) in &[yrs[0], yrs[4]] {
+        writeln!(md, "| {} {nm} | {} |", if b1 { "±1%" } else { "±5%" }, (0..6).map(|j| format!("{:+.4}", lagic(lo, hi, b1, j))).collect::<Vec<_>>().join(" | ")).unwrap();
+    } }
+    md += "\n## 편 IC — 30분 전 호가 통제 1분 전 호가\n\n| 구간 | ±5% (주) | ±1% (보조) |\n|---|---|---|\n";
+    let mut design = 0.0;
+    for &(nm, lo, hi) in &yrs[..4] {
+        let v5 = (ic3(&part(0, lo, hi, false)) + ic3(&part(1, lo, hi, false))) / 2.0;
+        let v1 = (ic3(&part(0, lo, hi, true)) + ic3(&part(1, lo, hi, true))) / 2.0;
+        if nm == "설계 전체" { design = v5 }
+        writeln!(md, "| {nm} | {v5:+.4} | {v1:+.4} |").unwrap();
+    }
+    if design <= 0.0 { md += "\n설계 편 IC ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xbdf_7e54_2026_1213);
+        let (pe, pb) = (part(0, d1, END, false), part(1, d1, END, false));
+        let (ie, ib) = (ic3(&pe), ic3(&pb));
+        let (est, p, se, _, _, h1, h2) = pool_ic(&[pe, pb], &[0, 1], 1.0, &mut rng);
+        let i1 = (ic3(&part(0, d1, END, true)) + ic3(&part(1, d1, END, true))) / 2.0;
+        writeln!(md, "\n## 주 판정 — 확인 (2026-08-23 ~ 12-06) · ±5% 편 IC\n\n| 묶음 | 단측 p | se | 검정력 설계 · 절반 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {est:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {ie:+.4} · {ib:+.4} | {h1:+.4} · {h2:+.4} |\n\n보조: 확인 ±1% 편 IC {i1:+.4}", phi(design / se - 1.2816) * 100.0, phi(design / 2.0 / se - 1.2816) * 100.0).unwrap();
+    }
+    std::fs::write(format!("{}/bdfresh.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
