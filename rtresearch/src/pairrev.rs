@@ -4774,6 +4774,51 @@ pub fn run_etfprem(a: &[String]) {
     println!("{md}");
 }
 
+/// 주간 옵션 만기 전후 24h 되돌림 (docs/prereg/option_expiry_reversal_20261213.md)
+///   rtresearch opex <m1t 폴더> <출력 폴더>
+pub fn run_opex(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    const DAY: i64 = 86_400_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let etf0 = [rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2024, 1, 11)];
+    let ms: Vec<M> = SYMS.iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    let dw = |d: i64| (d + 4).rem_euclid(7); // 0 = 일 · 5 = 금
+    // sel: 0 = 금(만기) · 1 = 월~목 · 2 = 코인 월간 만기(마지막 금)
+    let build = |sel: u8, lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> {
+        ms.iter().enumerate().filter(|(k, _)| sel != 2 || *k < 2).map(|(k, m)| {
+            let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+            let start = if k < 2 { etf0[k] } else { crate::zzentry::t0_of(SYMS[k]) / DAY + 1 };
+            let mut o = vec![];
+            for d in start.max(lo)..hi {
+                let ok = match sel { 0 => dw(d) == 5, 1 => (1..=4).contains(&dw(d)), _ => dw(d) == 5 && rtbase::civil_from_days(d + 7).1 != rtbase::civil_from_days(d).1 };
+                if !ok { continue }
+                let t = if k < 2 { d * DAY + 8 * HOUR } else { crate::optfree::et_ms(d, 16, 0) };
+                if t + DAY > END { continue }
+                let (x, y) = (px(t) - px(t - DAY), px(t + DAY) - px(t));
+                if x.is_finite() && y.is_finite() { o.push((d, -x, y)) }
+            }
+            o
+        }).collect()
+    };
+    let per = |p: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { p.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let mn = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let fm = |p: &[Vec<(i64, f64, f64)>]| { let v = per(p); format!("{:+.4} · {}", mn(&v), v.iter().zip(p).map(|(x, u)| format!("{x:+.3}({})", u.len())).collect::<Vec<_>>().join(" · ")) };
+    let dp = build(0, 0, d1);
+    let dm = mn(&per(&dp));
+    let mut md = format!("# 주간 옵션 만기 전후 24h 되돌림 결과 원표 (사전등록 docs/prereg/option_expiry_reversal_20261213.md)\n\n값은 −IC(+ = 되돌림) · 종목 순서 ETH · BTC · SOXL · QQQ · SPY · 괄호 = 행 수\n\n## 설계 (~ 2026-08-22)\n\n만기(금) {}\n\n월~목 대조 {}\n\n", fm(&dp), fm(&build(1, 0, d1)));
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e, p, se, pv, h1, h2, n) = day_pool(&build(0, d1, i64::MAX), 0x0e5_2026_1213);
+        let ctl = mn(&per(&build(1, d1, i64::MAX)));
+        let pass = p < 0.10 && pv.iter().filter(|&&x| x > 0.0).count() * 2 >= pv.len() && h1 * h2 > 0.0 && e > ctl;
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ · 날 {n})\n\n| 묶음 −IC | 단측 p | se | 검정력 설계 | 종목별 | 앞 반 · 뒤 반 | 월~목 대조 | 결과 |\n|---|---|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} | {ctl:+.4} | {} |\n", phi(dm / se - 1.2816) * 100.0, pv.iter().map(|x| format!("{x:+.3}")).collect::<Vec<_>>().join(" · "), if pass { "통과" } else { "불통과" }).unwrap();
+        writeln!(md, "확인 월~목 대조 {}\n", fm(&build(1, d1, i64::MAX))).unwrap();
+    }
+    writeln!(md, "\n## 보조 (판정에 안 씀) · 코인 월간 만기\n\n설계 {} · 확인 {}", fm(&build(2, 0, d1)), fm(&build(2, d1, i64::MAX))).unwrap();
+    std::fs::write(format!("{}/opex.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
