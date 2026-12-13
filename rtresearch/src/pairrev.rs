@@ -4876,6 +4876,82 @@ pub fn run_bdwk(a: &[String]) {
     println!("{md}");
 }
 
+/// 미국 ETF 밤사이 수익 프리미엄 (docs/prereg/overnight_premium_etf_20261214.md)
+///   rtresearch onprem <fwd_mfe6 폴더(etfon_raw · repro)> <출력 폴더>
+pub fn run_onprem(a: &[String]) {
+    const ETFS: [&str; 3] = ["SPY", "QQQ", "SOXL"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let (c0, c9) = (rtbase::days_from_civil(2016, 1, 1), rtbase::days_from_civil(2026, 12, 12));
+    // 날 → [ETF 별 (on, id)]
+    let mut by: BTreeMap<i64, [Option<(f64, f64)>; 3]> = BTreeMap::new();
+    let mut dropped = [0usize; 3];
+    for (k, e) in ETFS.iter().enumerate() {
+        let rows: Vec<(i64, f64, f64)> = std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse().unwrap(), w[2].parse().unwrap()) }).collect();
+        for i in 1..rows.len() {
+            let (on, id) = ((rows[i].1 / rows[i - 1].2).ln() * 1e4, (rows[i].2 / rows[i].1).ln() * 1e4);
+            if on.abs() > 2500.0 || id.abs() > 2500.0 || !on.is_finite() || !id.is_finite() { dropped[k] += 1; continue }
+            by.entry(rows[i].0).or_insert([None; 3])[k] = Some((on, id));
+        }
+    }
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    // 구간 통계: ETF 별 평균(on 또는 id, 비용 c 뺌) · 묶음 = 같은 가중
+    let stat = |days: &[i64], which: u8, cost: f64| -> (f64, [f64; 3]) {
+        let mut per = [0.0; 3];
+        for k in 0..3 { per[k] = mean(&days.iter().filter_map(|d| by[d][k]).map(|r| if which == 0 { r.0 } else { r.1 } - cost).collect::<Vec<_>>()) }
+        let ok: Vec<f64> = per.iter().copied().filter(|x| x.is_finite()).collect();
+        (mean(&ok), per)
+    };
+    let days_in = |lo: i64, hi: i64| -> Vec<i64> { by.range(lo..hi).map(|(d, _)| *d).collect() };
+    let (dd, cd) = (days_in(0, c0), days_in(c0, c9));
+    // 주 블록 재표집
+    let boot = |days: &[i64], f: &dyn Fn(&[i64]) -> f64, seed: u64| -> Vec<f64> {
+        let mut wk: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for &d in days { wk.entry((d + 3).div_euclid(7)).or_default().push(d) }
+        let ws: Vec<&Vec<i64>> = wk.values().collect();
+        let mut rng = Rng(seed);
+        let mut v: Vec<f64> = (0..2000).map(|_| { let pick: Vec<i64> = (0..ws.len()).flat_map(|_| ws[rng.next(ws.len())].iter().copied()).collect(); f(&pick) }).collect();
+        v.sort_by(|x, y| x.total_cmp(y));
+        v
+    };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let f3 = |p: [f64; 3]| format!("SPY {:+.2} · QQQ {:+.2} · SOXL {:+.2}", p[0], p[1], p[2]);
+    let (don, dpon) = stat(&dd, 0, 0.0);
+    let (did, dpid) = stat(&dd, 1, 0.0);
+    let mut md = format!("# 미국 ETF 밤사이 수익 프리미엄 결과 원표 (사전등록 docs/prereg/overnight_premium_etf_20261214.md)\n\n빠진 날(|r|>25%): SPY {} · QQQ {} · SOXL {}\n\n## 설계 (2000~2015 · {}일) bp/밤\n\n| | 묶음 | ETF 별 |\n|---|---|---|\n| 장외 | {don:+.2} | {} |\n| 장중 | {did:+.2} | {} |\n\n", dropped[0], dropped[1], dropped[2], dd.len(), f3(dpon), f3(dpid));
+    if !(don > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let (con, cpon) = stat(&cd, 0, 0.0);
+        let (cid, cpid) = stat(&cd, 1, 0.0);
+        let b = boot(&cd, &|p| stat(p, 0, 0.0).0, 0x0b_2026_1214);
+        let se = { let m = mean(&b); (b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / b.len() as f64).sqrt() };
+        let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / b.len() as f64;
+        let half = cd.len() / 2;
+        let (h1, h2) = (stat(&cd[..half], 0, 0.0).0, stat(&cd[half..], 0, 0.0).0);
+        let pred = p < 0.10 && cpon.iter().filter(|&&x| x > 0.0).count() >= 2 && h1 * h2 > 0.0 && con > cid;
+        writeln!(md, "## 주 판정 — 확인 (2016~ · {}일)\n\n| | 묶음 | ETF 별 |\n|---|---|---|\n| 장외 | **{con:+.2}** | {} |\n| 장중 | {cid:+.2} | {} |\n\n- 예측: 단측 p {p:.4} · se {se:.2} · 앞 반 {h1:+.2} · 뒤 반 {h2:+.2} · 검정력 {:.0}% → **{}**", cd.len(), f3(cpon), f3(cpid), phi(don / se - 1.2816) * 100.0, if pred { "통과" } else { "불통과" }).unwrap();
+        let all: Vec<i64> = by.range(..c9).map(|(d, _)| *d).collect();
+        let bs = boot(&all, &|p| stat(p, 0, 10.0).0, 0x0c_2026_1214);
+        let st = stat(&all, 0, 10.0).0;
+        writeln!(md, "- 매매 엄격(10bp · 전 구간): {st:+.2} bp/밤 [{:+.2}, {:+.2}] · 확인 {:+.2} → **{}**", bs[50], bs[1949], con - 10.0, if st > 0.0 && bs[50] > 0.0 && con > 10.0 { "통과" } else { "불통과" }).unwrap();
+        let good = (0..3).filter(|&k| dpon[k] > 0.0 && cpon[k] > 0.0).count();
+        writeln!(md, "- 매매 후보(비용 0): 설계 {don:+.2} · 확인 {con:+.2} · 두 구간 + ETF {good}/3 · 장중 롱 대조 설계 {did:+.2} · 확인 {cid:+.2} → **{}**\n", if don > 0.0 && con > 0.0 && good >= 2 && don > did && con > cid { "통과" } else { "불통과" }).unwrap();
+        md += "## 보조 — 확인 연도별 장외 묶음 (bp/밤)\n\n";
+        for y in 2016..=2026 { let ds = days_in(rtbase::days_from_civil(y, 1, 1), rtbase::days_from_civil(y + 1, 1, 1).min(c9)); write!(md, "{y} {:+.1} · ", stat(&ds, 0, 0.0).0).unwrap(); }
+        md += "\n";
+    }
+    // 보조: 바이낸스 주식 선물 장외(16:00 → 다음 거래일 09:30 ET)
+    md += "\n## 보조 — 바이낸스 주식 선물 장외 (펀딩 미포함 · bp/밤)\n\n";
+    for (k, s) in ["SPYUSDT", "QQQUSDT", "SOXLUSDT"].iter().enumerate() {
+        let m = M::load(&format!("{}/repro/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let ds: Vec<i64> = by.keys().copied().filter(|&d| d * 86_400_000 > crate::zzentry::t0_of(s) && by[&d][k].is_some()).collect();
+        let v: Vec<f64> = ds.windows(2).filter_map(|w| { let r = (lp(crate::optfree::et_ms(w[1], 9, 31)) - lp(crate::optfree::et_ms(w[0], 16, 0))) * 1e4; r.is_finite().then_some(r) }).collect();
+        let e: Vec<f64> = ds.windows(2).filter_map(|w| by[&w[1]][k].map(|r| r.0)).collect();
+        writeln!(md, "- {s}: {:+.2} ({}밤) · 같은 기간 ETF 장외 {:+.2}", mean(&v), v.len(), mean(&e)).unwrap();
+    }
+    std::fs::write(format!("{}/onprem.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
