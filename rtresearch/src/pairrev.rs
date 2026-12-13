@@ -4468,6 +4468,70 @@ pub fn run_wkrev(a: &[String]) {
     println!("{md}");
 }
 
+/// 주말 48h → 월요일 24h 되돌림 (docs/prereg/weekend_to_monday_20261213.md)
+///   rtresearch wkmon <m1t 폴더> <출력 폴더>
+pub fn run_wkmon(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    const DAY: i64 = 86_400_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let ms: Vec<M> = SYMS.iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    // 종목별 (월요일 날, x, y, y 개장 전, y 개장 뒤)
+    let rows: Vec<Vec<(i64, f64, f64, f64, f64)>> = ms.iter().enumerate().map(|(k, m)| {
+        let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN };
+        let mut o = vec![];
+        let mut d = crate::zzentry::t0_of(SYMS[k]) / DAY + 2;
+        while (d + 1) * DAY <= END {
+            if (d + 4).rem_euclid(7) == 1 {
+                let t = d * DAY;
+                let (x, y, ya, yb) = (px(t) - px(t - 2 * DAY), px(t + DAY) - px(t), px(t + 13 * HOUR + 1_800_000) - px(t), px(t + DAY) - px(t + 13 * HOUR + 1_800_000));
+                if x.is_finite() && y.is_finite() { o.push((d, x, y, ya, yb)) }
+            }
+            d += 1;
+        }
+        o
+    }).collect();
+    let sel = |lo: i64, hi: i64, yi: usize| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.0, -r.1, [r.2, r.3, r.4][yi])).filter(|r| r.2.is_finite()).collect()).collect() };
+    let per = |p: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { p.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let fm = |v: &[f64], p: &[Vec<(i64, f64, f64)>]| format!("{:+.4} · {}", mean(v), v.iter().zip(p).map(|(x, u)| format!("{x:+.3}({})", u.len())).collect::<Vec<_>>().join(" · "));
+    let dp = sel(0, d1, 0);
+    let dv = per(&dp);
+    let dm = mean(&dv);
+    let mut md = format!("# 주말 → 월요일 되돌림 결과 원표 (사전등록 docs/prereg/weekend_to_monday_20261213.md)\n\n값은 −IC(+ = 되돌림) · 괄호 = 주 수\n\n## 설계 (~ 2026-08-22)\n\n묶음 {}\n\n", fm(&dv, &dp));
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let cp = sel(d1, i64::MAX, 0);
+        let (e, p, se, pv, h1, h2, n) = day_pool(&cp, 0x3e9_2026_1213);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ · {n}주)\n\n| 묶음 −IC | 단측 p | se | 검정력 설계 | 종목별 | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(dm / se - 1.2816) * 100.0, pv.iter().map(|x| format!("{x:+.3}")).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    for (lab, yi) in [("월 00:00 → 13:30 UTC(개장 전)", 1), ("월 13:30 → 화 00:00(개장 뒤)", 2)] {
+        let (p0, p1) = (sel(0, d1, yi), sel(d1, i64::MAX, yi));
+        writeln!(md, "| {lab} | {} | {} |", fm(&per(&p0), &p0), fm(&per(&p1), &p1)).unwrap();
+    }
+    md += "\n| 매매(월 00:00 · sign(−x) · 24h · bp/거래) | 설계 비용 전 · 엄격 · 후보 · 체결/건 | 확인 |\n|---|---|---|\n";
+    for (k, m) in ms.iter().enumerate() {
+        let run = |lo: i64, hi: i64| -> String {
+            let (mut g, mut c) = (vec![], vec![]);
+            for r in rows[k].iter().filter(|r| r.0 >= lo && r.0 < hi) {
+                let t = r.0 * DAY;
+                let (Some(i0), Some(i1)) = (m.at(t), m.at(t + DAY)) else { continue };
+                let s = -r.1.signum(); let p0 = m.c[i0];
+                g.push(s * (m.c[i1] / p0 - 1.0) * 1e4);
+                if (i0 + 1..=i0 + 30).any(|j| m.real[j] && if s > 0.0 { m.l[j] < p0 } else { m.h[j] > p0 }) {
+                    let x = m.c[i1];
+                    let mk = (i1 + 1..=i1 + 5).any(|j| m.real[j] && if s > 0.0 { m.h[j] > x } else { m.l[j] < x });
+                    c.push(s * ((if mk { x } else { m.c[i1 + 5] }) / p0 - 1.0) * 1e4 - if mk { 0.0 } else { 5.0 });
+                }
+            }
+            format!("{:+.1} · {:+.1} · {:+.1} · {}/{}", mean(&g), mean(&g) - 10.0, mean(&c), c.len(), g.len())
+        };
+        writeln!(md, "| {} | {} | {} |", &SYMS[k][..SYMS[k].len() - 4], run(0, d1), run(d1, i64::MAX)).unwrap();
+    }
+    std::fs::write(format!("{}/wkmon.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
