@@ -4385,7 +4385,7 @@ pub fn run_etfrel(a: &[String]) {
 }
 
 /// 주말 4h 되돌림 (docs/prereg/weekend_reversal_4h_20261213.md)
-///   rtresearch wkrev <m1t 폴더> <출력 폴더>
+///   rtresearch wkrev <m1t 폴더> <출력 폴더> [전진 끝 YYYY-MM-DD]
 pub fn run_wkrev(a: &[String]) {
     const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
     const DAY: i64 = 86_400_000;
@@ -4411,6 +4411,14 @@ pub fn run_wkrev(a: &[String]) {
         }).collect()
     };
     let ic = |p: &[Vec<(i64, f64, f64)>]| -> (f64, String) { let v: Vec<(f64, bool)> = p.iter().map(|u| (spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()), u.len() >= 500)).collect(); let el: Vec<f64> = v.iter().filter(|x| x.1).map(|x| x.0).collect(); (el.iter().sum::<f64>() / el.len().max(1) as f64, v.iter().zip(p).map(|(x, u)| if x.1 { format!("{:+.4}", x.0) } else { format!("({:+.3} · {}행)", x.0, u.len()) }).collect::<Vec<_>>().join(" · ")) };
+    // 선택 a[2] = 끝 YYYY-MM-DD → 전진 판정(τ 2026-12-07 ~ · τ+4h ≤ 끝 · 날 재표집 day_pool · 판정 줄만)
+    if let Some(x) = a.get(2) {
+        let w: Vec<i64> = x.split('-').map(|v| v.parse().unwrap()).collect();
+        let (f0, f1) = (rtbase::days_from_civil(2026, 12, 7) * DAY, rtbase::days_from_civil(w[0], w[1], w[2]) * DAY - 4 * HOUR);
+        let (e, p, se, per, h1, h2, n) = day_pool(&build(4, true, f0, f1), 0x3e8_2026_1213);
+        println!("# 주말 4h 되돌림 전진 (τ 2026-12-07 ~ · 끝 {x})\n\n묶음 −IC {e:+.4} · 단측 p {p:.4} · se {se:.4} · 종목 {} · 앞 반 {h1:+.4} · 뒤 반 {h2:+.4} · 날 {n}", per.iter().map(|v| format!("{v:+.4}")).collect::<Vec<_>>().join(" · "));
+        return;
+    }
     let (dm, ds) = ic(&build(4, true, 0, d1));
     let mut md = format!("# 주말 4h 되돌림 결과 원표 (사전등록 docs/prereg/weekend_reversal_4h_20261213.md)\n\n값은 −IC(+ = 되돌림)\n\n## 설계 (~ 2026-08-22)\n\n묶음 {dm:+.4} · ETH·BTC·SOXL·QQQ·SPY {ds}\n\n");
     if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
@@ -4427,6 +4435,35 @@ pub fn run_wkrev(a: &[String]) {
     md += "\n| 크기(주말 · 4시간마다 · 비용 전 bp/거래) | 설계 | 확인 |\n|---|---|---|\n";
     let sz = |lo: i64, hi: i64| -> String { build(4, true, lo, hi).iter().map(|u| { let v: Vec<f64> = u.iter().map(|r| r.1.signum() * r.2 * 1e4).collect(); format!("{:+.1}", v.iter().sum::<f64>() / v.len().max(1) as f64) }).collect::<Vec<_>>().join(" · ") };
     writeln!(md, "| 전 τ 평균(겹침 포함 · 종목별) | {} | {} |", sz(0, d1), sz(d1, END)).unwrap();
+    // 결과 본 뒤 더함(보조 · 판정 무관): ① 간격 대조 — x 끝을 τ−g 로 당겨 공유 끝점(호가 튐) 몫 확인 ② 매매 두 등급
+    md += "\n## 결과 본 뒤 더한 보조 (판정 무관)\n\n| 간격 대조: x = P(τ−g)/P(τ−4h) · 주말 −IC | 설계 | 확인 |\n|---|---|---|\n";
+    for g in [5i64, 30] {
+        let gb = |lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { ms.iter().enumerate().map(|(k, m)| { let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i].ln(), _ => f64::NAN }; let mut o = vec![]; let mut t = crate::zzentry::t0_of(SYMS[k]).max(lo).div_euclid(HOUR) * HOUR; while t + 4 * HOUR <= END && t < hi { if ok_wk(t, 4) { let (x, y) = (px(t - g * 60_000) - px(t - 4 * HOUR), px(t + 4 * HOUR) - px(t)); if x.is_finite() && y.is_finite() { o.push((t.div_euclid(DAY), -x, y)) } } t += HOUR; } o }).collect() };
+        writeln!(md, "| g = {g}분 | {} | {} |", { let (m, s) = ic(&gb(0, d1)); format!("{m:+.4} · {s}") }, { let (m, s) = ic(&gb(d1, END)); format!("{m:+.4} · {s}") }).unwrap();
+    }
+    md += "\n| 매매(주말 4시간마다 · sign(−x) · 4h 보유 · bp/거래) | 설계 비용 전 · 엄격(10bp) · 후보 · 건 | 확인 |\n|---|---|---|\n";
+    for (k, m) in ms.iter().enumerate() {
+        let run = |lo: i64, hi: i64| -> String {
+            let (mut g, mut c) = (vec![], vec![]);
+            let mut t = crate::zzentry::t0_of(SYMS[k]).max(lo).div_euclid(4 * HOUR) * 4 * HOUR;
+            while t + 4 * HOUR + 10 * 60_000 <= END && t < hi {
+                if ok_wk(t, 4) { if let (Some(i0), Some(ia), Some(i1)) = (m.at(t), m.at(t - 4 * HOUR), m.at(t + 4 * HOUR)) { if m.real[i0] && m.real[ia] {
+                    let s = -(m.c[i0] / m.c[ia]).ln().signum();
+                    let p0 = m.c[i0];
+                    g.push(s * (m.c[i1] / p0 - 1.0) * 1e4);
+                    if (i0 + 1..=i0 + 30).any(|j| m.real[j] && if s > 0.0 { m.l[j] < p0 } else { m.h[j] > p0 }) {
+                        let x = m.c[i1];
+                        let mk = (i1 + 1..=i1 + 5).any(|j| m.real[j] && if s > 0.0 { m.h[j] > x } else { m.l[j] < x });
+                        c.push(s * ((if mk { x } else { m.c[i1 + 5] }) / p0 - 1.0) * 1e4 - if mk { 0.0 } else { 5.0 });
+                    }
+                } } }
+                t += 4 * HOUR;
+            }
+            let mn = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+            format!("{:+.2} · {:+.2} · {:+.2} · {}/{}", mn(&g), mn(&g) - 10.0, mn(&c), c.len(), g.len())
+        };
+        writeln!(md, "| {} | {} | {} |", &SYMS[k][..SYMS[k].len() - 4], run(0, d1), run(d1, END)).unwrap();
+    }
     std::fs::write(format!("{}/wkrev.md", a[1]), &md).unwrap();
     println!("{md}");
 }
