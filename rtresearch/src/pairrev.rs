@@ -2872,6 +2872,68 @@ pub fn run_bdcomb(a: &[String]) {
     println!("{md}");
 }
 
+/// 현물 − 선물 테이커 매수 비중 → 다음 60분 (docs/prereg/spot_perp_aggression_20261213.md)
+///   rtresearch spotagg <m1t> <선물 kl 폴더> <현물 kl 폴더> <출력 폴더>
+pub fn run_spotagg(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let load = |dir: &str| -> BTreeMap<i64, (f64, f64)> {
+        let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+        for f in crate::mfex::files(dir, ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 11 { return }
+                let (Ok(mut t), Ok(q), Ok(b)) = (v[0].parse::<i64>(), v[7].parse::<f64>(), v[10].parse::<f64>()) else { return };
+                if t > 100_000_000_000_000 { t /= 1000 }
+                m.insert(t, (q, b));
+            });
+        }
+        m
+    };
+    let share = |m: &BTreeMap<i64, (f64, f64)>, tau: i64| -> f64 { let (mut q, mut b, mut n) = (0.0, 0.0, 0); for (_, v) in m.range(tau - 60 * MINUTE..tau) { q += v.0; b += v.1; n += 1 } if n >= 50 && q > 0.0 { b / q } else { f64::NAN } };
+    // 행 = (τ, 날, x, z, y60, y240, s_spot, s_perp)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64, f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let (pm, sm) = (load(&format!("{}/{s}", a[1])), load(&format!("{}/{s}", a[2])));
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 240 * MINUTE <= END {
+            let (ss, sp) = (share(&sm, tau), share(&pm, tau));
+            let (z, y) = (lp(tau) - lp(tau - 60 * MINUTE), lp(tau + 60 * MINUTE) - lp(tau));
+            if ss.is_finite() && sp.is_finite() && z.is_finite() && y.is_finite() { o.push((tau, tau.div_euclid(86_400_000), ss - sp, z, y, lp(tau + 240 * MINUTE) - lp(tau), ss, sp)) }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 현물 분 {} · 선물 분 {} · 행 {}", sm.len(), pm.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64, f64, f64);
+    let part = |lo: i64, hi: i64, xf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && yf(r).is_finite()).map(|r| (r.1, xf(r), r.3, yf(r))).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> f64 { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).sum::<f64>() / v.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect::<Vec<_>>())).sum::<f64>() / 2.0 };
+    let x = |r: &R| r.2; let xs = |r: &R| r.6; let xp = |r: &R| r.7; let y60 = |r: &R| r.4; let y240 = |r: &R| r.5;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let dz = part(0, d1, &x, &y60);
+    let dper: Vec<f64> = dz.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect();
+    let des = (dper[0] + dper[1]) / 2.0;
+    let mut md = format!("# 현물 − 선물 테이커 매수 비중 → 다음 60분 결과 원표 (사전등록 docs/prereg/spot_perp_aggression_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(x, y60 | r60 과거) · 행 {} · {}\n\n묶음 {des:+.4} · ETH · BTC {}\n\n", dz[0].len(), dz[1].len(), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x5a91_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&part(d1, END, &x, &y60), &[0, 1], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · ETH·BTC 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, END)).unwrap();
+    writeln!(md, "| 4시간 편 IC | {:+.4} | {:+.4} |", el(&part(0, d1, &x, &y240)), el(&part(d1, END, &x, &y240))).unwrap();
+    writeln!(md, "| 현물 비중 단독 편 IC | {:+.4} | {:+.4} |", el(&part(0, d1, &xs, &y60)), el(&part(d1, END, &xs, &y60))).unwrap();
+    writeln!(md, "| 선물 비중 단독 편 IC | {:+.4} | {:+.4} |", el(&part(0, d1, &xp, &y60)), el(&part(d1, END, &xp, &y60))).unwrap();
+    std::fs::write(format!("{}/spotagg.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
