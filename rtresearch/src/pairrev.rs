@@ -1110,8 +1110,10 @@ pub fn run_bdstamp(a: &[String]) {
     const MINUTE: i64 = 60_000;
     let from = rtbase::days_from_civil(2026, 8, 23) * 86_400_000;
     let mut md = String::from("# bookDepth 시각표 누수 점검 원표 (사전등록 docs/prereg/bookdepth_timestamp_audit_20261213.md)\n\n| 종목 | 스냅숏 | k=−3 | −2 | −1 | 0 | +1 | +2 | +3 | 가장 가까운 k 비율(−3..+3) |\n|---|---|---|---|---|---|---|---|---|---|\n");
-    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
-        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+    // 선택 a[2] = 쉼표 종목 목록(USDC 는 같은 코인 USDT 가격으로 대조 · 출력 bdstamp_usdc.md)
+    let syms: Vec<String> = a.get(2).map_or(["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"].map(String::from).to_vec(), |x| x.split(',').map(String::from).collect());
+    for s in &syms {
+        let m = M::load(&format!("{}/m1t_{}.txt", a[0], s.replace("USDC", "USDT")));
         let mut snap: BTreeMap<i64, [f64; 4]> = BTreeMap::new(); // [매수 명목, 매수 수량, 매도 명목, 매도 수량] ±0.2%
         for f in crate::mfex::files(&format!("{}/{s}", a[1]), ".zip") {
             crate::mfex::zip_lines(&f, |l| {
@@ -1139,7 +1141,7 @@ pub fn run_bdstamp(a: &[String]) {
         writeln!(md, "| {s} | {n} | {} | {} |", meds.join(" | "), best.iter().map(|b| format!("{:.0}%", *b as f64 * 100.0 / n.max(1) as f64)).collect::<Vec<_>>().join(" ")).unwrap();
     }
     md += "\n값 = |ln 내재중간가 − ln P_k| 중앙값(bp) · P_k = (스냅숏 분 시작 + k분)에 끝나는 1분봉 종가 · 실제 봉만\n";
-    std::fs::write(format!("{}/bdstamp.md", a[0]), &md).unwrap();
+    std::fs::write(format!("{}/bdstamp{}.md", a[0], if a.len() > 2 { "_usdc" } else { "" }), &md).unwrap();
     println!("{md}");
 }
 
