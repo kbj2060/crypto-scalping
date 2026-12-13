@@ -3000,6 +3000,55 @@ pub fn run_qbasis(a: &[String]) {
     println!("{md}");
 }
 
+/// 가격 가속도 → 다음 24h (docs/prereg/price_acceleration_20261213.md)
+///   rtresearch accel <m1t 폴더> <출력 폴더>
+pub fn run_accel(a: &[String]) {
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, x, z, y24, y4, x7, z7, y7)
+    type R = (i64, i64, f64, f64, f64, f64, f64, f64, f64);
+    let mut rows: Vec<Vec<R>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        let mut tau = (d0.max(m.t0) / HOUR + 1) * HOUR;
+        while tau + 24 * HOUR <= END {
+            let (p0, pa, pb) = (lp(tau), lp(tau - 24 * HOUR), lp(tau - 48 * HOUR));
+            let (ra, rb) = (p0 - pa, pa - pb);
+            let y = lp(tau + 24 * HOUR) - p0;
+            if ra.is_finite() && rb.is_finite() && y.is_finite() {
+                let (a7, b7) = (p0 - lp(tau - 168 * HOUR), lp(tau - 168 * HOUR) - lp(tau - 336 * HOUR));
+                let y7 = if tau + 168 * HOUR <= END { lp(tau + 168 * HOUR) - p0 } else { f64::NAN };
+                o.push((tau, tau.div_euclid(86_400_000), ra - rb, ra + rb, y, lp(tau + 4 * HOUR) - p0, a7 - b7, a7 + b7, y7));
+            }
+            tau += HOUR;
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    let part = |lo: i64, hi: i64, f: &dyn Fn(&R) -> (f64, f64, f64)| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| { let (x, z, y) = f(r); (r.1, x, z, y) }).filter(|q| q.1.is_finite() && q.2.is_finite() && q.3.is_finite()).collect::<Vec<_>>())).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let raw = |lo: i64, hi: i64| -> f64 { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.4)).collect::<Vec<_>>())).sum::<f64>() / 5.0 };
+    let m24 = |r: &R| (r.2, r.3, r.4); let m4 = |r: &R| (r.2, r.3, r.5); let m7 = |r: &R| (r.6, r.7, r.8);
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let (des, dper) = pt(&part(0, d1, &m24));
+    let mut md = format!("# 가격 가속도 → 다음 24h 결과 원표 (사전등록 docs/prereg/price_acceleration_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(r24 최근 − r24 그 전, y24 | r48)\n\n묶음 {des:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xacce_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&part(d1, END, &m24), &[0, 1, 2, 3, 4], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH·BTC·SOXL·QQQ·SPY | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 5종목 평균)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 4h 편 IC | {:+.4} | {:+.4} |", pt(&part(0, d1, &m4)).0, pt(&part(d1, END, &m4)).0).unwrap();
+    writeln!(md, "| 24h 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, END)).unwrap();
+    let (s7, p7) = pt(&part(0, d1, &m7));
+    writeln!(md, "| 7일 판(겹침 · 점추정) | {:+.4} ({}) | {:+.4} |", s7, fm(&p7), pt(&part(d1, END, &m7)).0).unwrap();
+    std::fs::write(format!("{}/accel.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
