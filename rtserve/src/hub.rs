@@ -549,13 +549,16 @@ pub fn api_tilt(cfg: &Config, live: &Live, req: &Req) -> Resp {
 /// {"t": 봉 시작 ms, "dimb1", "dimb2", "dimb5"} · 없으면 {"t": null}. 화면 지표 «호가 ±1~5% 깊이»(rtui ovl.rs sg_rows · 12-14 연구 S 등급).
 pub fn api_bookdepth(cfg: &Config, _req: &Req) -> Resp {
     let db = cfg.live_dir().join("bookdepth/ethusdt.sqlite");
-    let row = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| {
-        c.query_row("SELECT t, dimb1, dimb2, dimb5 FROM bars WHERE dimb1 IS NOT NULL AND dimb5 IS NOT NULL ORDER BY t DESC LIMIT 1", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?)))
-    });
     let r4 = |x: f64| f(py::round_nd(x, 4));
-    Resp::json(&match row {
-        Ok((t, a, b, c)) => json!({"t": t, "dimb1": r4(a), "dimb2": r4(b), "dimb5": r4(c)}),
-        Err(_) => json!({"t": V::Null}),
+    // 지난 288봉(24h · 오래된 것부터) -- 마지막 행 = 지금 값 · rtui 차트 이름표(뒤집힌 봉)
+    let rows = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| {
+        let mut st = c.prepare("SELECT t, dimb1, dimb2, dimb5 FROM bars WHERE dimb1 IS NOT NULL AND dimb5 IS NOT NULL ORDER BY t DESC LIMIT 288")?;
+        let v = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(v)
+    });
+    Resp::json(&match rows.as_deref() {
+        Ok([(t, a, b, c), ..]) => json!({"t": t, "dimb1": r4(*a), "dimb2": r4(*b), "dimb5": r4(*c), "hist": rows.as_ref().unwrap().iter().rev().map(|(t, a, _, c)| json!([t, r4(*a), r4(*c)])).collect::<Vec<_>>()}),
+        _ => json!({"t": V::Null}),
     })
 }
 
