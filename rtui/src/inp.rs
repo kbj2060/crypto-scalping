@@ -587,6 +587,10 @@ const TRAD: [&[&str]; 3] = [&["ema5", "ema20", "vwma", "smma21", "smma50"], &["b
 const RULE: [&[&str]; 2] = [&["ob", "fvg", "sw1h", "sw30m"], &["orb", "cci", "rsi2", "rdiv"]];
 /// 12-14 연구 S 등급(예측 통과 · 우연 검증 통과 -- 매매 근거 아님)
 const RES: [&[&str]; 1] = [&["wkrev", "bd5", "btcob"]];
+/// 12-14 사용자 «기존에 있던 것들을 연구 통과로 옮겨»: 규칙 지표 중 그 자산에서 엄격 통과한 칩 → 연구 통과 둘째 줄(RULE 에서 빠짐).
+///   RSI2 = 기본값 5종목 4h MFE 엄격(docs/experiments/rsi2_mfe_confirm_20261209.md) · SOXL 뉴욕 짧은 범위·30m 스윙·FVG · SPY FVG = 12-08 자산별 튜닝 엄격 칸
+///   (chart_indicators_tuned_per_asset_20261208.md · ETH 오더블록 5m 은 12-09 ETF 이후 재검정에서 후보로 내려가 안 옮김).
+fn res_moved(asset: &str) -> &'static [&'static str] { match asset { "soxl" => &["rsi2", "orb", "sw30m", "fvg"], "spy" => &["rsi2", "fvg"], _ => &["rsi2"] } }
 /// 칩 오른쪽 값 조절 칸 폭 · 값 칸(−·글·+) 폭
 const GW: f64 = 24.0;
 const FW: [f64; 3] = [24.0, 58.0, 24.0];
@@ -602,7 +606,7 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     let nm = |c: &Chip| crate::ovl::chip_name(&s.active, c.1, c.2); // 12-08 자산별 길이·tf · 미통과 꼬리(ETH = c.2 그대로)
     let chip_w = |c: &Chip| m(&nm(c), 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 } + if tune_of(c.1).is_some() { GW } else { 0.0 };
     let rw = |r: &[&str]| r.iter().map(|k| chip_w(chip(k))).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
-    let heads = [("전통 지표", "누르면 켜고 끄기 · 오른쪽 조절 칸 = 값 바꾸기"), ("규칙 지표", "자산별 튜닝값 고정"), ("연구 통과", "예측 검정·우연 검증 통과 · 판에 한 줄 · 매매 근거 아님")];
+    let heads = [("전통 지표", "누르면 켜고 끄기 · 오른쪽 조절 칸 = 값 바꾸기"), ("규칙 지표", "자산별 튜닝값 고정"), ("연구 통과", "엄격 검정 통과 · 표시용 · 매매 근거 아님")];
     let head_w = |h: &(&str, &str)| m(h.0, 11.0, 700, false) + 8.0 + m(h.1, 11.0, 400, false);
     // 값 칸(열린 칩 하나): 제목 줄 + 칸 줄(이름 · − 값 + · 튜닝값)
     let ed = s.edit.and_then(|k| tune_of(k).map(|t| (k, t.2, crate::ovl::vals(&base, k))));
@@ -618,14 +622,18 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     let foot: Vec<(&str, &str)> = [(pr.nt.iter().any(|k| !mfe(k)), ("*", "= 시험 미통과(검정 문턱을 못 넘었지만 튜닝값으로 표시)")),
                                    (pr.nt.iter().any(mfe), (crate::ovl::MFE_MARK, "= 수익 bp 시험은 미통과 · 4시간 최대 이익(MFE) 기준 5종목 견고 · 전진 기록으로 검증 중"))]
         .into_iter().filter(|q| q.0).map(|q| q.1).collect();
-    let pw = 24.0 + TRAD.iter().chain(RULE.iter()).chain(RES.iter()).map(|r| rw(r)).chain(heads.iter().map(head_w)).chain(foot.iter().map(head_w)).fold(ew, f64::max);
-    let ph = 12.0 + (14.0 + 8.0) + TRAD.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 2.0 * (4.0 + 1.0 + 12.0 + (14.0 + 8.0)) + (RULE.len() + RES.len()) as f64 * 34.0 - 8.0
+    let mv = res_moved(&s.active);
+    let trad: Vec<Vec<&str>> = TRAD.iter().map(|r| r.to_vec()).collect();
+    let rule: Vec<Vec<&str>> = RULE.iter().map(|r| r.iter().copied().filter(|k| !mv.contains(k)).collect::<Vec<_>>()).filter(|r| !r.is_empty()).collect();
+    let res: Vec<Vec<&str>> = vec![RES[0].to_vec(), mv.to_vec()];
+    let pw = 24.0 + trad.iter().chain(rule.iter()).chain(res.iter()).map(|r| rw(r)).chain(heads.iter().map(head_w)).chain(foot.iter().map(head_w)).fold(ew, f64::max);
+    let ph = 12.0 + (14.0 + 8.0) + trad.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 2.0 * (4.0 + 1.0 + 12.0 + (14.0 + 8.0)) + (rule.len() + res.len()) as f64 * 34.0 - 8.0
         + if foot.is_empty() { 0.0 } else { 8.0 + 18.0 * foot.len() as f64 - 4.0 } + 12.0;
     let px = (right - pw).max(8.0);
     bx(pv, px, py, pw, ph, Col::Rgb(0x23, 0x28, 0x31), 1.0, 12.0);
     ol(pv, px, py, pw, ph, Col::Line, 1.0, 12.0);
     let mut cy = py + 12.0;
-    for (sec, rows) in [TRAD.as_slice(), RULE.as_slice(), RES.as_slice()].into_iter().enumerate() {
+    for (sec, rows) in [&trad, &rule, &res].into_iter().enumerate() {
         if sec >= 1 { bx(pv, px + 12.0, cy + 4.0, pw - 24.0, 1.0, Col::Line, 1.0, 0.0); cy += 4.0 + 1.0 + 12.0; } // 칸막이(위 줄 아래 12 · 선 · 12)
         let h = heads[sec];
         txt(pv, px + 12.0, cy, h.0, 11.0, 700, Col::Text, 1.0);
