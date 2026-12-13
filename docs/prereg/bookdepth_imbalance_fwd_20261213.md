@@ -24,3 +24,11 @@
 - 판정 달력: `bdimb_fwd1`(2027-03-07) · `bdimb_fwd2`(2027-06-07).
 
 fresh_forward_bar_by_bar=true · trade_ledgers_used_as_input=false · future_rows_used_for_entry=false
+
+## 덧붙임 (2026-12-13 · 동결 · 전진 자료 안 봄): 60분 지평 판정
+- 근거: `docs/experiments/bookdepth_imbalance_short_horizon_20261213.md`(설계 h* = 60분, 확인 IC +0.048 p .001).
+- 규칙: `rtresearch bdshort-fwd <m1t> <옛 parquet 폴더> <bd 폴더> <끝 날짜>`. 판정 바이너리 md5 d9d937dc 이고, **주 판정 표 한 줄**만 본다.
+  - 15분 격자 · 스냅숏 ≤ τ−60초(10분 안) · y = 60분 수익 · ETH·BTC 묶음 Spearman · 날 블록 단측.
+  - 출력 표 머리의 «08-23 ~ 12-06» 은 이름일 뿐이고, 실제 창은 2026-12-07 부터다.
+- 중간(2027-03-07): IC ≤ 0 이면 기각. 최종(2027-06-07): IC > 0 이고 p < .10 이면 통과.
+- 4h 판정과는 따로 판정한다. 두 판정은 같은 재료라 독립이 아니므로, 둘 다 통과해야 «재료 통과»로 적는다.

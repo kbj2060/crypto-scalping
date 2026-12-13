@@ -851,12 +851,22 @@ pub fn run_vaconf(a: &[String]) {
 
 /// 호가 ±5% 불균형 → 5~60분 (docs/prereg/bookdepth_imbalance_short_horizon_20261213.md)
 ///   rtresearch bdshort <m1t 폴더> <옛 parquet 폴더> <새 zip 폴더>
-pub fn run_bdshort(a: &[String]) {
+pub fn run_bdshort(a: &[String]) { bdshort(a, None) }
+
+/// 전진 판정(docs/prereg/bookdepth_imbalance_fwd_20261213.md 덧붙임) -- 확인 구간 = 2026-12-07 ~ 끝 · h = 60분 고정 · 주 표만 본다
+///   rtresearch bdshort-fwd <m1t> <옛 parquet> <새 zip> <끝 YYYY-MM-DD(배타)>
+pub fn run_bdshort_fwd(a: &[String]) {
+    let w: Vec<i64> = a[3].split('-').map(|x| x.parse().unwrap()).collect();
+    bdshort(a, Some((rtbase::days_from_civil(2026, 12, 7) * 86_400_000, rtbase::days_from_civil(w[0], w[1], w[2]) * 86_400_000)))
+}
+
+fn bdshort(a: &[String], fwd: Option<(i64, i64)>) {
     const SYMS: [&str; 2] = ["ETHUSDT", "BTCUSDT"];
     const HS: [i64; 4] = [5, 15, 30, 60];
     const MINUTE: i64 = 60_000;
     let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
-    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let (d0, d1) = (d(2024, 7, 23), fwd.map_or(d(2026, 8, 23), |f| f.0));
+    let end = fwd.map_or(END, |f| f.1);
     // 행 = (τ, 날, imb, 직전 60분 수익, [y5, y15, y30, y60])
     let mut rows: Vec<Vec<(i64, i64, f64, f64, [f64; 4])>> = vec![];
     for s in SYMS {
@@ -880,7 +890,7 @@ pub fn run_bdshort(a: &[String]) {
         let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
         let mut o = vec![];
         let mut tau = d0;
-        while tau + 60 * MINUTE <= END {
+        while tau + 60 * MINUTE <= end {
             let k = ts.partition_point(|x| x.0 <= tau - MINUTE);
             if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE {
                 let p0 = px(tau);
@@ -896,23 +906,24 @@ pub fn run_bdshort(a: &[String]) {
     let ic1 = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
     let mut md = String::from("# 호가 ±5% 불균형 → 5~60분 결과 원표 (사전등록 docs/prereg/bookdepth_imbalance_short_horizon_20261213.md)\n\n## 설계 (2024-07-23 ~ 2026-08-22) — 점 IC\n\n| 지평 | 묶음 | ETH | BTC | 2024H2 | 2025 | 2026~08 |\n|---|---|---|---|---|---|---|\n");
     let (mut best, mut hq) = (f64::MIN, 0);
-    for (q, h) in HS.iter().enumerate() {
+    for (q, h) in HS.iter().enumerate().filter(|_| fwd.is_none()) {
         let s = ser(d0, d1, q);
         let per: Vec<f64> = s.iter().map(|u| ic1(u)).collect();
         let e = (per[0] + per[1]) / 2.0;
         let yr = |lo, hi| { let v: Vec<f64> = ser(lo, hi, q).iter().map(|u| ic1(u)).collect(); (v[0] + v[1]) / 2.0 };
-        writeln!(md, "| {h}분 | {e:+.4} | {:+.4} | {:+.4} | {:+.4} | {:+.4} | {:+.4} |", per[0], per[1], yr(d0, d(2025, 1, 1)), yr(d(2025, 1, 1), d(2026, 1, 1)), yr(d(2026, 1, 1), d1)).unwrap();
+        writeln!(md, "| {h}분 | {e:+.4} | {:+.4} | {:+.4} | {:+.4} | {:+.4} | {:+.4} |", per.first().copied().unwrap_or(f64::NAN), per.get(1).copied().unwrap_or(f64::NAN), yr(d0, d(2025, 1, 1)), yr(d(2025, 1, 1), d(2026, 1, 1)), yr(d(2026, 1, 1), d1)).unwrap();
         if e > best { best = e; hq = q }
     }
+    if fwd.is_some() { (best, hq) = (0.0298, 3) } // 설계 h* = 60분 · 설계 IC 동결
     let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
     let mut rng = Rng(0xbd5_0f1e_2026_1213);
-    let conf = ser(d1, END, hq);
+    let conf = ser(d1, end, hq);
     let (e, p, se, per, _, h1, h2) = pool_ic(&conf, &[0, 1], 1.0, &mut rng);
-    writeln!(md, "\nh* = {}분 (설계 IC {best:+.4})\n\n## 주 판정 — 확인 (2026-08-23 ~ 12-06) h*\n\n| 묶음 IC | 단측 p | se | 검정력 설계IC · 절반 | ETH · BTC | 앞 반 · 뒤 반 | 행 |\n|---|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} | {} · {} |", HS[hq], phi(best / se - 1.2816) * 100.0, phi(best / 2.0 / se - 1.2816) * 100.0, per[0], per[1], conf[0].len(), conf[1].len()).unwrap();
+    writeln!(md, "\nh* = {}분 (설계 IC {best:+.4})\n\n## 주 판정 — 확인 (2026-08-23 ~ 12-06) h*\n\n| 묶음 IC | 단측 p | se | 검정력 설계IC · 절반 | ETH · BTC | 앞 반 · 뒤 반 | 행 |\n|---|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} | {} · {} |", HS[hq], phi(best / se - 1.2816) * 100.0, phi(best / 2.0 / se - 1.2816) * 100.0, per.first().copied().unwrap_or(f64::NAN), per.get(1).copied().unwrap_or(f64::NAN), conf[0].len(), conf[1].len()).unwrap();
     md += "\n## 보조 — 확인 구간 네 지평 (판정에 안 씀)\n\n| 지평 | 묶음 IC (p) | ETH · BTC |\n|---|---|---|\n";
     for (q, h) in HS.iter().enumerate() {
-        let (e, p, _, per, _, _, _) = pool_ic(&ser(d1, END, q), &[0, 1], 1.0, &mut rng);
-        writeln!(md, "| {h}분 | {e:+.4} ({p:.3}) | {:+.4} · {:+.4} |", per[0], per[1]).unwrap();
+        let (e, p, _, per, _, _, _) = pool_ic(&ser(d1, end, q), &[0, 1], 1.0, &mut rng);
+        writeln!(md, "| {h}분 | {e:+.4} ({p:.3}) | {:+.4} · {:+.4} |", per.first().copied().unwrap_or(f64::NAN), per.get(1).copied().unwrap_or(f64::NAN)).unwrap();
     }
     md += "\n## 사후(미리 지정) — 직전 60분 수익 통제 편 IC, 확인 구간 h*\n\n| 종목 | IC(x,y) | IC(x,r60) | IC(r60,y) | 편 IC |\n|---|---|---|---|---|\n";
     for (k, s) in SYMS.iter().enumerate() {
@@ -921,7 +932,7 @@ pub fn run_bdshort(a: &[String]) {
         let (xy, xz, zy) = (c(&|t| (t.0, t.2)), c(&|t| (t.0, t.1)), c(&|t| (t.1, t.2)));
         writeln!(md, "| {s} | {xy:+.4} | {xz:+.4} | {zy:+.4} | {:+.4} |", (xy - xz * zy) / ((1.0 - xz * xz) * (1.0 - zy * zy)).sqrt()).unwrap();
     }
-    std::fs::write(format!("{}/bdshort.md", a[0]), &md).unwrap();
+    if fwd.is_none() { std::fs::write(format!("{}/bdshort.md", a[0]), &md).unwrap() }
     println!("{md}");
 }
 
