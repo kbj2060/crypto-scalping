@@ -1,4 +1,5 @@
 //! 4시간 MFE «견고 6» 전진 장부 (docs/experiments/mfe_robust6_fwd_prereg_20261209.md)
+//!   FWD6_SET=shaky7 이면 «흔들림 7» 칸(docs/experiments/mfe_shaky7_fwd_prereg_20261213.md) -- 날짜·채점·잠금은 같다
 //!   fwd6 append <작업 폴더(m1l_*.txt · ev_*.txt)> <장부.tsv>  : 시작(12-07) 이후 240분 창이 다 찬 사건만 덧붙임 · 이미 쓴 사건이 사라지거나 방향이 바뀌면 경고
 //!   fwd6 status <장부.tsv>                                     : 칸×종목 건수·날짜만(결과 안 봄)
 //!   fwd6 look <장부.tsv> [--force]                             : 점검일 전이면 거부 · --force 는 <장부>.violations 에 기록 후 엶
@@ -16,6 +17,13 @@ const CELLS: [(&str, &str); 6] = [
     ("sw_l", "chart:sw_l"), ("sw_h", "chart:sw_h"), ("fvg", "chart:fvg"),
     ("zz3", "zz3:R3-5 1% 꼭지 돌파 ∩ CVD·OI → VWMA 반대편 청산"), ("zz4", "zz4:R4-4 다리 안 VWMA 지정가(체결 봉)"), ("fabio", "x:x_fabio 경매 레벨 + 1분 델타"),
 ];
+const CELLS7: [(&str, &str); 7] = [
+    ("rsi2", "chart:rsi2"), ("orb_s", "chart:orb_s"), ("cci", "zzind:CCI 1h n20 ±100"), ("d_rsi2", "chart:d_rsi2"), ("d_bb", "chart:d_bb"),
+    ("book5", "x:x_book5 호가 ±5% 불균형 분위 → 따르기"), ("chand", "old:chand60 샹들리에 22·3 뒤집힘"),
+];
+fn cells() -> (&'static str, &'static [(&'static str, &'static str)]) {
+    if std::env::var("FWD6_SET").is_ok_and(|s| s == "shaky7") { ("흔들림 7", &CELLS7) } else { ("견고 6", &CELLS) }
+}
 fn day0(y: i64, m: i64, d: i64) -> i64 { rtbase::days_from_civil(y, m, d) * DAY }
 fn start() -> i64 { day0(2026, 12, 7) }
 fn interim() -> i64 { day0(2027, 3, 7) }
@@ -35,9 +43,9 @@ fn read_ledger(path: &str) -> Vec<Row> {
 fn append(dir: &str, ledger: &str) {
     let old = read_ledger(ledger);
     let have: HashMap<(String, String, i64), f64> = old.iter().map(|r| ((r.cell.clone(), r.sym.clone(), r.known), r.side)).collect();
-    let name: HashMap<&str, &str> = CELLS.iter().map(|&(a, b)| (b, a)).collect();
+    let name: HashMap<&str, &str> = cells().1.iter().map(|&(a, b)| (b, a)).collect();
     let m: HashMap<&str, Vec<[f64; 5]>> = SYMS.iter().filter(|s| std::path::Path::new(&format!("{dir}/m1l_{s}.txt")).exists()).map(|&s| (s, load_m1(&format!("{dir}/m1l_{s}.txt")))).collect();
-    // 이번 실행이 만든 사건(시작 이후 · 여섯 칸)
+    // 이번 실행이 만든 사건(시작 이후 · 고른 칸 묶음)
     let mut cur: BTreeMap<(String, String, i64), (f64, f64)> = BTreeMap::new();
     let mut evs: Vec<String> = std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("ev_") && f.ends_with(".txt"))).collect();
     evs.sort();
@@ -80,9 +88,9 @@ fn status(ledger: &str) {
     let mut n: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for r in &rows { *n.entry((r.cell.as_str(), r.sym.as_str())).or_default() += 1 }
     let days: BTreeSet<i64> = rows.iter().map(|r| r.known / DAY).collect();
-    let mut s = format!("견고 6 전진 장부 · 사건 {} · 날 {} · 첫 {} · 끝 {}\n| 칸 | {} |\n|---|---|---|---|---|---|\n", rows.len(), days.len(),
+    let mut s = format!("{} 전진 장부 · 사건 {} · 날 {} · 첫 {} · 끝 {}\n| 칸 | {} |\n|---|---|---|---|---|---|\n", cells().0, rows.len(), days.len(),
         days.first().map_or("—".into(), |d| rtbase::date_ymd(*d)), days.last().map_or("—".into(), |d| rtbase::date_ymd(*d)), SYMS.map(|s| &s[..s.len() - 4]).join(" | "));
-    for (c, _) in CELLS { writeln!(s, "| {c} | {} |", SYMS.map(|sy| n.get(&(c, sy)).copied().unwrap_or(0).to_string()).join(" | ")).unwrap() }
+    for &(c, _) in cells().1 { writeln!(s, "| {c} | {} |", SYMS.map(|sy| n.get(&(c, sy)).copied().unwrap_or(0).to_string()).join(" | ")).unwrap() }
     writeln!(s, "중간 점검 2027-03-07 · 최종 2027-06-05 (UTC) · 결과는 `fwd6 look` 으로만, 점검일 전에는 열지 않는다").unwrap();
     print!("{s}");
 }
