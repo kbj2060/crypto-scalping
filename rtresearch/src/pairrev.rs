@@ -3569,6 +3569,52 @@ pub fn run_bd24u(a: &[String]) {
     println!("{md}");
 }
 
+/// 주식 본장 → 그날 밤 코인 (docs/prereg/stock_session_to_crypto_night_20261213.md)
+///   rtresearch s2c <m1t> <etfd2> <출력 폴더>
+pub fn run_s2c(a: &[String]) {
+    let rd = |s: &str| -> Vec<(i64, f64)> { std::fs::read_to_string(format!("{}/{s}.tsv", a[1])).unwrap().lines().map(|l| { let f: Vec<&str> = l.split('\t').collect(); let w: Vec<i64> = f[0].split('-').map(|x| x.parse().unwrap()).collect(); (rtbase::days_from_civil(w[0], w[1], w[2]), (f[2].parse::<f64>().unwrap() / f[1].parse::<f64>().unwrap()).ln()) }).collect() };
+    let (lo, hi) = (rtbase::days_from_civil(2024, 7, 23), rtbase::days_from_civil(2026, 12, 7));
+    let (q, sp) = (rd("QQQ"), rd("SPY"));
+    let spm: BTreeMap<i64, f64> = sp.iter().copied().collect();
+    // 행 = (날, x QQQ, x SPY, z, y, 금요일?)
+    let mut rows: Vec<Vec<(i64, f64, f64, f64, f64, bool)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        for w in q.windows(2) {
+            let (d, d2) = (w[0].0, w[1].0);
+            if d < lo || d2 > hi { continue }
+            let (p0, p1, p2) = (lp(crate::optfree::et_ms(d, 9, 30)), lp(crate::optfree::et_ms(d, 16, 0)), lp(crate::optfree::et_ms(d2, 9, 30)));
+            let (z, y) = (p1 - p0, p2 - p1);
+            if z.is_finite() && y.is_finite() { o.push((d, w[0].1, spm.get(&d).copied().unwrap_or(f64::NAN), z, y, d2 - d >= 3)) }
+        }
+        eprintln!("{s}: 날 {}", o.len());
+        rows.push(o);
+    }
+    type R = (i64, f64, f64, f64, f64, bool);
+    let ps = |xf: &dyn Fn(&R) -> f64, keep: &dyn Fn(&R) -> bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| partial_ser(&u.iter().filter(|r| keep(r) && xf(r).is_finite()).map(|r| (r.0, xf(r), r.3, r.4)).collect::<Vec<_>>())).collect() };
+    let raw = |xf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().map(|r| (r.0, xf(r), r.4)).collect()).collect() };
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let xq = |r: &R| r.1; let xs = |r: &R| r.2; let all = |_: &R| true;
+    let (e, p, se, per, h1, h2, n) = day_pool(&ps(&xq, &all), 0x52c_2026_1213);
+    let pass = p < 0.10 && per.iter().all(|x| *x > 0.0) && h1 > 0.0 && h2 > 0.0;
+    let mut md = format!("# 주식 본장 → 그날 밤 코인 결과 원표 (사전등록 docs/prereg/stock_session_to_crypto_night_20261213.md)\n\n## 주 판정 (2024-07-23 ~ 2026-12-04 · 날 {n}) → {}\n\n| 묶음 편 IC | 단측 p | se | 검정력(+.10) | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n\n## 보조 (판정에 안 씀)\n\n| 판 | 묶음 · ETH · BTC |\n|---|---|\n", if pass { "통과" } else { "불통과" }, phi(0.10 / se - 1.2816) * 100.0, fm(&per));
+    for (lab, v) in [("SPY 편 IC", day_pool(&ps(&xs, &all), 1).3), ("통제 없음(QQQ)", day_pool(&raw(&xq), 2).3), ("금요일 → 월요일만(QQQ 편)", day_pool(&ps(&xq, &|r: &R| r.5), 3).3)] {
+        writeln!(md, "| {lab} | {:+.4} · {} |", (v[0] + v[1]) / 2.0, fm(&v)).unwrap();
+    }
+    for (i, s) in ["ETH", "BTC"].iter().enumerate() {
+        let mut v: Vec<(f64, f64)> = rows[i].iter().map(|r| (r.1, r.4)).collect();
+        v.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let k = v.len() / 5;
+        let qs: Vec<String> = (0..5).map(|j| { let c = &v[j * k..if j == 4 { v.len() } else { (j + 1) * k }]; format!("{:+.1}", c.iter().map(|x| x.1).sum::<f64>() / c.len() as f64 * 1e4) }).collect();
+        writeln!(md, "| {s} QQQ 5분위 평균 밤 수익 bp | {} |", qs.join(" · ")).unwrap();
+    }
+    std::fs::write(format!("{}/s2c.md", a[2]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
