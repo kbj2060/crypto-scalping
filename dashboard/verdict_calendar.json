@@ -689,6 +689,24 @@
    "what": "묶음 −IC > 0 · 단측 p < .10 · 종목 3/5 이상 · 앞뒤 반 같은 부호면 전진 통과(표시용 화면 후보)",
    "how": "rtresearch wkrev <m1t 폴더> <출력> 2027-06-07",
    "doc": "docs/prereg/weekend_reversal_4h_fwd_20261213.md"
+  },
+  {
+   "id": "thinrev_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "title": "평일 얇은 거래(같은 시각 평균의 0.75 미만) 4h 되돌림(ETH·BTC) — 전진 3개월",
+   "what": "τ 2026-12-07~ · 묶음 −IC ≤ 0 이면 기각·종료",
+   "how": "m1t 갱신 후 rtresearch thinrev <m1t 폴더> <출력> 2027-03-07",
+   "doc": "docs/prereg/thin_volume_reversal_weekday_fwd_20261213.md"
+  },
+  {
+   "id": "thinrev_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "title": "평일 얇은 거래 4h 되돌림(ETH·BTC) — 전진 6개월",
+   "what": "묶음 −IC > 0 · 단측 p < .10 · 두 종목 > 0 이면 약한 통과 확정(표시용 보조)",
+   "how": "rtresearch thinrev <m1t 폴더> <출력> 2027-06-07",
+   "doc": "docs/prereg/thin_volume_reversal_weekday_fwd_20261213.md"
   }
  ]
 }

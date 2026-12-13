@@ -4533,7 +4533,7 @@ pub fn run_wkmon(a: &[String]) {
 }
 
 /// 평일 얇은 거래 4h 되돌림 (docs/prereg/thin_volume_reversal_weekday_20261213.md)
-///   rtresearch thinrev <m1t 폴더> <출력 폴더>
+///   rtresearch thinrev <m1t 폴더> <출력 폴더> [전진 끝 YYYY-MM-DD]
 pub fn run_thinrev(a: &[String]) {
     const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
     const DAY: i64 = 86_400_000;
@@ -4569,6 +4569,14 @@ pub fn run_thinrev(a: &[String]) {
     let sel = |lo: i64, hi: i64, we: bool, f: &dyn Fn(f64) -> bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.5 == we && f(r.4)).map(|r| (r.1, r.2, r.3)).collect()).collect() };
     let ic = |p: &[Vec<(i64, f64, f64)>]| -> (f64, String) { let v: Vec<(f64, bool)> = p.iter().map(|u| (spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()), u.len() >= 500)).collect(); let el: Vec<f64> = v.iter().filter(|x| x.1).map(|x| x.0).collect(); (el.iter().sum::<f64>() / el.len().max(1) as f64, v.iter().zip(p).map(|(x, u)| if x.1 { format!("{:+.4}", x.0) } else { format!("({:+.3} · {}행)", x.0, u.len()) }).collect::<Vec<_>>().join(" · ")) };
     let thin = |r: f64| r < 0.75; let thick = |r: f64| r > 1.33; let all = |_: f64| true;
+    // 선택 a[2] = 끝 YYYY-MM-DD → 전진 판정(τ 2026-12-07 ~ · τ+4h ≤ 끝 · ETH·BTC · day_pool · 판정 줄만)
+    if let Some(x) = a.get(2) {
+        let w: Vec<i64> = x.split('-').map(|v| v.parse().unwrap()).collect();
+        let (f0, f1) = (rtbase::days_from_civil(2026, 12, 7) * DAY, rtbase::days_from_civil(w[0], w[1], w[2]) * DAY - 4 * HOUR);
+        let (e, p, se, per, h1, h2, n) = day_pool(&sel(f0, f1, false, &thin)[..2], 0x7e2_2026_1213);
+        println!("# 평일 얇은 거래 4h 되돌림 전진 (τ 2026-12-07 ~ · 끝 {x} · ETH·BTC)\n\n묶음 −IC {e:+.4} · 단측 p {p:.4} · se {se:.4} · ETH {:+.4} · BTC {:+.4} · 앞 반 {h1:+.4} · 뒤 반 {h2:+.4} · 날 {n}", per[0], per[1]);
+        return;
+    }
     let (dm, ds) = ic(&sel(0, d1, false, &thin));
     let mut md = format!("# 평일 얇은 거래 4h 되돌림 결과 원표 (사전등록 docs/prereg/thin_volume_reversal_weekday_20261213.md)\n\n값은 −IC(+ = 되돌림)\n\n## 설계 (~ 2026-08-22) · 평일 얇음 비 < 0.75\n\n묶음 {dm:+.4} · ETH·BTC·SOXL·QQQ·SPY {ds}\n\n");
     if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
