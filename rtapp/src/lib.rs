@@ -377,10 +377,25 @@ pub fn run(shot: Option<String>, size: [f32; 2], tab: usize) -> eframe::Result {
     eframe::run_native("트레이딩룸", o, Box::new(move |cc| Ok(Box::new(new_app(cc, shot, tab)))))
 }
 
+/// 12-14 지지·저항 알림 상주 서비스 켜기(MainActivity.startAlerts → AlertService.java) -- 주소·머리는 이 빌드의 접속 설정(glue::Cfg) 그대로. 설정 없거나 실패면 조용히(앱은 그대로)
+#[cfg(target_os = "android")]
+fn alerts() {
+    let (Some(app), Some(c)) = (APP.get(), glue::Cfg::load()) else { return };
+    let hdr = c.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("; ");
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let act = unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let (a, h) = (env.new_string(&c.api)?, env.new_string(&hdr)?);
+        env.call_method(&act, jni::jni_str!("startAlerts"), jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[jni::JValue::Object(&a), jni::JValue::Object(&h)])?;
+        Ok(())
+    });
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let _ = APP.set(app.clone());
+    alerts();
     let mut o = options();
     o.android_app = Some(app);
     eframe::run_native("트레이딩룸", o, Box::new(|cc| Ok(Box::new(new_app(cc, None, 0))))).unwrap();

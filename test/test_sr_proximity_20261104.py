@@ -117,5 +117,21 @@ class MovedLoops(unittest.TestCase):
                 srv.chip_score_path = orig
 
 
+
+class AppAlert(unittest.TestCase):
+    def test_lines_ids_increase_tags_stripped_and_trimmed(self):
+        import tempfile, json
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.jsonl"
+            msg = "🔻 <b>ETH 지지1 가까워짐</b> 2,950.00 (−0.18% · 기준 0.20%)\n지금 2,955.40"
+            self.assertTrue(w.app_alert(msg, p, now=T0))
+            w.app_alert(msg, p, now=T0)          # 같은 밀리초 → id 가 하나 커진다
+            r = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([x["id"] for x in r], [int(T0 * 1000), int(T0 * 1000) + 1])
+            self.assertEqual((r[0]["title"], r[0]["body"]), ("🔻 ETH 지지1 가까워짐 2,950.00 (−0.18% · 기준 0.20%)", "지금 2,955.40"))
+            for k in range(w.APP_ALERTS_KEEP + 5):
+                w.app_alert("x", p, now=T0 + 1 + k)
+            self.assertEqual(len(p.read_text(encoding="utf-8").splitlines()), w.APP_ALERTS_KEEP)
+
 if __name__ == "__main__":
     unittest.main()

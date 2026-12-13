@@ -8,8 +8,32 @@ pub fn routes(p: &str) -> Vec<(&'static str, Handler)> {
         "/api/macro-trend" => vec![("GET", api_macro_trend)],
         "/api/opt-smile" => vec![("GET", api_opt_smile)],
         "/api/mfe4h" => vec![("GET", api_mfe4h)],
+        "/api/app-alerts" => vec![("GET", api_app_alerts)],
         _ => Vec::new(),
     }
+}
+
+/// 12-14 앱 알림(지지·저항 워커 app_alert 가 쓴 data/live/app_alerts.jsonl · 한 줄 {id, t, title, body}) -- 트레이딩룸 앱 상주 서비스(AlertService.java)가 묻는다.
+///   since 없음 = {"last": 마지막 id, "items": []}(처음 붙은 폰은 지난 알림을 안 받는다) · since=N = id > N 인 줄(최근 20)
+///   · 없으면 wait 초(최대 25)까지 1초마다 다시 읽는다(긴 대기 -- 폰은 답을 받자마자 다시 건다 · 블로킹 스레드 하나를 그동안 쥔다)
+fn api_app_alerts(cfg: &Config, req: &Req) -> Resp {
+    let since = req.q("since").and_then(|s| s.parse::<i64>().ok());
+    let wait = req.q("wait").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).min(25);
+    let path = cfg.live_dir().join("app_alerts.jsonl");
+    let mut k = 0;
+    loop {
+        let v = app_alerts(&std::fs::read_to_string(&path).unwrap_or_default(), since);
+        if since.is_none() || v["items"].as_array().is_some_and(|a| !a.is_empty()) || k >= wait { return Resp::json(&v); }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        k += 1;
+    }
+}
+fn app_alerts(text: &str, since: Option<i64>) -> serde_json::Value {
+    let rows: Vec<serde_json::Value> = text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter(|r| r["id"].is_i64()).collect();
+    let last = rows.iter().filter_map(|r| r["id"].as_i64()).max().unwrap_or(0);
+    let mut items: Vec<serde_json::Value> = since.map_or(vec![], |n| rows.into_iter().filter(|r| r["id"].as_i64() > Some(n)).collect());
+    items.drain(..items.len().saturating_sub(20));
+    json!({"last": last, "items": items})
 }
 
 /// 파일 바이트(수정 시각이 `max_age` 초 안일 때만) · Err = 실패 갈래에 실을 사유
@@ -52,5 +76,19 @@ fn api_mfe4h(cfg: &Config, _: &Req) -> Resp {
     match read_fresh(cfg, "mfe4h_latest.json", 1800.0) {
         Ok(b) => Resp::bytes("application/json; charset=utf-8", b),
         Err(e) => Resp::json(&json!({"ok": false, "error": e})),
+    }
+}
+
+#[cfg(test)]
+mod app_t {
+    #[test]
+    fn app_alerts_since() {
+        let t = "{\"id\":5,\"title\":\"a\"}\nbad\n{\"id\":9,\"title\":\"b\"}\n";
+        assert_eq!(super::app_alerts(t, None), serde_json::json!({"last": 9, "items": []}), "처음 = 마지막 id 만");
+        assert_eq!(super::app_alerts(t, Some(5))["items"], serde_json::json!([{"id": 9, "title": "b"}]));
+        assert_eq!(super::app_alerts("", Some(0)), serde_json::json!({"last": 0, "items": []}));
+        let many: String = (1..=30).map(|i| format!("{{\"id\":{i}}}\n")).collect();
+        let v = super::app_alerts(&many, Some(0));
+        assert_eq!((v["items"].as_array().unwrap().len(), v["items"][0]["id"].as_i64()), (20, Some(11)), "최근 20");
     }
 }

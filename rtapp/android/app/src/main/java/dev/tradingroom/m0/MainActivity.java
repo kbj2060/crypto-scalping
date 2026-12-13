@@ -29,6 +29,15 @@ public class MainActivity extends GameActivity {
             }));
     }
 
+    // 12-14 지지·저항 알림 상주 서비스(AlertService) 켜기 -- Rust(lib.rs alerts)가 앱 시작 때 주소·머리를 넘긴다. 알림 권한(13+)은 처음 한 번 묻는다.
+    public void startAlerts(String api, String hdr) {
+        runOnUiThread(() -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 7);
+            try { AlertService.start(this, api, hdr); } catch (Exception e) { /* 켜기 실패 = 알림 없이 앱은 그대로 */ }
+        });
+    }
+
     // 안드로이드 15+ 는 앱을 시스템 줄(상태 표시줄 · 아래 3단추/제스처 줄 · 카메라 구멍) 밑까지 깐다 -- 그 만큼 안쪽으로 들여 Rust 화면이 가려지지 않게 한다.
     // 들인 자리는 창 바탕색(themes.xml · 앱 바탕과 같은 색)이 보인다. Rust 쪽은 여백 0 으로 그린다(lib.rs TOP·BOTTOM).
     @Override
