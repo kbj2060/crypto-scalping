@@ -761,6 +761,24 @@
    "title": "코인(ETH·BTC) 미국 장외 − 정규장 수익 > 0 — 전진",
    "doc": "docs/prereg/crypto_us_session_split_fwd_20261214.md",
    "how": "야후 SPY·m1t 갱신 후 rtresearch_cronprem_fwd cronprem <fwd_mfe6> <출력> fwd"
+  },
+  {
+   "id": "rebal_fwd1",
+   "date": "2027-06-07",
+   "kind": "중간",
+   "what": "2026-12~ 끝난 달 · 평균 ≤ 0 이면 경고(18건)",
+   "title": "월말 리밸런싱(이번 달 SPY − TLT → 월말 4거래일 반대) · 주식 선물 SPY·QQQ·SOXL — 전진",
+   "doc": "docs/prereg/month_end_rebalancing_fwd_20261214.md",
+   "how": "야후 SPY·TLT·m1t 갱신 후 rtresearch_rebal_fwd rebal <fwd_mfe6> <출력> fwd"
+  },
+  {
+   "id": "rebal_fwd2",
+   "date": "2027-12-07",
+   "kind": "최종",
+   "what": "36건 평균 > 0 = 방향 통과",
+   "title": "월말 리밸런싱(이번 달 SPY − TLT → 월말 4거래일 반대) · 주식 선물 SPY·QQQ·SOXL — 전진",
+   "doc": "docs/prereg/month_end_rebalancing_fwd_20261214.md",
+   "how": "야후 SPY·TLT·m1t 갱신 후 rtresearch_rebal_fwd rebal <fwd_mfe6> <출력> fwd"
   }
  ]
 }

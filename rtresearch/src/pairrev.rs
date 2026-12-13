@@ -5188,6 +5188,23 @@ pub fn run_rebal(a: &[String]) {
     for &d in &days { months.entry(ym(d)).or_default().push(d) }
     let m16 = 2016 * 12;
     let last = ym(rtbase::days_from_civil(2026, 12, 1)); // 2026-12 는 미완
+    if a.get(2).map(|s| s.as_str()) == Some("fwd") {
+        // 전진(docs/prereg/month_end_rebalancing_fwd_20261214.md): 2026-12 이후 끝난 달 · 바이낸스 주식 선물 · s·월말 16:00 ET · 비용 0
+        let ms: Vec<M> = ["SPYUSDT", "QQQUSDT", "SOXLUSDT"].iter().map(|s| M::load(&format!("{}/repro/m1t_{s}.txt", a[0]))).collect();
+        let (mut all, mut out) = (vec![], String::new());
+        for (&m, ds) in months.range(last..) {
+            if !months.contains_key(&(m + 1)) || ds.len() < 10 { continue }
+            let prev = months[&(m - 1)].last().copied().unwrap();
+            let (s, e) = (ds[ds.len() - 5], *ds.last().unwrap());
+            let x = (spy[&s] - spy[&prev]) - (tlt[&s] - tlt[&prev]);
+            let pl: Vec<f64> = ms.iter().map(|mm| { let lp = |t: i64| match mm.at(t) { Some(i) if mm.real[i] => mm.c[i].ln(), _ => f64::NAN }; -x.signum() * (lp(crate::optfree::et_ms(e, 16, 0)) - lp(crate::optfree::et_ms(s, 16, 0))) * 1e4 }).collect();
+            out += &format!("{}-{:02} x {:+.4} → SPY {:+.1} · QQQ {:+.1} · SOXL {:+.1}\n", m / 12, m % 12 + 1, x, pl[0], pl[1], pl[2]);
+            all.extend(pl.into_iter().filter(|v| v.is_finite()));
+        }
+        let mean = all.iter().sum::<f64>() / all.len().max(1) as f64;
+        println!("{out}전진 rebal: 주식 선물 거래 {}건 · 평균 {mean:+.2} bp/거래(비용 0) → {}", all.len(), if all.len() < 12 { "자료 부족·보류" } else if mean > 0.0 { "통과(방향)" } else { "불통과" });
+        return;
+    }
     // 달 → (s, 월말, x)
     let mut ev: Vec<(i64, i64, i64, f64)> = vec![];
     for (&m, ds) in &months {
