@@ -1268,6 +1268,7 @@ fn main() {
         Some("jumprev") => pairrev::run_jumprev(&a[2..]),
         Some("leadlag") => pairrev::run_leadlag(&a[2..]),
         Some("acreg") => pairrev::run_acreg(&a[2..]),
+        Some("rskew-mech") => pairrev::run_rskew_mech(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),

@@ -511,6 +511,62 @@ pub fn run_acreg(a: &[String]) {
     println!("{md}");
 }
 
+/// 실현 왜도 기제 분해 (docs/prereg/rskew_mechanism_20261213.md · 판정 없음)
+///   rtresearch rskew-mech <m1t 폴더>
+pub fn run_rskew_mech(a: &[String]) {
+    use crate::optfree::et_ms;
+    const NV: usize = 5;
+    let names = ["V0 전체 분", "V1 정규장 분만", "V2 장외 분만", "V3 RSJ", "V4 최대 분 제외"];
+    let mut ps: Vec<Vec<Pair>> = (0..NV).map(|_| vec![]).collect();
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let n = m.n();
+        let r: Vec<f64> = (0..n).map(|i| if i > 0 && m.real[i] && m.real[i - 1] { (m.c[i] / m.c[i - 1]).ln() } else { f64::NAN }).collect();
+        let rth: Vec<bool> = (0..n).map(|i| { let t = m.t0 + i as i64 * 60_000; let d = t.div_euclid(86_400_000); let wd = (d + 4).rem_euclid(7); (1..=5).contains(&wd) && t >= et_ms(d, 9, 30) && t < et_ms(d, 16, 0) }).collect();
+        let h0 = crate::zzentry::t0_of(s) - 31 * 86_400_000;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let mut sig: Vec<Vec<f64>> = (0..NV).map(|_| vec![f64::NAN; hrs.len()]).collect();
+        for (j, &t) in hrs.iter().enumerate() {
+            let Some(e) = m.at(t) else { continue };
+            if e + 1 < 1440 { continue }
+            // [합2, 합3, 개수] × {전체, 정규장, 장외} + 양 제곱합 + 최대 |r|
+            let (mut acc, mut pos2, mut big) = ([[0.0f64; 3]; 3], 0.0f64, 0.0f64);
+            for i in e + 1 - 1440..=e {
+                let x = r[i];
+                if !x.is_finite() { continue }
+                for g in [0, if rth[i] { 1 } else { 2 }] { acc[g][0] += x * x; acc[g][1] += x * x * x; acc[g][2] += 1.0 }
+                if x > 0.0 { pos2 += x * x }
+                if x.abs() > big.abs() { big = x }
+            }
+            let sk = |s2: f64, s3: f64, k: f64| if s2 > 0.0 { k.sqrt() * s3 / s2.powf(1.5) } else { f64::NAN };
+            let [all, on, off] = acc;
+            if all[2] * 5.0 < 1440.0 * 4.0 { continue }
+            sig[0][j] = sk(all[0], all[1], all[2]);
+            if on[2] >= 200.0 { sig[1][j] = sk(on[0], on[1], on[2]) }
+            if off[2] >= 600.0 { sig[2][j] = sk(off[0], off[1], off[2]) }
+            if all[0] > 0.0 { sig[3][j] = (2.0 * pos2 - all[0]) / all[0] }
+            sig[4][j] = sk(all[0] - big * big, all[1] - big.powi(3), all[2] - 1.0);
+        }
+        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        for v in 0..NV { ps[v].push(from_signal(&pa, &sig[v], h0, false, d0)) }
+        eprintln!("{s}: 정시 {} · 사건(V0..V4) {:?}", hrs.len(), (0..NV).map(|v| ps[v].last().unwrap().ev.iter().filter(|e| e.z.abs() >= 1.5).count()).collect::<Vec<_>>());
+    }
+    let all = |_: usize, _: &Ev| true;
+    let z0 = vec![0.0; 5];
+    let mut rng = Rng(0x3ec4_0001_2026_1213);
+    let only = |p: &[Pair], keep: [bool; 5]| -> Vec<Pair> { p.iter().zip(keep).map(|(p, k)| Pair { ev: if k { p.ev.iter().map(|e| Ev { ..*e }).collect() } else { vec![] }, sd: p.sd }).collect() };
+    let mut md = String::from("# 실현 왜도 기제 분해 (판정 없음 · 24h · |z|≥1.5)\n\n| 변형 | 주식 3종 E (p) | 크립토 2종 E (p) | 5종목 E (p) | 종목 E (ETH/BTC/SOXL/QQQ/SPY) | 사건 |\n|---|---|---|---|---|---|\n");
+    for v in 0..NV {
+        let st = stat(&only(&ps[v], [false, false, true, true, true]), 1, 1.5, &all, &z0, 2000, &mut rng);
+        let cr = stat(&only(&ps[v], [true, true, false, false, false]), 1, 1.5, &all, &z0, 2000, &mut rng);
+        let a5 = stat(&ps[v], 1, 1.5, &all, &z0, 2000, &mut rng);
+        writeln!(md, "| {} | {:+.3} ({:.3}) | {:+.3} ({:.3}) | {:+.3} ({:.3}) | {} | {} |", names[v], st.e, st.p, cr.e, cr.p, a5.e, a5.p, a5.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"), a5.n.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("/")).unwrap();
+    }
+    std::fs::write(format!("{}/rskew_mech.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
