@@ -3158,6 +3158,61 @@ pub fn run_usdcflow(a: &[String]) {
     println!("{md}");
 }
 
+/// 미국 본장 수익 → 그날 밤 장외 (docs/prereg/intraday_to_overnight_20261213.md)
+///   rtresearch i2o <m1t 폴더> <VIX.csv> <출력 폴더>
+pub fn run_i2o(a: &[String]) {
+    use crate::optfree::et_ms;
+    let d0 = rtbase::days_from_civil(2024, 7, 23);
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let dend = rtbase::days_from_civil(2026, 12, 4);
+    let cal: Vec<i64> = std::fs::read_to_string(&a[1]).unwrap().lines().skip(1).filter_map(|l| {
+        let s = l.split(',').next()?;
+        let n = |x: usize, y: usize| s.get(x..y)?.parse::<i64>().ok();
+        Some(rtbase::days_from_civil(n(6, 10)?, n(0, 2)?, n(3, 5)?))
+    }).filter(|&d| d >= d0 - 10).collect();
+    // 행 = (d, x, z, y, 주말 넘김)
+    type R = (i64, f64, f64, f64, bool);
+    let mut rows: Vec<Vec<R>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let t0 = crate::zzentry::t0_of(s);
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let mut o = vec![];
+        for w in cal.windows(3) {
+            let (pd, d, nd) = (w[0], w[1], w[2]);
+            if d < d0 || nd > dend || et_ms(pd, 16, 0) < t0 { continue }
+            let (c_pd, o_d, c_d, o_nd) = (lp(et_ms(pd, 16, 0)), lp(et_ms(d, 9, 30)), lp(et_ms(d, 16, 0)), lp(et_ms(nd, 9, 30)));
+            let (x, z, y) = (-(c_d - o_d), o_d - c_pd, o_nd - c_d);
+            if x.is_finite() && z.is_finite() && y.is_finite() && x != 0.0 { o.push((d, x, z, y, nd - d > 1)) }
+        }
+        eprintln!("{s}: 날 {}", o.len());
+        rows.push(o);
+    }
+    let part = |lo: i64, hi: i64, ix: &[usize], keep: &dyn Fn(&R) -> bool| -> Vec<Vec<(i64, f64, f64)>> { ix.iter().map(|&i| partial_ser(&rows[i].iter().filter(|r| r.0 >= lo && r.0 < hi && keep(r)).map(|r| (r.0, r.1, r.2, r.3)).collect::<Vec<_>>())).collect() };
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> f64 { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).sum::<f64>() / v.len() as f64 };
+    let raw = |lo: i64, hi: i64| -> f64 { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.1, r.3)).collect::<Vec<_>>())).sum::<f64>() / 5.0 };
+    let all = [0usize, 1, 2, 3, 4];
+    let any = |_: &R| true;
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let e = dend + 1;
+    let dz = part(0, d1, &all, &any);
+    let (des, _, dse, dper, _, _, nd) = day_pool(&dz, 0x120_2026_1213);
+    let mut md = format!("# 본장 → 그날 밤 장외 결과 원표 (사전등록 docs/prereg/intraday_to_overnight_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(−본장, 장외 | 아침 장외) · 날 {nd} · 종목 날 {:?}\n\n묶음 {des:+.4} (se {dse:.4}) · ETH·BTC·SOXL·QQQ·SPY {}\n\n", dz.iter().map(|u| u.len()).collect::<Vec<_>>(), fm(&dper));
+    if !(des > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e2, p, se, per, h1, h2, n) = day_pool(&part(d1, e, &all, &any), 0x120_2026_1214);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-04 · 날 {n})\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | 종목 | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e2:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, fm(&per)).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 통제 없음 | {:+.4} | {:+.4} |", raw(0, d1), raw(d1, e)).unwrap();
+    writeln!(md, "| 주식 선물 3종 | {:+.4} | {:+.4} |", el(&part(0, d1, &[2, 3, 4], &any)), el(&part(d1, e, &[2, 3, 4], &any))).unwrap();
+    writeln!(md, "| 코인 2종 | {:+.4} | {:+.4} |", el(&part(0, d1, &[0, 1], &any)), el(&part(d1, e, &[0, 1], &any))).unwrap();
+    writeln!(md, "| 주말 넘는 밤만 | {:+.4} | {:+.4} |", el(&part(0, d1, &all, &|r| r.4)), el(&part(d1, e, &all, &|r| r.4))).unwrap();
+    writeln!(md, "| 평일 밤만 | {:+.4} | {:+.4} |", el(&part(0, d1, &all, &|r| !r.4)), el(&part(d1, e, &all, &|r| !r.4))).unwrap();
+    std::fs::write(format!("{}/i2o.md", a[2]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());

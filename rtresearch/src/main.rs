@@ -1318,6 +1318,7 @@ fn main() {
         Some("accel") => pairrev::run_accel(&a[2..]),
         Some("bfx") => pairrev::run_bfx(&a[2..]),
         Some("usdcflow") => pairrev::run_usdcflow(&a[2..]),
+        Some("i2o") => pairrev::run_i2o(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
