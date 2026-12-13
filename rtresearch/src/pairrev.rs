@@ -3159,12 +3159,13 @@ pub fn run_usdcflow(a: &[String]) {
 }
 
 /// 미국 본장 수익 → 그날 밤 장외 (docs/prereg/intraday_to_overnight_20261213.md)
-///   rtresearch i2o <m1t 폴더> <VIX.csv> <출력 폴더>
+///   rtresearch i2o <m1t 폴더> <VIX.csv> <출력 폴더> [전진 끝 YYYY-MM-DD -- 본장 날 ≥ 2026-12-07 · 다음 개장 ≤ 끝 · 주 판정만 출력]
 pub fn run_i2o(a: &[String]) {
     use crate::optfree::et_ms;
     let d0 = rtbase::days_from_civil(2024, 7, 23);
     let d1 = rtbase::days_from_civil(2026, 8, 23);
-    let dend = rtbase::days_from_civil(2026, 12, 4);
+    let fwd: Option<i64> = a.get(3).map(|e| { let w: Vec<i64> = e.split('-').map(|x| x.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) });
+    let dend = fwd.unwrap_or(rtbase::days_from_civil(2026, 12, 4));
     let cal: Vec<i64> = std::fs::read_to_string(&a[1]).unwrap().lines().skip(1).filter_map(|l| {
         let s = l.split(',').next()?;
         let n = |x: usize, y: usize| s.get(x..y)?.parse::<i64>().ok();
@@ -3195,6 +3196,11 @@ pub fn run_i2o(a: &[String]) {
     let any = |_: &R| true;
     let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
     let e = dend + 1;
+    if fwd.is_some() {
+        let (e2, p, se, per, h1, h2, n) = day_pool(&part(rtbase::days_from_civil(2026, 12, 7), e, &all, &any), 0x120f_2026_1213);
+        println!("# 본장 → 그날 밤 장외 전진 (본장 날 2026-12-07 ~ · 다음 개장 ≤ {})\n\n묶음 편 IC {e2:+.4} · 단측 p {p:.4} · se {se:.4} · 날 {n} · 종목 {} · 앞/뒤 반 {h1:+.4} · {h2:+.4}", a[3], fm(&per));
+        return;
+    }
     let dz = part(0, d1, &all, &any);
     let (des, _, dse, dper, _, _, nd) = day_pool(&dz, 0x120_2026_1213);
     let mut md = format!("# 본장 → 그날 밤 장외 결과 원표 (사전등록 docs/prereg/intraday_to_overnight_20261213.md)\n\n## 설계 (~ 2026-08-22) · 편 IC(−본장, 장외 | 아침 장외) · 날 {nd} · 종목 날 {:?}\n\n묶음 {des:+.4} (se {dse:.4}) · ETH·BTC·SOXL·QQQ·SPY {}\n\n", dz.iter().map(|u| u.len()).collect::<Vec<_>>(), fm(&dper));

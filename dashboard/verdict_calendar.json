@@ -581,6 +581,24 @@
    "what": "5종목 24h 묶음 편 IC > 0 · 날 블록 단측 p < .10 이면 통과",
    "how": "rtresearch illiq <출력> <kl> 2027-12-07",
    "doc": "docs/prereg/amihud_illiquidity_fwd_20261213.md"
+  },
+  {
+   "id": "i2o_fwd1",
+   "date": "2027-06-07",
+   "kind": "중간",
+   "title": "미국 본장 → 그날 밤 장외(5종목) — 전진 6개월",
+   "what": "본장 날 2026-12-07~ · 5종목 묶음 편 IC ≤ 0 이면 기각·종료",
+   "how": "m1t·VIX.csv 갱신 후 rtresearch i2o <m1t> <VIX.csv> <출력> 2027-06-07",
+   "doc": "docs/prereg/intraday_to_overnight_fwd_20261213.md"
+  },
+  {
+   "id": "i2o_fwd2",
+   "date": "2027-12-07",
+   "kind": "최종",
+   "title": "미국 본장 → 그날 밤 장외(5종목) — 전진 12개월",
+   "what": "5종목 묶음 편 IC > 0 · 날 부트스트랩 단측 p < .10 이면 통과",
+   "how": "rtresearch i2o <m1t> <VIX.csv> <출력> 2027-12-07",
+   "doc": "docs/prereg/intraday_to_overnight_fwd_20261213.md"
   }
  ]
 }
