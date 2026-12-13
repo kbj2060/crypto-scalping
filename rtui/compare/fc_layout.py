@@ -70,6 +70,7 @@ with sync_playwright() as p:
             pg.set_content(f'<!doctype html><html class="fit1"><head><style>{FONT_CSS}{MONO_CSS}</style><style>{css}</style></head><body>'
                            f'<div id="mcBody" class="mc-body mc-cmp" style="position:static;width:{W}px;padding:0;left:0;top:0">{h}</div></body></html>')
             pg.evaluate("document.fonts.ready")
+            pg.evaluate("Promise.all([document.fonts.load('700 15px \"Pretendard Variable\"'), document.fonts.load('600 11px \"JetBrains Mono\"')])")   # 12-14 종합 칩을 빼며 mono 굵은 글이 없어져 저절로 안 불림 -- 직접 부른다
             pg.wait_for_function("document.fonts.check('700 15px \"Pretendard Variable\"') && document.fonts.check('600 11px \"JetBrains Mono\"')")
             pg.evaluate("() => Promise.all([...document.fonts].map((f) => f.load()))")
             out.append(pg.evaluate(DUMP))

@@ -2862,15 +2862,8 @@ html.fit1 #newsBody .nw-main:has(> #mcWhen) .nw-list { max-height: none; }
 .pr-n b { color: var(--text); font-weight: 800; } .pr-n b.up { color: var(--good); } .pr-n b.dn { color: var(--bad); }   /* 55% 이상 초록 · 45% 이하 빨강 · 사이는 중립(동전 던지기와 구분 안 됨) */
 @media (max-width: 420px) { .fc-c { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px; } }
 .mc-state .mc-q1 { margin-left: auto; flex: none; }   /* 2026-10-15 ①②④ 제목 대신 상태 줄 끝 «?» */
-/* 2026-10-16 시안 ②③ ⑤ 제목 줄 오른쪽 «종합»(세 부품 칩) · ④ 4h 문턱 눈금. 좁으면 종합이 제목 아래 줄로 */
+/* 2026-10-16 ⑤ 제목 줄(12-14 «종합» 칩 뺌 -- «?» 단추만) · ④ 문턱 눈금 */
 .mc-fc > h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.fc-sum { --fs: var(--muted); margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; cursor: help; }
-.fc-sum.up { --fs: var(--good); } .fc-sum.dn { --fs: var(--bad); }
-.fc-sum b { font-size: 12px; font-weight: 800; color: var(--fs); }
-.fc-sum small { font: 700 10.5px/1 var(--font-mono); color: var(--fs); margin-right: 2px; }
-.fc-sum i { font: 700 10px/16px var(--font-mono); font-style: normal; padding: 0 5px; border-radius: 3px; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
-.fc-sum i.up { color: var(--good); background: color-mix(in srgb, var(--good) 16%, transparent); }
-.fc-sum i.dn { color: var(--bad); background: color-mix(in srgb, var(--bad) 16%, transparent); }
 .d4g { position: relative; display: block; height: 4px; margin: 3px 4px 2px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 18%, transparent); }
 .d4g .z { position: absolute; top: 0; bottom: 0; }
 .d4g .z.dn { left: 0; border-radius: 2px 0 0 2px; background: color-mix(in srgb, var(--bad) 45%, transparent); }
@@ -3230,28 +3223,11 @@ button, [role="button"], select, summary, label { touch-action: manipulation; } 
 /* 2026-11-03 SLTP 추가 진입(기존 익절·손절선 그대로): 도구 쪽 선·꼬리표·띠·손익비 버튼은 숨긴다 -- 들어간 선(#lineArmed)이 이미 그린다 */
 .lt.lt-add .lt-zone, .lt.lt-add .lt-ln.tp, .lt.lt-add .lt-ln.sl, .lt.lt-add .lt-tag.tp, .lt.lt-add .lt-tag.sl, .lt.lt-add .lt-rrb { display: none; }
 
-/* 2026-11-03 ⑤ 예측 줄 아래 «적중 기록»(일별 막대 + 적중률) · «4h 상대 강도»(x = 코인, y = bp 세로 막대) -- 시안 B */
-.pr-strip { margin-top: 4px; }
-.pr-h { display: flex; align-items: center; gap: 8px; margin: 8px 0 3px; font-size: 10.5px; font-weight: 700; color: var(--muted); }
-.pr-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* 2026-11-03 ⑤ 예측 줄 «적중 기록»(일별 막대 + 적중률) -- 시안 B · 12-14 «4h 상대 강도» 띠 뺌 */
 .pr-sp { position: relative; display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 2px; height: 18px; min-width: 0; overflow: hidden; }
 .pr-sp::before { content: ""; position: absolute; left: 0; right: 0; bottom: 8px; border-top: 1px dashed var(--line); }
 .pr-sp i { position: relative; flex: 1 1 0; max-width: 8px; min-width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .pr-sp i.u { background: color-mix(in srgb, var(--good) 70%, transparent); } .pr-sp i.d { background: color-mix(in srgb, var(--bad) 70%, transparent); }
-/* 2026-11-04 펜 메모: 상대 강도 박스 높이 줄임(113 → ~70 + 머리·한 줄 노트) -- 막대 ±24px · 이름+값 한 줄 */
-.pr-h { margin: 6px 0 4px; }
-.xs-row { display: flex; height: 70px; }
-.xs-c { position: relative; flex: 1; min-width: 0; }
-.xs-c::before { content: ""; position: absolute; left: 0; right: 0; top: 26px; border-top: 1px solid var(--line); }   /* y = 0 -- 위 24px 은 +, 아래 24px 은 −, 맨 아래 한 줄은 이름·값 */
-.xs-c i { position: absolute; left: 22%; right: 22%; border-radius: 2px; }
-.xs-c i.p { bottom: 44px; background: color-mix(in srgb, var(--good) 55%, transparent); }
-.xs-c i.n { top: 26px; background: color-mix(in srgb, var(--bad) 55%, transparent); }
-.xs-c.me i { filter: brightness(1.45); }
-.xs-c .xl { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font: 500 11px/14px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
-.xs-c .xl b { font-weight: 700; } .xs-c.me .xl, .xs-c.me .xl b { color: var(--text); font-weight: 800; }
-@media (max-width: 520px) { .xs-row { height: 76px; } .xs-c i.p { bottom: 50px; } .xs-c .xl { line-height: 12px; white-space: normal; } .xs-c .xl b { display: block; } }   /* 좁은 화면: 열이 좁아 이름 · 값 두 줄 · i.p 바닥 = 높이 − 0선 26(옛 84·44 는 양수 막대가 0선 위로 14px 떠 있었다) */
-#mcBody.mc-cmp .xs-row { height: 76px; } #mcBody.mc-cmp .xs-c i.p { bottom: 50px; } #mcBody.mc-cmp .xs-c .xl { line-height: 12px; white-space: normal; } #mcBody.mc-cmp .xs-c .xl b { display: block; }   /* 2026-11-08 오른쪽 칸을 줄이며 한 줄 이름·값이 서로 붙었다 -- 같은 두 줄 */
-.pr-note { font: 500 11px/1.35 var(--font-sans); color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 2026-11-04 펜 메모: 넓은 화면 프로파일 아래 칸(#mcWall) = ① 레버리지 · ② 누가 밀고 있나. 호가벽·칩·«?» 는 뺐고 지지/저항은 차트 안으로.
    네 줄이 칸 높이(= 가격 플롯 아래 레인 높이 + 20)를 똑같이 나눠 가져 두 타일의 줄이 가로로 맞는다 -- 4분면(2×2)은 넷째 줄 높이 */
 :is(#mcWall, #mcBody) .mc-strip.mc-strip-wall { grid-template-columns: 1fr 1fr; flex: 1; min-height: 0; column-gap: 12px; }
@@ -3292,7 +3268,7 @@ button, [role="button"], select, summary, label { touch-action: manipulation; } 
 
 /* 2026-11-04 모바일 최적화 ⑦(사용자 «눈에 안 띄게 바로 수정»): 휴대폰에서 11px 미만이던 기능 글자(머리글·계열 이름·칩·소제목)만 11px 로 -- 차트·달력 안 라벨과 점(·)은 그대로 */
 @media (max-width: 720px) {
-  .mt-h:not(.grp), .mt-fam, .mt-rtab th, .fc-sum, .fc-sum i, .fp-chip, .pr-h, #newsCard span.h { font-size: 11px; }   /* «지금 국면»·«13주 뒤 편향»(.grp)은 칸이 좁아 11px 면 줄바꿈 -- 그대로 */
+  .mt-h:not(.grp), .mt-fam, .mt-rtab th, .fp-chip, #newsCard span.h { font-size: 11px; }   /* «지금 국면»·«13주 뒤 편향»(.grp)은 칸이 좁아 11px 면 줄바꿈 -- 그대로 */
 }
 
 /* ── 2026-11-06 계좌 카드 «자산 구성» (순자산 머리 + USDC/USDT 합산·비중) ──
