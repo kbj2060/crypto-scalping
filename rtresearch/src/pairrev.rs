@@ -1308,6 +1308,63 @@ pub fn run_pxlead(a: &[String]) {
     println!("{md}");
 }
 
+/// 코인 합친 호가 ±5% → 주식 선물 60분 (docs/prereg/crypto_book_to_stocks_20261213.md)
+///   rtresearch bdstk <m1t> <옛 parquet> <새 zip>
+pub fn run_bdstk(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let d1 = d(2026, 8, 23);
+    let books: Vec<Vec<(i64, f64)>> = ["ETHUSDT", "BTCUSDT"].iter().map(|s| bd_snaps(&a[1], &a[2], s).0).collect();
+    let bk = |k: usize, tau: i64| { let v = &books[k]; let j = v.partition_point(|x| x.0 <= tau - MINUTE); (j > 0 && v[j - 1].0 >= tau - 10 * MINUTE).then(|| v[j - 1].1) };
+    let cm: Vec<M> = ["ETHUSDT", "BTCUSDT"].iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    let cr15 = |tau: i64| (0..2).map(|k| { let p = |t: i64| cm[k].at(t).map_or(f64::NAN, |i| cm[k].c[i].ln()); p(tau) - p(tau - 15 * MINUTE) }).sum::<f64>() / 2.0;
+    let stk = ["SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    // 행 = (τ, 날, x, 코인 r15, [y15, y60, y240], 정규장?)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, [f64; 3], bool)>> = vec![];
+    for s in stk {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| m.at(t).filter(|&i| m.real[i]).map_or(f64::NAN, |i| m.c[i].ln());
+        let t0 = crate::zzentry::t0_of(s);
+        let mut o = vec![];
+        let mut tau = t0 - t0.rem_euclid(15 * MINUTE) + 15 * MINUTE;
+        while tau + 240 * MINUTE <= END {
+            if let (Some(e), Some(b)) = (bk(0, tau), bk(1, tau)) {
+                let p0 = px(tau);
+                let day = tau.div_euclid(86_400_000);
+                let ms = tau.rem_euclid(86_400_000);
+                let rth = (day + 4).rem_euclid(7) < 5 && ms >= 13 * HOUR + 30 * MINUTE && ms < 20 * HOUR; // ponytail: 미국 휴장일·서머타임 무시(UTC 13:30~20:00 고정)
+                if p0.is_finite() { o.push((tau, day, (e + b) / 2.0, cr15(tau), [15i64, 60, 240].map(|h| px(tau + h * MINUTE) - p0), rth)) }
+            }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    let ser = |lo: i64, hi: i64, q: usize, f: &dyn Fn(bool) -> bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.4[q].is_finite() && f(r.5)).map(|r| (r.1, r.2, r.4[q])).collect()).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let all = |_: bool| true;
+    let (des, dper) = pt(&ser(0, d1, 1, &all));
+    let mut md = String::from("# 코인 합친 호가 → 주식 선물 결과 원표 (사전등록 docs/prereg/crypto_book_to_stocks_20261213.md)\n\n");
+    writeln!(md, "## 설계 (상장 ~ 2026-08-22) · 60분 점 IC\n\n묶음 {des:+.4} · SOXL {:+.4} · QQQ {:+.4} · SPY {:+.4}\n", dper[0], dper[1], dper[2]).unwrap();
+    if des <= 0.0 { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xbd57_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&ser(d1, END, 1, &all), &[0, 1, 2], 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~ 12-06) · 60분\n\n| 묶음 IC | 단측 p | se | 검정력 설계 | SOXL · QQQ · SPY | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", phi(des / se - 1.2816) * 100.0, per.iter().map(|v| format!("{v:+.4}")).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀 · 묶음 점 IC)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    let rth = |b: bool| b; let off = |b: bool| !b;
+    for (nm, q, f) in [("60분 정규장", 1usize, &rth as &dyn Fn(bool) -> bool), ("60분 장외", 1, &off), ("15분", 0, &all), ("4h", 2, &all)] {
+        writeln!(md, "| {nm} | {:+.4} | {:+.4} |", pt(&ser(0, d1, q, f)).0, pt(&ser(d1, END, q, f)).0).unwrap();
+    }
+    for (nm, lo, hi) in [("설계", 0, d1), ("확인", d1, END)] {
+        let v: Vec<f64> = rows.iter().map(|u| { let t: Vec<(i64, f64, f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.4[1].is_finite() && r.3.is_finite()).map(|r| (r.1, r.2, r.3, r.4[1])).collect(); let ps = partial_ser(&t); spear(&ps.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>()) }).collect();
+        writeln!(md, "| 코인 15분 수익 통제 편 60분({nm}) | {:+.4} | (SOXL {:+.4} · QQQ {:+.4} · SPY {:+.4}) |", v.iter().sum::<f64>() / 3.0, v[0], v[1], v[2]).unwrap();
+    }
+    std::fs::write(format!("{}/bdstk.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
