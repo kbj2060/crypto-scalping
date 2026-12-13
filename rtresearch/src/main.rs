@@ -1281,6 +1281,7 @@ fn main() {
         Some("bdring") => pairrev::run_bdring(&a[2..]),
         Some("bdfresh") => pairrev::run_bdfresh(&a[2..]),
         Some("bdstamp") => pairrev::run_bdstamp(&a[2..]),
+        Some("bdexc") => pairrev::run_bdexc(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),

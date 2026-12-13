@@ -1120,6 +1120,69 @@ pub fn run_bdstamp(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 ±5% → 4h 위 폭·아래 폭 (docs/prereg/bookdepth_excursion_20261213.md)
+///   rtresearch bdexc <m1t> <옛 parquet> <새 zip>
+pub fn run_bdexc(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, imb, rv24, U, D, r4)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64)>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let ts = bd_snaps(&a[1], &a[2], s).0;
+        let mut cs = vec![0.0; m.n() + 1];
+        for i in 1..m.n() { cs[i + 1] = cs[i] + (m.c[i] / m.c[i - 1]).ln().powi(2) }
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 240 * MINUTE <= END {
+            let k = ts.partition_point(|x| x.0 <= tau - MINUTE);
+            if let (true, Some(i)) = (k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE, m.at(tau).filter(|&i| i >= 1440 && i + 240 < m.n())) {
+                let p0 = m.c[i];
+                let (mut hi, mut lo) = (f64::MIN, f64::MAX);
+                for j in i + 1..=i + 240 { hi = hi.max(m.h[j]); lo = lo.min(m.l[j]) }
+                let rv = cs[i + 1] - cs[i + 1 - 1440];
+                let r = (hi / p0 - 1.0, 1.0 - lo / p0, m.c[i + 240] / p0 - 1.0);
+                if [p0, rv, r.0, r.1, r.2].iter().all(|v| v.is_finite()) { o.push((tau, tau.div_euclid(86_400_000), ts[k - 1].1, rv, r.0, r.1, r.2)) }
+            }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    // 판 j: 0 = −D(받침) · 1 = U(끌어올림) · 2 = U−D(보조)
+    let yv = |r: &(i64, i64, f64, f64, f64, f64, f64), j: usize| match j { 0 => -r.5, 1 => r.4, _ => r.4 - r.5 };
+    let part = |k: usize, lo: i64, hi: i64, j: usize| partial_ser(&rows[k].iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.1, r.2, r.3, yv(r, j))).collect::<Vec<_>>());
+    let ic3 = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let both = |lo: i64, hi: i64, j: usize| (ic3(&part(0, lo, hi, j)) + ic3(&part(1, lo, hi, j))) / 2.0;
+    let r4ic = |lo: i64, hi: i64| (0..2).map(|k| spear(&rows[k].iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.2, r.6)).collect::<Vec<_>>())).sum::<f64>() / 2.0;
+    let yrs = [("설계 전체", d0, d1), ("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026~08", d(2026, 1, 1), d1)];
+    let mut md = String::from("# 호가 ±5% → 4h 위·아래 폭 결과 원표 (사전등록 docs/prereg/bookdepth_excursion_20261213.md)\n\n## 설계 · rv24 통제 편 IC (ETH·BTC 평균)\n\n| 구간 | P1 받침(−D) | P2 끌어올림(U) | 비대칭 U−D(보조) | 4h 수익 IC(대조) |\n|---|---|---|---|---|\n");
+    let mut des = [0.0; 2];
+    for &(nm, lo, hi) in &yrs {
+        let v = [both(lo, hi, 0), both(lo, hi, 1), both(lo, hi, 2)];
+        if nm == "설계 전체" { des = [v[0], v[1]] }
+        writeln!(md, "| {nm} | {:+.4} | {:+.4} | {:+.4} | {:+.4} |", v[0], v[1], v[2], r4ic(lo, hi)).unwrap();
+    }
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut rng = Rng(0xbde_c5_2026_1213);
+    md += "\n## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| 판정 | 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|---|\n";
+    let mut ps = [1.0f64; 2];
+    for (j, nm) in ["P1 받침(−D)", "P2 끌어올림(U)"].iter().enumerate() {
+        if des[j] <= 0.0 { writeln!(md, "| {nm} | 설계 ≤ 0 → 확인 생략 · 불통과 | | | | | |").unwrap(); continue }
+        let (pe, pb) = (part(0, d1, END, j), part(1, d1, END, j));
+        let (ie, ib) = (ic3(&pe), ic3(&pb));
+        let (e, p, se, _, _, h1, h2) = pool_ic(&[pe, pb], &[0, 1], 1.0, &mut rng);
+        ps[j] = p;
+        writeln!(md, "| {nm} | {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {ie:+.4} · {ib:+.4} | {h1:+.4} · {h2:+.4} |", phi(des[j] / se - 1.2816) * 100.0).unwrap();
+    }
+    let (lo, hi) = if ps[0] <= ps[1] { (0, 1) } else { (1, 0) };
+    let mut sv = [false; 2]; sv[lo] = ps[lo] < 0.05; sv[hi] = ps[lo] < 0.05 && ps[hi] < 0.10;
+    writeln!(md, "\nHolm 2(α .10): P1 {} · P2 {}\n\n보조(확인): 비대칭 편 IC {:+.4} · 4h 수익 IC {:+.4}", if sv[0] { "생존" } else { "—" }, if sv[1] { "생존" } else { "—" }, both(d1, END, 2), r4ic(d1, END)).unwrap();
+    std::fs::write(format!("{}/bdexc.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
