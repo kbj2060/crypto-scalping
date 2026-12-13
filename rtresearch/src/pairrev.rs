@@ -161,6 +161,39 @@ pub fn run_hianchor(a: &[String]) {
     println!("{md}");
 }
 
+/// 거래대금 충격 (docs/prereg/volume_shock_premium_20261213.md)
+///   rtresearch volprem <m1t 폴더>
+pub fn run_volprem(a: &[String]) {
+    let (mut ps, mut p4) = (vec![], vec![]);
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        // 분 거래대금 누적합 · 실제 봉 수 누적합
+        let mut cq = vec![0.0f64; m.n() + 1];
+        let mut cr = vec![0usize; m.n() + 1];
+        for i in 0..m.n() { let ok = m.real[i] && m.c[i].is_finite(); cq[i + 1] = cq[i] + if ok { m.v[i] * m.c[i] } else { 0.0 }; cr[i + 1] = cr[i] + ok as usize }
+        let h0 = crate::zzentry::t0_of(s) - 31 * 86_400_000;
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        // 분 [t−L, t) = 인덱스 at(t)+1−L ..= at(t)
+        let vol = |t: i64, l: usize| -> f64 {
+            let Some(e) = m.at(t) else { return f64::NAN };
+            if e + 1 < l { return f64::NAN }
+            let b = e + 1 - l;
+            if (cr[e + 1] - cr[b]) * 5 < l * 4 { return f64::NAN }
+            let q = cq[e + 1] - cq[b];
+            if q > 0.0 { q.ln() } else { f64::NAN }
+        };
+        let t0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let p = from_signal(&pa, &hrs.iter().map(|&t| vol(t, 1440)).collect::<Vec<_>>(), h0, true, t0);
+        eprintln!("{s}: 정시 {} · |z|≥1.5 {}", p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count());
+        ps.push(p);
+        p4.push(from_signal(&pa, &hrs.iter().map(|&t| vol(t, 240)).collect::<Vec<_>>(), h0, true, t0));
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 거래대금 충격 결과 원표 (사전등록 docs/prereg/volume_shock_premium_20261213.md)", 0x7a1b_9e3d_2026_1213, &[("4시간 거래대금".into(), p4)]);
+    std::fs::write(format!("{}/volprem.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
