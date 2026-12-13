@@ -494,6 +494,9 @@ impl Page {
         if self.cache.len() != self.cards.len() { self.cache = self.cards.iter().map(|_| None).collect(); }
         let hov = ui.input(|i| i.pointer.hover_pos());
         let base_layer = ui.painter().layer_id();
+        // 12-14 펜 메모: 머리 줄 오른쪽 끝 = 수급 묶음(mc::strip) · Macro 요약은 그 왼쪽으로
+        let flow = if narrow || wide { None } else { let a = &self.asset; self.cards.iter().find(|c| c.k == K::Mc).and_then(|c| crate::mc::strip(c.ch.feed.mc.as_ref(), a, &|s, z, w| crate::draw::measure(p, s, z, w))) };
+        let shift = flow.as_ref().map_or(0.0, |f| f.1 + 28.0);
         let plen = |ui: &egui::Ui| ui.ctx().graphics_mut(|g| g.entry(base_layer).next_idx());
         for i in 0..self.cards.len() {
             let t1 = crate::clock(); crate::prof_add(if i == 0 { 11 } else { i - 1 }, t1 - pt); pt = t1; // 앞 카드 몫(첫 바퀴 = 앞)
@@ -550,9 +553,16 @@ impl Page {
                 K::Mth if narrow => {} // 1단: 머리 Macro 요약 없음(#fpRates 는 2단만 · mcPlace)
                 K::Mth => { // 누르기 = Macro Trend 카드로(3541 data-mt-go · scrollIntoView -- 잠금은 그대로)
                     ch.origin = off(0.0, l.mth[1]);
+                    if let Some((v, fw, fh)) = flow.as_ref().filter(|_| vis(l.mth[1], 40.0)) {
+                        let all = [0.0, 0.0, *fw, *fh];
+                        crate::draw::paint(p, v, off(l.mth[0] - fw, l.mth[1]), all, all, 1.0);
+                        p.line_segment([off(l.mth[0] - fw - 14.0, l.mth[1] + 4.0), off(l.mth[0] - fw - 14.0, l.mth[1] + 34.0)], Stroke::new(1.0, crate::draw::rgba(crate::fp::Col::SoftLine, 1.0)));
+                    }
+                    ch.cfg.w_all = l.mth[0] - shift;
                     if vis(l.mth[1], 40.0) { if let Some((w, h)) = ch.ui_mt(ui, now) {
-                        drawn.push(("mth", [l.mth[0] - w, l.mth[1], w, h]));
-                        if press(ui, Rect::from_min_size(off(l.mth[0] - w, l.mth[1]), vec2(w as f32, h as f32))).is_some() { self.goal = Some((t[1] - if l.fit() { APP_H } else { 0.0 }).clamp(0.0, y_max(&l, self.opt_h, sr.height() as f64))); }
+                        let mx = l.mth[0] - shift;
+                        drawn.push(("mth", [mx - w, l.mth[1], w, h]));
+                        if press(ui, Rect::from_min_size(off(mx - w, l.mth[1]), vec2(w as f32, h as f32))).is_some() { self.goal = Some((t[1] - if l.fit() { APP_H } else { 0.0 }).clamp(0.0, y_max(&l, self.opt_h, sr.height() as f64))); }
                     } }
                 }
                 K::S1 => { ch.origin = off(l.s1[0], l.s1[1]); if vis(l.s1[1], l.s1[3]) && !tick { ch.ui_s1(ui); } drawn.push(("s1", l.s1)); }

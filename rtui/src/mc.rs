@@ -103,6 +103,41 @@ pub fn tiles(d: Option<&Value>, asset: &str, bw: f64) -> Result<[Vec<Row>; 2], S
     Ok([lev, flow])
 }
 
+/// 12-14 펜 메모(시안 C «한 줄 띠»): 머리 줄 오른쪽 끝(Macro 요약 자리) 수급 묶음 -- 델타 · OI │ 고래 · 중형 · 리테일 │ 4분면 알약.
+///   값·색 = tiles 와 같은 식(정보판과 같은 수) · 값 아래 밑줄 = |σ| 크기(3σ = 글 폭 꽉).
+///   (그림, 폭, 높이 38 = Macro 요약 높이) · 자료 전·다른 코인 = None(Macro 요약이 오른쪽 끝 그대로)
+pub fn strip(d: Option<&Value>, asset: &str, m: &dyn Fn(&str, f64, u16) -> f64) -> Option<(Vec<Prim>, f64, f64)> {
+    let d = d.filter(|d| d["asset"].as_str() == Some(asset) && d["available"].as_bool() == Some(true))?;
+    let (oi, fl) = (&d["oi"], &d["flow"]);
+    let z = [&fl["z30h_all"], &fl["z30h"]].into_iter().find(|v| v.is_object()).unwrap_or(&Value::Null);
+    let oz = f(&(if oi["all"].is_object() && !oi["all"]["z30m"].is_null() { &oi["all"] } else { oi })["z30m"]);
+    let cvd = or(&fl["cvd30_all_z"], &fl["cvd30_z"]);
+    let items = [("델타", cvd, 0.5), ("OI", oz, 1.5), ("고래", f(&z["whale"]), 0.5), ("중형", f(&z["mid"]), 0.5), ("리테일", f(&z["retail"]), 0.5)];
+    let txt = |x, s: &str, size, c| Prim::Text { x, y: 22.0, s: s.into(), size, wt: 700, c, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No };
+    let (mut v, mut x) = (vec![], 0.0);
+    for (i, (nm, val, thr)) in items.into_iter().enumerate() {
+        if i == 2 { v.push(vline(x - 7.0, 8.0, 30.0, Col::SoftLine, None)); }
+        let c = tone(val, thr);
+        v.push(txt(x, nm, 10.5, Col::Muted));
+        let vx = x + m(nm, 10.5, 700) + 5.0;
+        let s = crate::fp::tnum(&sg(val, 1, "σ"));
+        let sw = m(&s, 12.5, 700);
+        v.push(txt(vx, &s, 12.5, c.unwrap_or(Col::Text)));
+        v.push(rect(vx, 27.0, sw, 2.0, Col::White, 0.08, 1.0));
+        if let Some(z) = val { v.push(rect(vx, 27.0, r1(sw * (z.abs() / 3.0).min(1.0)).max(1.0), 2.0, c.unwrap_or(Col::Muted), 1.0, 1.0)); }
+        x = vx + sw + 14.0;
+    }
+    let q = d["quad"]["key"].as_str();
+    let Some(name) = [("up_up", "신규 롱"), ("up_dn", "숏커버"), ("dn_up", "신규 숏"), ("dn_dn", "롱정리")].into_iter().find(|k| Some(k.0) == q).map(|k| k.1) else { return Some((v, (x - 14.0).ceil(), 38.0)) };
+    v.push(vline(x - 7.0, 8.0, 30.0, Col::SoftLine, None));
+    let (c, pw) = (if name == "신규 롱" || name == "숏커버" { Col::Good } else { Col::Bad }, m(name, 11.0, 700) + 26.0);
+    v.push(rect(x, 11.0, pw, 16.0, c, 0.16, 8.0));
+    v.push(Prim::Line { pts: crate::mt::rr_pts(x + 0.5, 11.5, pw - 1.0, 15.0, 7.5), c, a: 0.5, lw: 1.0, dash: None, clip: Clip::No });
+    v.push(Prim::Circle { x: x + 10.0, y: 19.0, r: 3.5, c, a: 1.0, clip: Clip::No });
+    v.push(Prim::Text { x: x + 18.0, y: 23.0, s: name.into(), size: 11.0, wt: 700, c: Col::Text, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
+    Some((v, (x + pw).ceil(), 38.0))
+}
+
 /// 3263 .mc-strip-wall 높이
 pub const H: f64 = 128.0;
 
@@ -461,6 +496,21 @@ mod t {
     }
 
     /// 1초마다 한 번 · 숨으면 안 묻는다 · 실패 = 불러오는 중
+    #[test]
+    fn strip_values() {
+        let m = |s: &str, z: f64, _w: u16| s.chars().count() as f64 * z * 0.6;
+        let d = serde_json::json!({"asset": "eth", "available": true, "oi": {"z30m": -3.2}, "flow": {"cvd30_z": -1.4, "z30h": {"whale": -2.8, "mid": -0.9, "retail": 0.0}}, "quad": {"key": "dn_dn"}});
+        assert!(strip(Some(&d), "btc", &m).is_none(), "다른 코인 응답 = 안 그림");
+        let (v, w, h) = strip(Some(&d), "eth", &m).unwrap();
+        let tx: Vec<&str> = v.iter().filter_map(|p| if let Prim::Text { s, .. } = p { Some(s.as_str()) } else { None }).collect();
+        for s in ["델타", "OI", "고래", "중형", "리테일", "롱정리"] { assert!(tx.contains(&s), "{s} {tx:?}"); }
+        assert!(tx.contains(&crate::fp::tnum("−3.2σ").as_str()) && w > 100.0 && h == 38.0);
+        // 밑줄: OI −3.2σ = 꽉(글 폭) · 중형 −0.9σ = 0.3 · 색 = OI 문턱 1.5 넘음 → Bad
+        let bars: Vec<(f64, Col)> = v.iter().filter_map(|p| if let Prim::Rect { y, w, c, a, .. } = p { (*y == 27.0 && *a == 1.0).then_some((*w, *c)) } else { None }).collect();
+        let full = m(&crate::fp::tnum("−3.2σ"), 12.5, 700);
+        assert_eq!(bars[1], (r1(full), Col::Bad));
+        assert!((bars[3].0 - r1(m(&crate::fp::tnum("−0.9σ"), 12.5, 700) * 0.3)).abs() < 1e-9 && bars[3].1 == Col::Bad, "{bars:?}");
+    }
     #[test]
     fn poll() {
         use crate::feed::{Feed, Kind, Req, Source, Urls};
