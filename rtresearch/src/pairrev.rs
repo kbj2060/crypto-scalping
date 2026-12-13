@@ -871,22 +871,7 @@ fn bdshort(a: &[String], fwd: Option<(i64, i64)>) {
     let mut rows: Vec<Vec<(i64, i64, f64, f64, [f64; 4])>> = vec![];
     for s in SYMS {
         let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
-        let mut snap: BTreeMap<i64, [f64; 2]> = BTreeMap::new();
-        let db = duckdb::Connection::open_in_memory().unwrap();
-        let mut st = db.prepare(&format!("select epoch_ms(timestamp), \"n-5\", \"n5\" from read_parquet('{}/{s}_bookDepth_*.parquet', union_by_name=true)", a[1])).unwrap();
-        let mut rs = st.query([]).unwrap();
-        while let Some(r) = rs.next().unwrap() { let g = |q: usize| r.get::<_, Option<f64>>(q).unwrap().unwrap_or(f64::NAN); snap.insert(r.get(0).unwrap(), [g(1), g(2)]); }
-        let n_old = snap.len();
-        for f in crate::mfex::files(&format!("{}/{s}", a[2]), ".zip") {
-            crate::mfex::zip_lines(&f, |l| {
-                let v: Vec<&str> = l.split(',').collect();
-                if v.len() < 4 { return }
-                let (Some(t), Ok(pc), Ok(no)) = (crate::mfex::ts_of(v[0]), v[1].parse::<f64>(), v[3].parse::<f64>()) else { return };
-                let j = match pc.round() as i64 { -5 => 0, 5 => 1, _ => return };
-                snap.entry(t).or_insert([f64::NAN; 2])[j] = no;
-            });
-        }
-        let ts: Vec<(i64, f64)> = snap.iter().map(|(&t, q)| (t, (q[0] - q[1]) / (q[0] + q[1]))).filter(|x| x.1.is_finite()).collect();
+        let (ts, n_old) = bd_snaps(&a[1], &a[2], s);
         let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
         let mut o = vec![];
         let mut tau = d0;
@@ -933,6 +918,97 @@ fn bdshort(a: &[String], fwd: Option<(i64, i64)>) {
         writeln!(md, "| {s} | {xy:+.4} | {xz:+.4} | {zy:+.4} | {:+.4} |", (xy - xz * zy) / ((1.0 - xz * xz) * (1.0 - zy * zy)).sqrt()).unwrap();
     }
     if fwd.is_none() { std::fs::write(format!("{}/bdshort.md", a[0]), &md).unwrap() }
+    println!("{md}");
+}
+
+
+/// bookDepth ±5% 불균형 시계열(시각 ms, imb5) -- 옛 parquet + 새 일별 zip(겹치면 zip) → (계열, 옛 스냅숏 수)
+fn bd_snaps(old: &str, new: &str, s: &str) -> (Vec<(i64, f64)>, usize) {
+    let mut snap: BTreeMap<i64, [f64; 2]> = BTreeMap::new();
+    let db = duckdb::Connection::open_in_memory().unwrap();
+    let mut st = db.prepare(&format!("select epoch_ms(timestamp), \"n-5\", \"n5\" from read_parquet('{}/{s}_bookDepth_*.parquet', union_by_name=true)", old)).unwrap();
+    let mut rs = st.query([]).unwrap();
+    while let Some(r) = rs.next().unwrap() { let g = |q: usize| r.get::<_, Option<f64>>(q).unwrap().unwrap_or(f64::NAN); snap.insert(r.get(0).unwrap(), [g(1), g(2)]); }
+    let n_old = snap.len();
+    for f in crate::mfex::files(&format!("{}/{s}", new), ".zip") {
+        crate::mfex::zip_lines(&f, |l| {
+            let v: Vec<&str> = l.split(',').collect();
+            if v.len() < 4 { return }
+            let (Some(t), Ok(pc), Ok(no)) = (crate::mfex::ts_of(v[0]), v[1].parse::<f64>(), v[3].parse::<f64>()) else { return };
+            let j = match pc.round() as i64 { -5 => 0, 5 => 1, _ => return };
+            snap.entry(t).or_insert([f64::NAN; 2])[j] = no;
+        });
+    }
+    let ts: Vec<(i64, f64)> = snap.iter().map(|(&t, q)| (t, (q[0] - q[1]) / (q[0] + q[1]))).filter(|x| x.1.is_finite()).collect();
+    (ts, n_old)
+}
+
+/// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
+///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
+pub fn run_bdcross(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let syms = ["ETHUSDT", "BTCUSDT"];
+    let ms: Vec<M> = syms.iter().map(|s| M::load(&format!("{}/m1t_{s}.txt", a[0]))).collect();
+    let ts: Vec<Vec<(i64, f64)>> = syms.iter().map(|s| bd_snaps(&a[1], &a[2], s).0).collect();
+    let at = |k: usize, tau: i64| { let v = &ts[k]; let j = v.partition_point(|x| x.0 <= tau - MINUTE); (j > 0 && v[j - 1].0 >= tau - 10 * MINUTE).then(|| v[j - 1].1) };
+    // 행 = (τ, 날, imbE, imbB, [yE60, yB60, yE240, yB240])
+    let mut rows = vec![];
+    let mut tau = d0;
+    while tau + 240 * MINUTE <= END {
+        if let (Some(e), Some(b)) = (at(0, tau), at(1, tau)) {
+            let y = |k: usize, h: i64| { let px = |t: i64| ms[k].at(t).map_or(f64::NAN, |i| ms[k].c[i]); px(tau + h * MINUTE) / px(tau) - 1.0 };
+            rows.push((tau, tau.div_euclid(86_400_000), e, b, [y(0, 60), y(1, 60), y(0, 240), y(1, 240)]));
+        }
+        tau += 15 * MINUTE;
+    }
+    eprintln!("행 {}", rows.len());
+    let rkv = |v: &[f64]| -> Vec<f64> { rk(v) };
+    let resid = |y: &[f64], x: &[f64]| -> Vec<f64> { // y 를 x 에 선형 회귀한 잔차
+        let n = y.len() as f64; let (mx, my) = (x.iter().sum::<f64>() / n, y.iter().sum::<f64>() / n);
+        let (mut sxy, mut sxx) = (0.0, 0.0); for i in 0..y.len() { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx).powi(2) }
+        let b = sxy / sxx; (0..y.len()).map(|i| y[i] - my - b * (x[i] - mx)).collect()
+    };
+    // 대상 k(0=ETH,1=BTC) · 지평 q(0=60,1=240) · 구간 → 편 계열 / 자기 / 다른 / 합친 계열
+    type Ser = Vec<(i64, f64, f64)>;
+    let series = |k: usize, q: usize, lo: i64, hi: i64| -> (Ser, Ser, Ser, Ser) {
+        let r: Vec<_> = rows.iter().filter(|r| r.0 >= lo && r.0 < hi && r.4[k + 2 * q].is_finite()).collect();
+        let own: Vec<f64> = r.iter().map(|r| if k == 0 { r.2 } else { r.3 }).collect();
+        let oth: Vec<f64> = r.iter().map(|r| if k == 0 { r.3 } else { r.2 }).collect();
+        let y: Vec<f64> = r.iter().map(|r| r.4[k + 2 * q]).collect();
+        let (ro, rt, ry) = (rkv(&own), rkv(&oth), rkv(&y));
+        let (xo, yo) = (resid(&rt, &ro), resid(&ry, &ro));
+        let mk = |x: &dyn Fn(usize) -> f64, yy: &dyn Fn(usize) -> f64| -> Ser { (0..r.len()).map(|i| (r[i].1, x(i), yy(i))).collect() };
+        (mk(&|i| xo[i], &|i| yo[i]), mk(&|i| own[i], &|i| y[i]), mk(&|i| oth[i], &|i| y[i]), mk(&|i| (own[i] + oth[i]) / 2.0, &|i| y[i]))
+    };
+    let ic1 = |v: &Ser| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let mut md = String::from("# 호가 ±5% 다른 코인 몫 결과 원표 (사전등록 docs/prereg/bookdepth_cross_asset_20261213.md)\n\n");
+    let cr = spear(&rows.iter().filter(|r| r.0 < d1).map(|r| (r.2, r.3)).collect::<Vec<_>>());
+    writeln!(md, "두 코인 호가 불균형 순위 상관(설계): {cr:+.3}\n\n## 설계 (2024-07-23 ~ 2026-08-22) · 60분 점 IC\n\n| 구간 | 묶음 편 | BTC호가→ETH 편 | ETH호가→BTC 편 | ETH 자기 · 합친 | BTC 자기 · 합친 |\n|---|---|---|---|---|---|").unwrap();
+    let mut design = 0.0;
+    for (nm, lo, hi) in [("전체", d0, d1), ("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026~08", d(2026, 1, 1), d1)] {
+        let (e, b) = (series(0, 0, lo, hi), series(1, 0, lo, hi));
+        let (pe, pb) = (ic1(&e.0), ic1(&b.0));
+        if nm == "전체" { design = (pe + pb) / 2.0 }
+        writeln!(md, "| {nm} | {:+.4} | {pe:+.4} | {pb:+.4} | {:+.4} · {:+.4} | {:+.4} · {:+.4} |", (pe + pb) / 2.0, ic1(&e.1), ic1(&e.3), ic1(&b.1), ic1(&b.3)).unwrap();
+    }
+    if design <= 0.0 {
+        md += "\n설계 묶음 편 IC ≤ 0 → 사전등록대로 확인 생략 · 불통과\n";
+    } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0xbdc_2055_2026_1213);
+        let (e, b) = (series(0, 0, d1, END), series(1, 0, d1, END));
+        let (pe, pb) = (ic1(&e.0), ic1(&b.0));
+        let (est, p, se, _, _, h1, h2) = pool_ic(&[e.0.clone(), b.0.clone()], &[0, 1], 1.0, &mut rng);
+        writeln!(md, "\n## 주 판정 — 확인 (2026-08-23 ~ 12-06) · 60분 묶음 편 IC\n\n| 묶음 편 | 단측 p | se | 검정력 설계 · 절반 | BTC호가→ETH · ETH호가→BTC | 앞 반 · 뒤 반 | 행 |\n|---|---|---|---|---|---|---|\n| {est:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {pe:+.4} · {pb:+.4} | {h1:+.4} · {h2:+.4} | {} |", phi(design / se - 1.2816) * 100.0, phi(design / 2.0 / se - 1.2816) * 100.0, e.0.len()).unwrap();
+        md += "\n## 보조 — 확인 구간 (판정에 안 씀)\n\n| 지평 | 대상 | 자기 IC | 다른 코인 IC | 합친 IC | 편 IC |\n|---|---|---|---|---|---|\n";
+        for (q, hn) in [(0, "60분"), (1, "4h")] { for (k, kn) in [(0usize, "ETH"), (1, "BTC")] {
+            let s4 = series(k, q, d1, END);
+            writeln!(md, "| {hn} | {kn} | {:+.4} | {:+.4} | {:+.4} | {:+.4} |", ic1(&s4.1), ic1(&s4.2), ic1(&s4.3), ic1(&s4.0)).unwrap();
+        } }
+    }
+    std::fs::write(format!("{}/bdcross.md", a[0]), &md).unwrap();
     println!("{md}");
 }
 
