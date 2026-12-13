@@ -14,7 +14,7 @@ const SYM5: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"]
 /// ZZ_SYMS5 = 5종목(사용자 12-09 «테스트는 5종목 모두») · 없으면 옛 ETH·BTC(원자료 재현용)
 fn sy() -> Vec<&'static str> { if std::env::var("ZZ_SYMS5").is_ok() { SYM5.to_vec() } else { SYMS.to_vec() } }
 /// 시험 시작: ETH·BTC = 현물 ETF 거래 시작 · 주식 = 바이낸스 선물 자료 시작
-fn t0_of(sym: &str) -> i64 {
+pub(crate) fn t0_of(sym: &str) -> i64 {
     match sym { "ETHUSDT" => day0(2024, 7, 23), "BTCUSDT" => day0(2024, 1, 11), "SOXLUSDT" => day0(2026, 5, 15), _ => day0(2026, 4, 6) }
 }
 fn is_stock(sym: &str) -> bool { !matches!(sym, "ETHUSDT" | "BTCUSDT") }
@@ -30,6 +30,8 @@ const NB: usize = 2000;
 const NR: usize = 200;
 const HZ: [usize; 3] = [12, 48, 144];
 fn day0(y: i64, m: i64, d: i64) -> i64 { rtbase::days_from_civil(y, m, d) * DAY }
+/// 자료 끝(배타 · ms). 연구 = 2026-12-07 고정 · 전진 기록기(fwd6) = FWD_T1 로 늘림
+pub(crate) fn t_end() -> i64 { std::env::var("FWD_T1").ok().and_then(|s| s.parse().ok()).unwrap_or(day0(2026, 12, 7)) }
 thread_local! { static ETF_ETH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 /// 구간(진입 시각): 학습(예열 2주 뺌) · 검증 · 시험
 /// ZZ_HOLDOUT 이 있으면 2022~23 보류 구간 하나만(지표 타점 덧붙임 · e0871fb1)
@@ -59,7 +61,7 @@ fn build(a: &[String]) {
     let (kl, met, total, out) = (&a[0], &a[1], &a[2], &a[3]);
     // 선택: 시작·끝 해(끝 해 1월 1일 앞까지) -- 주면 chartind 용 m1l_<심볼>.txt 도 쓴다
     let yr = |k: usize, d: i64| a.get(k).map_or(d, |y| day0(y.parse().unwrap(), 1, 1));
-    let (t_lo, t_hi) = (yr(4, day0(2024, 1, 1)), yr(5, day0(2026, 12, 7)));
+    let (t_lo, t_hi) = (yr(4, day0(2024, 1, 1)), yr(5, t_end()));
     std::fs::create_dir_all(out).unwrap();
     for sym in sy() {
         if !std::path::Path::new(&format!("{kl}/{sym}")).exists() { continue }
@@ -99,6 +101,8 @@ fn build(a: &[String]) {
         }
         let mut s = String::new();
         if a.len() > 4 { std::fs::write(format!("{out}/m1l_{sym}.txt"), m1.iter().map(|(t, r)| format!("{t} {} {} {} {} {}\n", r[0], r[1], r[2], r[3], r[4])).collect::<String>()).unwrap(); }
+        // m1t = t o h l c v 테이커 매수량(mfex·srflow 입력) -- 12-13 fwd6 덧붙임
+        if a.len() > 4 { std::fs::write(format!("{out}/m1t_{sym}.txt"), m1.iter().map(|(t, r)| format!("{t} {} {} {} {} {} {}\n", r[0], r[1], r[2], r[3], r[4], r[6])).collect::<String>()).unwrap(); }
         let mut t = t_lo;
         let (mut have, mut miss) = (0, 0);
         while t < t_hi {
@@ -2804,7 +2808,7 @@ fn rev4h(a: &[String]) {
 
 // ── sr1: 지지1·저항1 되돌림 자동매매 (docs/prereg/sr1_bounce_auto_20261209.md) ──
 /// 1분봉 (t ms, o, h, l, c)
-fn load_m1(path: &str) -> Vec<[f64; 5]> { load_mn::<5>(path) }
+pub(crate) fn load_m1(path: &str) -> Vec<[f64; 5]> { load_mn::<5>(path) }
 /// 1분봉 앞 N 열 (m1t = t o h l c v 매수체결량)
 fn load_mn<const N: usize>(path: &str) -> Vec<[f64; N]> {
     let mut v: Vec<[f64; N]> = std::fs::read_to_string(path).unwrap().lines().filter_map(|l| {
@@ -3481,7 +3485,7 @@ pub(crate) fn mflush() {
     MBUF.with(|b| { for l in b.borrow_mut().drain(..) { writeln!(f, "{l}").unwrap() } });
 }
 /// (MFE_L, MFE_S) 240분 · m = 1분봉 [t o h l c] · 없으면 None
-fn mfe_m1(m: &[[f64; 5]], known: i64, rf: f64) -> Option<(f64, f64)> {
+pub(crate) fn mfe_m1(m: &[[f64; 5]], known: i64, rf: f64) -> Option<(f64, f64)> {
     let i = m.partition_point(|x| (x[0] as i64) < known);
     if i == 0 || i + 240 > m.len() || m[i][0] as i64 != known || m[i + 239][0] as i64 - known > 300 * 60_000 { return None }
     let r = if rf.is_finite() { rf } else { m[i - 1][4] };

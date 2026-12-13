@@ -11,7 +11,7 @@ const DAY: i64 = 86_400_000;
 const NAN: f64 = f64::NAN;
 fn day0(y: i64, m: i64, d: i64) -> i64 { rtbase::days_from_civil(y, m, d) * DAY }
 fn w0(sym: &str) -> i64 { if sym == "SOXLUSDT" { day0(2026, 5, 15) } else { day0(2026, 4, 6) } }
-fn w1() -> i64 { day0(2026, 12, 7) }
+fn w1() -> i64 { crate::zzentry::t_end() }
 fn sgn(x: f64) -> i8 { if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 } }
 fn ceil_min(t: i64) -> i64 { (t + MIN - 1).div_euclid(MIN) * MIN }
 

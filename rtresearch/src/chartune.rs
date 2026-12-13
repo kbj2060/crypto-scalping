@@ -241,7 +241,7 @@ fn win(sym: &str) -> Win {
     let etf = std::env::var("CT_ETF").is_ok();
     let (s0, t0) = match sym { "ETHUSDT" if etf => (dc(2024, 7, 23), dc(2026, 6, 1)), "BTCUSDT" if etf => (dc(2024, 1, 11), dc(2026, 6, 1)),
                                "ETHUSDT" | "BTCUSDT" => (dc(2024, 1, 1), dc(2026, 6, 1)), "SOXLUSDT" => (dc(2026, 5, 15), dc(2026, 9, 1)), _ => (dc(2026, 4, 7), dc(2026, 9, 1)) };
-    let t1 = dc(2026, 12, 7);
+    let t1 = crate::zzentry::t_end();
     Win { s0, s1: t0, t0, mid: (t0 / DAY + t1 / DAY) / 2 * DAY, t1 }
 }
 
