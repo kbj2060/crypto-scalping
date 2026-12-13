@@ -170,7 +170,7 @@ pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra:
         let v = if strict { "**통과**" } else if pw10[k] < 0.8 { "불통과(판정 불가 · 검정력 부족)" } else { "불통과" };
         writeln!(md, "| {} | {:+.3} | {:.4} | {} | {pp}/{nn} | {a1:+.3} · {a2:+.3} | {:.0}% | {v} | {} |", ["4시간", "24시간"][k], s.e, s.p, if h[k] { "생존" } else { "—" }, pw10[k] * 100.0, if cand { "○" } else { "✗" }).unwrap();
     }
-    writeln!(md, "\n단위별 E (sd) · bp · 사건\n\n| 지평 | {} |\n|---|{}", names.join(" | "), "---|".repeat(names.len() + 1).trim_start_matches("---|")).unwrap();
+    writeln!(md, "\n단위별 E (sd) · bp · 사건\n\n| 지평 | {} |\n|---|{}", names.join(" | "), "---|".repeat(names.len())).unwrap();
     for (k, s) in main.iter().enumerate() {
         writeln!(md, "| {} | {} |", ["4시간", "24시간"][k], (0..ps.len()).map(|i| format!("{} · {} · {}", s.per[i].map_or("—".into(), |v| format!("{v:+.3}")), s.bp[i].map_or("—".into(), |v| format!("{v:+.1}")), s.n[i])).collect::<Vec<_>>().join(" | ")).unwrap();
     }
