@@ -86,7 +86,7 @@ fn stat_v(ss: &[Vec<Ev>], w: usize, ext: bool, keep: &dyn Fn(usize, &Ev) -> bool
     let le = if days.is_empty() { nb } else { (0..nb).filter(|_| !(est(&sum(&mut || rng.next(days.len()))).1 > 0.0)).count() };
     St { e, p: le as f64 / nb as f64, per, n: all.iter().map(|a| (a[1] as usize, a[3] as usize)).collect() }
 }
-fn holm2(a: f64, b: f64) -> [bool; 2] {
+pub(crate) fn holm2(a: f64, b: f64) -> [bool; 2] {
     let (lo, hi) = if a <= b { (0, 1) } else { (1, 0) };
     let p = [a, b];
     let mut ok = [false; 2];
