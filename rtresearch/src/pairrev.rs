@@ -2822,6 +2822,56 @@ pub fn run_exflow(a: &[String]) {
     println!("{md}");
 }
 
+/// 세 장부 합친 호가 불균형 vs USDT 단독 (docs/prereg/bookdepth_combined_books_20261213.md)
+///   rtresearch bdcomb <m1t> <옛 parquet> <새 zip(USDT·USDC·CM 하위 폴더)> <출력 폴더>
+pub fn run_bdcomb(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d0 = rtbase::days_from_civil(2024, 7, 23) * 86_400_000;
+    let pick = |ts: &[(i64, f64)], tau: i64| -> f64 { let k = ts.partition_point(|x| x.0 <= tau - MINUTE); if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE { ts[k - 1].1 } else { f64::NAN } };
+    // 행 = (날, xU, xUC, x3, y60, y240)
+    let mut rows: Vec<Vec<(i64, f64, f64, f64, f64, f64)>> = vec![];
+    for (s, c, m_) in [("ETHUSDT", "ETHUSDC", "ETHUSD_PERP"), ("BTCUSDT", "BTCUSDC", "BTCUSD_PERP")] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let (tu, tc, tm) = (bd_snaps(&a[1], &a[2], s).0, bd_snaps(&a[1], &a[2], c).0, bd_snaps(&a[1], &a[2], m_).0);
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 240 * MINUTE <= END {
+            let (u, c, k, p0) = (pick(&tu, tau), pick(&tc, tau), pick(&tm, tau), px(tau));
+            let y = px(tau + 60 * MINUTE) / p0 - 1.0;
+            if u.is_finite() && c.is_finite() && k.is_finite() && y.is_finite() { o.push((tau.div_euclid(86_400_000), u, (u + c) / 2.0, (u + c + k) / 3.0, y, px(tau + 240 * MINUTE) / p0 - 1.0)) }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 행 {}", o.len());
+        rows.push(o);
+    }
+    type R = (i64, f64, f64, f64, f64, f64);
+    let ic = |v: &[&R], xf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| spear(&v.iter().filter(|r| yf(r).is_finite()).map(|r| (xf(r), yf(r))).collect::<Vec<_>>());
+    let xu = |r: &R| r.1; let xuc = |r: &R| r.2; let x3 = |r: &R| r.3; let y60 = |r: &R| r.4; let y240 = |r: &R| r.5;
+    let byd: Vec<BTreeMap<i64, Vec<&R>>> = rows.iter().map(|u| { let mut m: BTreeMap<i64, Vec<&R>> = BTreeMap::new(); for r in u { m.entry(r.0).or_default().push(r) } m }).collect();
+    let days: Vec<i64> = { let mut v: Vec<i64> = byd.iter().flat_map(|m| m.keys().copied()).collect(); v.sort(); v.dedup(); v };
+    let dic = |pick: &[i64], xa: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<f64> { byd.iter().map(|m| { let v: Vec<&R> = pick.iter().filter_map(|d| m.get(d)).flatten().copied().collect(); ic(&v, xa, yf) - ic(&v, &xu, yf) }).collect() };
+    let per = dic(&days, &x3, &y60);
+    let e = (per[0] + per[1]) / 2.0;
+    let mut rng = Rng(0xbdc0_2026_1213);
+    let bs: Vec<f64> = (0..2000).map(|_| { let p: Vec<i64> = (0..days.len()).map(|_| days[rng.next(days.len())]).collect(); let d = dic(&p, &x3, &y60); (d[0] + d[1]) / 2.0 }).collect();
+    let mu = bs.iter().sum::<f64>() / 2000.0;
+    let se = (bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt();
+    let p = bs.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let half = days[days.len() / 2];
+    let (h1, h2) = { let a: Vec<i64> = days.iter().copied().filter(|&d| d < half).collect(); let b: Vec<i64> = days.iter().copied().filter(|&d| d >= half).collect(); let (x, y) = (dic(&a, &x3, &y60), dic(&b, &x3, &y60)); ((x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0) };
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    let lv = |xf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<f64> { rows.iter().map(|u| ic(&u.iter().collect::<Vec<_>>(), xf, yf)).collect() };
+    let mut md = format!("# 세 장부 합친 호가 불균형 결과 원표 (사전등록 docs/prereg/bookdepth_combined_books_20261213.md)\n\n- 행 ETH·BTC {} · {} · 날 {}\n\n## 주 판정 — ΔIC = IC(세 장부 평균) − IC(USDT), 60분\n\n| 묶음 ΔIC | 단측 p | se | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {} | {h1:+.4} · {h2:+.4} |\n\n", rows[0].len(), rows[1].len(), days.len(), fm(&per));
+    md += "## 보조 (판정에 안 씀)\n\n";
+    writeln!(md, "- ΔIC(USDT+USDC − USDT) 60분 ETH · BTC {}", fm(&dic(&days, &xuc, &y60))).unwrap();
+    writeln!(md, "- ΔIC(세 장부 − USDT) 4시간 ETH · BTC {}", fm(&dic(&days, &x3, &y240))).unwrap();
+    writeln!(md, "- IC 수준 60분: USDT {} · 두 장부 {} · 세 장부 {}", fm(&lv(&xu, &y60)), fm(&lv(&xuc, &y60)), fm(&lv(&x3, &y60))).unwrap();
+    writeln!(md, "- IC 수준 4시간: USDT {} · 세 장부 {}", fm(&lv(&xu, &y240)), fm(&lv(&x3, &y240))).unwrap();
+    std::fs::write(format!("{}/bdcomb.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
