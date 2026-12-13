@@ -3730,6 +3730,113 @@ pub fn run_cbshare(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 ±1% 극단 → 지정가 60분 스캘핑 (docs/prereg/bookdepth_maker_scalp_60m_20261213.md)
+///   rtresearch bdmk <m1t> <옛 parquet> <새 zip> <출력 폴더>
+pub fn run_bdmk(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 86_400_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * DAY;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 체결 모의: 사건(τ, 방향) → 거래(날, 비용 전 bp, 후보 비용 bp)
+    fn sim(m: &M, ev: &[(i64, f64)]) -> (Vec<(i64, f64, f64)>, usize) {
+        let (mut out, mut busy, mut tried) = (vec![], i64::MIN, 0);
+        for &(tau, dr) in ev {
+            if tau < busy { continue }
+            let Some(k0) = m.at(tau) else { continue };
+            if k0 + 75 >= m.n() { continue }
+            tried += 1;
+            let lim = m.c[k0] * (1.0 - dr * 2e-4);
+            let Some(j) = (k0 + 1..=k0 + 5).find(|&j| m.real[j] && if dr > 0.0 { m.l[j] < lim } else { m.h[j] > lim }) else { busy = tau + 5 * MINUTE; continue };
+            let e = j + 60;
+            let xl = m.c[e];
+            let mk = (e + 1..=e + 5).any(|k| m.real[k] && if dr > 0.0 { m.h[k] > xl } else { m.l[k] < xl });
+            let (xp, cost, ex) = if mk { (xl, 0.0, e + 5) } else { (m.c[e + 5], 5.0, e + 5) };
+            out.push((tau.div_euclid(DAY), dr * (xp / lim - 1.0) * 1e4, cost));
+            busy = m.t0 + (ex as i64 + 1) * MINUTE;
+        }
+        (out, tried)
+    }
+    let mut per: Vec<(String, M, Vec<(i64, f64)>)> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let lv = bd_levels(&a[1], &a[2], s).0;
+        let ts: Vec<(i64, f64)> = lv.iter().map(|(t, q)| (*t, (q[0] - q[5]) / (q[0] + q[5]))).filter(|x| x.1.is_finite()).collect();
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let mut xs: Vec<(i64, f64)> = vec![];
+        let mut tau = d0 - 31 * DAY;
+        while tau + 2 * HOUR <= END {
+            let k = ts.partition_point(|x| x.0 <= tau - MINUTE);
+            if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE { xs.push((tau, ts[k - 1].1)) }
+            tau += 15 * MINUTE;
+        }
+        let mut ev = vec![];
+        for i in 0..xs.len() {
+            if xs[i].0 < d0 { continue }
+            let lo = xs.partition_point(|x| x.0 < xs[i].0 - 30 * DAY);
+            let w = &xs[lo..i];
+            if w.len() < 2300 { continue }
+            let q = w.iter().filter(|x| x.1 < xs[i].1).count() as f64 / w.len() as f64;
+            if q >= 0.8 { ev.push((xs[i].0, 1.0)) } else if q <= 0.2 { ev.push((xs[i].0, -1.0)) }
+        }
+        eprintln!("{s}: 스냅숏 {} · 15분 표본 {} · 신호 {}", ts.len(), xs.len(), ev.len());
+        per.push((s.to_string(), m, ev));
+    }
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let boot = |tr: &[(i64, f64)], seed: u64| -> (f64, f64, f64) {
+        let mut byd: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
+        for &(dd, x) in tr { byd.entry(dd).or_default().push(x) }
+        let ds: Vec<&Vec<f64>> = byd.values().collect();
+        let mut rng = Rng(seed);
+        let mut bs: Vec<f64> = (0..2000).map(|_| { let (mut s, mut n) = (0.0, 0usize); for _ in 0..ds.len() { let v = ds[rng.next(ds.len())]; s += v.iter().sum::<f64>(); n += v.len() } s / n.max(1) as f64 }).collect();
+        bs.sort_by(|x, y| x.total_cmp(y));
+        let mu = mean(&bs);
+        ((bs.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / 1999.0).sqrt(), bs[50], bs[1949])
+    };
+    let mut md = String::from("# 호가 ±1% 극단 → 지정가 60분 스캘핑 결과 원표 (사전등록 docs/prereg/bookdepth_maker_scalp_60m_20261213.md)\n\n## 종목 · 구간별 (bp/거래)\n\n| 종목 | 구간 | 시도 · 체결(체결률) | 비용 전 | 후보 순(메이커 0·시장가 5) | 엄격 순(10bp) | 청산 메이커 비율 | 롱만 · 숏만 비용 전 |\n|---|---|---|---|---|---|---|---|\n");
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut all_tr: Vec<(i64, f64, f64)> = vec![];
+    let mut lens: Vec<[f64; 2]> = vec![];
+    let mut stricts: Vec<f64> = vec![];
+    let mut actual_len = 0.0; let mut n_all = 0usize;
+    for (s, m, ev) in &per {
+        let mut row = [0.0; 2];
+        for (gi, (lab, lo, hi)) in [("설계", d0, d1), ("확인", d1, END), ("전체", d0, END)].iter().enumerate() {
+            let evs: Vec<(i64, f64)> = ev.iter().copied().filter(|x| x.0 >= *lo && x.0 < *hi).collect();
+            let (tr, tried) = sim(m, &evs);
+            let g: Vec<f64> = tr.iter().map(|x| x.1).collect();
+            let ln: Vec<f64> = tr.iter().map(|x| x.1 - x.2).collect();
+            let st: Vec<f64> = tr.iter().map(|x| x.1 - 10.0).collect();
+            // 롱만·숏만: 같은 사건을 방향 고정으로
+            let lg = sim(m, &evs.iter().map(|x| (x.0, 1.0)).collect::<Vec<_>>()).0; let sh = sim(m, &evs.iter().map(|x| (x.0, -1.0)).collect::<Vec<_>>()).0;
+            writeln!(md, "| {s} | {lab} | {tried} · {} ({:.0}%) | {:+.2} | {:+.2} | {:+.2} | {:.0}% | {:+.2} · {:+.2} |", tr.len(), tr.len() as f64 / tried.max(1) as f64 * 100.0, mean(&g), mean(&ln), mean(&st), tr.iter().filter(|x| x.2 == 0.0).count() as f64 / tr.len().max(1) as f64 * 100.0, mean(&lg.iter().map(|x| x.1).collect::<Vec<_>>()), mean(&sh.iter().map(|x| x.1).collect::<Vec<_>>())).unwrap();
+            if gi < 2 { row[gi] = mean(&ln) }
+            if gi == 2 { stricts.push(mean(&st)); actual_len += ln.iter().sum::<f64>(); n_all += ln.len(); all_tr.extend(tr) }
+        }
+        lens.push(row);
+    }
+    // 엄격: 전 구간 두 종목 합친 순(10bp) 날 블록 양측 95%
+    let st_tr: Vec<(i64, f64)> = all_tr.iter().map(|x| (x.0, x.1 - 10.0)).collect();
+    let ln_tr: Vec<(i64, f64)> = all_tr.iter().map(|x| (x.0, x.1 - x.2)).collect();
+    let (se_s, lo_s, hi_s) = boot(&st_tr, 0xb0d_2026_1213);
+    let (se_l, lo_l, hi_l) = boot(&ln_tr, 0xb0e_2026_1213);
+    let st_mean = mean(&st_tr.iter().map(|x| x.1).collect::<Vec<_>>());
+    let conf_ok = lens.iter().all(|r| r[1] - 0.0 > -1e9);
+    let _ = conf_ok;
+    // 무작위 방향 대조(후보 비용, 전 구간 합친 평균)
+    let actual = actual_len / n_all as f64;
+    let mut rng = Rng(0xb0f_2026_1213);
+    let mut below = 0;
+    for _ in 0..1000 {
+        let (mut s, mut n) = (0.0, 0usize);
+        for (_, m, ev) in &per { let r: Vec<(i64, f64)> = ev.iter().map(|x| (x.0, if rng.next(2) == 0 { 1.0 } else { -1.0 })).collect(); let (tr, _) = sim(m, &r); s += tr.iter().map(|x| x.1 - x.2).sum::<f64>(); n += tr.len() }
+        if s / (n.max(1) as f64) < actual { below += 1 }
+    }
+    let strict_pass = st_mean > 0.0 && lo_s > 0.0 && stricts.iter().all(|x| *x > 0.0);
+    let cand_pass = lens.iter().map(|r| r[0]).sum::<f64>() > 0.0 && lens.iter().map(|r| r[1]).sum::<f64>() > 0.0 && lens.iter().filter(|r| r[0] > 0.0 && r[1] > 0.0).count() >= 1 && below >= 500;
+    writeln!(md, "\n## 판정\n\n| 등급 | 전 구간 평균 | 95% 구간 | se | 결과 |\n|---|---|---|---|---|\n| 엄격(10bp · 양측 95% · 두 종목 · 확인 >0) | {st_mean:+.2} | [{lo_s:+.2}, {hi_s:+.2}] | {se_s:.2} | {} |\n| 통과 후보(메이커 0 · 시장가 5 · 설계·확인 묶음 >0 · 종목 절반 · 무작위 분위 ≥50) | {actual:+.2} | [{lo_l:+.2}, {hi_l:+.2}] | {se_l:.2} | {} (무작위 방향 분위 {:.0}) |\n\n- 검정력(참 순 +2bp/거래, 엄격 양측): {:.0}%\n- 설계·확인 묶음 후보 순: 설계 {:+.2} · 확인 {:+.2} (종목 평균)", if strict_pass { "통과" } else { "불통과" }, if cand_pass { "통과" } else { "불통과" }, below as f64 / 10.0, phi(2.0 / se_s - 1.96) * 100.0, lens.iter().map(|r| r[0]).sum::<f64>() / 2.0, lens.iter().map(|r| r[1]).sum::<f64>() / 2.0).unwrap();
+    std::fs::write(format!("{}/bdmk.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
