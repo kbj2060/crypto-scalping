@@ -2711,7 +2711,13 @@ pub fn run_chain(a: &[String]) {
 
 /// 호가 ±5% 불균형 60분 — USDC 선물 호가 재현 (docs/prereg/bookdepth_usdc_replication_20261213.md)
 ///   rtresearch bdusdc <m1t> <옛 parquet> <새 zip(USDT·USDC 하위 폴더)> <출력 폴더>
-pub fn run_bdusdc(a: &[String]) {
+pub fn run_bdusdc(a: &[String]) { bdalt(a, ["ETHUSDC", "BTCUSDC"], "bdusdc") }
+
+/// 호가 ±5% 불균형 60분 — 코인 증거금 선물 호가 재현 (docs/prereg/bookdepth_coinm_replication_20261213.md)
+///   rtresearch bdcm <m1t> <옛 parquet> <새 zip(USDT·CM 하위 폴더)> <출력 폴더> [끝 날짜]
+pub fn run_bdcm(a: &[String]) { bdalt(a, ["ETHUSD_PERP", "BTCUSD_PERP"], "bdcm") }
+
+fn bdalt(a: &[String], alt: [&str; 2], tag: &str) {
     const MINUTE: i64 = 60_000;
     let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
     // 선택 a[4] = 끝 YYYY-MM-DD → 전진 판정(2026-12-07 ~ 끝 · 주 표만 · 파일 안 씀)
@@ -2720,7 +2726,7 @@ pub fn run_bdusdc(a: &[String]) {
     let pick = |ts: &[(i64, f64)], tau: i64| -> f64 { let k = ts.partition_point(|x| x.0 <= tau - MINUTE); if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE { ts[k - 1].1 } else { f64::NAN } };
     // 행 = (τ, 날, imb USDC, imb USDT, y60, y240)
     let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64)>> = vec![];
-    for (s, c) in [("ETHUSDT", "ETHUSDC"), ("BTCUSDT", "BTCUSDC")] {
+    for (s, c) in [("ETHUSDT", alt[0]), ("BTCUSDT", alt[1])] {
         let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
         let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
         let (tu, _) = bd_snaps(&a[1], &a[2], s);
@@ -2757,7 +2763,8 @@ pub fn run_bdusdc(a: &[String]) {
     writeln!(md, "- 같은 행 USDT IC(60분) ETH · BTC {}", fm(&el(&ser(d0, END, &xu, &y60)))).unwrap();
     for (nm, lo, hi) in [("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026", d(2026, 1, 1), END)] { writeln!(md, "- P1 {nm}: ETH · BTC {}", fm(&el(&ser(lo, hi, &xc, &y60)))).unwrap(); }
     writeln!(md, "- 4시간 P1: ETH · BTC {}", fm(&el(&ser(d0, END, &xc, &y240)))).unwrap();
-    if fwd.is_none() { std::fs::write(format!("{}/bdusdc.md", a[3]), &md).unwrap() }
+    if tag == "bdcm" { md = md.replace("USDC 호가 재현", "코인 증거금 호가 재현").replace("bookdepth_usdc_replication", "bookdepth_coinm_replication").replace("USDC", "CM") }
+    if fwd.is_none() { std::fs::write(format!("{}/{tag}.md", a[3]), &md).unwrap() }
     println!("{md}");
 }
 
