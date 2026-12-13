@@ -5503,6 +5503,56 @@ pub fn run_etftsmom(a: &[String]) {
     println!("{md}");
 }
 
+/// VIX 기간구조 → 다음 주 방향 (docs/prereg/vix_term_structure_direction_20261214.md)
+///   rtresearch vixts <fwd_mfe6 폴더(etfon_raw · opt)> <출력 폴더>
+pub fn run_vixts(a: &[String]) {
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let wk = |d: i64| (d + 3).div_euclid(7);
+    let cboe = |n: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/opt/{n}_cboe.csv", a[0])).unwrap().lines().skip(1).filter_map(|l| { let w: Vec<&str> = l.split(',').collect(); let m: Vec<i64> = w[0].split('/').map(|v| v.parse().unwrap()).collect(); Some((rtbase::days_from_civil(m[2], m[0], m[1]), w.get(4)?.parse::<f64>().ok()?)) }).collect() };
+    let (vix, v3) = (cboe("VIX"), cboe("VIX3M"));
+    // 주 → 그 주 마지막 날 ln(VIX/VIX3M)
+    let mut xw: BTreeMap<i64, f64> = BTreeMap::new();
+    for (&d, &c3) in &v3 { if let Some(&c) = vix.get(&d) { if c > 0.0 && c3 > 0.0 { xw.insert(wk(d), (c / c3).ln()); } } }
+    // ETF 주 → (첫 거래일 조정 시가, 마지막 거래일 조정 종가)
+    let ow: Vec<BTreeMap<i64, (f64, f64)>> = ["SPY", "QQQ", "SOXL"].iter().map(|e| { let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new(); for l in std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines() { let w: Vec<&str> = l.split('\t').collect(); let (d, o, c) = (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()); m.entry(wk(d)).and_modify(|v| v.1 = c).or_insert((o, c)); } m }).collect();
+    let (w0, w18, wend) = (wk(rtbase::days_from_civil(2009, 10, 1)), wk(rtbase::days_from_civil(2018, 1, 1)), wk(rtbase::days_from_civil(2026, 12, 4)));
+    let rows: Vec<Vec<(i64, f64, f64)>> = ow.iter().map(|m| xw.iter().filter(|(&w, _)| w >= w0 && w < wend).filter_map(|(&w, &x)| { let (o, c) = m.get(&(w + 1))?; Some((w, x, (c - o) * 1e4)) }).collect()).collect();
+    let part = |lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi).copied().collect()).collect() };
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let f3 = |p: &[f64], dg: usize| format!("SPY {:+.dg$} · QQQ {:+.dg$} · SOXL {:+.dg$}", p[0], p[1], p[2]);
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let (de, _, dse, dper, _, _, dn) = day_pool(&part(0, w18), 0x7a_2026_1214);
+    let s = de.signum();
+    let mut md = format!("# VIX 기간구조 → 다음 주 결과 원표 (사전등록 docs/prereg/vix_term_structure_direction_20261214.md)\n\n| 구간 | IC 평균 | ETF 별 |\n|---|---|---|\n| 설계 ({dn}주) | {de:+.4} (se {dse:.4}) | {} |\n", f3(&dper, 3));
+    let ok = de.abs() >= 0.02;
+    if !ok { md += "\n설계 |IC| < .02 → 부호 없음 · 확인 생략 · 예측 불통과\n" } else {
+        let cp: Vec<Vec<(i64, f64, f64)>> = part(w18, wend).into_iter().map(|u| u.into_iter().map(|r| (r.0, s * r.1, r.2)).collect()).collect();
+        let (e, p, se, per, h1, h2, n) = day_pool(&cp, 0x7b_2026_1214);
+        let pass = p < 0.10 && per.iter().filter(|&&x| x > 0.0).count() >= 2 && h1 * h2 > 0.0;
+        writeln!(md, "| **확인** ({n}주, 부호 {s:+}) | **{e:+.4}** | {} |\n\n- 예측: 단측 p {p:.4} · se {se:.4} · 반 {h1:+.4}/{h2:+.4} · 검정력 {:.0}% → **{}**", f3(&per, 3), phi(de.abs() / dse - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매
+    let med = { let mut v: Vec<f64> = rows[0].iter().filter(|r| r.0 < w18).map(|r| r.1).collect(); v.sort_by(|x, y| x.total_cmp(y)); v[v.len() / 2] };
+    let pos = |x: f64| s * (x - med).signum();
+    let pnl = |lo: i64, hi: i64, f: &dyn Fn(usize, usize) -> f64, c: f64| -> Vec<f64> { (0..3).map(|k| mean(&rows[k].iter().enumerate().filter(|(_, r)| r.0 >= lo && r.0 < hi).map(|(q, r)| f(k, q) * r.2 - c).collect::<Vec<_>>())).collect() };
+    let rule = |k: usize, q: usize| pos(rows[k][q].1);
+    let pool = |v: Vec<f64>| mean(&v);
+    let mut rng = Rng(0x7c_2026_1214);
+    let pw: BTreeMap<i64, f64> = { let mut t: BTreeMap<i64, (f64, usize)> = BTreeMap::new(); for k in 0..3 { for r in &rows[k] { let e = t.entry(r.0).or_insert((0.0, 0)); e.0 += pos(r.1) * r.2 - 10.0; e.1 += 1 } } t.into_iter().map(|(w, (v, n))| (w, v / n as f64)).collect() };
+    let ws: Vec<f64> = pw.values().copied().collect();
+    let mut bs: Vec<f64> = (0..2000).map(|_| mean(&(0..ws.len()).map(|_| ws[rng.next(ws.len())]).collect::<Vec<_>>())).collect();
+    bs.sort_by(|x, y| x.total_cmp(y));
+    let (sa, sc) = (pool(pnl(0, wend, &rule, 10.0)), pool(pnl(w18, wend, &rule, 10.0)));
+    writeln!(md, "- 매매 엄격(10bp/주 · bp/주): 전 구간 {sa:+.2} [{:+.2}, {:+.2}] · 확인 {sc:+.2} → **{}**", bs[50], bs[1949], if ok && sa > 0.0 && bs[50] > 0.0 && sc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let cpn = pnl(w18, wend, &rule, 0.0);
+    let act = pool(cpn.clone());
+    let q = (0..300).filter(|_| { let r: Vec<Vec<f64>> = rows.iter().map(|u| u.iter().map(|_| if rng.next(2) == 0 { 1.0 } else { -1.0 }).collect()).collect(); pool(pnl(w18, wend, &|k, q| r[k][q], 0.0)) < act }).count() as f64 / 3.0;
+    let good = cpn.iter().filter(|&&x| x > 0.0).count();
+    writeln!(md, "- 매매 후보(비용 0): 설계 {:+.2} · 확인 {act:+.2} ({}) · 확인 + {good}/3 · 무작위 부호 분위 {q:.0} → **{}**\n- 롱만(비용 0): 설계 {:+.2} · 확인 {:+.2} · 설계 x 중앙값 {med:+.4}", pool(pnl(0, w18, &rule, 0.0)), f3(&cpn, 1), if ok && act > 0.0 && good >= 2 && q >= 50.0 { "통과" } else { "불통과" }, pool(pnl(0, w18, &|_, _| 1.0, 0.0)), pool(pnl(w18, wend, &|_, _| 1.0, 0.0))).unwrap();
+    std::fs::write(format!("{}/vixts.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
