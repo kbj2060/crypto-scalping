@@ -797,6 +797,24 @@
    "title": "FOMC 발표일 롱(전날 16:00 → 발표일 16:00 ET) · 주식 선물 SPY·QQQ·SOXL — 전진",
    "doc": "docs/prereg/etf_fomc_day_fwd_20261214.md",
    "how": "m1t 갱신 후 rtresearch_etffomc_fwd etffomc <fwd_mfe6> <출력> fwd"
+  },
+  {
+   "id": "etffomcon_fwd1",
+   "date": "2027-06-07",
+   "kind": "중간",
+   "what": "2027 발표 3건(9거래) · 평균 ≤ 0 이면 경고",
+   "title": "FOMC 발표 전 밤사이 롱(전날 16:00 → 발표일 09:30 ET) · 주식 선물 SPY·QQQ·SOXL — 전진",
+   "doc": "docs/prereg/etf_fomc_overnight_fwd_20261214.md",
+   "how": "m1t 갱신 후 rtresearch_etffomc_fwdon etffomc <fwd_mfe6> <출력> fwdon"
+  },
+  {
+   "id": "etffomcon_fwd2",
+   "date": "2027-12-07",
+   "kind": "최종",
+   "what": "24거래 평균 > 0 = 방향 통과",
+   "title": "FOMC 발표 전 밤사이 롱(전날 16:00 → 발표일 09:30 ET) · 주식 선물 SPY·QQQ·SOXL — 전진",
+   "doc": "docs/prereg/etf_fomc_overnight_fwd_20261214.md",
+   "how": "m1t 갱신 후 rtresearch_etffomc_fwdon etffomc <fwd_mfe6> <출력> fwdon"
   }
  ]
 }
