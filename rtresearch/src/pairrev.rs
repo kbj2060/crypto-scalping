@@ -1081,6 +1081,45 @@ pub fn run_bdfresh(a: &[String]) {
     println!("{md}");
 }
 
+/// bookDepth 시각표 누수 점검 (docs/prereg/bookdepth_timestamp_audit_20261213.md)
+///   rtresearch bdstamp <m1t> <새 zip 폴더>
+pub fn run_bdstamp(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let from = rtbase::days_from_civil(2026, 8, 23) * 86_400_000;
+    let mut md = String::from("# bookDepth 시각표 누수 점검 원표 (사전등록 docs/prereg/bookdepth_timestamp_audit_20261213.md)\n\n| 종목 | 스냅숏 | k=−3 | −2 | −1 | 0 | +1 | +2 | +3 | 가장 가까운 k 비율(−3..+3) |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let mut snap: BTreeMap<i64, [f64; 4]> = BTreeMap::new(); // [매수 명목, 매수 수량, 매도 명목, 매도 수량] ±0.2%
+        for f in crate::mfex::files(&format!("{}/{s}", a[1]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 4 { return }
+                let (Some(t), Ok(pc), Ok(dq), Ok(no)) = (crate::mfex::ts_of(v[0]), v[1].parse::<f64>(), v[2].parse::<f64>(), v[3].parse::<f64>()) else { return };
+                let j = if (pc + 0.2).abs() < 1e-6 { 0 } else if (pc - 0.2).abs() < 1e-6 { 2 } else { return };
+                let e = snap.entry(t).or_insert([f64::NAN; 4]); e[j] = no; e[j + 1] = dq;
+            });
+        }
+        let mut dev: Vec<Vec<f64>> = vec![vec![]; 7];
+        let mut best = [0usize; 7];
+        for (&t, q) in snap.range(from..END) {
+            if !(q[1] > 0.0 && q[3] > 0.0) { continue }
+            let mid = ((q[0] / q[1]) * (q[2] / q[3])).sqrt();
+            let f = t - t.rem_euclid(MINUTE);
+            let d: Vec<f64> = (-3i64..=3).map(|k| m.at(f + k * MINUTE).filter(|&i| m.real[i]).map_or(f64::NAN, |i| (mid.ln() - m.c[i].ln()).abs() * 1e4)).collect();
+            if !d.iter().all(|x| x.is_finite()) || !mid.is_finite() { continue }
+            for k in 0..7 { dev[k].push(d[k]) }
+            best[(0..7).min_by(|&x, &y| d[x].total_cmp(&d[y])).unwrap()] += 1;
+        }
+        let n = dev[0].len();
+        let med = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); v[v.len() / 2] };
+        let meds: Vec<String> = dev.iter_mut().map(|v| if v.is_empty() { "—".into() } else { format!("{:.2}", med(v)) }).collect();
+        writeln!(md, "| {s} | {n} | {} | {} |", meds.join(" | "), best.iter().map(|b| format!("{:.0}%", *b as f64 * 100.0 / n.max(1) as f64)).collect::<Vec<_>>().join(" ")).unwrap();
+    }
+    md += "\n값 = |ln 내재중간가 − ln P_k| 중앙값(bp) · P_k = (스냅숏 분 시작 + k분)에 끝나는 1분봉 종가 · 실제 봉만\n";
+    std::fs::write(format!("{}/bdstamp.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
