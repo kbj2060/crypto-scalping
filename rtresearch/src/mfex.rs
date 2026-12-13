@@ -16,9 +16,9 @@ fn sgn(x: f64) -> i8 { if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 } }
 fn ceil_min(t: i64) -> i64 { (t + MIN - 1).div_euclid(MIN) * MIN }
 
 /// 1분 격자(하루 시작 정렬) · 자료 없는 분 = 앞 종가·거래량 0 · real = 실제 봉
-struct M { t0: i64, c: Vec<f64>, h: Vec<f64>, l: Vec<f64>, v: Vec<f64>, tb: Vec<f64>, real: Vec<bool> }
+pub(crate) struct M { pub t0: i64, pub c: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub v: Vec<f64>, pub tb: Vec<f64>, pub real: Vec<bool> }
 impl M {
-    fn load(path: &str) -> M {
+    pub(crate) fn load(path: &str) -> M {
         let rows: Vec<[f64; 7]> = std::fs::read_to_string(path).unwrap().lines().map(|l| { let v: Vec<f64> = l.split(' ').map(|x| x.parse().unwrap()).collect(); [v[0], v[1], v[2], v[3], v[4], v[5], v[6]] }).collect();
         let first = rows[0][0] as i64;
         let t0 = first - first.rem_euclid(DAY);
@@ -28,13 +28,13 @@ impl M {
         for i in 1..n { if !m.real[i] { let p = m.c[i - 1]; m.c[i] = p; m.h[i] = p; m.l[i] = p } }
         m
     }
-    fn n(&self) -> usize { self.c.len() }
+    pub(crate) fn n(&self) -> usize { self.c.len() }
     fn t(&self, i: usize) -> i64 { self.t0 + i as i64 * MIN }
     /// 시각 known 직전에 끝난 분
-    fn at(&self, known: i64) -> Option<usize> { let k = (known - self.t0) / MIN - 1; (k >= 0 && (k as usize) < self.n()).then_some(k as usize) }
+    pub(crate) fn at(&self, known: i64) -> Option<usize> { let k = (known - self.t0) / MIN - 1; (k >= 0 && (k as usize) < self.n()).then_some(k as usize) }
 }
 /// 시점 정렬 계열에서 known 이하 마지막 값(stale 넘게 묵으면 None)
-fn asof(s: &[(i64, f64)], known: i64, stale: i64) -> Option<f64> {
+pub(crate) fn asof(s: &[(i64, f64)], known: i64, stale: i64) -> Option<f64> {
     let k = s.partition_point(|x| x.0 <= known);
     (k > 0 && known - s[k - 1].0 <= stale && s[k - 1].1.is_finite()).then(|| s[k - 1].1)
 }
@@ -72,7 +72,7 @@ fn ts_of(s: &str) -> Option<i64> { // "2026-06-01 00:10:00"
     Some(rtbase::days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY + n(11, 13)? * HOUR + n(14, 16)? * MIN + n(17, 19)? * 1000)
 }
 /// metrics → [OI, 계정 롱숏비, 상위 포지션 롱숏비, 테이커 비] 계열(시각 = create_time)
-fn metrics(raw: &str, sym: &str) -> [Vec<(i64, f64)>; 4] {
+pub(crate) fn metrics(raw: &str, sym: &str) -> [Vec<(i64, f64)>; 4] {
     let mut o: [Vec<(i64, f64)>; 4] = Default::default();
     for f in files(&format!("{raw}/{sym}"), "-metrics-") {
         zip_lines(&f, |l| {

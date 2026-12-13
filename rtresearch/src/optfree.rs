@@ -113,7 +113,7 @@ pub(crate) fn boot(n: usize, l: usize, seed: u64, f: &dyn Fn(&[usize]) -> f64) -
 fn pick(v: &[f64], ix: &[usize]) -> Vec<f64> { ix.iter().map(|&i| v[i]).collect() }
 
 /// 확장 창 OLS(절편 포함) — 행 i 예측은 0..i 로 적합. 첫 `warm` 행은 None.
-fn ols(x: &[Vec<f64>], y: &[f64]) -> Vec<f64> {
+pub(crate) fn ols(x: &[Vec<f64>], y: &[f64]) -> Vec<f64> {
     let k = x[0].len() + 1;
     let mut a = vec![vec![0.0; k + 1]; k];
     for (r, &yy) in x.iter().zip(y) {
