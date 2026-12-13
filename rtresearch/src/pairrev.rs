@@ -5255,6 +5255,71 @@ pub fn run_rebal(a: &[String]) {
     println!("{md}");
 }
 
+/// 월간 옵션 만기 주 표류 (docs/prereg/opex_week_drift_20261214.md)
+///   rtresearch opexwk <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_opexwk(a: &[String]) {
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let load = |e: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[2].parse::<f64>().unwrap().ln()) }).collect() };
+    let tg = [load("SPY"), load("QQQ"), load("SOXL")];
+    let days: Vec<i64> = tg[0].keys().copied().collect();
+    let wk = |d: i64| (d + 3).div_euclid(7); // 월요일 시작 주 번호
+    let last_of_week = |w: i64| -> Option<i64> { let i = days.partition_point(|&d| wk(d) <= w); (i > 0 && wk(days[i - 1]) == w).then(|| days[i - 1]) };
+    let (m16, mend) = (2016 * 12, 2026 * 12 + 11); // 확인 2016-01 ~ 2026-11
+    // 달 → (달, 직전 주 끝, F, 다음 주 끝, 분기인가)
+    let mut ev: Vec<(i64, i64, i64, i64, bool)> = vec![];
+    for m in 2000 * 12..mend {
+        let (y, mo) = (m / 12, (m % 12 + 1) as u32);
+        let d1 = rtbase::days_from_civil(y, mo as i64, 1);
+        let fri = d1 + ((5 - (d1 + 4).rem_euclid(7)) + 7).rem_euclid(7) + 14; // 셋째 금
+        let fw = wk(fri);
+        let (Some(f), Some(p), Some(n)) = (last_of_week(fw), last_of_week(fw - 1), last_of_week(fw + 1)) else { continue };
+        if days.first().map_or(true, |&d0| p < d0) { continue }
+        ev.push((m, p, f, n, mo % 3 == 0));
+    }
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let r = |k: usize, a: i64, b: i64| -> Option<f64> { Some((tg[k].get(&b)? - tg[k].get(&a)?) * 1e4) };
+    // 종류: 0 = A − B · 1 = A · 2 = B
+    let per = |ix: &[usize], kind: u8, cost: f64| -> [f64; 3] { [0, 1, 2].map(|k| mean(&ix.iter().filter_map(|&q| { let e = &ev[q]; let (aa, bb) = (r(k, e.1, e.2)?, r(k, e.2, e.3)?); Some(match kind { 0 => aa - bb, 1 => aa, _ => bb } - cost) }).collect::<Vec<_>>())) };
+    let pool = |p: [f64; 3]| mean(&p.iter().copied().filter(|x| x.is_finite()).collect::<Vec<_>>());
+    let sel = |lo: i64, hi: i64, q_only: bool| -> Vec<usize> { (0..ev.len()).filter(|&q| ev[q].0 >= lo && ev[q].0 < hi && (!q_only || ev[q].4)).collect() };
+    let (di, ci) = (sel(0, m16, false), sel(m16, mend, false));
+    let f3 = |p: [f64; 3]| format!("SPY {:+.1} · QQQ {:+.1} · SOXL {:+.1}", p[0], p[1], p[2]);
+    let dd = pool(per(&di, 0, 0.0));
+    let mut rng = Rng(0x0e8_2026_1214);
+    let mut md = format!("# 월간 옵션 만기 주 표류 결과 원표 (사전등록 docs/prereg/opex_week_drift_20261214.md)\n\nbp/주 · 달 수 설계 {} · 확인 {}\n\n| 구간 | 만기 주 − 다음 주 | 만기 주(A) | 다음 주(B) |\n|---|---|---|---|\n| 설계 | {dd:+.1} ({}) | {:+.1} | {:+.1} |\n", di.len(), ci.len(), f3(per(&di, 0, 0.0)), pool(per(&di, 1, 0.0)), pool(per(&di, 2, 0.0)));
+    if !(dd > 0.0) { md += "\n설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let (cd, cp) = (pool(per(&ci, 0, 0.0)), per(&ci, 0, 0.0));
+        writeln!(md, "| **확인** | **{cd:+.1}** ({}) | {:+.1} | {:+.1} |", f3(cp), pool(per(&ci, 1, 0.0)), pool(per(&ci, 2, 0.0))).unwrap();
+        let b: Vec<f64> = (0..2000).map(|_| { let p: Vec<usize> = (0..ci.len()).map(|_| ci[rng.next(ci.len())]).collect(); pool(per(&p, 0, 0.0)) }).collect();
+        let se = { let m = mean(&b); (b.iter().map(|x| (x - m).powi(2)).sum::<f64>() / b.len() as f64).sqrt() };
+        let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+        let h = ci.len() / 2;
+        let (h1, h2) = (pool(per(&ci[..h], 0, 0.0)), pool(per(&ci[h..], 0, 0.0)));
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let pass = p < 0.10 && cp.iter().filter(|&&x| x > 0.0).count() >= 2 && h1 * h2 > 0.0;
+        writeln!(md, "\n- 예측: 단측 p {p:.4} · se {se:.1} · 반 {h1:+.1}/{h2:+.1} · 검정력 {:.0}% → **{}**", phi(dd / se - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }).unwrap();
+    }
+    // 매매
+    let ai = sel(0, mend, false);
+    let mut bs: Vec<f64> = (0..2000).map(|_| { let p: Vec<usize> = (0..ai.len()).map(|_| ai[rng.next(ai.len())]).collect(); pool(per(&p, 0, 20.0)) }).collect();
+    bs.sort_by(|x, y| x.total_cmp(y));
+    let (sa, sc) = (pool(per(&ai, 0, 20.0)), pool(per(&ci, 0, 20.0)));
+    writeln!(md, "- 매매 엄격(20bp/달): 전 구간 {sa:+.1} [{:+.1}, {:+.1}] · 확인 {sc:+.1} → **{}**", bs[50], bs[1949], if sa > 0.0 && bs[50] > 0.0 && sc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let (pdp, pcp) = (per(&di, 0, 0.0), per(&ci, 0, 0.0));
+    let good = (0..3).filter(|&k| pdp[k] > 0.0 && pcp[k] > 0.0).count();
+    let act = pool(pcp);
+    // 무작위 주 대조: 확인 달마다 그달 안 아무 주 w 를 롱, w+1 을 숏
+    let q = (0..300).filter(|_| {
+        let v: Vec<f64> = (0..3).map(|k| mean(&ci.iter().filter_map(|&qq| { let m = ev[qq].0; let (y, mo) = (m / 12, m % 12 + 1); let w0 = wk(rtbase::days_from_civil(y, mo, 1)); let w = w0 + rng.next(4) as i64; let (p, f, n) = (last_of_week(w - 1)?, last_of_week(w)?, last_of_week(w + 1)?); Some((tg[k].get(&f)? - tg[k].get(&p)?) * 1e4 - (tg[k].get(&n)? - tg[k].get(&f)?) * 1e4) }).collect::<Vec<_>>())).collect();
+        mean(&v) < act
+    }).count() as f64 / 3.0;
+    writeln!(md, "- 매매 후보(비용 0): 설계 {:+.1} · 확인 {act:+.1} · 두 구간 + {good}/3 · 무작위 주 분위 {q:.0} → **{}**", pool(pdp), if pool(pdp) > 0.0 && act > 0.0 && good >= 2 && q >= 50.0 { "통과" } else { "불통과" }).unwrap();
+    let (dq, cq) = (sel(0, m16, true), sel(m16, mend, true));
+    writeln!(md, "\n## 보조 — 분기 만기만 (A − B)\n\n설계 {:+.1} ({}) · 확인 {:+.1} ({})", pool(per(&dq, 0, 0.0)), dq.len(), pool(per(&cq, 0, 0.0)), cq.len()).unwrap();
+    std::fs::write(format!("{}/opexwk.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
