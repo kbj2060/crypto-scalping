@@ -545,6 +545,20 @@ pub fn api_tilt(cfg: &Config, live: &Live, req: &Req) -> Resp {
     })
 }
 
+/// GET /api/bookdepth -- ETH 호가 ±1·2·5% 깊이 불균형((매수−매도)÷합 · rtcollect bookdepth.rs 5분 봉 · 서버 diff 전체북) 마지막 온전한 봉.
+/// {"t": 봉 시작 ms, "dimb1", "dimb2", "dimb5"} · 없으면 {"t": null}. 화면 지표 «호가 ±1~5% 깊이»(rtui ovl.rs sg_rows · 12-14 연구 S 등급).
+pub fn api_bookdepth(cfg: &Config, _req: &Req) -> Resp {
+    let db = cfg.live_dir().join("bookdepth/ethusdt.sqlite");
+    let row = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| {
+        c.query_row("SELECT t, dimb1, dimb2, dimb5 FROM bars WHERE dimb1 IS NOT NULL AND dimb5 IS NOT NULL ORDER BY t DESC LIMIT 1", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?)))
+    });
+    let r4 = |x: f64| f(py::round_nd(x, 4));
+    Resp::json(&match row {
+        Ok((t, a, b, c)) => json!({"t": t, "dimb1": r4(a), "dimb2": r4(b), "dimb5": r4(c)}),
+        Err(_) => json!({"t": V::Null}),
+    })
+}
+
 /// dashboard/coin_flow.py FLOW_SPECS 칸 폭(코어가 아직 아무것도 안 보냈을 때만 쓴다)
 pub(crate) fn fp_bucket(sym: &str) -> f64 {
     match sym {

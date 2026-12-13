@@ -443,10 +443,58 @@ pub fn build(i: &In, m: Measure) -> Out {
     o.tags = tags(g, &o.notes, i.cur, i.lv, i.board, i.dp, m); // 가격 꼬리표 -- OB·방향 표식 알약이 그 글을 피한다(.edge-l)
     obfvg(i, &mut o, m);
     marks(i, &mut o, m);
+    sg_rows(i, &mut o);
     if crate::inp::line_on("veto") { veto(i, &mut o); }
     o
 }
 
+/// 12-14 연구 S 등급 칩(sg.rs · inp.rs RES) → 판 줄(방향이 있을 때만) + 주말 4h 되돌림 ▲▼.
+///   wkrev(docs/experiments/weekend_reversal_4h_20261213.md · 우연 검증 chance_audit_new_passes_20261214.md): 토·일 UTC 매시 τ 의 직전 4h 움직임 x → 다음 4h 는 −x 쪽
+///   (순위 IC +.10 · 5종목 · 평일 ≈0 · 크기는 비용보다 작음 = 매매 아님). 표식 = 주말 4시간 눈금(UTC 0·4·…·20시)에서 |x| ≥ 매시 4h 움직임의 1σ(받은 5분봉 전체) 인 것만 · 판 줄 = 마지막 마감 시각.
+///   bd5 = ±1%·±5% 같은 쪽일 때만(60분~4h 순위 IC +.03~.05) · btcob = |OBI-25| ≥ .1(ETH 1~60초 편상관 +.015).
+fn sg_rows(i: &In, o: &mut Out) {
+    let on = crate::inp::line_on;
+    if on("wkrev") && i.c5.len() >= 60 { wkrev(i, o); }
+    if i.asset != "eth" { return; }
+    if on("bd5") { if let Some([d1, _, d5]) = crate::sg::book() { if d1 * d5 > 0.0 {
+        o.rows.push(Row { d: d1.signum() as i8, name: "호가 깊이".into(), sub: format!("±1% {:+.0}% · ±5% {:+.0}%", d1 * 100.0, d5 * 100.0) });
+    } } }
+    if on("btcob") { if let Some(x) = crate::sg::btc() { if x.abs() >= 0.1 {
+        o.rows.push(Row { d: x.signum() as i8, name: "BTC 호가 기울기".into(), sub: format!("OBI {x:+.2} · 1~60초") });
+    } } }
+}
+/// 주말(토·일 UTC)이고 τ+4h 가 월요일 0시를 안 넘는가(rtresearch wkrev ok_wk 와 같은 정의 · τ = 초)
+pub fn weekend4(t: i64) -> bool { let d = (t.div_euclid(86_400) + 4).rem_euclid(7); (d == 6 || d == 0) && t + 4 * 3600 <= (t.div_euclid(86_400) + if d == 6 { 2 } else { 1 }) * 86_400 }
+fn wkrev(i: &In, o: &mut Out) {
+    let cl: std::collections::HashMap<i64, f64> = i.c5.iter().map(|c| (c.time + 300, c.close)).collect(); // 마감 시각 → 종가
+    let x_at = |t: i64| Some((cl.get(&t)? / cl.get(&(t - 4 * 3600))?).ln());
+    let (t0, t1) = (i.c5[0].time + 300, i.c5[i.c5.len() - 1].time + 300);
+    let xs: Vec<f64> = (t0.div_euclid(3600)..=t1.div_euclid(3600)).filter_map(|k| x_at(k * 3600)).collect(); // 매시 4h 움직임(겹침)
+    if xs.len() < 24 { return; }
+    let sd = (xs.iter().map(|x| x * x).sum::<f64>() / xs.len() as f64).sqrt(); // 4h 움직임 크기(평균 0 가정 · ponytail: 화면 창 안 5분봉 기준)
+    let th = t1.div_euclid(3600) * 3600;
+    if let Some(x) = x_at(th).filter(|x| weekend4(th) && x.abs() >= sd) {
+        o.rows.push(Row { d: -x.signum() as i8, name: "주말 4h 되돌림".into(), sub: format!("직전 4h {:+.1}% · 다음 4h 반대 쪽", x * 100.0) });
+    }
+    let (g, bars) = (i.g, i.bars);
+    if bars.is_empty() || !(g.y_max > g.y_min) { return; }
+    let step = match i.tf_k { 6 => 1800, 12 => 3600, _ => 300 } as f64;
+    let (tv0, tv1) = (bars[0].time as f64, bars[bars.len() - 1].time as f64 + step);
+    let (ml, mt, cw, pb) = (g.ml, g.mt, g.cw, g.plot_bottom);
+    let y_p = |v: f64| mt + (g.y_max - v) * (pb - mt) / (g.y_max - g.y_min);
+    for k in (tv0 as i64).div_euclid(14_400)..=(tv1 as i64).div_euclid(14_400) {
+        let t = k * 14_400;
+        if (t as f64) <= tv0 || (t as f64) > tv1 || !weekend4(t) { continue; }
+        let Some(x) = x_at(t).filter(|x| x.abs() >= sd) else { continue };
+        let d = -x.signum() as i8;
+        let xx = ml + (meas_idx(bars, t as f64 - 1.0).floor() + g.x0b + 0.5) * g.slot;
+        let (bh, bl) = i.c5.iter().filter(|c| c.time >= t - step as i64 && c.time < t).fold((f64::MIN, f64::MAX), |a, c| (a.0.max(c.high), a.1.min(c.low))); // 그 봉(지금 tf) 고·저
+        let y = if d > 0 { y_p(bl) + 5.0 } else { y_p(bh) - 5.0 }; // marks 처럼 ▲ = 저가 아래 · ▼ = 고가 위
+        if xx <= ml || xx >= ml + cw || y <= mt || y >= pb { continue; }
+        let pts = if d > 0 { [[xx - 5.0, y + 7.0], [xx + 5.0, y + 7.0], [xx, y]] } else { [[xx - 5.0, y - 7.0], [xx + 5.0, y - 7.0], [xx, y]] };
+        o.body.push(E::Tri { pts, fill: dcol(d), stroke: Some((BG, 1.0)) });
+    }
+}
 /// renderDirMarks -- 사건은 chartFull 로 · 보이는 창(과거로 옮기면 그 끝까지 알려진 것만)
 fn marks(i: &In, o: &mut Out, m: Measure) {
     let (g, bars) = (i.g, i.bars);

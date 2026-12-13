@@ -34,6 +34,7 @@ pub mod rem;
 pub mod mc;
 pub mod meas;
 pub mod rng;
+pub mod sg;
 pub mod mt;
 pub mod opt;
 pub mod ord;
@@ -658,6 +659,7 @@ pub fn route(c: &mut Chart, kind: &str, body: Option<&str>, now: f64) {
         "BookFine" => { crate::book::on_fine(body); c.feed.dirty = true; }
         "BookCol" => { crate::bookcol::on_get(body, &c.feed.asset); c.feed.dirty = true; }
         "Tilt" => { crate::book::on_tilt(body); c.feed.dirty = true; }
+        "SgBook" | "SgTilt" => { crate::sg::on_get(kind, body); c.feed.dirty = true; }
         "LiqAll" => { crate::ovl::on_get(kind, body); c.feed.dirty = true; if let Some(x) = c.feed.liqx.as_mut() { x.on_all(body) } } // 풋프린트 꼬리표도 쓴다(ovl.rs)
         "LiqBars" => if let Some(x) = c.feed.liqx.as_mut() { x.on_bars(body) },
         "MtTrend" | "MtToday" | "MtTreas" | "MtXyz" | "MtCal" => if let Some(m) = c.feed.mt.as_mut() {
