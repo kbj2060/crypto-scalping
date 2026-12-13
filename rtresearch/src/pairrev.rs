@@ -1253,6 +1253,61 @@ pub fn run_ivdir(a: &[String]) {
     println!("{md}");
 }
 
+/// 선물 vs 지수 15분 괴리 변화 → 60분 (docs/prereg/perp_index_lead_20261213.md)
+///   rtresearch pxlead <m1t> <idx 폴더(심볼별 하위 · 월·일 zip)>
+pub fn run_pxlead(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, g, r15, lvl, [y15, y60, y240])
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, [f64; 3])>> = vec![];
+    for s in ["ETHUSDT", "BTCUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let mut ix: std::collections::HashMap<i64, f64> = std::collections::HashMap::new(); // 분 끝 → 지수 종가
+        for f in crate::mfex::files(&format!("{}/{s}", a[1]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 5 { return }
+                if let (Ok(t), Ok(c)) = (v[0].parse::<i64>(), v[4].parse::<f64>()) { ix.insert(t + MINUTE, c); }
+            });
+        }
+        let px = |t: i64| m.at(t).filter(|&i| m.real[i]).map_or(f64::NAN, |i| m.c[i].ln());
+        let ii = |t: i64| ix.get(&t).map_or(f64::NAN, |c| c.ln());
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 240 * MINUTE <= END {
+            let (p0, p15, i0, i15) = (px(tau), px(tau - 15 * MINUTE), ii(tau), ii(tau - 15 * MINUTE));
+            let g = (p0 - p15) - (i0 - i15);
+            if g.is_finite() { o.push((tau, tau.div_euclid(86_400_000), g, p0 - p15, p0 - i0, [15i64, 60, 240].map(|h| px(tau + h * MINUTE) - p0))) }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 지수 분 {} · 행 {}", ix.len(), o.len());
+        rows.push(o);
+    }
+    let part = |k: usize, lo: i64, hi: i64, q: usize| partial_ser(&rows[k].iter().filter(|r| r.0 >= lo && r.0 < hi && r.5[q].is_finite()).map(|r| (r.1, r.2, r.3, r.5[q])).collect::<Vec<_>>());
+    let ic3 = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let both = |lo: i64, hi: i64, q: usize| (ic3(&part(0, lo, hi, q)) + ic3(&part(1, lo, hi, q))) / 2.0;
+    let raw = |lo: i64, hi: i64, q: usize, f: &dyn Fn(&(i64, i64, f64, f64, f64, [f64; 3])) -> f64| (0..2).map(|k| spear(&rows[k].iter().filter(|r| r.0 >= lo && r.0 < hi && r.5[q].is_finite()).map(|r| (f(r), r.5[q])).collect::<Vec<_>>())).sum::<f64>() / 2.0;
+    let yrs = [("설계 전체", d0, d1), ("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026~08", d(2026, 1, 1), d1), ("확인(보조 열만)", d1, END)];
+    let mut md = String::from("# 선물 vs 지수 15분 괴리 → 60분 결과 원표 (사전등록 docs/prereg/perp_index_lead_20261213.md)\n\n| 구간 | 편 IC(g,y60\\|r15) | g 단독 60분 | 괴리 수준 60분 | 편 15분 | 편 4h |\n|---|---|---|---|---|---|\n");
+    for &(nm, lo, hi) in &yrs {
+        let main = if hi == END { "(주 판정 아래)".to_string() } else { format!("{:+.4}", both(lo, hi, 1)) };
+        writeln!(md, "| {nm} | {main} | {:+.4} | {:+.4} | {:+.4} | {:+.4} |", raw(lo, hi, 1, &|r| r.2), raw(lo, hi, 1, &|r| r.4), both(lo, hi, 0), both(lo, hi, 2)).unwrap();
+    }
+    let des = both(d0, d1, 1);
+    if des.abs() < 0.005 { writeln!(md, "\n설계 |편 IC| {:.4} < .005 → 사전등록대로 불통과(확인 생략)", des.abs()).unwrap() } else {
+        let sg = des.signum();
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x9f1e_ad_2026_1213);
+        let (pe, pb) = (part(0, d1, END, 1), part(1, d1, END, 1));
+        let (ie, ib) = (sg * ic3(&pe), sg * ic3(&pb));
+        let (e, p, se, _, _, h1, h2) = pool_ic(&[pe, pb], &[0, 1], sg, &mut rng);
+        writeln!(md, "\n## 주 판정 — 확인 (2026-08-23 ~ 12-06) · 부호 s = {sg:+} (설계 {des:+.4})\n\n| s×편 IC | 단측 p | se | 검정력 |설계| | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {ie:+.4} · {ib:+.4} | {h1:+.4} · {h2:+.4} |", phi(des.abs() / se - 1.2816) * 100.0).unwrap();
+    }
+    std::fs::write(format!("{}/pxlead.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
