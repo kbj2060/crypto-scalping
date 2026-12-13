@@ -653,6 +653,24 @@
    "what": "ETH 평균 < 0 · 날 재표집 단측 p < .10 · 숏 후보 순 > 0 이면 통과 후보 확정",
    "how": "rtresearch usopen <m1t> <etfd2> <출력> 2027-06-07",
    "doc": "docs/prereg/us_open_crypto_dump_fwd_20261213.md"
+  },
+  {
+   "id": "etfflow_fwd1",
+   "date": "2027-03-07",
+   "kind": "중간",
+   "title": "현물 ETF 순유입(Farside) → 다음 24h · sign 매매(ETH·BTC) — 전진 3개월",
+   "what": "τ 2026-12-07~ · 두 종목 평균 후보 순(지정가 30분·미체결 5bp) ≤ 0 이면 기각·종료",
+   "how": "Farside 표 재수집·m1t 갱신 후 rtresearch etfflow <fwd_mfe6> <출력> 2027-03-07",
+   "doc": "docs/prereg/etf_flow_next_day_fwd_20261213.md"
+  },
+  {
+   "id": "etfflow_fwd2",
+   "date": "2027-06-07",
+   "kind": "최종",
+   "title": "현물 ETF 순유입 → 다음 24h · sign 매매 — 전진 6개월",
+   "what": "편 IC > 0 · 날 부트 단측 p < .10 · 후보 순 > 0 · 후보 순 > max(롱만, 숏만) 이면 통과 후보 확정",
+   "how": "rtresearch etfflow <fwd_mfe6> <출력> 2027-06-07",
+   "doc": "docs/prereg/etf_flow_next_day_fwd_20261213.md"
   }
  ]
 }
