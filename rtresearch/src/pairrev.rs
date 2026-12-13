@@ -194,6 +194,41 @@ pub fn run_volprem(a: &[String]) {
     println!("{md}");
 }
 
+/// 장중 주기성 (docs/prereg/intraday_periodicity_20261213.md)
+///   rtresearch periodic <m1t 폴더> -- 부호를 y 에 접어 넣음: z = −2(상수) · y[q] = sign(S_L)·r/sd_칸 · sd = 1
+pub fn run_periodic(a: &[String]) {
+    let mut ps = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let d1 = END / 86_400_000; // 배타
+        let nd = (d1 - d0) as usize;
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        // r[d][k]
+        let r: Vec<[f64; 48]> = (0..nd).map(|j| { let base = (d0 + j as i64) * 86_400_000; std::array::from_fn(|k| { let t = base + k as i64 * 1_800_000; (px(t + 1_800_000) / px(t)).ln() }) }).collect();
+        let sdk: [f64; 48] = std::array::from_fn(|k| { let v: Vec<f64> = r.iter().map(|x| x[k]).filter(|x| x.is_finite()).collect(); let mu = v.iter().sum::<f64>() / v.len() as f64; (v.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt() });
+        let sig = |j: usize, k: usize, l: usize| -> f64 {
+            if j < l { return f64::NAN }
+            let v: Vec<f64> = (1..=l).map(|q| r[j - q][k]).filter(|x| x.is_finite()).collect();
+            if v.len() * 4 < l * 3 { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 }
+        };
+        let mut ev = vec![];
+        for j in 0..nd { for k in 0..48 {
+            let y = r[j][k] / sdk[k];
+            if !y.is_finite() || sdk[k] <= 0.0 { continue }
+            let f = |l: usize| { let s = sig(j, k, l); if s.is_finite() && s != 0.0 { s.signum() * y } else { f64::NAN } };
+            let yy = [f(5), f(20), f(1)];
+            if yy.iter().all(|x| x.is_nan()) { continue }
+            ev.push(Ev { day: d0 + j as i64, z: -2.0, y: yy });
+        } }
+        eprintln!("{s}: 칸-날 {}", ev.len());
+        ps.push(Pair { ev, sd: [1.0; 3] });
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 장중 주기성 결과 원표 (사전등록 docs/prereg/intraday_periodicity_20261213.md) -- «4시간» = L5 · «24시간» = L20 · 보조 «1h» = L1 · bp 열은 sd×1e4", 0x3c51_b0d2_2026_1213, &[]);
+    std::fs::write(format!("{}/periodic.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {

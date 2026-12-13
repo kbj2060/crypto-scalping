@@ -1260,6 +1260,7 @@ fn main() {
         Some("smartdiv") => pairrev::run_smartdiv(&a[2..]),
         Some("hianchor") => pairrev::run_hianchor(&a[2..]),
         Some("volprem") => pairrev::run_volprem(&a[2..]),
+        Some("periodic") => pairrev::run_periodic(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
         _ => eprintln!("panel <from> <to> | ana | cap <초> | selftest"),
