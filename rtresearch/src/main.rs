@@ -1364,6 +1364,7 @@ fn main() {
         Some("hallo") => pairrev::run_hallo(&a[2..]),
         Some("nfpday") => pairrev::run_nfpday(&a[2..]),
         Some("vixts2") => pairrev::run_vixts2(&a[2..]),
+        Some("pcr") => pairrev::run_pcr(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),

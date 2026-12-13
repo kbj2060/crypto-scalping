@@ -5932,6 +5932,61 @@ pub fn run_vixts2(a: &[String]) {
     println!("{md}");
 }
 
+/// Cboe 주식 풋/콜 비율 → 다음 주 (docs/prereg/equity_put_call_ratio_20261214.md)
+///   rtresearch pcr <fwd_mfe6 폴더(etfon_raw · opt)> <출력 폴더>
+pub fn run_pcr(a: &[String]) {
+    const E: [&str; 10] = ["SPY", "QQQ", "SOXL", "IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let wk = |d: i64| (d + 3).div_euclid(7);
+    let mdy = |s: &str| -> Option<i64> { let m: Vec<i64> = s.trim().split('/').map(|v| v.parse().ok()).collect::<Option<_>>()?; (m.len() == 3).then(|| rtbase::days_from_civil(m[2], m[0], m[1])) };
+    // 주별 ln(P/C) 평균
+    let mut pw: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for l in std::fs::read_to_string(format!("{}/opt/pc_equitypc.csv", a[0])).unwrap().lines() { let w: Vec<&str> = l.split(',').collect(); if w.len() < 5 { continue } let (Some(d), Ok(r)) = (mdy(w[0]), w[4].trim().parse::<f64>()) else { continue }; if r > 0.0 { let e = pw.entry(wk(d)).or_insert((0.0, 0.0)); e.0 += r.ln(); e.1 += 1.0; } }
+    let pv: Vec<(i64, f64)> = pw.iter().map(|(&w, &(s, n))| (w, s / n)).collect();
+    let xw: BTreeMap<i64, f64> = (50..pv.len()).map(|i| (pv[i].0, pv[i].1 - pv[i - 50..i].iter().map(|v| v.1).sum::<f64>() / 50.0)).collect();
+    let ow: Vec<BTreeMap<i64, (f64, f64)>> = E.iter().map(|e| { let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new(); for l in std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines() { let w: Vec<&str> = l.split('\t').collect(); let (d, o, c) = (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()); m.entry(wk(d)).and_modify(|v| v.1 = c).or_insert((o, c)); } m }).collect();
+    let (w13, wend) = (wk(rtbase::days_from_civil(2013, 1, 1)), wk(rtbase::days_from_civil(2019, 10, 1)));
+    let part = |lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { ow.iter().map(|m| xw.iter().filter(|(&w, _)| w >= lo && w < hi).filter_map(|(&w, &x)| { let (o, c) = m.get(&(w + 1))?; Some((w, x, (c - o) * 1e4)) }).collect()).collect() };
+    let f10 = |p: &[f64], d: usize| E.iter().zip(p).map(|(n, v)| format!("{n} {v:+.*}", d)).collect::<Vec<_>>().join(" · ");
+    let mean = |v: &[f64]| if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let (pd_, pc_) = (part(0, w13), part(w13, wend));
+    let w0 = xw.keys().next().copied().unwrap();
+    let (de, _, dse, dper, _, _, dn) = day_pool(&pd_, 0x9c_2026_1214);
+    let mut md = format!("# 풋/콜 비율 결과 원표 (사전등록 docs/prereg/equity_put_call_ratio_20261214.md)\n\n첫 신호 주 시작일 {} · 주 {}개\n\n## 예측\n\n- 설계 ({dn}주): IC 평균 **{de:+.4}** · se {dse:.4} · {}\n", { let (y, m, d) = rtbase::civil_from_days(w0 * 7 - 3); format!("{y}-{m:02}-{d:02}") }, xw.len(), f10(&dper, 3));
+    if !(de > 0.0) { md += "- 설계 ≤ 0 → 확인 생략 · **예측 불통과**\n" } else {
+        let (e, p, se, per, h1, h2, n) = day_pool(&pc_, 0x9d_2026_1214);
+        let pass = p < 0.10 && per.iter().filter(|&&x| x > 0.0).count() >= 5 && h1 * h2 > 0.0;
+        writeln!(md, "- 확인 ({n}주): IC 평균 **{e:+.4}** · 단측 p {p:.4} · se {se:.4} · 반 {h1:+.4}/{h2:+.4} · 검정력 {:.0}% → **{}**\n- {}", phi(de / se - 1.2816) * 100.0, if pass { "통과" } else { "불통과" }, f10(&per, 3)).unwrap();
+    }
+    // 매매: 주별 ETF 평균 sign(x)·y − c
+    let wkly = |pt: &[Vec<(i64, f64, f64)>], c: f64, sg: &dyn Fn(i64, f64) -> f64| -> BTreeMap<i64, f64> { let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new(); for u in pt { for &(w, x, y) in u { let e = m.entry(w).or_insert((0.0, 0.0)); e.0 += sg(w, x) * y - c; e.1 += 1.0; } } m.into_iter().map(|(w, (s, n))| (w, s / n)).collect() };
+    let sgn = |_: i64, x: f64| x.signum();
+    let per_etf = |pt: &[Vec<(i64, f64, f64)>], f: &dyn Fn(f64, f64) -> f64| -> Vec<f64> { pt.iter().map(|u| mean(&u.iter().map(|r| f(r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let all: Vec<f64> = wkly(&part(0, wend), 10.0, &sgn).into_values().collect();
+    let mut rng = Rng(0x9e_2026_1214);
+    let mut b: Vec<f64> = (0..2000).map(|_| mean(&(0..all.len()).map(|_| all[rng.next(all.len())]).collect::<Vec<_>>())).collect();
+    b.sort_by(|x, y| x.total_cmp(y));
+    let (sa, sc) = (mean(&all), mean(&wkly(&pc_, 10.0, &sgn).into_values().collect::<Vec<_>>()));
+    writeln!(md, "\n## 매매 (sign(x) 방향 · bp/주)\n\n- 엄격(10bp): 전 구간 {sa:+.1} [{:+.1}, {:+.1}] · 확인 {sc:+.1} → **{}**", b[50], b[1949], if sa > 0.0 && b[50] > 0.0 && sc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    let (td, tc) = (per_etf(&pd_, &|x, y| x.signum() * y), per_etf(&pc_, &|x, y| x.signum() * y));
+    let (dm, cm) = (mean(&wkly(&pd_, 0.0, &sgn).into_values().collect::<Vec<_>>()), mean(&wkly(&pc_, 0.0, &sgn).into_values().collect::<Vec<_>>()));
+    let good = (0..10).filter(|&k| td[k] > 0.0 && tc[k] > 0.0).count();
+    let cw: Vec<i64> = { let mut v: Vec<i64> = pc_.iter().flatten().map(|r| r.0).collect(); v.sort(); v.dedup(); v };
+    let q = (0..300).filter(|_| { let s: BTreeMap<i64, f64> = cw.iter().map(|&w| (w, if rng.next(2) == 0 { 1.0 } else { -1.0 })).collect(); mean(&wkly(&pc_, 0.0, &|w, _| s[&w]).into_values().collect::<Vec<_>>()) < cm }).count() as f64 / 3.0;
+    let lo = |pt: &[Vec<(i64, f64, f64)>]| mean(&wkly(pt, 0.0, &|_, _| 1.0).into_values().collect::<Vec<_>>());
+    writeln!(md, "- 후보(비용 0): 설계 {dm:+.1} · 확인 {cm:+.1} · 두 구간 + {good}/10 · 무작위 부호 분위 {q:.0} → **{}**\n- 확인 ETF 별: {}\n- 롱만(비용 0): 설계 {:+.1} · 확인 {:+.1}", if dm > 0.0 && cm > 0.0 && good >= 5 && q >= 50.0 { "통과" } else { "불통과" }, f10(&tc, 1), lo(&pd_), lo(&pc_)).unwrap();
+    // 보조: VIX/VIX3M 과 상관
+    let cboe = |n: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/opt/{n}_cboe.csv", a[0])).unwrap().lines().skip(1).filter_map(|l| { let w: Vec<&str> = l.split(',').collect(); Some((mdy(w[0])?, w.get(4)?.parse::<f64>().ok()?)) }).collect() };
+    let (vix, v3) = (cboe("VIX"), cboe("VIX3M"));
+    let mut vt: BTreeMap<i64, f64> = BTreeMap::new();
+    for (&d, &c3) in &v3 { if let Some(&c) = vix.get(&d) { if c > 0.0 && c3 > 0.0 { vt.insert(wk(d), (c / c3).ln()); } } }
+    let pr: Vec<(f64, f64)> = xw.iter().filter_map(|(w, &x)| Some((x, *vt.get(w)?))).collect();
+    writeln!(md, "\n## 보조\n\n- 같은 주 x 와 ln(VIX/VIX3M) 순위 상관: {:+.3} ({}주)", spear(&pr), pr.len()).unwrap();
+    std::fs::write(format!("{}/pcr.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
