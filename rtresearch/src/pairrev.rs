@@ -2707,6 +2707,56 @@ pub fn run_chain(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 ±5% 불균형 60분 — USDC 선물 호가 재현 (docs/prereg/bookdepth_usdc_replication_20261213.md)
+///   rtresearch bdusdc <m1t> <옛 parquet> <새 zip(USDT·USDC 하위 폴더)> <출력 폴더>
+pub fn run_bdusdc(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let d0 = d(2024, 7, 23);
+    let pick = |ts: &[(i64, f64)], tau: i64| -> f64 { let k = ts.partition_point(|x| x.0 <= tau - MINUTE); if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE { ts[k - 1].1 } else { f64::NAN } };
+    // 행 = (τ, 날, imb USDC, imb USDT, y60, y240)
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64)>> = vec![];
+    for (s, c) in [("ETHUSDT", "ETHUSDC"), ("BTCUSDT", "BTCUSDC")] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let (tu, _) = bd_snaps(&a[1], &a[2], s);
+        let (tc, _) = bd_snaps(&a[1], &a[2], c);
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 240 * MINUTE <= END {
+            let (xc, xu, p0) = (pick(&tc, tau), pick(&tu, tau), px(tau));
+            if xc.is_finite() && p0.is_finite() { o.push((tau, tau.div_euclid(86_400_000), xc, xu, px(tau + 60 * MINUTE) / p0 - 1.0, px(tau + 240 * MINUTE) / p0 - 1.0)) }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{c}: 스냅숏 {} · {s} {} · 행 {}", tc.len(), tu.len(), o.len());
+        rows.push(o);
+    }
+    type R = (i64, i64, f64, f64, f64, f64);
+    let ser = |lo: i64, hi: i64, xf: &dyn Fn(&R) -> f64, yf: &dyn Fn(&R) -> f64| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && xf(r).is_finite() && yf(r).is_finite()).map(|r| (r.1, xf(r), yf(r))).collect()).collect() };
+    let p2s: Vec<Vec<(i64, f64, f64)>> = rows.iter().map(|u| partial_ser(&u.iter().filter(|r| r.3.is_finite() && r.4.is_finite()).map(|r| (r.1, r.2, r.3, r.4)).collect::<Vec<_>>())).collect();
+    let xc = |r: &R| r.2; let xu = |r: &R| r.3; let y60 = |r: &R| r.4; let y240 = |r: &R| r.5;
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut rng = Rng(0xbd_05dc_2026_1213);
+    let (e1, p1, se1, per1, _, a1, b1) = pool_ic(&ser(d0, END, &xc, &y60), &[0, 1], 1.0, &mut rng);
+    let (e2, p2, se2, per2, _, a2, b2) = pool_ic(&p2s, &[0, 1], 1.0, &mut rng);
+    let (lo, hi) = (p1.min(p2), p1.max(p2));
+    let holm = lo < 0.05 && hi < 0.10;
+    let mut md = format!("# 호가 불균형 60분 — USDC 호가 재현 결과 원표 (사전등록 docs/prereg/bookdepth_usdc_replication_20261213.md)\n\n- 행 ETH·BTC {} · {} · P2 행 {} · {}\n\n## 주 판정 (2024-07-23 ~ 2026-12-06 · Holm 2)\n\n| 판정 | 묶음 IC | 단측 p | se | 검정력(+.030) | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|---|\n", rows[0].len(), rows[1].len(), p2s[0].len(), p2s[1].len());
+    writeln!(md, "| P1 USDC 단독 | {e1:+.4} | {p1:.4} | {se1:.4} | {:.0}% | {:+.4} · {:+.4} | {a1:+.4} · {b1:+.4} |", phi(0.030 / se1 - 1.645) * 100.0, per1[0], per1[1]).unwrap();
+    writeln!(md, "| P2 USDT 통제 편 | {e2:+.4} | {p2:.4} | {se2:.4} | {:.0}% | {:+.4} · {:+.4} | {a2:+.4} · {b2:+.4} |", phi(0.030 / se2 - 1.645) * 100.0, per2[0], per2[1]).unwrap();
+    writeln!(md, "\nHolm 2(작은 p < .05 · 큰 p < .10) 둘 다: {holm} · p<.05 단독 통과(Holm 첫 단): P1 {} · P2 {}\n", p1 < 0.05 && lo == p1, p2 < 0.05 && lo == p2).unwrap();
+    md += "## 보조 (판정에 안 씀)\n\n";
+    let corr: Vec<f64> = rows.iter().map(|u| spear(&u.iter().filter(|r| r.3.is_finite()).map(|r| (r.2, r.3)).collect::<Vec<_>>())).collect();
+    writeln!(md, "- USDC·USDT 불균형 상관 ETH {:+.4} · BTC {:+.4}", corr[0], corr[1]).unwrap();
+    let el = |v: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let fm = |v: &[f64]| v.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ");
+    writeln!(md, "- 같은 행 USDT IC(60분) ETH · BTC {}", fm(&el(&ser(d0, END, &xu, &y60)))).unwrap();
+    for (nm, lo, hi) in [("2024H2", d0, d(2025, 1, 1)), ("2025", d(2025, 1, 1), d(2026, 1, 1)), ("2026", d(2026, 1, 1), END)] { writeln!(md, "- P1 {nm}: ETH · BTC {}", fm(&el(&ser(lo, hi, &xc, &y60)))).unwrap(); }
+    writeln!(md, "- 4시간 P1: ETH · BTC {}", fm(&el(&ser(d0, END, &xc, &y240)))).unwrap();
+    std::fs::write(format!("{}/bdusdc.md", a[3]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
