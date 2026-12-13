@@ -21,7 +21,7 @@ impl Default for Urls {
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub enum Req { Get { kind: Kind, url: String }, WsOpen(String), WsClose, /** 열린(또는 열리는 중인) 소켓에 보낼 글 -- 허브 구독 */ WsSend(String) }
 #[derive(Debug, PartialEq, Clone, Copy, serde::Serialize)]
-pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, LiqTab, LiqMap, DirShort, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, Band, Radar, /** /api/trend-tex(하락의 결 행 · 12-03) */ Tex, /** /api/mfe4h(4h 최대 이익 행 · 12-09) */ Mfe, LiqAll, LiqBars, /** /api/acct-seq 긴 대기(체결 번호 · 12-10) */ AcctSeq,
+pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi-5m(레인 리본 신규·정리) */ Oi, Mc, Acct, LiqTab, LiqMap, PredRec, /** ⑤ 나머지 칸(fc.rs) -- Feed::fc 차례 */ Trend, Dir4h, Band, Radar, /** /api/trend-tex(하락의 결 행 · 12-03) */ Tex, /** /api/mfe4h(4h 최대 이익 행 · 12-09) */ Mfe, LiqAll, LiqBars, /** /api/acct-seq 긴 대기(체결 번호 · 12-10) */ AcctSeq,
     /** News 카드 + ⑤ 다음 24시간(news.rs): /api/news · market-context · gex · macro-calendar */ News, NewsMc, NewsGex, NewsCal,
     /** 왼쪽 위 «지표 방향» 판(dirb.rs): /api/situation */ Situation,
     /** 풋프린트 머리 작은 칸(head.rs): /api/state · session-alerts · macro-spikes */ HeadState, HeadAlert, HeadSpk,
@@ -69,7 +69,7 @@ impl SeqWait {
         self.seq.replace(s).is_some_and(|p| p != s)
     }
 }
-const DIR_SHORT_POLL_MS: f64 = 60_000.0; // 5718 · 5915 PRED_RECORD_POLL_MS 도 같다
+const DIR_SHORT_POLL_MS: f64 = 60_000.0; // 5915 PRED_RECORD_POLL_MS
 const LIQ_TAB_MS: f64 = 600_000.0; // liq_tab.js 9 DATA_POLL_MS
 const LIQ_MAP1_MS: f64 = 30_000.0; // 1672 LIQUIDATION_MAP_POLL_MS
 const LIQ_TIERS_MS: f64 = 60_000.0; // liq_profile.js 13 fetchExt
@@ -136,10 +136,8 @@ pub struct Feed {
     pub prices: std::collections::HashMap<String, f64>,
     prices_seq: Option<u64>,
     pub acct_only: bool,
-    /// ⑤ «15분·1시간 예측»(dirs.rs): /api/dir-short 응답(5705 latestDirShort) · /api/pred-record 응답(5916 latestPredRecord) · 마지막으로 물은 시각 둘 · 이 카드만
-    pub dirs: Option<serde_json::Value>,
+    /// ⑤ 적중 기록(dirs.rs hit): /api/pred-record 응답(5916 latestPredRecord) · 마지막으로 물은 시각 · 이 카드만
     pub pred: Option<serde_json::Value>,
-    dirs_at: f64,
     pred_at: f64,
     pub dirs_only: bool,
     /// ⑤ 나머지 칸(fc.rs): [/api/trend · /api/dir4h · /api/regime-band · /api/risk-radar · /api/trend-tex · /api/mfe4h] 응답 · 마지막으로 물은 시각
@@ -200,7 +198,7 @@ impl Feed {
     pub fn new(asset: &str, symbol: &str, source: Source, urls: Urls, week_always: bool) -> Self {
         Self { source, urls, asset: asset.into(), symbol: symbol.into(), week_always, candles: vec![], fp_bars: BTreeMap::new(), fp: None, week: None,
                live: Live::default(), price: 0.0, price_ts_ms: None, shown: 0.0, last_fast: 0.0, last_full: 0.0, fp_last_fetch: 0.0, fp_in_flight: false,
-               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, seqw: SeqWait::default(), prices: Default::default(), prices_seq: None, acct_only: false, dirs: None, pred: None, dirs_at: 0.0, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 6],
+               hist_last_fetch: 0.0, hist_retry_at: 0.0, week_at: 0.0, week_tried_at: 0.0, week_in_flight: false, ws: false, ws_retry_at: 0.0, ws_last: 0.0, hub_seq: None, holes: vec![], liq: vec![], liq_gen: 0, liq_tail_gen: 0, liq_at: 0.0, liq_tail_at: 0.0, week_liq: vec![], week_pre: vec![], oi: None, week_oi: vec![], oi_at: f64::NEG_INFINITY, dirty: false, out: vec![], s1: Default::default(), s1_only: false, mc: None, mc_at: 0.0, mc_only: false, acct: None, acct_at: 0.0, seqw: SeqWait::default(), prices: Default::default(), prices_seq: None, acct_only: false, pred: None, pred_at: 0.0, dirs_only: false, fc: Default::default(), fc_at: [0.0; 6],
                liq_days: 7, liq_tab: None, liq_map: None, liq_sw: None, liq_tab_at: f64::NEG_INFINITY, liq_map_at: f64::NEG_INFINITY, liq_only: false, rem_only: false, liqx: None, liq_view: false, mt: None, opt: Default::default(),
                fpl_maps: Default::default(), fpl_sw: [None; 3], fpl_at: [f64::NEG_INFINITY; 3] }
     }
@@ -218,18 +216,17 @@ impl Feed {
             if !hidden && now - self.mc_at >= MARKET_CTX_POLL_MS { self.mc_at = now; let path = format!("/api/market-context?asset={}", self.asset); self.get(Kind::Mc, path); }
             return;
         }
-        if self.dirs_only { // ⑤ 예측 줄: 5715 refreshDirShort(1분 · 네 코인만) · 5917 refreshPredRecord(1분) · 5578 refreshTrend(1분) · 5694 refreshDir4h(2분 · ETH·SOL·XRP) ·
+        if self.dirs_only { // ⑤ 예측 줄: 5917 refreshPredRecord(1분) · 5578 refreshTrend(1분) · (12-14 refreshDirShort·refreshDir4h 뺌) ·
             //   5798 refreshRegimeBand(5분) · 5898 refreshRiskRadar(30초) -- 숨으면 안 묻는다 · 가격(15분 폭 $)은 허브가 민다
             self.ensure_ws(now, hidden);
             if hidden { return; }
             let a = self.asset.clone();
-            for (k, (kind, gap, on, path)) in [(Kind::Trend, 60e3, true, format!("/api/trend?asset={a}")), (Kind::Dir4h, 120e3, crate::fc::DIR4H.contains(&a.as_str()), format!("/api/dir4h?asset={a}")),
+            for (k, (kind, gap, on, path)) in [(Kind::Trend, 60e3, true, format!("/api/trend?asset={a}")), // 12-14 /api/dir4h 뺌(fc[1] 빈 자리)
                     (Kind::Band, 300e3, true, "/api/regime-band".into()), (Kind::Radar, 30e3, true, "/api/risk-radar".into()),
                     (Kind::Tex, 60e3, crate::dirb::TEX_ASSETS.contains(&a.as_str()), format!("/api/trend-tex?asset={a}")),
                     (Kind::Mfe, 120e3, crate::fc::MFE.contains(&a.as_str()), "/api/mfe4h".into())].into_iter().enumerate() {
                 if on && now - self.fc_at[k] >= gap { self.fc_at[k] = now; self.get(kind, path); }
             }
-            if crate::dirs::ASSETS.contains(&self.asset.as_str()) && now - self.dirs_at >= DIR_SHORT_POLL_MS { self.dirs_at = now; let path = format!("/api/dir-short?asset={}", self.asset); self.get(Kind::DirShort, path); }
             if now - self.pred_at >= DIR_SHORT_POLL_MS { self.pred_at = now; self.get(Kind::PredRec, "/api/pred-record".into()); }
             return;
         }
@@ -341,10 +338,10 @@ impl Feed {
         self.dirty = true;
     }
     /// 5722 · 5924 res.ok 면 받은 것(ok 아님도) · 실패·못 읽음 = 받아 둔 값 그대로
-    pub fn on_dirs(&mut self, body: Option<&str>) { if let Some(v) = body.and_then(|b| serde_json::from_str(b).ok()) { self.dirs = Some(v); self.dirty = true; } }
     pub fn on_pred(&mut self, body: Option<&str>) { if let Some(v) = body.and_then(|b| serde_json::from_str(b).ok()) { self.pred = Some(v); self.dirty = true; } }
     /// ⑤ 나머지 칸 응답: res.ok 면 받은 것 · 실패·못 읽음 = 받아 둔 값 그대로 -- 지금 추세만 실패도 ok 아님으로 덮는다(5586)
     pub fn on_fc(&mut self, kind: Kind, body: Option<&str>) {
+        // ponytail: Dir4h = 12-14 뺀 /api/dir4h 의 빈 자리(fc[1] 늘 None) -- 다른 칸 차례(fc[2..])를 안 흔들려고 남김
         let k = [Kind::Trend, Kind::Dir4h, Kind::Band, Kind::Radar, Kind::Tex, Kind::Mfe].iter().position(|q| *q == kind).unwrap();
         match body.and_then(|b| serde_json::from_str(b).ok()) {
             Some(v) => self.fc[k] = Some(v),

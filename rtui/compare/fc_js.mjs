@@ -1,4 +1,4 @@
-// ⑤ 예측 줄 전체 정답지: 지금 화면의 실제 함수(app.js fcRowHtml 과 그 안에서 부르는 fcTrendCell · f1Html · prHit · rrCells · predXsecHtml …)를 가짜 전역에서 돌린 HTML → fixture/fc_html.json.
+// ⑤ 예측 줄 전체 정답지: 지금 화면의 실제 함수(app.js fcRowHtml 과 그 안에서 부르는 fcTrendCell · f1Html · prHit · rrCells …)를 가짜 전역에서 돌린 HTML → fixture/fc_html.json.
 // 그 HTML 을 compare/fc_layout.py 가 원본 styles.css 로 헤드리스 크로미움에 띄워 글자·상자·선 자리·색을 잰다 → fixture/fc_js.json. rtui/src/fc.rs 시험 js_parity 가 같은 입력(fixture/fc_in.json)으로 맞댄다.
 // 숫자는 전부 지어낸 값. 실행: node rtui/compare/fc_js.mjs   (바깥 접속 없음) · APP_JS=<app.js 사본> OUT=<html json> 로 변이 시험
 import fs from "node:fs";
@@ -7,10 +7,9 @@ const src = fs.readFileSync(process.env.APP_JS || here + "../../dashboard/live/a
 const fn = (name) => { const i = src.indexOf(`\nfunction ${name}(`); if (i < 0) throw name; return src.slice(i, src.indexOf("\n}\n", i) + 3); };
 const line = (head) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf("\n", i + 1)); };
 const block = (head, end) => { const i = src.indexOf("\n" + head); if (i < 0) throw head; return src.slice(i, src.indexOf(end, i) + end.length); };
-const body = [line("const DIR4H_ASSETS = "), block("const DIR4H_NOTE = {", "] };\n"), line("const DIRSHORT_ASSETS = "), block("const DIRSHORT_NOTE = {", "] };\n"),
-  line("const dirShortNow = "), line("const dir4hNow = "), line("const STOCK_ASSETS = "),
+const body = [line("const DIRSHORT_ASSETS = "), line("const STOCK_ASSETS = "),   // 12-14 방향 칸·종합·상대 강도 뺌(입력의 dir4h·dirShort·xsec 는 이제 안 그려짐을 보이는 몫)
   line("const helpAttrs = "), line("const mcTipBtn = "), line("const API_TREND_TEX_URL = "),
-  ...["prHit", "predXsecHtml", "riskRadarNow", "rrCells", "fcTrendCell", "f1Html", "texCell", "fcRowHtml"].map(fn)].join("\n");
+  ...["prHit", "riskRadarNow", "rrCells", "fcTrendCell", "f1Html", "texCell", "fcRowHtml"].map(fn)].join("\n");
 const N = 1795000000000;   // 지어낸 지금(ms)
 const H = 3600e3;
 const trend = (sig, ups, f1) => ({ ok: true, signal: sig, ups, age_days: 6, votes: [7, 14, 28, 56, 90].map((L, i) => ({ L, up: i < ups, ref_now: 3000 + i * 111.4 })), ...(f1 ? { f1 } : {}) });

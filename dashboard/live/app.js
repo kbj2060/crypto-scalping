@@ -5687,42 +5687,10 @@ function iceMarks(svg, candles, xAt, yAt, bw, yMin, yMax, NS) {
   svg.appendChild(g);
 }
 
-// 2026-10-15 ⑤ 예측 판 «4h 방향»(ETH, /api/dir4h = scripts/live_eth_dir4h_20261015 · 서버 5분 캐시) -- 참고용
-let latestDir4h = null, dir4hLastFetchAt = 0;
-// 2026-10-31 SOL·XRP 4h 방향(docs/experiments/btc_sol_xrp_dir4h_20261031.md · 시험 26-06~10 엄격 통과 · BTC 불통과라 없음)
-const DIR4H_ASSETS = new Set(["eth"]);
-const DIR4H_NOTE = {   // [모델 줄, 맺음 줄]
-  eth: ["매달 재학습 HGB(ETH 65피쳐, 최근 365일)", "2025~26 IC .06 · 2023~24 검증 불통과 · 참고용(전진 판정 전)"] };
-const dir4hNow = () => (latestDir4h && latestDir4h.ok && (latestDir4h.asset || "eth") === activeSnapshotAsset ? latestDir4h : null);
-async function refreshDir4h() {
-  if (activePageTab !== "snapshot" || document.hidden || !DIR4H_ASSETS.has(activeSnapshotAsset)) return;
-  const now = Date.now();
-  if (now - dir4hLastFetchAt < 120000 && (latestDir4h?.asset || "eth") === activeSnapshotAsset) return;   // 코인을 바꾸면 바로
-  dir4hLastFetchAt = now;
-  try {
-    const res = await fetch(`/api/dir4h?asset=${activeSnapshotAsset}`, { cache: "no-cache" });
-    if (res.ok) latestDir4h = await res.json();
-  } catch (error) { /* 다음 주기 */ }
-}
-// 2026-10-28 ⑤ 예측 줄 «15분·1시간 예측»(ETH, /api/dir-short = scripts/live_eth_dir_short_20261028 · 서버 5분 캐시) -- 참고용
-let latestDirShort = null, dirShortLastFetchAt = 0;
-// 2026-10-31 BTC·SOL·XRP(docs/experiments/coin_dir_short_btc_sol_20261031.md · xrp_dir_short_20261031.md, 시험 26-06~10 엄격 통과 · 65피쳐판)
-//   [모델 줄, 15분 적중(밖·안), 1시간 적중(밖·안)] -- ETH 학습 팔은 점수 중심이 위로 밀려(상승 편향) 점수·문턱은 안 보이고 분위만
-const DIRSHORT_ASSETS = new Set(["eth", "btc"]);
-const DIRSHORT_NOTE = {
-  eth: ["매달 재학습 LightGBM(65피쳐 + 호가 깊이 10열 · 표적 4종 × 시드 5)", ["56", "51"], ["55", "52"]],
-  btc: ["매달 재학습 LightGBM(65피쳐 · 표적 4종 × 시드 5) · 15분 = BTC 학습 · 1시간 = ETH 로 학습한 모형", ["54.8", "50.9"], ["53.6", "51.0"]] };
-const dirShortNow = () => (latestDirShort && latestDirShort.ok && (latestDirShort.asset || "eth") === activeSnapshotAsset ? latestDirShort : null);
-async function refreshDirShort() {
-  if (activePageTab !== "snapshot" || document.hidden || !DIRSHORT_ASSETS.has(activeSnapshotAsset)) return;
-  const now = Date.now();
-  if (now - dirShortLastFetchAt < 60000 && (latestDirShort?.asset || "eth") === activeSnapshotAsset) return;   // 코인을 바꾸면 바로
-  dirShortLastFetchAt = now;
-  try {
-    const res = await fetch(`/api/dir-short?asset=${activeSnapshotAsset}`, { cache: "no-cache" });
-    if (res.ok) latestDirShort = await res.json();
-  } catch (error) { /* 다음 주기 */ }
-}
+// 2026-12-14 사용자 «4h 상대 강도와 15분·1시간·4h 방향은 대시보드에서 제거»(전진 기록 점검: 적중 53~57% ≈ «방금 움직임 반대로» 규칙 · 앞 수익 상관 ≈0 ·
+//   docs 메모 pred_panels_lag_check_20261214) -- /api/dir4h·/api/dir-short 묻기와 칸을 뺐다. 아래 두 값은 늘 null(BOX_ON_CHART 로 죽은 «가격 경로» 코드가 이름만 본다).
+const latestDir4h = null, latestDirShort = null, dir4hNow = () => null, dirShortNow = () => null;
+const DIRSHORT_ASSETS = new Set(["eth", "btc"]);   // «15분 폭»·«횡보·추세» 칸의 «전용» 안내가 쓰는 코인 갈래(옛 방향 예측 코인)
 // 2026-10-16 박스 유지 확률(dashboard/box_hold.py · 방향 아님) -- 2026-11-21 사용자 «서빙을 끈다»: 11-14 부터 차트에 안 그리는데(BOX_ON_CHART)
 //   20초마다 /api/box-hold 를 묻던 것과 서버 라우트를 뺐다. 아래 그리기 코드는 BOX_ON_CHART 로 죽어 있다 -- 되살리려면 묻기·라우트부터(git log).
 const boxNow = () => null;
@@ -5828,13 +5796,9 @@ async function refreshPredRecord() {
 function prHit(key) {
   const none = { html: "", tip: "" };
   const pr = latestPredRecord && latestPredRecord.ok ? latestPredRecord : null;
-  if (!pr || key == null || (key === "4h" && !DIR4H_ASSETS.has(activeSnapshotAsset))) return none;
-  const c = (pr.coins || {})[activeSnapshotAsset] || {}, note = DIRSHORT_NOTE[activeSnapshotAsset], r = c[key];
-  const ref = key === "15m" ? note && note[1][0] : key === "1h" ? note && note[2][0] : null;
-  const bf = activeSnapshotAsset === "eth" && key !== "band" ? " · ETH 10-24~11-01 은 서빙 모델을 같은 입력으로 다시 계산한 재구성 기록(실시간 기록은 11-03 15시 UTC 부터)" : "";
-  const tip = "적중 기록 — " + ({ "15m": "15분 예측이 상위/하위 20% 밖(신호)이었던 결정 중 15분 뒤 방향이 맞은 비율", "1h": "1시간 예측이 상위/하위 20% 밖(신호)이었던 결정 중 1시간 뒤 방향이 맞은 비율",
-    "4h": "4h 예측이 학습 문턱 밖(신호)이었던 결정 중 4시간 뒤 방향이 맞은 비율", band: "횡보·추세 판정이 4시간 뒤 실제(띠 이탈 여부)와 맞은 비율 · 서버 크론이 매 시 채점" })[key]
-    + " · 연속 봉의 신호는 겹쳐 세므로 독립 표본은 이보다 훨씬 적다" + bf;
+  if (!pr || key == null) return none;
+  const r = ((pr.coins || {})[activeSnapshotAsset] || {})[key], ref = null;
+  const tip = "적중 기록 — 횡보·추세 판정이 4시간 뒤 실제(띠 이탈 여부)와 맞은 비율 · 서버 크론이 매 시 채점 · 연속 봉의 판정은 겹쳐 세므로 독립 표본은 이보다 훨씬 적다";
   if (!r || !(r.n || r.hit != null)) return { html: `<span class="pr-n">쌓는 중</span>`, tip };
   // 2026-11-04 펜 메모 «적중 기록을 하루마다 말고 가장 마지막 검증 가능한 5분봉부터»: 막대 하나 = 채점이 끝난 결정 하나(최신이 오른쪽 · 초록 = 적중 · 빨강 = 빗나감). 서버가 recent 를 안 주는 옛 응답은 하루 막대로.
   const hm = (t) => (typeof t === "number" ? new Date(t + 9 * 3600e3).toISOString().slice(5, 16).replace("T", " ") + " KST" : String(t).slice(5, 16));
@@ -5843,20 +5807,6 @@ function prHit(key) {
   const base = r.base != null ? ` · 다수 쪽만 찍으면 ${Math.round(100 * r.base)}%` : ref ? ` · 표본 밖 ${ref}%` : "";
   const body = r.n ? `<b class="${r.hit / r.n >= 0.55 ? "up" : r.hit / r.n <= 0.45 ? "dn" : ""}">${Math.round((100 * r.hit) / r.n)}%</b> ${r.hit}/${r.n}` : `쌓는 중`;
   return { html: `<span class="pr-sp">${bars}</span><span class="pr-n">${body}</span>`, tip: tip + base + (r.pending ? ` · 대기 ${r.pending}` : "") };
-}
-// 4h 상대 강도(x = 코인, y = 평균 대비 지난 4h 수익 bp 세로 막대) -- 적중 기록은 위 행에 합쳤다
-function predXsecHtml() {
-  const pr = latestPredRecord && latestPredRecord.ok ? latestPredRecord : null;
-  if (!pr) return "";
-  const xs = pr.xsec && pr.xsec.latest && pr.xsec.latest.rel_bp ? Object.entries(pr.xsec.latest.rel_bp).sort((a, b) => b[1] - a[1]) : [];
-  if (!xs.length) return "";
-  const sc = Math.max(30, ...xs.map(([, v]) => Math.abs(v)));
-  // 2026-11-04 펜 메모 «이 박스 높이를 줄이고 수급·버블 차트를 키워줘»: 막대 ±24px · 이름과 값을 한 줄로(좁은 화면은 두 줄)
-  const cols = xs.map(([k, v]) => `<div class="xs-c${k.toLowerCase() === activeSnapshotAsset ? " me" : ""}" title="${k} ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(0)}bp (9코인 평균 대비 지난 4h)">`
-    + `<i class="${v >= 0 ? "p" : "n"}" style="height:${Math.max(1, Math.abs(v) / sc * 24).toFixed(0)}px"></i><span class="xl"><b>${k}</b> ${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(0)}</span></div>`).join("");
-  const ic = pr.xsec && pr.xsec.n ? `기록 전진 IC ${pr.xsec.ic >= 0 ? "+" : "−"}${Math.abs(pr.xsec.ic).toFixed(2)}(${pr.xsec.n}회)` : "전진 기록 쌓는 중";
-  return `<div class="pr-strip"><div class="pr-h" title="9코인 평균 대비 지난 4h 수익(bp) · 막대 위 = 평균보다 강함">4h 상대 강도</div><div class="xs-row">${cols}</div>`
-    + `<div class="pr-note" title="반전 쪽: 높은 코인이 이후 4h 약세 쪽 · 연구 IC −.03(전진 70일) · ${ic} — 약한 경향, 비용 후 매매 근거 아님">높은 쪽 → 이후 약세 · ${ic}</div></div>`;
 }
 // 2026-11-15 시안 C(사용자 선택): «15분 폭»(1분 갱신 HAR-1m · 15분 안 최대 이동 80%·95% 띠) · «앞 1시간»(예측 ÷ 평소, 조용 ≤0.7 · 격함 ≥1.5).
 //   크기만 말한다(방향 없음). 급변 경고는 검정 불통과라 숫자 보정 없이 글만.
@@ -5906,11 +5856,9 @@ function texCell(cell) {
   const right = `<span class="rr-r">${warn ? `<span class="rr-v" style="color:${col}">${warn}</span><small class="rr-v2">평소의 ${f2(r)}배</small>` : `<span class="rr-v">평소의 ${f2(r)}배</span>`}</span>`;
   return cell("하락의 결", c, main, `평소의 ${f2(r)}배`, tip, g, "", null, right);
 }
-// ⑤ 예측 줄(시장 맥락 판 아래, 사용자 시안 B): 지금 추세 → 15분·1시간 예측(10-28) → 4h 예측(+변동성) → 7일(4~13주는 10-28 Macro Trend 카드로). sec = renderMarketCtx 의 판 틀(? 설명).
+// ⑤ 예측 줄(시장 맥락 판 아래, 사용자 시안 B): 지금 추세 → 하락의 결 → 횡보·추세 → 15분 폭 → 앞 1시간(12-14 방향 칸 뺌 · 4~13주는 10-28 Macro Trend 카드로). sec = renderMarketCtx 의 판 틀(? 설명).
 function fcRowHtml(sec) {
   const t = latestTrend && latestTrend.ok ? latestTrend : null, ds = latestDirSig && latestDirSig.ok ? latestDirSig : {};
-  const eth = activeSnapshotAsset === "eth", v = latestVol4h && latestVol4h.ok && (latestVol4h.asset || "eth") === activeSnapshotAsset
-    && ["sig4h_pct", "sig4h_usd", "lvl", "x_now", "p_expand"].every((k) => Number.isFinite(latestVol4h[k])) ? latestVol4h : null;   // 10-21: 키가 빠지면 ⑤ 줄 전체가 죽었다
   const cls = (s) => (s > 0 ? "up" : s < 0 ? "dn" : "flat"), word = (s) => (s > 0 ? "▲ 상승" : s < 0 ? "▼ 하락" : "보류");
   const zf = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(2)}`;
   // 2026-11-04 펜 메모 «예측 줄과 적중 기록을 정보 빠지는 것 없이 융합»: 칸 → 행. 윗줄 = 이름 · 판정 · 분위 · 게이지 / 아랫줄(.fz-r) = 덧붙임(σ·표) + 적중 기록(일별 막대 · 적중률 · 분모)
@@ -5924,63 +5872,7 @@ function fcRowHtml(sec) {
   };
   const sig = (g, hz, nm) => (!g || !g.ok ? cell(hz, "flat", "-", "데이터 대기", nm)
     : cell(hz, cls(g.state), word(g.state), `${nm.split(" ")[0]} ${zf(g.v)}${g.state ? ` · ${g.run}일째` : ""}`, `${nm} · ${g.date} UTC 종가 · |값| ≥ 1 일 때만 방향`));
-  const vTip = v ? `4시간 1σ ±${v.sig4h_pct.toFixed(2)}% (±$${v.sig4h_usd < 10 ? v.sig4h_usd.toFixed(4) : v.sig4h_usd.toFixed(0)}) · 최근 ${v.ref_days}일 평소의 ${v.lvl.toFixed(2)}배 · 직전 4시간의 ${v.x_now.toFixed(2)}배 · 더 커질 확률 ${Math.round(v.p_expand * 100)}%` : "";
-  const on4 = DIR4H_ASSETS.has(activeSnapshotAsset), g4 = dir4hNow(), old4 = g4 && Date.now() - g4.decided_at_ms > 15 * 60e3;
   const kst = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(11, 16);
-  const d4Tip = g4 ? `4h 방향 예측 — ${DIR4H_NOTE[activeSnapshotAsset][0]} · ${g4.model_month} 모델(학습 ${g4.train_window[0].slice(0, 10)}~${g4.train_window[1].slice(0, 10)})\n`
-      + `예측 ${g4.pred_bp >= 0 ? "+" : ""}${g4.pred_bp.toFixed(1)}bp · 상승 문턱 ≥ +${g4.hi.toFixed(1)} · 하락 문턱 ≤ ${g4.lo.toFixed(1)} (과거 표본 밖 예측 상·하위 20%) · ${kst(g4.decided_at_ms)} KST 마감 5분봉\n`
-      + `${DIR4H_NOTE[activeSnapshotAsset][1]}${g4.nan_feats.length ? `\n🔴빈 피쳐 ${g4.nan_feats.length}: ${g4.nan_feats.join(", ")}` : ""}\n${vTip}`
-    : `4h 방향 예측(ETH·SOL·XRP) — ${on4 ? (latestDir4h && latestDir4h.reason ? `불러오기 실패: ${latestDir4h.reason}` : "불러오는 중") : "ETH·SOL·XRP 에서만 계산"}\n${vTip}`;
-  // 2026-10-16 시안 ④: 다음 문턱까지 거리 + 문턱 눈금(왼쪽 색 = 숏 문턱 밖 · 오른쪽 색 = 롱 문턱 밖 · ● 지금 · ○ 1시간 전)
-  const sgn = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(0)}`;
-  // 칸 이름이 «4h 예측»이라 «예측» 글자는 뺀다(1700 폭에서 넘쳤다) · 신호 중이면 거리 대신 «신호»
-  const d4Next = !g4 ? "" : g4.pred_bp >= g4.hi || g4.pred_bp <= g4.lo ? " · 신호"
-    : g4.pred_bp >= 0 ? ` · 롱까지 ${(g4.hi - g4.pred_bp).toFixed(0)}` : ` · 숏까지 ${(g4.pred_bp - g4.lo).toFixed(0)}`;
-  const d4Sub = g4 ? (old4 ? `${sgn(g4.pred_bp)}bp · 지연` : `${sgn(g4.pred_bp)}bp${d4Next}`) : (on4 ? "불러오는 중" : "ETH·SOL·XRP 전용");
-  const d4Gauge = (() => {
-    if (!g4) return "";
-    const R = Math.max(Math.abs(g4.lo), Math.abs(g4.hi)) * 1.6, X = (bp) => Math.max(0, Math.min(100, 50 + bp / R * 50)).toFixed(1);
-    const ago = (g4.hist || []).filter((h) => h[0] <= g4.decided_at_ms - 3600e3 + 150e3).pop();
-    return `<span class="d4g" aria-hidden="true"><i class="z dn" style="width:${X(g4.lo)}%"></i><i class="z up" style="left:${X(g4.hi)}%"></i>`
-      + (ago ? `<u class="ago" style="left:${X(ago[1])}%"></u>` : "") + `<u style="left:${X(g4.pred_bp)}%"></u></span>`;
-  })();
-  // 2026-10-16 시안 ②③: 종합 = 사전등록 portfolio3 부품의 «지금 자리» -- 4h HGB 신호 · 일봉 추세(|5표 평균| ≥ .5, 즉 4:1 이상). 같은 가중.
-  //   12-05 «09시» 개장 되돌림 부품 뺌(사용자 «제거» · 실시간 11-08~12-04 136건 +9bp · t .8) -- 기록기·전진 판정은 그대로.
-  const parts = [
-    ["4h", g4 && !old4 ? g4.signal : null, g4 ? `4h 모델 ${word(g4.signal)} (예측 ${sgn(g4.pred_bp)}bp, 문턱 ${g4.lo.toFixed(0)} / +${g4.hi.toFixed(0)})` : "4h 모델 -"],
-    ["추세", t ? (Math.abs(t.signal) >= 0.5 ? Math.sign(t.signal) : 0) : null,
-      t ? `일봉 추세 5표 ${t.ups}:${t.votes.length - t.ups} — 4:1 이상일 때만 방향(사전등록 규칙) · 하루 보유` : "일봉 추세 -"],
-  ];
-  const net = parts.reduce((a, p) => a + (p[1] || 0), 0), agree = parts.filter((p) => p[1] && Math.sign(p[1]) === Math.sign(net)).length;
-  const pw = (s) => (s == null ? "-" : s > 0 ? "▲" : s < 0 ? "▼" : "·");
-  const sumTip = `종합 — 사전등록(10-10) 부품 중 4h·추세의 지금 자리, 같은 가중으로 더함(09시 개장 되돌림은 실시간 불통과로 뺌)\n${parts.map((p) => p[2]).join("\n")}\n`
-    + "2023~26 결합 샤프 1.56(3자산 1.75) · 과거에서 고른 조합 — 전진 판정 2027-03-14 이후 · 참고용";
-  const fcSum = `<span class="fc-sum ${cls(net)}" title="${escapeHtml(sumTip)}">종합 <b>${net > 0 ? "▲ 롱 쪽" : net < 0 ? "▼ 숏 쪽" : "중립"}</b>`
-    + `${net ? `<small>${agree}/2</small>` : ""}${parts.map((p) => `<i class="${p[1] ? cls(p[1]) : ""}">${p[0]} ${pw(p[1])}</i>`).join("")}</span>`;
-  // 2026-10-28 시안 A(사용자 선택): «15분 예측» + «1시간 예측».
-  //   분위 = 표본 밖 예측(2026-06~10, 41,760봉) 중 자리 · 하위/상위 20% 밖만 방향(4h 칸과 같은 규칙) · ○ = 한 지평 전
-  const onS = DIRSHORT_ASSETS.has(activeSnapshotAsset), noteS = DIRSHORT_NOTE[activeSnapshotAsset];
-  const gs = dirShortNow(), oldS = gs && Date.now() - gs.decided_at_ms > 15 * 60e3;
-  const sCell = (nm, ko, back, col) => {
-    const p = gs && gs.pred && !oldS ? gs.pred[nm] : null, hist = gs ? gs.hist || [] : [];
-    const ago = hist[hist.length - 1 - back], acc = noteS ? noteS[nm === "15m" ? 1 : 2] : [];
-    const fail = latestDirShort && !latestDirShort.ok ? latestDirShort.reason || "?" : "";
-    const why = !gs ? (!onS ? "ETH·BTC·SOL·XRP 전용" : fail ? "준비 안 됨" : "불러오는 중") : oldS ? "지연" : gs.book === "warm" ? "호가 깊이 예열 중" : "호가 깊이 없음";
-    const sub = !p ? why : (p.pct < 50 ? `하위 ${Math.round(p.pct)}%` : `상위 ${Math.round(100 - p.pct)}%`)
-      + (p.signal ? "" : p.pct >= 50 ? ` · 롱까지 ${Math.round(80 - p.pct)}` : ` · 숏까지 ${Math.round(p.pct - 20)}`);
-    const sg = hist.map((h) => (h[col] >= 80 ? 1 : h[col] <= 20 ? -1 : 0));
-    const tip = p ? `${ko} 방향 예측 — ${noteS[0]} · ${gs.model_month} 모델\n`
-        + (eth ? `점수 ${p.score >= 0 ? "+" : ""}${p.score.toFixed(2)} · 표본 밖 분위 ${p.pct.toFixed(1)} (하위 20% ≤ ${gs.thr[nm][0].toFixed(2)} · 상위 20% ≥ +${gs.thr[nm][1].toFixed(2)})`
-          : `표본 밖 분위 ${p.pct.toFixed(1)} (하위·상위 20% 밖만 방향 · 점수 0 ≠ 중립이라 분위만)`) + ` · ${kst(gs.decided_at_ms)} KST 마감 5분봉\n`
-        + `문턱 밖 적중 ${acc[0]}% · 안쪽 ${acc[1]}%${eth ? " · 전체 53%" : ""} (2026-06~10 표본 밖, 문턱도 같은 표본의 분위) — 약한 신호 · 참고용(전진 판정 전)\n`
-        + `● 지금 · ○ ${ko} 전 · 최근 1시간 ▲${sg.filter((x) => x > 0).length} ▼${sg.filter((x) => x < 0).length} 보류 ${sg.filter((x) => !x).length}`
-        + (gs.nan_feats.length ? `\n🔴빈 피쳐 ${gs.nan_feats.length}: ${gs.nan_feats.join(", ")}` : "")
-      : `${ko} 방향 예측(ETH·BTC·SOL·XRP) — ${fail ? `불러오기 실패: ${fail}` : why}`;
-    const X = (v) => Math.max(0, Math.min(100, v)).toFixed(1);
-    const gauge = p ? `<span class="d4g" aria-hidden="true"><i class="z dn" style="width:20%"></i><i class="z up" style="left:80%"></i>`
-      + (ago ? `<u class="ago" style="left:${X(ago[col])}%"></u>` : "") + `<u style="left:${X(p.pct)}%"></u></span>` : "";
-    return cell(`${ko} 예측`, p ? cls(p.signal) : "flat", p ? word(p.signal) : "-", sub, tip, gauge, "", nm);
-  };
   // 2026-11-02 «횡보·추세» 칸(7일 예측 자리): 앞으로 4시간 안에 가장 가까운 지지~저항 띠를 종가로 벗어날 확률 p. 방향이 아니라 «벗어나느냐» -- 상승/하락 색(초록/빨강)을 쓰지 않고
   //   횡보 = 중립색 · 추세 = 주황(--warn, 띠가 뚫릴 수 있음). 확신 |p−.5|×2 < 0.2 는 과거 정확도 57%(동전)라 «애매»로 비운다. 정시 +90분 넘게 묵으면 «지연».
   const rb = latestRegimeBand && latestRegimeBand.ok ? (latestRegimeBand.coins || {})[activeSnapshotAsset] : null;
@@ -5998,13 +5890,11 @@ function fcRowHtml(sec) {
       return cell("횡보·추세", !rbOld && !vague && trend ? "trd" : "flat", main, sub, tip, "", "", "band");
     })();
   // 2026-10-17 펜 메모 «타이틀 제거 · 예측은 지금 유지»: 제목 단추(⑤ 예측 · 지금에서 멀리 ?)를 빼고 종합 칩만 머리에 -- 설명은 머리 툴팁
-  return `<div class="mc-sec mc-fc"><h4>${eth ? fcSum : ""}${mcTipBtn("q_fc", "⑤ 예측 · 지금에서 멀리")}</h4><div class="fc-row">`
+  return `<div class="mc-sec mc-fc"><h4>${mcTipBtn("q_fc", "⑤ 예측 · 지금에서 멀리")}</h4><div class="fc-row">`
     + (t ? fcTrendCell(t, cell)
          : cell("지금 추세", "flat now", "-", "불러오는 중", "지금 추세"))
-    + texCell(cell) + sCell("15m", "15분", 3, 1) + sCell("1h", "1시간", 12, 2)
-    + cell("4h 예측", g4 && !old4 ? cls(g4.signal) : "flat", g4 ? word(g4.signal) : "-", d4Sub, d4Tip, d4Gauge, "", "4h")
-    + rbCell + rrCells(cell)
-    + `</div>${predXsecHtml()}</div>`;   // 2026-10-28 사용자 «4~13주 예측은 Macro Trend 카드로 대체» -- z91 칸 뺌(서버 계산·전진 판정 2027-06 은 그대로)
+    + texCell(cell) + rbCell + rrCells(cell)
+    + `</div></div>`;   // 2026-12-14 15분·1시간·4h 방향 칸·종합 칩·4h 상대 강도 뺌(사용자 «제거»)   // 2026-10-28 사용자 «4~13주 예측은 Macro Trend 카드로 대체» -- z91 칸 뺌(서버 계산·전진 판정 2027-06 은 그대로)
 }
 
 async function refreshDirSig() {
@@ -6080,9 +5970,7 @@ MC_TIPS.q_flow = MC_TIPS.flow + "\n\n" + MC_TIPS.quad;
 MC_TIPS.q_map = MC_TIPS.liq + "\n\n" + MC_TIPS.px;
 MC_TIPS.q_wall = MC_TIPS.book;   // 2026-10-06 교차(BTC 30분·가격차)·위치(VWAP·%B·RSI) 줄 제거 -- 설명도 벽만
 MC_TIPS.q_fc = "지평 = 지금에서 멀리. «지금 추세»만 예측이 아니다(지난 7·14·28·56·90일 종가 대비 5표, 미래 적중 ETH 48~58% · XRP 45%).\n"
-  + "15분·1시간 예측 = 매달 재학습 LightGBM(ETH 65피쳐 + 호가 깊이 10열 · 표적 4종 × 시드 5) · 표본 밖 예측(2026-06~10) 하위·상위 20% 밖만 방향 · "
-  + "그 밖 적중 15분 56% · 1시간 55%(안쪽 51~52%) · 호가 깊이 예열 중(워커 재시작 뒤 12시간)이면 비움 · 참고용(전진 판정 전).\n"
-  + "4h 예측 = 매달 재학습 HGB(ETH 65피쳐 · 최근 365일, 과거 표본 밖 예측 상·하위 20% 만) · 2025~26 IC .06 · 2023~24 검증 불통과.\n"
+  + "15분·1시간·4h 방향 예측·4h 상대 강도는 12-14 뺐다(전진 기록 적중 53~57% = «방금 움직임 반대로» 규칙과 같음 · 앞 수익 상관 ≈0).\n"
   + "횡보·추세 = 앞으로 4시간 안에 종가가 가장 가까운 지지~저항 띠(청산맵·S/R)를 벗어날 확률(BTC·ETH·SOL·XRP 4코인 HGB · 매 시 정각 갱신) · 표본 밖 정확도 68.7%(띠 폭÷변동성 기하만 쓴 기준선 61.8%) · 미학습 5코인 66.6% · 확신 0.8↑ 95% · 방향은 말하지 않음 · 참고용(전진 판정 전). 7일 예측(코인베이스 프리미엄)은 이 칸으로 대체.\n"
   + "4~13주 = Macro Trend 카드(달러지수·순유동성 등 지표별 13주 변화 · ETF 이후 기준).\n"
   + "변동성 = 4시간 실현변동성 QX4(ETH·XRP·BTC·SOL 4코인 HGB·MLP 결합 · 2026-10-26 배포 · 굴림 3창 옛 GBM 이김) · 방향 정보 없음 · 표시 전용(주문 크기에 안 씀). "
@@ -11746,12 +11634,10 @@ async function tick() {
       refreshTrendTex();             // 2026-12-03 «하락의 결» 지표 방향 판 한 줄(60초 · 4코인)
       refreshIceberg();              // 2026-10-16 풋프린트 칸별 아이스버그 (30초, ETH · 검증 중 · 신호 아님)
       refreshDirSig();               // 2026-10-15 지평 사다리 7일·4~13주 (10분, 서버 1시간 캐시)
-      refreshPredRecord();           // 2026-11-03 ⑤ 예측 줄 아래 적중 기록·4h 상대 강도 (1분, 서버가 쌓은 기록)
+      refreshPredRecord();           // 2026-11-03 ⑤ «횡보·추세» 적중 기록 (1분, 서버가 쌓은 기록 · 12-14 방향·상대 강도 칸 뺌)
       refreshRiskRadar();            // 2026-11-15 ⑤ «15분 폭»·«앞 1시간» + 꼬리표 «15분 N%» (30초, 서버 크론이 매분 쓴 파일)
       refreshRegimeBand();           // 2026-11-02 ⑤ 예측 줄 «횡보·추세» (5분, 서버 크론이 매 시 쌓은 마지막 행 · ETH·BTC·SOL·XRP)
       refreshVol4h();                // 2026-10-15 ⑤ 예측 판 4h 변동성 (5분, ETH)
-      refreshDir4h();                // 2026-10-15 ⑤ 예측 판 4h 방향 (2분, ETH·SOL·XRP · 서버 5분 캐시)
-      refreshDirShort();             // 2026-10-28 ⑤ 예측 판 15분·1시간 방향 (1분, ETH·BTC·SOL·XRP · 서버 5분 캐시)
       refreshMarketCtx();            // 2026-09-29 시장 맥락 카드 (1초 -- 10-03, ETH 만 · 서술)
       renderPaper();                 // 2026-10-31 #mcWall 지지·저항 서랍(옛 10초 모의 엔진 폴링 자리 -- 엔진 중단으로 폴링은 뺐다)
       ensurePriceWs();               // 2026-09-16 현재가 직결 WS (탭/코인/가시성 변화가 여기로 수렴)

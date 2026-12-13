@@ -1,7 +1,8 @@
-//! ⑤ 예측 줄 전체(app.js fcRowHtml 5995 · ?card=dirs): 머리 «종합» 칩(ETH) · 지금 추세(+7일 추세) · 15분 · 1시간 · 4h 예측 · 횡보·추세 · 15분 폭 · 앞 1시간 · 4h 상대 강도.
-//! 15분·1시간 = dirs.rs · 칸 그리기 = srl.rs scene(게이지·적중 막대). 여기는 나머지 칸 값과 그 칸만의 자리.
-//! 자료 = 원본이 부르는 같은 주소·주기: /api/trend?asset= 60초(실패 = ok 아님으로 덮음) · /api/dir4h?asset= 120초(ETH·SOL·XRP) · /api/regime-band 300초 ·
-//!   /api/risk-radar 30초 · /api/pred-record 60초 · /api/dir-short 60초 · 허브 «모든 종목» 가격(15분 폭 $) -- 그 밖은 받아 둔 값 그대로.
+//! ⑤ 예측 줄 전체(app.js fcRowHtml · ?card=dirs): 머리 «?» · 지금 추세(+7일 추세) · 하락의 결 · 횡보·추세 · 15분 폭 · 앞 1시간 · 4h 최대 이익.
+//! 12-14 사용자 «4h 상대 강도와 15분·1시간·4h 방향은 대시보드에서 제거»: 그 칸들 · «종합» 칩(4h 방향 + 추세) · /api/dir4h·/api/dir-short 묻기를 뺐다.
+//! 칸 그리기 = srl.rs scene(게이지·적중 막대) · 적중 기록 = dirs.rs hit. 여기는 칸 값과 그 칸만의 자리.
+//! 자료 = 원본이 부르는 같은 주소·주기: /api/trend?asset= 60초(실패 = ok 아님으로 덮음) · /api/regime-band 300초 ·
+//!   /api/risk-radar 30초 · /api/pred-record 60초 · 허브 «모든 종목» 가격(15분 폭 $) -- 그 밖은 받아 둔 값 그대로.
 //! 자리 = 원본 styles.css(이 작업 시점)를 헤드리스 크로미움 1920(넓은 화면 #mcBody.mc-cmp · 폭 404)에 띄워 잰 값(compare/fc_layout.py → fixture/fc_js.json · 시험 js_parity).
 //! 안 옮긴 것: 칸 툴팁(title) · «?» 설명 팝업(단추 모양만 그림) · 좁은 화면 판.
 //! ponytail: «급변» 칩 테두리 = 네모(둥근 7px 은 채움만) · 7일 추세 칩 칸 폭 = 판정 글 폭(브라우저는 칩 글 폭과 큰 쪽) -- 칩 글이 더 넓어지면 고친다.
@@ -11,8 +12,6 @@ use crate::srl::{self, Cell, Right, truthy};
 use crate::data::num_or_nan as f;
 use serde_json::Value;
 
-/// 5687 DIR4H_ASSETS
-pub const DIR4H: [&str; 1] = ["eth"];
 /// 12-09 앞 4시간 최대 이익(MFE) 크기 예측 종목(rtmodel rt_mfe4h → /api/mfe4h · docs/experiments/mfe4h_walkforward_20261209.md)
 pub const MFE: [&str; 5] = ["eth", "btc", "soxl", "qqq", "spy"];
 /// 글자 폭(글, 크기, 굵기, 고정폭 --font-mono 인가)
@@ -21,7 +20,7 @@ pub type Measure<'a> = &'a dyn Fn(&str, f64, u16, bool) -> f64;
 /// 받아 둔 응답(None = 아직) · now = Date.now() · price = 허브 가격(latestLivePriceByAsset)
 pub struct In<'a> {
     pub asset: &'a str, pub now: f64, pub price: Option<f64>,
-    pub trend: Option<&'a Value>, pub dir4h: Option<&'a Value>, pub dirs: Option<&'a Value>, pub pred: Option<&'a Value>,
+    pub trend: Option<&'a Value>, pub pred: Option<&'a Value>,
     pub rb: Option<&'a Value>, pub rr: Option<&'a Value>,
     /** /api/trend-tex(하락의 결 · 12-03) -- 없으면 행 없음 */ pub tex: Option<&'a Value>,
     /** /api/mfe4h(4h 최대 이익 · 12-09) -- 없으면 행 없음 */ pub mfe: Option<&'a Value>,
@@ -29,7 +28,6 @@ pub struct In<'a> {
 
 fn ok(v: Option<&Value>) -> Option<&Value> { v.filter(|v| v["ok"] == true) }
 fn sgn_col(s: f64) -> Col { if s > 0.0 { Col::Good } else if s < 0.0 { Col::Bad } else { Col::Muted } }
-fn word(s: f64) -> &'static str { if s > 0.0 { "▲ 상승" } else if s < 0.0 { "▼ 하락" } else { "보류" } }
 fn text(x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, mono: bool) -> Prim {
     if mono { Prim::Mono { x, y, s, size, wt, c, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No } } else { Prim::Text { x, y, s, size, wt, c, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No } }
 }
@@ -45,49 +43,13 @@ pub(crate) fn gap() -> f64 { if wide() { 12.0 } else { 2.0 } }
 /// 칸 가로 자리(srl::scene 과 같다): (게이지 칸 x, 적중 칸 x, 칸 폭)
 fn cols(w: f64) -> (f64, f64, f64) { let g = gap(); let cw = (w - 8.0 - 56.0 - 2.0 * g) / 2.0; (4.0 + 56.0 + g, 4.0 + 56.0 + g + cw + g, cw) }
 
-/// 6036 종합 부품 [4h · 추세](None = 자료 없음 «-») → (합, 같은 쪽 수, 부품). 12-05 «09시» 개장 되돌림 뺌(실시간 136건 +9bp·t .8 -- 사용자 «제거»)
-fn parts(i: &In) -> (f64, usize, [(&'static str, Option<f64>); 2]) {
-    let g4 = dir4h_now(i);
-    let old4 = g4.is_some_and(|g| i.now - f(&g["decided_at_ms"]) > 15.0 * 60e3);
-    let t = ok(i.trend);
-    let p = [("4h", g4.filter(|_| !old4).map(|g| f(&g["signal"]))),
-             ("추세", t.map(|t| { let s = f(&t["signal"]); if s.abs() >= 0.5 { s.signum() } else { 0.0 } }))];
-    let net: f64 = p.iter().map(|q| q.1.unwrap_or(0.0)).sum();
-    let agree = p.iter().filter(|q| q.1.is_some_and(|s| s != 0.0 && s.signum() == net.signum())).count();
-    (net, agree, p)
-}
-fn dir4h_now<'a>(i: &In<'a>) -> Option<&'a Value> { ok(i.dir4h).filter(|g| g["asset"].as_str().unwrap_or("eth") == i.asset) }
-
-/// 머리 줄(h4 · 위 여백 6 · 높이 19): ETH = «종합» 칩(가운데 쪽 -- auto 여백 둘이 남는 폭을 나눔) · 오른쪽 끝 «?» 단추(15 · 테 --line)
-fn head(i: &In, w: f64, m: Measure) -> Vec<Prim> {
+/// 머리 줄(h4 · 위 여백 6 · 높이 19): 오른쪽 끝 «?» 단추(15 · 테 --line) -- 12-14 «종합» 칩(4h 방향 + 추세) 뺌
+fn head(w: f64) -> Vec<Prim> {
     let cy = 6.0 + 9.5;
     let bx = w - 15.0;
     crate::help::reg(bx, 6.0 + if wide() { 3.0 } else { 0.0 }, 15.0, 19.0, "⑤ 예측 · 지금에서 멀리"); // «?» = 설명 팝업(help.rs) · 1단은 머리 그림이 3 아래(section)
-    let mut v = vec![Prim::Line { pts: (0..=24).map(|k| { let q = k as f64 * std::f64::consts::TAU / 24.0; [bx + 7.5 + 7.0 * q.cos(), cy + 7.0 * q.sin()] }).collect(), c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No },
-                     Prim::Text { x: bx + 7.5, y: by(cy, 10.0), s: "?".into(), size: 10.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No }];
-    if i.asset != "eth" { return v; }
-    let (net, agree, p) = parts(i);
-    let fs = sgn_col(net);
-    let b = if net > 0.0 { "▲ 롱 쪽" } else if net < 0.0 { "▼ 숏 쪽" } else { "중립" };
-    let sm = (net != 0.0).then(|| format!("{agree}/2"));
-    let chips: Vec<(String, Option<f64>)> = p.iter().map(|&(n, s)| (format!("{n} {}", match s { None => "-", Some(s) if s > 0.0 => "▲", Some(s) if s < 0.0 => "▼", _ => "·" }), s)).collect();
-    let (w0, w1) = (m("종합 ", 10.5, 700, false), m(b, 12.0, 800, false));
-    let w2 = sm.as_ref().map(|s| m(s, 10.5, 700, true));
-    let cw: Vec<f64> = chips.iter().map(|c| m(&c.0, 10.0, 700, true) + 10.0).collect();
-    let total = w0 + 5.0 + w1 + w2.map_or(0.0, |x| 5.0 + x + 2.0) + cw.iter().map(|c| 5.0 + c).sum::<f64>();
-    let mut x = (w - total - 15.0 - 8.0) / 2.0;
-    v.push(text(x, by(cy, 10.5), "종합 ".into(), 10.5, 700, Col::Muted, false));
-    x += w0 + 5.0;
-    v.push(text(x, by(cy, 12.0), b.into(), 12.0, 800, fs, false));
-    x += w1 + 5.0;
-    if let (Some(s), Some(ww)) = (sm, w2) { v.push(text(x, by(cy, 10.5), s, 10.5, 700, fs, true)); x += ww + 2.0 + 5.0; }
-    for ((s, q), ww) in chips.into_iter().zip(cw) {
-        let (c, a) = match q { Some(q) if q > 0.0 => (Col::Good, 0.16), Some(q) if q < 0.0 => (Col::Bad, 0.16), _ => (Col::Muted, 0.12) };
-        v.push(rect(x, cy - 8.0, ww, 16.0, c, a, 3.0));
-        v.push(text(x + 5.0, by(cy, 10.0), s, 10.0, 700, if a == 0.12 { Col::Muted } else { c }, true));
-        x += ww + 5.0;
-    }
-    v
+    vec![Prim::Line { pts: (0..=24).map(|k| { let q = k as f64 * std::f64::consts::TAU / 24.0; [bx + 7.5 + 7.0 * q.cos(), cy + 7.0 * q.sin()] }).collect(), c: Col::Line, a: 1.0, lw: 1.0, dash: None, clip: Clip::No },
+                     Prim::Text { x: bx + 7.5, y: by(cy, 10.0), s: "?".into(), size: 10.0, wt: 700, c: Col::Muted, a: 1.0, anchor: Anchor::Middle, halo: false, clip: Clip::No }]
 }
 
 /// 칩 줄(.fc-tl: 칸 폭 tw · 사이 2 · 높이 16 · 글 가운데) -- (글, 색)
@@ -133,21 +95,6 @@ fn trend(i: &In, w: f64, m: Measure) -> (f64, Vec<Prim>) {
         v.extend(chips(c2, 6.0 + 14.594 + 4.0, (wg + 6.0 + wn).min(132.0), &items, m));
     }
     (h, v)
-}
-
-/// 4h 예측 칸(fcRowHtml 6013~6031 · 6095)
-fn d4(i: &In) -> Cell {
-    let g = dir4h_now(i);
-    let old = g.is_some_and(|g| i.now - f(&g["decided_at_ms"]) > 15.0 * 60e3);
-    let right = if DIR4H.contains(&i.asset) { dirs::hit(i.pred, i.asset, "4h") } else { Right::None };
-    let Some(g) = g else { return Cell { hz: "4h 예측".into(), c: Col::Muted, main: "-".into(), gauge: None, zone: [20.0, 80.0], risk: false, ago: None, right } };
-    let (lo, hi, bp) = (f(&g["lo"]), f(&g["hi"]), f(&g["pred_bp"]));
-    let r = lo.abs().max(hi.abs()) * 1.6;
-    let x = |b: f64| dirs::x1f(50.0 + b / r * 50.0);
-    let cut = f(&g["decided_at_ms"]) - 3600e3 + 150e3;
-    let ago = g["hist"].as_array().and_then(|h| h.iter().filter(|q| f(&q[0]) <= cut).last()).map(|q| x(f(&q[1])));
-    let s = f(&g["signal"]);
-    Cell { hz: "4h 예측".into(), c: if old { Col::Muted } else { sgn_col(s) }, main: word(s).into(), gauge: Some(x(bp)), zone: [x(lo), x(hi)], risk: false, ago, right }
 }
 
 /// 횡보·추세 칸(6076~6089 rbCell)
@@ -262,54 +209,23 @@ fn mfe(i: &In, w: f64, m: Measure) -> Option<(f64, Vec<Prim>)> {
 }
 fn v_asof(t: Option<&Value>) -> Value { t.map_or(Value::Null, |v| v["asof"].clone()) }
 
-/// 5948 predXsecHtml «4h 상대 강도»(위 4 · 머리 6/13/4 · 막대 줄 76 · 아래 4 + 글 14.85) → (높이, 그림) · 없으면 None
-fn xsec(i: &In, w: f64, m: Measure) -> Option<(f64, Vec<Prim>)> {
-    let pr = ok(i.pred)?;
-    let mut xs: Vec<(String, f64)> = pr["xsec"]["latest"]["rel_bp"].as_object()?.iter().map(|(k, v)| (k.clone(), f(v))).collect();
-    if xs.is_empty() { return None; }
-    xs.sort_by(|a, b| b.1.total_cmp(&a.1)); // ponytail: 같은 값 차례 = 이름순(serde_json 맵은 키 정렬 · 원본은 받은 차례) -- 같은 bp 가 흔해지면 preserve_order
-    let sc = xs.iter().fold(30.0f64, |a, q| a.max(q.1.abs()));
-    let (hy, ry) = (4.0 + 6.0, 4.0 + 6.0 + 13.0 + 4.0);
-    let hw = m("4h 상대 강도", 10.5, 700, false);
-    let mut v = vec![text(0.0, by(hy + 6.5, 10.5), "4h 상대 강도".into(), 10.5, 700, Col::Muted, false), rect(hw + 8.0, hy + 6.0, w - hw - 8.0, 1.0, Col::Line, 1.0, 0.0)];
-    let cw = w / xs.len() as f64;
-    for (k, (name, val)) in xs.iter().enumerate() {
-        let x = k as f64 * cw;
-        let me = name.to_lowercase() == i.asset;
-        v.push(rect(x, ry + 26.0, cw, 1.0, Col::Line, 1.0, 0.0));
-        let h: f64 = crate::data::to_fixed((val.abs() / sc * 24.0).max(1.0), 0).parse().unwrap();
-        let (c, y) = if *val >= 0.0 { (Col::Good, ry + 26.0 - h) } else { (Col::Bad, ry + 26.0) };
-        let c = if me { let q = crate::draw::rgba(c, 1.0); let b = |u: u8| (u as f64 * 1.45).round().min(255.0) as u8; Col::Rgb(b(q.r()), b(q.g()), b(q.b())) } else { c }; // .xs-c.me i filter: brightness(1.45)
-        v.push(rect(x + cw * 0.22, y, cw * 0.56, h, c, 0.55, 2.0));
-        let (tc, wn, wv) = if me { (Col::Text, 800, 800) } else { (Col::Muted, 700, 400) };
-        let vs = crate::fp::tnum(&format!("{}{}", if *val >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(val.abs(), 0)));
-        for (s, wt, cy) in [(name.clone(), wn, ry + 76.0 - 18.0), (vs, wv, ry + 76.0 - 6.0)] { v.push(text(x + (cw - m(&s, 11.0, wt, false)) / 2.0, by(cy, 11.0), s, 11.0, wt, tc, false)); }
-    }
-    let ic = if truthy(&pr["xsec"]["n"]) { let c = f(&pr["xsec"]["ic"]); format!("기록 전진 IC {}{}({}회)", if c >= 0.0 { "+" } else { "−" }, crate::data::to_fixed(c.abs(), 2), srl::js(&pr["xsec"]["n"])) } else { "전진 기록 쌓는 중".into() };
-    let ny = ry + 76.0 + 4.0;
-    v.push(text(0.0, by(ny + 6.5, 11.0), format!("높은 쪽 → 이후 약세 · {ic}"), 11.0, 400, Col::Muted, false));
-    Some((ny + 14.85, v))
-}
-
 /// 한 장: (y, 그림) 묶음들 · 칸 사이 점선(.fc-c + .fc-c) · 전체 높이. w = 칸 폭(.mc-fc)
 pub fn section(i: &In, w: f64, m: Measure) -> (Vec<(f64, Vec<Prim>)>, f64) {
     let ms = |a: &str, z: f64, wt: u16| m(a, z, wt, false);
     let sc = |c: Cell| (srl::height(&c), srl::scene(&c, w, &ms));
     let mut rows = vec![trend(i, w, m)];
     rows.extend(tex(i, w, m));
-    rows.push(sc(dirs::cell(i.dirs, i.pred, i.asset, i.now, "15m")));
-    rows.extend([sc(dirs::cell(i.dirs, i.pred, i.asset, i.now, "1h")), sc(d4(i)), sc(band(i))]);
+    rows.push(sc(band(i)));
     rows.extend(risk(i, w, m));
     rows.extend(mfe(i, w, m));
     let dy = if wide() { 3.0 } else { 0.0 }; // 1단: 위 테 1 + 안쪽 8(넓은 화면 6 -- 원본 실측 ⑤ 높이 378.9 = 365.9 + 13)
-    let mut out = vec![(dy, head(i, w, m))];
+    let mut out = vec![(dy, head(w))];
     let mut y = 29.0 + if wide() { 3.0 + 2.0 } else { 0.0 }; // 위 여백 6 + 머리 19 + 4(1단 = 1 + 8 + 19 + 6)
     for (k, (h, v)) in rows.into_iter().enumerate() {
         if k > 0 { out.push((0.0, vec![Prim::Dashed { pts: vec![[0.0, y + 0.5], [w, y + 0.5]], c: Col::SoftLine, a: 1.0, lw: 1.0, on: 3.0, off: 3.0, clip: Clip::No }])); y += 1.0; }
         out.push((y, v));
         y += h;
     }
-    if let Some((h, v)) = xsec(i, w, m) { out.push((y, v)); y += h; }
     if wide() { y += 8.0; } // 1단: 아래 안쪽 8(.mc-sec)
     (out, y)
 }
@@ -321,8 +237,8 @@ pub(crate) mod t {
     fn fx(f: &str) -> Value { serde_json::from_str(&std::fs::read_to_string(format!("{}/compare/fixture/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap() }
     fn nn(v: &Value) -> Option<&Value> { Some(v).filter(|v| !v.is_null()) }
     pub(crate) fn input(s: &Value) -> In<'_> {
-        In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), price: s["price"].as_f64(), trend: nn(&s["trend"]), dir4h: nn(&s["dir4h"]),
-             dirs: nn(&s["dirShort"]), pred: nn(&s["pred"]), rb: nn(&s["rb"]), rr: nn(&s["rr"]), tex: nn(&s["tex"]), mfe: None }
+        In { asset: s["asset"].as_str().unwrap(), now: f(&s["now"]), price: s["price"].as_f64(), trend: nn(&s["trend"]),
+             pred: nn(&s["pred"]), rb: nn(&s["rb"]), rr: nn(&s["rr"]), tex: nn(&s["tex"]), mfe: None }
     }
     fn untnum(s: &str) -> String { s.chars().map(|c| match c as u32 { u @ 0xE071..=0xE07A => char::from_digit(u - 0xE071, 10).unwrap(), _ => c }).collect() }
     /// 굵기 갈래(--font-sans 500 = 400 글꼴 · mono 600 이상 = Bold)
@@ -435,7 +351,7 @@ pub(crate) mod t {
             assert!((h - f(&d["h"])).abs() < 0.02, "입력 {k} 높이 {h} vs {}", d["h"]);
             n += d["texts"].as_array().unwrap().len() + d["boxes"].as_array().unwrap().len() + d["lines"].as_array().unwrap().len();
         }
-        assert!(n > 600, "{n}");
+        assert!(n > 280, "{n}"); // 12-14 방향 칸·종합·상대 강도를 빼며 301 개로 줄었다
     }
 
     /// 하락의 결 행: 4코인·ok·2시간 안만 행이 생기고(⑤ 높이 + 행 높이 + 점선 1) · 요란 = 주황 «요란»·«숏 추격 조심» · 하락 아님 = 회색 · 주식·묵음·응답 없음 = 행 없음
@@ -443,7 +359,7 @@ pub(crate) mod t {
     fn tex_row() {
         let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.6;
         let base = |tex: Option<&Value>, asset: &'static str| -> f64 {
-            let i = In { asset, now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex, mfe: None };
+            let i = In { asset, now: 1e13, price: None, trend: None, pred: None, rb: None, rr: None, tex, mfe: None };
             section(&i, 404.0, &m).1
         };
         let mk = |st: &str, asof: f64| serde_json::json!({"ok": true, "state": st, "ratio": 2.0, "asof": asof});
@@ -454,7 +370,7 @@ pub(crate) mod t {
         assert_eq!(base(Some(&none), "eth"), hl);
         assert_eq!(base(Some(&old), "eth"), h0);
         assert_eq!(base(Some(&loud), "soxl"), base(None, "soxl"));
-        let i = In { asset: "eth", now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: Some(&loud), mfe: None };
+        let i = In { asset: "eth", now: 1e13, price: None, trend: None, pred: None, rb: None, rr: None, tex: Some(&loud), mfe: None };
         let (h, v) = tex(&i, 404.0, &m).unwrap();
         assert!(h > 0.0);
         let txt: Vec<(String, Col)> = v.iter().filter_map(|p| match p { Prim::Text { s, c, .. } | Prim::Mono { s, c, .. } => Some((s.clone(), *c)), _ => None }).collect();
@@ -469,17 +385,17 @@ pub(crate) mod t {
         let m = |s: &str, z: f64, _: u16, _: bool| s.chars().count() as f64 * z * 0.6;
         let v = serde_json::json!({"ok": true, "syms": {"ETHUSDT": {"known_ms": 1e13 - 600e3, "long_bp": 60.4, "short_bp": 54.1, "close": 2000.0},
                                                          "BTCUSDT": {"known_ms": 1e13 - 3600e3, "long_bp": 60.0, "short_bp": 61.0, "close": 9e4}}});
-        let h = |asset: &'static str, mfe: Option<&Value>| section(&In { asset, now: 1e13, price: None, trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: None, mfe }, 404.0, &m).1;
+        let h = |asset: &'static str, mfe: Option<&Value>| section(&In { asset, now: 1e13, price: None, trend: None, pred: None, rb: None, rr: None, tex: None, mfe }, 404.0, &m).1;
         assert!(h("eth", Some(&v)) > h("eth", None) + 25.0);
         assert_eq!(h("btc", Some(&v)), h("btc", None), "1시간 낡음 = 행 없음");
         assert_eq!(h("xrp", Some(&v)), h("xrp", None));
-        let i = In { asset: "eth", now: 1e13, price: Some(2100.0), trend: None, dir4h: None, dirs: None, pred: None, rb: None, rr: None, tex: None, mfe: Some(&v) };
+        let i = In { asset: "eth", now: 1e13, price: Some(2100.0), trend: None, pred: None, rb: None, rr: None, tex: None, mfe: Some(&v) };
         let txt: Vec<(String, Col)> = mfe(&i, 404.0, &m).unwrap().1.iter().filter_map(|p| match p { Prim::Text { s, c, .. } | Prim::Mono { s, c, .. } => Some((s.clone(), *c)), _ => None }).collect();
         assert!(txt.iter().any(|(s, c)| s == "롱 60 · 숏 54bp" && *c == Col::Text), "{txt:?}");
         assert!(txt.iter().any(|(s, _)| s == "롱 $12.7 · 숏 $11.4"), "{txt:?}"); // 2100 × 60.4bp = 12.68 · × 54.1bp = 11.36
     }
 
-    /// 원본 주기(1분·2분·2분·5분·30초·2초) · 코인 갈래(dir4h ETH·SOL·XRP · open-rev·sr-lean ETH) · 숨으면 안 묻고 소켓 닫음 · 허브는 «모든 종목» 가격만(구독 없음)
+    /// 원본 주기(1분·2분·5분·30초) · 코인 갈래(하락의 결 4코인 · 4h 최대 이익 5종목) · 12-14 dir4h·dir-short 안 묻는다 · 숨으면 안 묻고 소켓 닫음 · 허브는 «모든 종목» 가격만(구독 없음)
     /// 응답: 지금 추세만 실패가 ok 아님으로 덮고 나머지는 받아 둔 값 그대로
     #[test]
     fn poll() {
@@ -490,20 +406,20 @@ pub(crate) mod t {
         f.tick(1e6, false, false);
         assert!(matches!(&f.out[..2], [Req::WsOpen(_), Req::WsSend(s)] if s == r#"{"subscribe":[]}"#), "{:?}", f.out);
         let kinds = |v: Vec<(Kind, String)>| v.into_iter().map(|q| q.0).collect::<Vec<_>>();
-        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Band, Kind::Radar, Kind::Tex, Kind::Mfe, Kind::DirShort, Kind::PredRec]);
+        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Band, Kind::Radar, Kind::Tex, Kind::Mfe, Kind::PredRec]);
         f.tick(1e6 + 2000.0, false, false);
         assert!(gets(&mut f).is_empty(), "12-05 레벨 5분 뺌 -- 2초 묻기 없음");
         f.tick(1e6 + 30_000.0, false, false);
         assert_eq!(kinds(gets(&mut f)), vec![Kind::Radar]);
         f.tick(1e6 + 60_000.0, false, false);
-        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Radar, Kind::Tex, Kind::DirShort, Kind::PredRec]);
+        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Radar, Kind::Tex, Kind::PredRec]);
         f.tick(1e6 + 120_000.0, true, false);
         assert_eq!(f.out.drain(..).collect::<Vec<_>>(), vec![Req::WsClose], "숨으면 안 묻는다");
         f.tick(1e6 + 120_500.0, false, false);
-        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Dir4h, Kind::Radar, Kind::Tex, Kind::Mfe, Kind::DirShort, Kind::PredRec]);
+        assert_eq!(kinds(gets(&mut f)), vec![Kind::Trend, Kind::Radar, Kind::Tex, Kind::Mfe, Kind::PredRec]);
         f.tick(1e6 + 300_000.0, false, false);
         assert!(gets(&mut f).contains(&(Kind::Band, "/api/regime-band".into())));
-        for (a, sym, want) in [("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/mfe4h", "/api/dir-short?asset=btc", "/api/pred-record"]),
+        for (a, sym, want) in [("btc", "BTCUSDT", vec!["/api/trend?asset=btc", "/api/regime-band", "/api/risk-radar", "/api/trend-tex?asset=btc", "/api/mfe4h", "/api/pred-record"]),
                                ("soxl", "SOXLUSDT", vec!["/api/trend?asset=soxl", "/api/regime-band", "/api/risk-radar", "/api/mfe4h", "/api/pred-record"])] {
             let mut g = Feed::new(a, sym, Source::Push, Urls::default(), false);
             g.dirs_only = true;
