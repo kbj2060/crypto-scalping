@@ -93,6 +93,7 @@ fn release(kind: &str) {
     match kind {
         "Book" | "BookLong" | "BookFine" | "Tilt" => crate::book::on_stale(kind),
         "TickBars" => crate::tick::release(),
+        "SgBook" | "SgTilt" => crate::sg::release(kind),
         "Fp1m" => crate::fp1m::on_get(None, ""),
         "BbmTape" | "BbmHeatF" | "BbmHeatC" => crate::bbm::on_get(kind, None),
         _ => {}

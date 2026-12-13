@@ -21,9 +21,9 @@ fn line_default() -> Value {
             "bb": false, "wvwap": false, "vsess": false, "ema5": false, "ema20": false, "vwma": false, "smma21": false, "smma50": false })
 }
 /// 6547 indOn 이 세는 것
-const IND_KEYS: [&str; 21] = ["imb", "zz", "ema5", "ema20", "vwma", "smma21", "smma50", "bb", "veto", "sma50", "sw1h", "sw30m", "vwap", "wvwap", "poc", "ob", "fvg", "orb", "cci", "rsi2", "rdiv"];
+const IND_KEYS: [&str; 24] = ["wkrev", "bd5", "btcob", "imb", "zz", "ema5", "ema20", "vwma", "smma21", "smma50", "bb", "veto", "sma50", "sw1h", "sw30m", "vwap", "wvwap", "poc", "ob", "fvg", "orb", "cci", "rsi2", "rdiv"];
 /// 팝업 칩(lineSw 차례 · 묶음 번호 · 이름 · 보조 칩 · 견본(선 색 · 점선)) -- 견본 없음 = None
-pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 22] = [
+pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 25] = [
     (0, "ema5", "EMA 5", false, Some((Col::Rgb(0xe6, 0xd3, 0x6e), false))), (0, "ema20", "EMA 20", false, Some((Col::Rgb(0xf0, 0x8f, 0xc6), false))),
     (0, "vwma", "VWMA 100", false, Some((Col::Rgb(0xd3, 0xc2, 0xff), false))), (0, "smma21", "SMMA 21", false, Some((Col::Rgb(0xc3, 0xe8, 0x8d), false))),
     (0, "smma50", "SMMA 50", false, Some((Col::Rgb(0x8e, 0xcb, 0xff), false))), (0, "bb", "볼린저", false, Some((Col::Muted, true))),
@@ -34,6 +34,8 @@ pub const CHIPS: [(u8, &str, &str, bool, Option<(Col, bool)>); 22] = [
     (3, "ob", "오더블록", false, None), (3, "fvg", "FVG 15m", false, None),
     (4, "sw1h", "1h 스윙", false, Some((Col::Ink, true))), (4, "sw30m", "30m 스윙", false, Some((Col::Ink, true))),
     (5, "orb", "뉴욕 개장 범위", false, None), (5, "cci", "CCI 1h", false, None), (5, "rsi2", "RSI2 눌림", false, None), (5, "rdiv", "RSI 다이버전스", false, None),
+    // 연구 S 등급(12-14 · rtui 만 · 기본 꺼짐 · sg.rs · ovl.rs sg_rows) -- 호가 깊이·BTC 기울기는 ETH 만(다른 코인 = 흐림)
+    (6, "wkrev", "주말 4h 되돌림", false, None), (6, "bd5", "호가 ±1~5% 깊이", false, None), (6, "btcob", "BTC 호가 기울기", false, None),
 ];
 
 // ── 코인 ──
@@ -119,7 +121,7 @@ impl St {
     pub fn on(&self, k: &str) -> bool { truthy(&self.line[k]) }
     pub fn count(&self) -> usize { IND_KEYS.iter().filter(|k| self.on(k)).count() }
     /// 6524 «세션 시작부터»는 VWAP 을 끄면 못 누른다
-    pub fn disabled(&self, k: &str) -> bool { k == "vsess" && !self.on("vwap") }
+    pub fn disabled(&self, k: &str) -> bool { k == "vsess" && !self.on("vwap") || matches!(k, "bd5" | "btcob") && self.active != "eth" }
     /// 6727 change: mcLine[k] = 켬 · 저장(통째로)
     pub fn toggle(&mut self, k: &str) {
         if self.disabled(k) { return; }
@@ -583,6 +585,8 @@ fn ind_btn(o: &mut Out, s: &St, row_x: f64, y: f64, m: Measure) -> (f64, f64, f6
 /// 지표 팝업 줄(12-08 사용자 «전통 지표 / 규칙 지표 둘로 나눔 · 전통 지표는 트레이딩뷰처럼 직접 튜닝») -- 줄마다 칩 키
 const TRAD: [&[&str]; 3] = [&["ema5", "ema20", "vwma", "smma21", "smma50"], &["bb", "veto", "sma50", "poc", "imb"], &["vwap", "vsess", "wvwap", "zz"]];
 const RULE: [&[&str]; 2] = [&["ob", "fvg", "sw1h", "sw30m"], &["orb", "cci", "rsi2", "rdiv"]];
+/// 12-14 연구 S 등급(예측 통과 · 우연 검증 통과 -- 매매 근거 아님)
+const RES: [&[&str]; 1] = [&["wkrev", "bd5", "btcob"]];
 /// 칩 오른쪽 값 조절 칸 폭 · 값 칸(−·글·+) 폭
 const GW: f64 = 24.0;
 const FW: [f64; 3] = [24.0, 58.0, 24.0];
@@ -598,7 +602,7 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     let nm = |c: &Chip| crate::ovl::chip_name(&s.active, c.1, c.2); // 12-08 자산별 길이·tf · 미통과 꼬리(ETH = c.2 그대로)
     let chip_w = |c: &Chip| m(&nm(c), 11.0, 600, false) + 18.0 + if c.4.is_some() { 19.0 } else { 0.0 } + if tune_of(c.1).is_some() { GW } else { 0.0 };
     let rw = |r: &[&str]| r.iter().map(|k| chip_w(chip(k))).sum::<f64>() + 4.0 * (r.len() as f64 - 1.0);
-    let heads = [("전통 지표", "누르면 켜고 끄기 · 오른쪽 조절 칸 = 값 바꾸기"), ("규칙 지표", "자산별 튜닝값 고정")];
+    let heads = [("전통 지표", "누르면 켜고 끄기 · 오른쪽 조절 칸 = 값 바꾸기"), ("규칙 지표", "자산별 튜닝값 고정"), ("연구 통과", "예측 검정·우연 검증 통과 · 판에 한 줄 · 매매 근거 아님")];
     let head_w = |h: &(&str, &str)| m(h.0, 11.0, 700, false) + 8.0 + m(h.1, 11.0, 400, false);
     // 값 칸(열린 칩 하나): 제목 줄 + 칸 줄(이름 · − 값 + · 튜닝값)
     let ed = s.edit.and_then(|k| tune_of(k).map(|t| (k, t.2, crate::ovl::vals(&base, k))));
@@ -614,15 +618,15 @@ fn ind_pop(o: &mut Out, s: &St, right: f64, py: f64, m: Measure) {
     let foot: Vec<(&str, &str)> = [(pr.nt.iter().any(|k| !mfe(k)), ("*", "= 시험 미통과(검정 문턱을 못 넘었지만 튜닝값으로 표시)")),
                                    (pr.nt.iter().any(mfe), (crate::ovl::MFE_MARK, "= 수익 bp 시험은 미통과 · 4시간 최대 이익(MFE) 기준 5종목 견고 · 전진 기록으로 검증 중"))]
         .into_iter().filter(|q| q.0).map(|q| q.1).collect();
-    let pw = 24.0 + TRAD.iter().chain(RULE.iter()).map(|r| rw(r)).chain(heads.iter().map(head_w)).chain(foot.iter().map(head_w)).fold(ew, f64::max);
-    let ph = 12.0 + (14.0 + 8.0) + TRAD.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 4.0 + 1.0 + 12.0 + (14.0 + 8.0) + RULE.len() as f64 * 34.0 - 8.0
+    let pw = 24.0 + TRAD.iter().chain(RULE.iter()).chain(RES.iter()).map(|r| rw(r)).chain(heads.iter().map(head_w)).chain(foot.iter().map(head_w)).fold(ew, f64::max);
+    let ph = 12.0 + (14.0 + 8.0) + TRAD.len() as f64 * 34.0 + if ed.is_some() { EH + 8.0 } else { 0.0 } + 2.0 * (4.0 + 1.0 + 12.0 + (14.0 + 8.0)) + (RULE.len() + RES.len()) as f64 * 34.0 - 8.0
         + if foot.is_empty() { 0.0 } else { 8.0 + 18.0 * foot.len() as f64 - 4.0 } + 12.0;
     let px = (right - pw).max(8.0);
     bx(pv, px, py, pw, ph, Col::Rgb(0x23, 0x28, 0x31), 1.0, 12.0);
     ol(pv, px, py, pw, ph, Col::Line, 1.0, 12.0);
     let mut cy = py + 12.0;
-    for (sec, rows) in [TRAD.as_slice(), RULE.as_slice()].into_iter().enumerate() {
-        if sec == 1 { bx(pv, px + 12.0, cy + 4.0, pw - 24.0, 1.0, Col::Line, 1.0, 0.0); cy += 4.0 + 1.0 + 12.0; } // 칸막이(위 줄 아래 12 · 선 · 12)
+    for (sec, rows) in [TRAD.as_slice(), RULE.as_slice(), RES.as_slice()].into_iter().enumerate() {
+        if sec >= 1 { bx(pv, px + 12.0, cy + 4.0, pw - 24.0, 1.0, Col::Line, 1.0, 0.0); cy += 4.0 + 1.0 + 12.0; } // 칸막이(위 줄 아래 12 · 선 · 12)
         let h = heads[sec];
         txt(pv, px + 12.0, cy, h.0, 11.0, 700, Col::Text, 1.0);
         txt(pv, px + 12.0 + m(h.0, 11.0, 700, false) + 8.0, cy, h.1, 11.0, 400, Col::Muted, 1.0);
@@ -1113,7 +1117,7 @@ mod t {
                 assert_eq!(s.line, r["line"], "{at} mcLine");
                 assert_eq!(s.count() as i64, r["indOn"].as_i64().unwrap(), "{at} 켠 개수");
                 let chips = r["chips"].as_array().unwrap();
-                let ours: Vec<_> = CHIPS.iter().filter(|q| q.1 != "zz" && q.1 != "imb").collect(); // 지그재그·호가 불균형 칩은 rtui 만
+                let ours: Vec<_> = CHIPS.iter().filter(|q| !matches!(q.1, "zz" | "imb" | "wkrev" | "bd5" | "btcob")).collect(); // 지그재그·호가 불균형·연구 S 칩은 rtui 만
                 assert_eq!(chips.len(), ours.len(), "{at}");
                 for (q, e) in ours.into_iter().zip(chips) {
                     assert!(q.1 == e[0] && q.2 == e[1] && s.on(q.1) == e[2] && s.disabled(q.1) == e[3] && q.3 == e[4], "{at} 칩 {q:?} vs {e}");
