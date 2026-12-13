@@ -67,7 +67,7 @@ pub(crate) fn files(dir: &str, pat: &str) -> Vec<String> {
     v.sort();
     v
 }
-fn ts_of(s: &str) -> Option<i64> { // "2026-06-01 00:10:00"
+pub(crate) fn ts_of(s: &str) -> Option<i64> { // "2026-06-01 00:10:00"
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     Some(rtbase::days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY + n(11, 13)? * HOUR + n(14, 16)? * MIN + n(17, 19)? * 1000)
 }
