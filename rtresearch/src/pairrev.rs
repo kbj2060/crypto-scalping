@@ -4149,8 +4149,8 @@ pub fn run_etfflow(a: &[String]) {
     let mut md = format!("# 현물 ETF 순유입 → 다음 24h 결과 원표 (사전등록 docs/prereg/etf_flow_next_day_20261213.md)\n\n## 설계 (τ ~ 2026-08-22) · 편 IC 묶음 (ETH · BTC)\n\n{} · 행 {} · {}\n\n", fm(&des), rows[0].iter().filter(|r| r.0 < d1).count(), rows[1].iter().filter(|r| r.0 < d1).count());
     if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
         let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
-        let mut rng = Rng(0xe7f_2026_1213);
-        let (e, p, se, per, _, h1, h2) = pool_ic(&part(d1, END, true), &[0, 1], 1.0, &mut rng);
+        // pool_ic 는 단위당 500행 이상만 받는다 → 하루 1행 표본은 같은 날 재표집 day_pool
+        let (e, p, se, per, h1, h2, _) = day_pool(&part(d1, END, true), 0xe7f_2026_1213);
         writeln!(md, "## 주 판정 — 확인 (τ 2026-08-23 ~)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} |\n", phi(dm / se - 1.2816) * 100.0, per[0], per[1]).unwrap();
     }
     md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
