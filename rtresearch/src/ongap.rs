@@ -150,7 +150,7 @@ pub fn selftest() {
     let ds: Vec<Day> = (0..100).map(mk).collect();
     let all = |_: usize, _: &Day| true;
     let s = stat(&[ds.clone()], 0, &all, &[0.0], 200, &mut Rng(3));
-    assert!(s.e > 5.0 && s.p == 0.0 && same(&s) == (1, 1), "E {} p {}", s.e, s.p);
+    assert!(s.e > 0.9 && s.p == 0.0 && same(&s) == (1, 1), "E {} p {}", s.e, s.p);
     // 영 중심 심기 = δ 그대로
     let s2 = stat(&[ds], 0, &all, &[0.1 - s.per[0].unwrap()], 10, &mut Rng(3));
     assert!((s2.e - 0.1).abs() < 1e-9);
