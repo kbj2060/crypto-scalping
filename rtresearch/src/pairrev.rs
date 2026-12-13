@@ -405,6 +405,60 @@ pub fn run_jumprev(a: &[String]) {
     println!("{md}");
 }
 
+/// 코인↔주식 선물 5분 선행 (docs/prereg/cross_market_leadlag_20261213.md)
+///   rtresearch leadlag <m1t 폴더> -- y = [5분, 15분, 60분] · 기준가 P_F(τ+1분) · 저장 z = −z_L (stat 는 −sign(z)·y)
+pub fn run_leadlag(a: &[String]) {
+    use crate::optfree::et_ms;
+    let mut ms: BTreeMap<&str, M> = BTreeMap::new();
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] { ms.insert(s, M::load(&format!("{}/m1t_{s}.txt", a[0]))); }
+    // σ5 용 1분 수익 제곱 누적합
+    let cum = |m: &M| { let n = m.n(); let (mut c2, mut cn) = (vec![0.0f64; n + 1], vec![0usize; n + 1]); for i in 0..n { let r = if i > 0 && m.real[i] && m.real[i - 1] { (m.c[i] / m.c[i - 1]).ln() } else { f64::NAN }; let ok = r.is_finite(); c2[i + 1] = c2[i] + if ok { r * r } else { 0.0 }; cn[i + 1] = cn[i] + ok as usize; } (c2, cn) };
+    let cs: BTreeMap<&str, (Vec<f64>, Vec<usize>)> = ms.iter().map(|(k, m)| (*k, cum(m))).collect();
+    // z_X(τ) = r5/σ5 -- τ 에 끝나는 봉 e = at(τ) · τ−5분 봉 b = at(τ−5분) · 둘 다 실제 봉
+    let z5 = |s: &str, t: i64| -> f64 {
+        let (m, (c2, cn)) = (&ms[s], &cs[s]);
+        let (Some(e), Some(b)) = (m.at(t), m.at(t - 300_000)) else { return f64::NAN };
+        if !m.real[e] || !m.real[b] || e < 1440 { return f64::NAN }
+        let w0 = b + 1 - 1440; // 창 = r 인덱스 [b+1−1440, b+1) -- 자기 5분 창 이전
+        let k = cn[b + 1] - cn[w0];
+        if k * 5 < 1440 * 4 { return f64::NAN }
+        let s5 = (5.0 * (c2[b + 1] - c2[w0]) / k as f64).sqrt();
+        if s5 > 0.0 { (m.c[e] / m.c[b]).ln() / s5 } else { f64::NAN }
+    };
+    let units = [("ETHUSDT", "QQQUSDT"), ("BTCUSDT", "QQQUSDT"), ("SOXLUSDT", "BTCUSDT"), ("QQQUSDT", "BTCUSDT"), ("SPYUSDT", "BTCUSDT")];
+    let (mut main, mut own, mut rth, mut off) = (vec![], vec![], vec![], vec![]);
+    for (f, l) in units {
+        let t0 = crate::zzentry::t0_of(f).max(crate::zzentry::t0_of(l)) + 2 * 86_400_000; // σ 창 하루 + 여유
+        let mf = &ms[f];
+        let (mut el, mut eo, mut ein, mut eout) = (vec![], vec![], vec![], vec![]);
+        let mut t = t0 - t0.rem_euclid(300_000);
+        while t + 62 * 60_000 <= END {
+            let ok = mf.at(t).is_some_and(|i| mf.real[i]);
+            if ok {
+                let p0 = mf.at(t + 60_000).map(|i| mf.c[i]);
+                let y = [5i64, 15, 60].map(|h| match (p0, mf.at(t + 60_000 + h * 60_000)) { (Some(b), Some(j)) => (mf.c[j] / b).ln(), _ => f64::NAN });
+                let (day, hr) = (t.div_euclid(86_400_000), (t.rem_euclid(86_400_000) / HOUR) as u8);
+                let d = day; let wd = (d + 4).rem_euclid(7); let in_rth = (1..=5).contains(&wd) && t >= et_ms(d, 9, 30) && t < et_ms(d, 16, 0); // ponytail: 미국 휴일은 무시(보조 칸만)
+                let zl = z5(l, t);
+                if zl.is_finite() && zl.abs() >= 1.0 { let e = Ev { day, z: -zl, y, hr }; if in_rth { ein.push(Ev { ..e }) } else { eout.push(Ev { ..e }) } el.push(e); }
+                let zo = z5(f, t);
+                if zo.is_finite() && zo.abs() >= 1.0 { eo.push(Ev { day, z: -zo, y, hr }) }
+            }
+            t += 300_000;
+        }
+        let sd = |ev: &[Ev]| [0, 1, 2].map(|q| { let v: Vec<f64> = ev.iter().filter(|e| e.z.abs() >= 1.5).map(|e| e.y[q]).filter(|x| x.is_finite()).collect(); let mu = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
+        let sl = sd(&el);
+        eprintln!("{f}←{l}: 사건 |z|≥1 {} · ≥1.5 {} · 정규장 {} · 장외 {} · sd 5m {:.1}bp 15m {:.1}bp", el.len(), el.iter().filter(|e| e.z.abs() >= 1.5).count(), ein.len(), eout.len(), sl[0] * 1e4, sl[1] * 1e4);
+        main.push(Pair { ev: el, sd: sl });
+        own.push(Pair { sd: sd(&eo), ev: eo });
+        rth.push(Pair { ev: ein, sd: sl });
+        off.push(Pair { ev: eout, sd: sl });
+    }
+    let md = report(&main, &["ETH←QQQ", "BTC←QQQ", "SOXL←BTC", "QQQ←BTC", "SPY←BTC"], "# 코인↔주식 선물 5분 선행 결과 원표 (사전등록 docs/prereg/cross_market_leadlag_20261213.md) -- «4시간» = 5분 · «24시간» = 15분 · 보조 «1h» = 60분 · extra 4h/24h = 5분/15분", 0x1ead_1a90_2026_1213, &[("위약: 자기 5분 수익".into(), own), ("정규장 안".into(), rth), ("정규장 밖".into(), off)]);
+    std::fs::write(format!("{}/leadlag.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
