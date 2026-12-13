@@ -135,6 +135,32 @@ pub fn run_smartdiv(a: &[String]) {
     println!("{md}");
 }
 
+/// 30일 고점 근접도 (docs/prereg/high_anchor_20261213.md)
+///   rtresearch hianchor <m1t 폴더>
+pub fn run_hianchor(a: &[String]) {
+    let (mut ps, mut mo) = (vec![], vec![]);
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let h0 = crate::zzentry::t0_of(s) - 61 * 86_400_000; // 고점 창 30일 + z 창 30일 적재
+        let pa: Vec<f64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).map(|t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
+        let anc: Vec<f64> = (0..pa.len()).map(|i| {
+            if i < 719 || !pa[i].is_finite() { return f64::NAN }
+            let w: Vec<f64> = pa[i - 719..=i].iter().copied().filter(|x| x.is_finite()).collect();
+            if w.len() < 576 { return f64::NAN }
+            (pa[i] / w.iter().copied().fold(f64::MIN, f64::max)).ln()
+        }).collect();
+        let r7: Vec<f64> = (0..pa.len()).map(|i| if i >= 168 { (pa[i] / pa[i - 168]).ln() } else { f64::NAN }).collect();
+        let t0 = crate::zzentry::t0_of(s) / 86_400_000;
+        let p = from_signal(&pa, &anc, h0, true, t0);
+        eprintln!("{s}: 정시 {} · |z|≥1.5 {}", p.ev.len(), p.ev.iter().filter(|e| e.z.abs() >= 1.5).count());
+        ps.push(p);
+        mo.push(from_signal(&pa, &r7, h0, true, t0));
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 30일 고점 근접도 결과 원표 (사전등록 docs/prereg/high_anchor_20261213.md)", 0x41c4_0a9c_2026_1213, &[("모멘텀 대리(지난 7일 수익 z · + 이어짐)".into(), mo)]);
+    std::fs::write(format!("{}/hianchor.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
