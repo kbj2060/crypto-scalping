@@ -58,11 +58,11 @@ fn put(sym: &str, cell: &str, ev: impl IntoIterator<Item = (i64, i8)>, sign: i8)
     for (t, d) in ev { if d != 0 && t >= w0(sym) && t < w1() { mark(t, (d * sign) as f64, NAN) } }
     mcell_off();
 }
-fn zip_lines(path: &str, mut f: impl FnMut(&str)) {
+pub(crate) fn zip_lines(path: &str, mut f: impl FnMut(&str)) {
     let out = std::process::Command::new("unzip").args(["-p", path]).output().unwrap();
     for l in String::from_utf8_lossy(&out.stdout).lines() { f(l) }
 }
-fn files(dir: &str, pat: &str) -> Vec<String> {
+pub(crate) fn files(dir: &str, pat: &str) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()).map(|e| e.path().to_string_lossy().into_owned()).filter(|p| p.contains(pat)).collect()).unwrap_or_default();
     v.sort();
     v
