@@ -1335,6 +1335,7 @@ fn main() {
         Some("usopen") => pairrev::run_usopen(&a[2..]),
         Some("etfflow") => pairrev::run_etfflow(&a[2..]),
         Some("pspot") => pairrev::run_pspot(&a[2..]),
+        Some("howseas") => pairrev::run_howseas(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),

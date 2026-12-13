@@ -4271,6 +4271,55 @@ pub fn run_pspot(a: &[String]) {
     println!("{md}");
 }
 
+/// 요일×시각 계절성 (docs/prereg/hour_of_week_seasonality_20261213.md)
+///   rtresearch howseas <m1t 폴더> <출력 폴더>
+pub fn run_howseas(a: &[String]) {
+    const SYMS: [&str; 5] = ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"];
+    let d1 = rtbase::days_from_civil(2026, 8, 23) * 86_400_000;
+    // 종목별 (t, r(t), r(t+1h..t+4h) 4h 합)
+    let mut rr: Vec<BTreeMap<i64, f64>> = vec![];
+    for s in SYMS {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let px = |t: i64| match m.at(t) { Some(i) if m.real[i] => m.c[i], _ => f64::NAN };
+        let mut r = BTreeMap::new();
+        let mut t = crate::zzentry::t0_of(s);
+        while t + HOUR <= END { let v = (px(t + HOUR) / px(t)).ln(); if v.is_finite() { r.insert(t, v); } t += HOUR; }
+        eprintln!("{s}: 시간 {}", r.len());
+        rr.push(r);
+    }
+    // x = 지난 l 번 같은 칸(간격 step) 평균, y = 칸 수익(blk 시간 합)
+    let build = |step: i64, l: i64, blk: i64, lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> {
+        rr.iter().map(|r| {
+            let blkret = |t: i64| -> f64 { let v: Vec<f64> = (0..blk).filter_map(|k| r.get(&(t + k * HOUR)).copied()).collect(); if v.len() as i64 == blk { v.iter().sum() } else { f64::NAN } };
+            r.keys().copied().filter(|t| *t >= lo && *t < hi && (t / HOUR) % blk == 0).filter_map(|t| {
+                let y = blkret(t); if !y.is_finite() { return None }
+                let v: Vec<f64> = (1..=l).map(|k| blkret(t - k * step)).filter(|x| x.is_finite()).collect();
+                if (v.len() as i64) * 4 < l * 3 { return None }
+                Some((t.div_euclid(86_400_000), v.iter().sum::<f64>() / v.len() as f64, y))
+            }).collect()
+        }).collect()
+    };
+    let units = [0usize, 1, 2, 3, 4];
+    let ic = |p: &[Vec<(i64, f64, f64)>]| -> Vec<String> { p.iter().map(|u| if u.len() >= 500 { format!("{:+.4}", spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())) } else { format!("— ({})", u.len()) }).collect() };
+    let mean_el = |p: &[Vec<(i64, f64, f64)>]| -> f64 { let v: Vec<f64> = p.iter().filter(|u| u.len() >= 500).map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); v.iter().sum::<f64>() / v.len() as f64 };
+    let wk = 168 * HOUR;
+    let des = build(wk, 8, 1, 0, d1);
+    let dm = mean_el(&des);
+    let mut md = format!("# 요일×시각 계절성 결과 원표 (사전등록 docs/prereg/hour_of_week_seasonality_20261213.md)\n\n## 설계 (~ 2026-08-22) · 지난 8주 · 1h\n\n묶음 {dm:+.4} · ETH·BTC·SOXL·QQQ·SPY {}\n\n", ic(&des).join(" · "));
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x40e_2026_1213);
+        let (e, p, se, per, el, h1, h2) = pool_ic(&build(wk, 8, 1, d1, END), &units, 1.0, &mut rng);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-23 ~)\n\n| 묶음 IC | 단측 p | se | 검정력 설계 | 종목별(들어간 {:?}) | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {} | {h1:+.4} · {h2:+.4} |\n", el.iter().map(|&k| &SYMS[k][..3]).collect::<Vec<_>>(), phi(dm / se - 1.2816) * 100.0, per.iter().map(|x| format!("{x:+.4}")).collect::<Vec<_>>().join(" · ")).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀) · 종목별 IC (ETH·BTC·SOXL·QQQ·SPY)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    for (lab, step, l, blk) in [("4주 · 1h", wk, 4, 1), ("12주 · 1h", wk, 12, 1), ("8주 · 4h 칸", wk, 8, 4), ("같은 시각 지난 8일 · 1h", 24 * HOUR, 8, 1)] {
+        writeln!(md, "| {lab} | {} | {} |", ic(&build(step, l, blk, 0, d1)).join(" · "), ic(&build(step, l, blk, d1, END)).join(" · ")).unwrap();
+    }
+    std::fs::write(format!("{}/howseas.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
