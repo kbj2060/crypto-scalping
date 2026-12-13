@@ -5589,6 +5589,21 @@ pub fn run_etffomc(a: &[String]) {
         let by: Vec<BTreeMap<i64, f64>> = es.iter().map(|u| u.iter().copied().collect()).collect();
         (0..2000).map(|_| { let pick: Vec<i64> = (0..ds.len()).map(|_| ds[rng.next(ds.len())]).collect(); pool([0, 1, 2].map(|k| mean(&pick.iter().filter_map(|d| by[k].get(d).copied()).collect::<Vec<_>>()) - base[k])) }).collect()
     };
+    if a.get(2).map(|s| s.as_str()) == Some("fwd") {
+        // 전진(docs/prereg/etf_fomc_day_fwd_20261214.md): 2027 발표일 · 바이낸스 주식 선물 · 전날 16:00 ET → 발표일 16:00 ET 롱 · 비용 0
+        let ms: Vec<M> = ["SPYUSDT", "QQQUSDT", "SOXLUSDT"].iter().map(|s| M::load(&format!("{}/repro/m1t_{s}.txt", a[0]))).collect();
+        let (mut all, mut out) = (vec![], String::new());
+        for l in std::fs::read_to_string(format!("{}/fomc/fomc_2027.txt", a[0])).unwrap().lines() {
+            let e = pd(l);
+            let pl: Vec<f64> = ms.iter().map(|mm| { let lp = |t: i64| match mm.at(t) { Some(i) if mm.real[i] => mm.c[i].ln(), _ => f64::NAN }; (lp(crate::optfree::et_ms(e, 16, 0)) - lp(crate::optfree::et_ms(e - 1, 16, 0))) * 1e4 }).collect();
+            if pl.iter().all(|v| !v.is_finite()) { continue }
+            out += &format!("{} → SPY {:+.1} · QQQ {:+.1} · SOXL {:+.1}\n", l.trim(), pl[0], pl[1], pl[2]);
+            all.extend(pl.into_iter().filter(|v| v.is_finite()));
+        }
+        let m = all.iter().sum::<f64>() / all.len().max(1) as f64;
+        println!("{out}전진 etffomc: 주식 선물 거래 {}건 · 평균 {m:+.2} bp/거래(비용 0) → {}", all.len(), if all.len() < 12 { "자료 부족·보류" } else if m > 0.0 { "통과(방향)" } else { "불통과" });
+        return;
+    }
     let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
     let (dp, des, dbase) = stat(0, d16, 0, 0);
     let dm = pool(dp);
