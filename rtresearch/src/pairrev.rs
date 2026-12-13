@@ -4711,6 +4711,60 @@ pub fn run_wktail(a: &[String]) {
     println!("{md}");
 }
 
+/// 현물 ETF 마감 프리미엄 → 24h (docs/prereg/etf_close_premium_20261213.md)
+///   rtresearch etfprem <fwd_mfe6 폴더(repro · etfprem_raw · etfflow_raw)> <출력 폴더>
+pub fn run_etfprem(a: &[String]) {
+    const DAY: i64 = 86_400_000;
+    let d1 = rtbase::days_from_civil(2026, 8, 23);
+    let et = |d: i64, h: i64, m: i64| crate::optfree::et_ms(d, h, m);
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    // 행 = (날, x, z, y, 흐름 z)
+    let mut rows: Vec<Vec<(i64, f64, f64, f64, f64)>> = vec![];
+    let mut med_abs = vec![];
+    for (etf, s, fc) in [("ETHA", "ETHUSDT", "ETH"), ("IBIT", "BTCUSDT", "BTC")] {
+        let px: Vec<(i64, f64)> = std::fs::read_to_string(format!("{}/etfprem_raw/{etf}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse::<f64>().unwrap()) }).collect();
+        let fl: Vec<(i64, f64)> = std::fs::read_to_string(format!("{}/etfflow_raw/{fc}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[1].parse::<f64>().unwrap()) }).collect();
+        let fz: BTreeMap<i64, f64> = (20..fl.len()).filter_map(|k| { let sc = fl[k - 20..k].iter().map(|x| x.1.abs()).sum::<f64>() / 20.0; if sc > 0.0 { Some((fl[k].0, fl[k].1 / sc)) } else { None } }).collect();
+        let m = M::load(&format!("{}/repro/m1t_{s}.txt", a[0]));
+        let lp = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i].ln());
+        let q: Vec<(i64, f64)> = px.iter().map(|&(d, c)| (d, c.ln() - lp(et(d, 16, 0)))).filter(|x| x.1.is_finite()).collect();
+        let mut o = vec![];
+        for k in 1..q.len() {
+            if (q[k].1 - q[k - 1].1).abs() > 0.05 { continue }
+            let mut w: Vec<f64> = q[k.saturating_sub(20)..k].iter().map(|x| x.1).collect();
+            if w.len() < 15 { continue }
+            w.sort_by(|a, b| a.total_cmp(b));
+            let x = q[k].1 - w[w.len() / 2];
+            let tau = et(q[k].0, 16, 5);
+            if tau + DAY > END { break }
+            let (z, y) = (lp(tau) - lp(tau - DAY), lp(tau + DAY) - lp(tau));
+            if z.is_finite() && y.is_finite() { o.push((q[k].0, x, z, y, fz.get(&q[k].0).copied().unwrap_or(f64::NAN))) }
+        }
+        let mut ab: Vec<f64> = o.iter().map(|r| r.1.abs() * 1e4).collect(); ab.sort_by(|a, b| a.total_cmp(b));
+        med_abs.push(ab[ab.len() / 2]);
+        eprintln!("{etf}: 날 {} · 행 {}", q.len(), o.len());
+        rows.push(o);
+    }
+    let part = |lo: i64, hi: i64, ctl: bool| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| { let v: Vec<(i64, f64, f64, f64)> = u.iter().filter(|r| r.0 >= lo && r.0 < hi).map(|r| (r.0, r.1, r.2, r.3)).collect(); if ctl { partial_ser(&v) } else { v.iter().map(|r| (r.0, r.1, r.3)).collect() } }).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> Vec<f64> { v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect() };
+    let fm = |v: &[f64]| format!("{:+.4} (ETH {:+.4} · BTC {:+.4})", (v[0] + v[1]) / 2.0, v[0], v[1]);
+    let des = pt(&part(0, d1, true));
+    let dm = (des[0] + des[1]) / 2.0;
+    let mut md = format!("# 현물 ETF 마감 프리미엄 → 24h 결과 원표 (사전등록 docs/prereg/etf_close_premium_20261213.md)\n\n## 설계 (~ 2026-08-21) · 편 IC\n\n{}\n\n", fm(&des));
+    if !(dm > 0.0) { md += "설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let (e, p, se, per, h1, h2, n) = day_pool(&part(d1, i64::MAX, true), 0xe7a_2026_1213);
+        writeln!(md, "## 주 판정 — 확인 (2026-08-24 ~ · {n}일)\n\n| 묶음 편 IC | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} |\n", phi(dm / se - 1.2816) * 100.0, per[0], per[1]).unwrap();
+    }
+    md += "\n## 보조 (판정에 안 씀)\n\n| 판 | 설계 | 확인 |\n|---|---|---|\n";
+    writeln!(md, "| 통제 없는 IC | {} | {} |", fm(&pt(&part(0, d1, false))), fm(&pt(&part(d1, i64::MAX, false)))).unwrap();
+    let fc = |lo: i64, hi: i64| -> Vec<f64> { rows.iter().map(|u| spear(&u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.4.is_finite()).map(|r| (r.1, r.4)).collect::<Vec<_>>())).collect() };
+    writeln!(md, "| x ↔ 같은 날 Farside 흐름 | {} | {} |", fm(&fc(0, d1)), fm(&fc(d1, i64::MAX))).unwrap();
+    writeln!(md, "| 중앙 |x| (bp) | ETH {:.1} · BTC {:.1} | |", med_abs[0], med_abs[1]).unwrap();
+    std::fs::write(format!("{}/etfprem.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
