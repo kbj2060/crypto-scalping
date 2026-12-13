@@ -848,6 +848,83 @@ pub fn run_vaconf(a: &[String]) {
     println!("{md}");
 }
 
+
+/// 호가 ±5% 불균형 → 5~60분 (docs/prereg/bookdepth_imbalance_short_horizon_20261213.md)
+///   rtresearch bdshort <m1t 폴더> <옛 parquet 폴더> <새 zip 폴더>
+pub fn run_bdshort(a: &[String]) {
+    const SYMS: [&str; 2] = ["ETHUSDT", "BTCUSDT"];
+    const HS: [i64; 4] = [5, 15, 30, 60];
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    // 행 = (τ, 날, imb, 직전 60분 수익, [y5, y15, y30, y60])
+    let mut rows: Vec<Vec<(i64, i64, f64, f64, [f64; 4])>> = vec![];
+    for s in SYMS {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let mut snap: BTreeMap<i64, [f64; 2]> = BTreeMap::new();
+        let db = duckdb::Connection::open_in_memory().unwrap();
+        let mut st = db.prepare(&format!("select epoch_ms(timestamp), \"n-5\", \"n5\" from read_parquet('{}/{s}_bookDepth_*.parquet', union_by_name=true)", a[1])).unwrap();
+        let mut rs = st.query([]).unwrap();
+        while let Some(r) = rs.next().unwrap() { let g = |q: usize| r.get::<_, Option<f64>>(q).unwrap().unwrap_or(f64::NAN); snap.insert(r.get(0).unwrap(), [g(1), g(2)]); }
+        let n_old = snap.len();
+        for f in crate::mfex::files(&format!("{}/{s}", a[2]), ".zip") {
+            crate::mfex::zip_lines(&f, |l| {
+                let v: Vec<&str> = l.split(',').collect();
+                if v.len() < 4 { return }
+                let (Some(t), Ok(pc), Ok(no)) = (crate::mfex::ts_of(v[0]), v[1].parse::<f64>(), v[3].parse::<f64>()) else { return };
+                let j = match pc.round() as i64 { -5 => 0, 5 => 1, _ => return };
+                snap.entry(t).or_insert([f64::NAN; 2])[j] = no;
+            });
+        }
+        let ts: Vec<(i64, f64)> = snap.iter().map(|(&t, q)| (t, (q[0] - q[1]) / (q[0] + q[1]))).filter(|x| x.1.is_finite()).collect();
+        let px = |t: i64| m.at(t).map_or(f64::NAN, |i| m.c[i]);
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 60 * MINUTE <= END {
+            let k = ts.partition_point(|x| x.0 <= tau - MINUTE);
+            if k > 0 && ts[k - 1].0 >= tau - 10 * MINUTE {
+                let p0 = px(tau);
+                let y = HS.map(|h| px(tau + h * MINUTE) / p0 - 1.0);
+                if p0.is_finite() { o.push((tau, tau.div_euclid(86_400_000), ts[k - 1].1, p0 / px(tau - 60 * MINUTE) - 1.0, y)) }
+            }
+            tau += 15 * MINUTE;
+        }
+        eprintln!("{s}: 스냅숏 옛 {n_old} · 합 {} · 행 {}", ts.len(), o.len());
+        rows.push(o);
+    }
+    let ser = |lo: i64, hi: i64, q: usize| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.4[q].is_finite()).map(|r| (r.1, r.2, r.4[q])).collect()).collect() };
+    let ic1 = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
+    let mut md = String::from("# 호가 ±5% 불균형 → 5~60분 결과 원표 (사전등록 docs/prereg/bookdepth_imbalance_short_horizon_20261213.md)\n\n## 설계 (2024-07-23 ~ 2026-08-22) — 점 IC\n\n| 지평 | 묶음 | ETH | BTC | 2024H2 | 2025 | 2026~08 |\n|---|---|---|---|---|---|---|\n");
+    let (mut best, mut hq) = (f64::MIN, 0);
+    for (q, h) in HS.iter().enumerate() {
+        let s = ser(d0, d1, q);
+        let per: Vec<f64> = s.iter().map(|u| ic1(u)).collect();
+        let e = (per[0] + per[1]) / 2.0;
+        let yr = |lo, hi| { let v: Vec<f64> = ser(lo, hi, q).iter().map(|u| ic1(u)).collect(); (v[0] + v[1]) / 2.0 };
+        writeln!(md, "| {h}분 | {e:+.4} | {:+.4} | {:+.4} | {:+.4} | {:+.4} | {:+.4} |", per[0], per[1], yr(d0, d(2025, 1, 1)), yr(d(2025, 1, 1), d(2026, 1, 1)), yr(d(2026, 1, 1), d1)).unwrap();
+        if e > best { best = e; hq = q }
+    }
+    let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+    let mut rng = Rng(0xbd5_0f1e_2026_1213);
+    let conf = ser(d1, END, hq);
+    let (e, p, se, per, _, h1, h2) = pool_ic(&conf, &[0, 1], 1.0, &mut rng);
+    writeln!(md, "\nh* = {}분 (설계 IC {best:+.4})\n\n## 주 판정 — 확인 (2026-08-23 ~ 12-06) h*\n\n| 묶음 IC | 단측 p | se | 검정력 설계IC · 절반 | ETH · BTC | 앞 반 · 뒤 반 | 행 |\n|---|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% · {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} | {} · {} |", HS[hq], phi(best / se - 1.2816) * 100.0, phi(best / 2.0 / se - 1.2816) * 100.0, per[0], per[1], conf[0].len(), conf[1].len()).unwrap();
+    md += "\n## 보조 — 확인 구간 네 지평 (판정에 안 씀)\n\n| 지평 | 묶음 IC (p) | ETH · BTC |\n|---|---|---|\n";
+    for (q, h) in HS.iter().enumerate() {
+        let (e, p, _, per, _, _, _) = pool_ic(&ser(d1, END, q), &[0, 1], 1.0, &mut rng);
+        writeln!(md, "| {h}분 | {e:+.4} ({p:.3}) | {:+.4} · {:+.4} |", per[0], per[1]).unwrap();
+    }
+    md += "\n## 사후(미리 지정) — 직전 60분 수익 통제 편 IC, 확인 구간 h*\n\n| 종목 | IC(x,y) | IC(x,r60) | IC(r60,y) | 편 IC |\n|---|---|---|---|---|\n";
+    for (k, s) in SYMS.iter().enumerate() {
+        let t: Vec<(f64, f64, f64)> = rows[k].iter().filter(|r| r.0 >= d1 && r.3.is_finite() && r.4[hq].is_finite()).map(|r| (r.2, r.3, r.4[hq])).collect();
+        let c = |f: &dyn Fn(&(f64, f64, f64)) -> (f64, f64)| spear(&t.iter().map(f).collect::<Vec<_>>());
+        let (xy, xz, zy) = (c(&|t| (t.0, t.2)), c(&|t| (t.0, t.1)), c(&|t| (t.1, t.2)));
+        writeln!(md, "| {s} | {xy:+.4} | {xz:+.4} | {zy:+.4} | {:+.4} |", (xy - xz * zy) / ((1.0 - xz * xz) * (1.0 - zy * zy)).sqrt()).unwrap();
+    }
+    std::fs::write(format!("{}/bdshort.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 불균형 확인 검정 (docs/prereg/bookdepth_imbalance_confirm_20261213.md)
 ///   rtresearch bdconf <m1t 폴더> <bookDepth 폴더(심볼별 하위 · 일별 zip)>
 pub fn run_bdconf(a: &[String]) { bdconf(a, rtbase::days_from_civil(2026, 8, 23) * 86_400_000, END, false) }

@@ -1276,6 +1276,7 @@ fn main() {
         Some("volret") => pairrev::run_volret(&a[2..]),
         Some("bdconf") => pairrev::run_bdconf(&a[2..]),
         Some("vaconf") => pairrev::run_vaconf(&a[2..]),
+        Some("bdshort") => pairrev::run_bdshort(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
         Some("avgdown") => avgdown::run(&a[2..]),
