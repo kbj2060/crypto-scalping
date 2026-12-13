@@ -1829,6 +1829,66 @@ pub fn run_bdsign(a: &[String]) {
     println!("{md}");
 }
 
+/// 호가 ±5% → 4h 안 ±1% 먼저 닿기 (docs/prereg/bookdepth_first_touch_20261213.md)
+///   rtresearch bdtouch <m1t> <옛 parquet> <새 zip>
+pub fn run_bdtouch(a: &[String]) {
+    const MINUTE: i64 = 60_000;
+    let d = |y, m, dd| rtbase::days_from_civil(y, m, dd) * 86_400_000;
+    let (d0, d1) = (d(2024, 7, 23), d(2026, 8, 23));
+    let bars = [0.01, 0.005, 0.02];
+    // 행 = (τ, 날, imb, [라벨 ±1 · 0 = 안 닿음 · NaN = 같은 분])
+    let mut rows: Vec<Vec<(i64, i64, f64, [f64; 3])>> = vec![];
+    for sy in ["ETHUSDT", "BTCUSDT"] {
+        let bk = bd_snaps(&a[1], &a[2], sy).0;
+        let m = M::load(&format!("{}/m1t_{sy}.txt", a[0]));
+        let mut o = vec![];
+        let mut tau = d0;
+        while tau + 4 * HOUR <= END {
+            let j = bk.partition_point(|x| x.0 <= tau - MINUTE);
+            if let (true, Some(i0)) = (j > 0 && bk[j - 1].0 >= tau - 10 * MINUTE, m.at(tau)) {
+                let p0 = m.c[i0];
+                let lab = bars.map(|b| {
+                    for i in i0 + 1..=(i0 + 240).min(m.c.len() - 1) {
+                        if !m.real[i] { continue }
+                        let (u, dn) = (m.h[i] >= p0 * (1.0 + b), m.l[i] <= p0 * (1.0 - b));
+                        if u && dn { return f64::NAN } if u { return 1.0 } if dn { return -1.0 }
+                    }
+                    0.0
+                });
+                o.push((tau, tau.div_euclid(86_400_000), bk[j - 1].1, lab));
+            }
+            tau += HOUR;
+        }
+        eprintln!("{sy}: 행 {}", o.len());
+        rows.push(o);
+    }
+    let ser = |lo: i64, hi: i64, q: usize| -> Vec<Vec<(i64, f64, f64)>> { rows.iter().map(|u| u.iter().filter(|r| r.0 >= lo && r.0 < hi && r.3[q].is_finite() && r.3[q] != 0.0).map(|r| (r.1, r.2, r.3[q])).collect()).collect() };
+    let pt = |v: &[Vec<(i64, f64, f64)>]| -> (f64, Vec<f64>) { let per: Vec<f64> = v.iter().map(|u| spear(&u.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())).collect(); (per.iter().sum::<f64>() / per.len() as f64, per) };
+    let (des, dper) = pt(&ser(0, d1, 0));
+    let mut md = format!("# 호가 → 4h 안 ±1% 먼저 닿기 결과 원표 (사전등록 docs/prereg/bookdepth_first_touch_20261213.md)\n\n## 설계 (2024-07-23 ~ 2026-08-22)\n\nSpearman 묶음 {des:+.4} · ETH {:+.4} · BTC {:+.4}\n\n", dper[0], dper[1]);
+    for (nm, lo, hi) in [("설계", 0, d1), ("확인", d1, END)] {
+        let all: Vec<&(i64, i64, f64, [f64; 3])> = rows.iter().flatten().filter(|r| r.0 >= lo && r.0 < hi).collect();
+        writeln!(md, "{nm} ±1%: 전체 {} · 안 닿음 {} · 같은 분 {}", all.len(), all.iter().filter(|r| r.3[0] == 0.0).count(), all.iter().filter(|r| r.3[0].is_nan()).count()).unwrap();
+    }
+    if des <= 0.0 { md += "\n설계 ≤ 0 → 사전등록대로 확인 생략 · 불통과\n" } else {
+        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2f64.sqrt()));
+        let mut rng = Rng(0x70_c4_2026_1213);
+        let (e, p, se, per, _, h1, h2) = pool_ic(&ser(d1, END, 0), &[0, 1], 1.0, &mut rng);
+        writeln!(md, "\n## 주 판정 — 확인 (2026-08-23 ~ 12-06)\n\n| Spearman | 단측 p | se | 검정력 설계 | ETH · BTC | 앞 반 · 뒤 반 |\n|---|---|---|---|---|---|\n| {e:+.4} | {p:.4} | {se:.4} | {:.0}% | {:+.4} · {:+.4} | {h1:+.4} · {h2:+.4} |", phi(des / se - 1.2816) * 100.0, per.first().copied().unwrap_or(f64::NAN), per.get(1).copied().unwrap_or(f64::NAN)).unwrap();
+    }
+    md += "\n## 5분위별 «위 1% 먼저» 비율 (두 종목 합침 · 분위는 종목별 설계 구간 경계)\n\n| 분위 | 설계 | 확인 |\n|---|---|---|\n";
+    let cuts: Vec<Vec<f64>> = rows.iter().map(|u| { let mut v: Vec<f64> = u.iter().filter(|r| r.0 < d1).map(|r| r.2).collect(); v.sort_by(|x, y| x.partial_cmp(y).unwrap()); (1..5).map(|q| v[v.len() * q / 5]).collect() }).collect();
+    let qof = |k: usize, x: f64| cuts[k].iter().filter(|&&c| x >= c).count();
+    for qq in 0..5 {
+        let cell = |lo: i64, hi: i64| { let (mut up, mut n) = (0, 0); for (k, u) in rows.iter().enumerate() { for r in u { if r.0 >= lo && r.0 < hi && r.3[0].is_finite() && r.3[0] != 0.0 && qof(k, r.2) == qq { n += 1; if r.3[0] > 0.0 { up += 1 } } } } format!("{:.1}% ({up}/{n})", 100.0 * up as f64 / n.max(1) as f64) };
+        writeln!(md, "| Q{} | {} | {} |", qq + 1, cell(0, d1), cell(d1, END)).unwrap();
+    }
+    md += "\n## 보조 문턱 (Spearman 묶음)\n\n| 문턱 | 설계 | 확인 |\n|---|---|---|\n";
+    for (q, nm) in [(1usize, "±0.5%"), (2, "±2%")] { writeln!(md, "| {nm} | {:+.4} | {:+.4} |", pt(&ser(0, d1, q)).0, pt(&ser(d1, END, q)).0).unwrap(); }
+    std::fs::write(format!("{}/bdtouch.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 호가 ±5% 다른 코인 몫 (docs/prereg/bookdepth_cross_asset_20261213.md)
 ///   rtresearch bdcross <m1t> <옛 parquet> <새 zip>
 pub fn run_bdcross(a: &[String]) {
