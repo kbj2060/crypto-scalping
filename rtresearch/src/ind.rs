@@ -37,13 +37,7 @@ fn pval(a: &[(usize, f64)], b: &[(usize, f64)]) -> f64 {
     (le as f64 + 1.0) / 2001.0
 }
 
-fn rank(v: &[f64]) -> Vec<f64> {
-    let mut ix: Vec<usize> = (0..v.len()).collect();
-    ix.sort_by(|&a, &b| v[a].partial_cmp(&v[b]).unwrap());
-    let mut r = vec![0.0; v.len()];
-    for (k, &i) in ix.iter().enumerate() { r[i] = k as f64 }
-    r
-}
+fn rank(v: &[f64]) -> Vec<f64> { crate::optfree::ranks(v) } // 12-13: 같은 값 평균 순위(전엔 입력 순서로 갈랐다)
 fn corr(x: &[f64], y: &[f64]) -> f64 {
     let (mx, my) = (mean(x), mean(y));
     let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
