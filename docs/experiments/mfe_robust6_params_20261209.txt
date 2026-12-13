@@ -1,0 +1,15 @@
+ETHUSDT sw_l Sw(15, 10) 1
+BTCUSDT sw_l Sw(30, 100) 1
+SOXLUSDT sw_l Sw(30, 20) 1
+QQQUSDT sw_l Sw(15, 20) -1
+SPYUSDT sw_l Sw(15, 10) -1
+ETHUSDT sw_h Sw(60, 50) 1
+BTCUSDT sw_h Sw(120, 20) 1
+SOXLUSDT sw_h Sw(60, 10) 1
+QQQUSDT sw_h Sw(60, 10) -1
+SPYUSDT sw_h Sw(60, 10) -1
+ETHUSDT fvg Fvg(15, 0.25) 1
+BTCUSDT fvg Fvg(15, 0.25) 1
+SOXLUSDT fvg Fvg(5, 0.0) 1
+QQQUSDT fvg Fvg(60, 0.5) 1
+SPYUSDT fvg Fvg(5, 0.0) 1
