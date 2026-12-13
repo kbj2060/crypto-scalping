@@ -5673,6 +5673,41 @@ pub fn run_etffomc2(a: &[String]) {
     println!("{md}");
 }
 
+/// 월말 리밸런싱 분기말 vs 나머지 (docs/prereg/month_end_rebalancing_quarter_20261214.md)
+///   rtresearch rebal4 <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_rebal4(a: &[String]) {
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let load = |e: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[2].parse::<f64>().unwrap().ln()) }).collect() };
+    let (spy, tlt) = (load("SPY"), load("TLT"));
+    let tgt = [load("SPY"), load("QQQ"), load("SOXL")];
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y * 12 + m as i64 - 1 };
+    let mut months: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for &d in spy.keys() { months.entry(ym(d)).or_default().push(d) }
+    let (m16, last) = (2016 * 12, ym(rtbase::days_from_civil(2026, 12, 1)));
+    let mut ev: Vec<(i64, i64, i64, f64)> = vec![];
+    for (&m, ds) in &months {
+        if m >= last || ds.len() < 10 { continue }
+        let Some(prev) = months.get(&(m - 1)).and_then(|v| v.last().copied()) else { continue };
+        let (s, e) = (ds[ds.len() - 5], *ds.last().unwrap());
+        let (Some(a1), Some(a0), Some(b1), Some(b0)) = (spy.get(&s), spy.get(&prev), tlt.get(&s), tlt.get(&prev)) else { continue };
+        ev.push((m, s, e, (a1 - a0) - (b1 - b0)));
+    }
+    let q = |m: i64| m % 3 == 2; // 3·6·9·12월
+    let mic = |ix: &[usize]| -> f64 { (0..3).map(|k| -spear(&ix.iter().filter_map(|&i| { let r = ev[i]; Some((r.3, tgt[k].get(&r.2)? - tgt[k].get(&r.1)?)) }).collect::<Vec<_>>())).sum::<f64>() / 3.0 };
+    let pnl = |ix: &[usize]| -> f64 { let tg = &tgt; let v: Vec<f64> = ix.iter().flat_map(|&i| { let r = ev[i]; (0..3).filter_map(move |k| Some(-r.3.signum() * (tg[k].get(&r.2)? - tg[k].get(&r.1)?) * 1e4)) }).collect(); v.iter().sum::<f64>() / v.len().max(1) as f64 };
+    let sel = |lo: i64, qq: bool| -> Vec<usize> { (0..ev.len()).filter(|&i| ev[i].0 >= lo && q(ev[i].0) == qq).collect() };
+    let (aq, ao, cq, co) = (sel(0, true), sel(0, false), sel(m16, true), sel(m16, false));
+    let d = mic(&aq) - mic(&ao);
+    let dc = mic(&cq) - mic(&co);
+    let mut rng = Rng(0x7f0_2026_1214);
+    let rs = |v: &[usize], rng: &mut Rng| -> Vec<usize> { (0..v.len()).map(|_| v[rng.next(v.len())]).collect() };
+    let b: Vec<f64> = (0..2000).map(|_| { let (x, y) = (rs(&aq, &mut rng), rs(&ao, &mut rng)); mic(&x) - mic(&y) }).collect();
+    let p = b.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let md = format!("# 월말 리밸런싱 분기말 결과 원표 (사전등록 docs/prereg/month_end_rebalancing_quarter_20261214.md)\n\n| −IC | 전체 분기말({}) | 전체 나머지({}) | 확인 분기말({}) | 확인 나머지({}) |\n|---|---|---|---|---|\n| | {:+.3} | {:+.3} | {:+.3} | {:+.3} |\n\n- **D = 분기말 − 나머지: 전체 {d:+.4} · 단측 p {p:.4} · 확인 {dc:+.4} → {}**\n\n## 보조 — 비용 0 매매 bp/거래\n\n| | 분기말 | 나머지 |\n|---|---|---|\n| 전체 | {:+.1} | {:+.1} |\n| 확인 | {:+.1} | {:+.1} |\n", aq.len(), ao.len(), cq.len(), co.len(), mic(&aq), mic(&ao), mic(&cq), mic(&co), if p < 0.10 && dc > 0.0 { "통과" } else { "불통과" }, pnl(&aq), pnl(&ao), pnl(&cq), pnl(&co));
+    std::fs::write(format!("{}/rebal4.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
