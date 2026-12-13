@@ -597,9 +597,40 @@ pub fn run_prem(a: &[String]) {
 /// 정보 이산성 (docs/prereg/info_discreteness_20261213.md)
 ///   rtresearch frog <m1t 폴더> -- 저장 z = z_ID·sign(PRET) (stat 는 −sign(z)·y = d·y)
 pub fn run_frog(a: &[String]) {
+    let [main, cont, disc, mom] = frog_pairs(&a[0], false, 0, END);
+    let md = report(&main, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 정보 이산성 결과 원표 (사전등록 docs/prereg/info_discreteness_20261213.md)", 0xf0e9_0000_2026_1213, &[("연속 쪽만(이어짐)".into(), cont), ("이산 쪽만(되돌림)".into(), disc), ("고정 모멘텀(같은 사건)".into(), mom)]);
+    std::fs::write(format!("{}/frog.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+/// 통과 뒤 다른 경로 점검(사후 · 판정 바꾸지 않음)
+pub fn run_frog_check(a: &[String]) {
+    let [main, ..] = frog_pairs(&a[0], true, 0, END);
+    let rs = rskew_pairs(&a[0], false, 0, END);
+    let all = |_: usize, _: &Ev| true;
+    let z0 = vec![0.0; 5];
+    let mut rng = Rng(0xf0e9_c4ec);
+    let mut md = String::from("# 정보 이산성 사후 점검 (판정 바꾸지 않음 · |z|≥1.5)\n\n| 판 | 4h E (p) · 종목 | 24h E (p) · 종목 |\n|---|---|---|\n");
+    let fmt = |s: &St| format!("{:+.3} ({:.3}) · {}", s.e, s.p, s.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"));
+    let mut row = |nm: &str, ps: &[Pair], rng: &mut Rng| { let (x, y) = (stat(ps, 0, 1.5, &all, &z0, 2000, rng), stat(ps, 1, 1.5, &all, &z0, 2000, rng)); writeln!(md, "| {nm} | {} | {} |", fmt(&x), fmt(&y)).unwrap() };
+    let remap = |ps: &[Pair], f: &dyn Fn(usize, &Ev) -> Option<Ev>| -> Vec<Pair> { ps.iter().enumerate().map(|(k, p)| Pair { ev: p.ev.iter().filter_map(|e| f(k, e)).collect(), sd: p.sd }).collect() };
+    row("원판(날 블록)", &main, &mut rng);
+    row("주 블록", &remap(&main, &|_, e| Some(Ev { day: e.day.div_euclid(7), ..*e })), &mut rng);
+    row("4주 블록", &remap(&main, &|_, e| Some(Ev { day: e.day.div_euclid(28), ..*e })), &mut rng);
+    row("크립토만(ETH·BTC)", &remap(&main, &|k, e| (k < 2).then_some(Ev { ..*e })), &mut rng);
+    row("주식만(SOXL·QQQ·SPY)", &remap(&main, &|k, e| (k >= 2).then_some(Ev { ..*e })), &mut rng);
+    row("QQQ 빼고", &remap(&main, &|k, e| (k != 3).then_some(Ev { ..*e })), &mut rng);
+    // 실현 왜도 사건(같은 종목·같은 정시 |z|≥1.5)을 뺀 판
+    let skset: std::collections::HashSet<(usize, i64, u8)> = rs.iter().enumerate().flat_map(|(k, p)| p.ev.iter().filter(|e| e.z.abs() >= 1.5).map(move |e| (k, e.day, e.hr))).collect();
+    row("왜도 사건 시각 빼고", &remap(&main, &|k, e| (!skset.contains(&(k, e.day, e.hr))).then_some(Ev { ..*e })), &mut rng);
+    std::fs::write(format!("{}/frog_check.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
+fn frog_pairs(dir: &str, check: bool, d_from: i64, end: i64) -> [Vec<Pair>; 4] {
     let (mut main, mut cont, mut disc, mut mom) = (vec![], vec![], vec![], vec![]);
     for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
-        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let m = M::load(&format!("{dir}/m1t_{s}.txt"));
         let n = m.n();
         // 분 부호 누적합(양·음·0 아님)
         let (mut cp, mut cm) = (vec![0usize; n + 1], vec![0usize; n + 1]);
@@ -608,7 +639,7 @@ pub fn run_frog(a: &[String]) {
             cp[i + 1] = cp[i] + (r > 0.0) as usize; cm[i + 1] = cm[i] + (r < 0.0) as usize;
         }
         let h0 = crate::zzentry::t0_of(s) - 32 * 86_400_000;
-        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= END).collect();
+        let hrs: Vec<i64> = (0..).map(|k| h0 + k * HOUR).take_while(|&t| t <= end).collect();
         let pa: Vec<f64> = hrs.iter().map(|&t| m.at(t).map_or(f64::NAN, |i| m.c[i])).collect();
         let nh = hrs.len();
         let pret: Vec<f64> = (0..nh).map(|t| if t >= 24 { (pa[t] / pa[t - 24]).ln() } else { f64::NAN }).collect();
@@ -620,7 +651,24 @@ pub fn run_frog(a: &[String]) {
             if p + q < 1152.0 { return f64::NAN }
             pret[t].signum() * (q - p) / (p + q)
         }).collect();
-        let d0 = crate::zzentry::t0_of(s) / 86_400_000;
+        if check {
+            // 독립 재계산: 분마다 at() 로 직접 센 ID 와 누적합 ID 대조(유효 정시 50개)
+            let (mut k, mut worst) = (0, 0.0f64);
+            let mut rg = Rng(0xf0e9 ^ s.len() as u64);
+            while k < 50 {
+                let t = 24 + rg.next(nh - 24);
+                if !id[t].is_finite() { continue }
+                let (mut p, mut q) = (0.0, 0.0);
+                for j in 0..1440i64 {
+                    if let (Some(x), Some(y)) = (m.at(hrs[t] - j * 60_000), m.at(hrs[t] - (j + 1) * 60_000)) { if m.real[x] && m.real[y] { let r = (m.c[x] / m.c[y]).ln(); if r > 0.0 { p += 1.0 } else if r < 0.0 { q += 1.0 } } }
+                }
+                let pr = (m.c[m.at(hrs[t]).unwrap()] / m.c[m.at(hrs[t] - 24 * HOUR).unwrap()]).ln();
+                worst = worst.max((pr.signum() * (q - p) / (p + q) - id[t]).abs());
+                k += 1;
+            }
+            eprintln!("{s}: ID 독립 재계산 50개 · 최대 차 {worst:.2e}");
+        }
+        let d0 = (crate::zzentry::t0_of(s) / 86_400_000).max(d_from);
         let (mut em, mut ec, mut ed, mut eo) = (vec![], vec![], vec![], vec![]);
         for t in 720..nh {
             if !id[t].is_finite() || !pa[t].is_finite() || (h0 + t as i64 * HOUR) / 86_400_000 < d0 { continue }
@@ -643,9 +691,21 @@ pub fn run_frog(a: &[String]) {
         eprintln!("{s}: 정시 {} · |z|≥1.5 {} (연속 {} · 이산 {}) · sd 4h {:.1}bp 24h {:.1}bp", em.len(), em.iter().filter(|e| e.z.abs() >= 1.5).count(), ec.iter().filter(|e| e.z.abs() >= 1.5).count(), ed.iter().filter(|e| e.z.abs() >= 1.5).count(), sm[0] * 1e4, sm[1] * 1e4);
         main.push(Pair { ev: em, sd: sm }); cont.push(Pair { ev: ec, sd: sm }); disc.push(Pair { ev: ed, sd: sm }); mom.push(Pair { ev: eo, sd: sm });
     }
-    let md = report(&main, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 정보 이산성 결과 원표 (사전등록 docs/prereg/info_discreteness_20261213.md)", 0xf0e9_0000_2026_1213, &[("연속 쪽만(이어짐)".into(), cont), ("이산 쪽만(되돌림)".into(), disc), ("고정 모멘텀(같은 사건)".into(), mom)]);
-    std::fs::write(format!("{}/frog.md", a[0]), &md).unwrap();
-    println!("{md}");
+    [main, cont, disc, mom]
+}
+
+/// 정보 이산성 전진 판정(docs/prereg/info_discreteness_fwd_20261213.md · 동결)
+///   rtresearch frog-fwd <m1t 폴더(새로 받은 1분봉)> <끝 YYYY-MM-DD(배타)> -- 주 = 5종목 24h 묶음(자격 단위)
+pub fn run_frog_fwd(a: &[String]) {
+    let w: Vec<i64> = a[1].split('-').map(|x| x.parse().unwrap()).collect();
+    let end = rtbase::days_from_civil(w[0], w[1], w[2]) * 86_400_000;
+    let [main, ..] = frog_pairs(&a[0], false, rtbase::days_from_civil(2026, 12, 7), end);
+    let all = |_: usize, _: &Ev| true;
+    let mut rng = Rng(0xf0e9_f0d5_2026_1213);
+    let z0 = vec![0.0; 5];
+    let (y, x) = (stat(&main, 1, 1.5, &all, &z0, 2000, &mut rng), stat(&main, 0, 1.5, &all, &z0, 2000, &mut rng));
+    let f = |s: &St| format!("{:+.3} (단측 p {:.3}) · 종목 {} · 사건 {}", s.e, s.p, s.per.iter().map(|x| x.map_or("—".into(), |v| format!("{v:+.3}"))).collect::<Vec<_>>().join("/"), s.n.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("/"));
+    println!("# 정보 이산성 전진 (결정 2026-12-07 ~ {})\n\n- 주(5종목 24h): {}\n- 참고(5종목 4h): {}", a[1], f(&y), f(&x));
 }
 
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }

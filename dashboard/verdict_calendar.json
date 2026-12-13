@@ -491,6 +491,24 @@
    "what": "주식 3종 24h 묶음 E > 0 · 날 블록 단측 p < .10 이면 통과",
    "how": "1분봉 새로 받아 rtresearch rskew-fwd <폴더> 2027-12-07",
    "doc": "docs/prereg/realized_skewness_fwd_20261213.md"
+  },
+  {
+   "id": "frog_fwd1",
+   "date": "2027-06-07",
+   "kind": "중간",
+   "title": "정보 이산성(연속이면 이어짐·이산이면 되돌림) → 24h — 전진 6개월",
+   "what": "2026-12-07~ 결정 정시 · 5종목 24h 묶음 E ≤ 0 이면 기각·종료",
+   "how": "1분봉 새로 받아 rtresearch frog-fwd <폴더> 2027-06-07",
+   "doc": "docs/prereg/info_discreteness_fwd_20261213.md"
+  },
+  {
+   "id": "frog_fwd2",
+   "date": "2027-12-07",
+   "kind": "최종",
+   "title": "정보 이산성 → 24h — 전진 12개월",
+   "what": "5종목 24h 묶음 E > 0 · 날 블록 단측 p < .10 이면 통과",
+   "how": "1분봉 새로 받아 rtresearch frog-fwd <폴더> 2027-12-07",
+   "doc": "docs/prereg/info_discreteness_fwd_20261213.md"
   }
  ]
 }
