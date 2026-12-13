@@ -90,14 +90,15 @@ pub fn run(a: &[String]) {
 }
 
 /// 단일 종목: 정시 신호 sig → 직전 30일(720개, 자기 제외) z · 저장 z = flip ? −z : z (stat 는 −sign(z)·y 를 셈)
-fn from_signal(pa: &[f64], sig: &[f64], h0: i64, flip: bool, d0: i64) -> Pair {
+fn from_signal(pa: &[f64], sig: &[f64], h0: i64, flip: bool, d0: i64) -> Pair { from_signal_min(pa, sig, h0, flip, d0, 576) }
+fn from_signal_min(pa: &[f64], sig: &[f64], h0: i64, flip: bool, d0: i64, min: usize) -> Pair {
     let n = pa.len();
     let mut ev = vec![];
     let mut all: [Vec<f64>; 3] = [vec![], vec![], vec![]];
     for t in 720..n {
         if !sig[t].is_finite() || !pa[t].is_finite() || (h0 + t as i64 * HOUR) / 86_400_000 < d0 { continue }
         let w: Vec<f64> = sig[t - 720..t].iter().copied().filter(|x| x.is_finite()).collect();
-        if w.len() < 576 { continue }
+        if w.len() < min { continue }
         let m = w.iter().sum::<f64>() / w.len() as f64;
         let sd = (w.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (w.len() - 1) as f64).sqrt();
         if sd <= 0.0 { continue }
@@ -549,7 +550,8 @@ pub fn run_rskew_mech(a: &[String]) {
             sig[4][j] = sk(all[0] - big * big, all[1] - big.powi(3), all[2] - 1.0);
         }
         let d0 = crate::zzentry::t0_of(s) / 86_400_000;
-        for v in 0..NV { ps[v].push(from_signal(&pa, &sig[v], h0, false, d0)) }
+        // 이탈(공개): V1 은 주말·장 전 시각이 비어 z 창 유효 80% 를 못 채움 → V1 만 50%(360)
+        for v in 0..NV { ps[v].push(from_signal_min(&pa, &sig[v], h0, false, d0, if v == 1 { 360 } else { 576 })) }
         eprintln!("{s}: 정시 {} · 사건(V0..V4) {:?}", hrs.len(), (0..NV).map(|v| ps[v].last().unwrap().ev.iter().filter(|e| e.z.abs() >= 1.5).count()).collect::<Vec<_>>());
     }
     let all = |_: usize, _: &Ev| true;
