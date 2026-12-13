@@ -5404,6 +5404,58 @@ pub fn run_rebal2(a: &[String]) {
     println!("{md}");
 }
 
+/// 월말 리밸런싱 위약 — 월중 대조 (docs/prereg/month_end_rebalancing_placebo_20261214.md)
+///   rtresearch rebal3 <fwd_mfe6 폴더(etfon_raw)> <출력 폴더>
+pub fn run_rebal3(a: &[String]) {
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let load = |e: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines().map(|l| { let w: Vec<&str> = l.split('\t').collect(); (pd(w[0]), w[2].parse::<f64>().unwrap().ln()) }).collect() };
+    let (spy, tlt) = (load("SPY"), load("TLT"));
+    let tgt = [load("SPY"), load("QQQ"), load("SOXL")];
+    let ym = |d: i64| { let (y, m, _) = rtbase::civil_from_days(d); y * 12 + m as i64 - 1 };
+    let days: Vec<i64> = spy.keys().copied().collect();
+    let (m16, last) = (2016 * 12, ym(rtbase::days_from_civil(2026, 12, 1)));
+    // 달 → (달, 지난달 끝 인덱스, s 인덱스, 월말 인덱스)
+    let mut ev: Vec<(i64, usize, usize, usize)> = vec![];
+    for i in 1..days.len() {
+        if ym(days[i]) != ym(days[i - 1]) { continue }
+        if i + 1 < days.len() && ym(days[i + 1]) == ym(days[i]) { continue } // i = 그달 마지막 거래일
+        let m = ym(days[i]);
+        if m >= last { continue }
+        let st = days.partition_point(|&d| ym(d) < m);
+        if st == 0 || i - st + 1 < 10 { continue }
+        ev.push((m, st - 1, i - 4, i));
+    }
+    let lr = |t: &BTreeMap<i64, f64>, i: usize, j: usize| -> Option<f64> { Some(t.get(&days[j])? - t.get(&days[i])?) };
+    // 사건 하나 → 대상별 (x, y). shift = 앞당길 거래일 수 · xk: 0 = SPY−TLT · 1 = SPY · 2 = −TLT
+    let pt = |q: usize, shift: usize, xk: u8| -> Vec<Option<(f64, f64)>> {
+        let (_, p, s, _) = ev[q];
+        let l = s - p;
+        let Some(s2) = s.checked_sub(shift) else { return vec![None; 3] };
+        let Some(p2) = s2.checked_sub(l) else { return vec![None; 3] };
+        let x = (|| { let (sa, tb) = (lr(&spy, p2, s2)?, lr(&tlt, p2, s2)?); Some(match xk { 0 => sa - tb, 1 => sa, _ => -tb }) })();
+        tgt.iter().map(|t| Some((x?, lr(t, s2, s2 + 4)?))).collect()
+    };
+    let mic = |ix: &[usize], shift: usize, xk: u8| -> [f64; 3] { [0, 1, 2].map(|k| -spear(&ix.iter().filter_map(|&q| pt(q, shift, xk)[k]).collect::<Vec<_>>())) };
+    let pool = |p: [f64; 3]| p.iter().sum::<f64>() / 3.0;
+    let all: Vec<usize> = (0..ev.len()).filter(|&q| ev[q].0 >= 2002 * 12 + 7).collect();
+    let conf: Vec<usize> = all.iter().copied().filter(|&q| ev[q].0 >= m16).collect();
+    let d = |ix: &[usize]| pool(mic(ix, 0, 0)) - pool(mic(ix, 10, 0));
+    let mut rng = Rng(0x7ef_2026_1214);
+    let bs: Vec<f64> = (0..2000).map(|_| { let p: Vec<usize> = (0..all.len()).map(|_| all[rng.next(all.len())]).collect(); d(&p) }).collect();
+    let p = bs.iter().filter(|&&x| x <= 0.0).count() as f64 / 2000.0;
+    let se = { let m = bs.iter().sum::<f64>() / 2000.0; (bs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / 2000.0).sqrt() };
+    let (da, dc) = (d(&all), d(&conf));
+    let f3 = |p: [f64; 3]| format!("{:+.3} (SPY {:+.3} · QQQ {:+.3} · SOXL {:+.3})", pool(p), p[0], p[1], p[2]);
+    let mut md = format!("# 월말 리밸런싱 위약 결과 원표 (사전등록 docs/prereg/month_end_rebalancing_placebo_20261214.md)\n\n달 수 전체 {} · 확인 {}\n\n| −IC | 전체 | 확인(2016~) |\n|---|---|---|\n", all.len(), conf.len());
+    for (nm, sh) in [("월말(0)", 0), ("**위약 10일 앞**", 10), ("보조 5일 앞", 5), ("보조 15일 앞", 15)] {
+        writeln!(md, "| {nm} | {} | {} |", f3(mic(&all, sh, 0)), f3(mic(&conf, sh, 0))).unwrap();
+    }
+    writeln!(md, "\n- **D = 월말 − 위약10: 전체 {da:+.4} · 단측 p {p:.4} · se {se:.4} · 확인 {dc:+.4} → {}**", if p < 0.10 && dc > 0.0 { "통과" } else { "불통과" }).unwrap();
+    writeln!(md, "\n## 보조 — 월말 x 를 나눠서\n\n| x | 전체 | 확인 |\n|---|---|---|\n| SPY 단독 | {} | {} |\n| −TLT 단독 | {} | {} |", f3(mic(&all, 0, 1)), f3(mic(&conf, 0, 1)), f3(mic(&all, 0, 2)), f3(mic(&conf, 0, 2))).unwrap();
+    std::fs::write(format!("{}/rebal3.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());

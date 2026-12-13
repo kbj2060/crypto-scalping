@@ -1353,6 +1353,7 @@ fn main() {
         Some("opexwk") => pairrev::run_opexwk(&a[2..]),
         Some("etfwkrev") => pairrev::run_etfwkrev(&a[2..]),
         Some("rebal2") => pairrev::run_rebal2(&a[2..]),
+        Some("rebal3") => pairrev::run_rebal3(&a[2..]),
         Some("bdshort-fwd") => pairrev::run_bdshort_fwd(&a[2..]),
         Some("bdconf-fwd") => pairrev::run_bdconf_fwd(&a[2..]),
         Some("avgdown") if a.get(2).map(String::as_str) == Some("stops") => avgdown::stops(&a[3..]),
