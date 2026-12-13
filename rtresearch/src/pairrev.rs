@@ -1568,15 +1568,17 @@ pub fn run_kimp(a: &[String]) {
             Some((d(g(0, 4)?, g(5, 7)?, g(8, 10)?) + g(11, 13)? * HOUR + HOUR, p.parse().ok()?))
         }).collect()
     };
-    let usdt = up("KRW-USDT");
+    let pre = a.get(3).map_or("KRW", |x| x.as_str()); // 거래소 접두어: KRW(업비트) · CB(코인베이스)
+    let usdt = up(&format!("{pre}-USDT"));
     // 행 = (τ, 날, x, r4, K, y4, y1, y24, 한국 낮?)
     let mut rows: Vec<Vec<(i64, i64, f64, f64, f64, f64, f64, f64, bool)>> = vec![];
-    for (sy, um) in [("ETHUSDT", "KRW-ETH"), ("BTCUSDT", "KRW-BTC")] {
+    for (sy, um) in [("ETHUSDT", "ETH"), ("BTCUSDT", "BTC")] {
+        let um = format!("{pre}-{um}");
         let mut cl: std::collections::HashMap<i64, f64> = std::collections::HashMap::new(); // 분 끝 → 종가
         for f in crate::mfex::files(&format!("{}/{sy}", a[1]), ".zip") {
             crate::mfex::zip_lines(&f, |l| { let v: Vec<&str> = l.split(',').collect(); if v.len() > 4 { if let (Ok(t), Ok(c)) = (v[0].parse::<i64>(), v[4].parse::<f64>()) { cl.insert(t + MINUTE, c); } } });
         }
-        let kc = up(um);
+        let kc = up(&um);
         let px = |t: i64| cl.get(&t).map_or(f64::NAN, |c| c.ln());
         let kk = |t: i64| match (kc.get(&t), usdt.get(&t)) { (Some(k), Some(u)) => (k / u).ln() - px(t), _ => f64::NAN };
         let mut o = vec![];
@@ -1613,7 +1615,7 @@ pub fn run_kimp(a: &[String]) {
     for (nm, xf, yf) in [("ΔK → 1h", &xg as &dyn Fn(&R) -> Option<f64>, &y1 as &dyn Fn(&R) -> f64), ("ΔK → 24h", &xg, &y24), ("K 수준 → 4h", &lv, &y4), ("ΔK 한국 낮 → 4h", &day, &y4), ("ΔK 한국 밤 → 4h", &night, &y4)] {
         writeln!(md, "| {nm} | {:+.4} | {:+.4} |", both(0, d1, xf, yf), both(d1, END, xf, yf)).unwrap();
     }
-    std::fs::write(format!("{}/kimp.md", a[0]), &md).unwrap();
+    std::fs::write(if pre == "KRW" { format!("{}/kimp.md", a[0]) } else { format!("{}/kimp_{pre}.md", a[0]) }, &md).unwrap();
     println!("{md}");
 }
 
