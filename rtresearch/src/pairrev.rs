@@ -369,6 +369,42 @@ pub fn run_rskew_fwd(a: &[String]) {
     println!("# 실현 왜도 전진 (결정 2026-12-07 ~ {})\n\n- 주(주식 3종 24h): {}\n- 참고(5종목 24h): {}", a[1], f(&st), f(&al));
 }
 
+/// 1분 점프 되돌림 (docs/prereg/minute_jump_reversal_20261213.md)
+///   rtresearch jumprev <m1t 폴더> -- y = [15분, 60분, 5분] · 기준가 c_{i+1}
+pub fn run_jumprev(a: &[String]) {
+    let mut ps = vec![];
+    for s in ["ETHUSDT", "BTCUSDT", "SOXLUSDT", "QQQUSDT", "SPYUSDT"] {
+        let m = M::load(&format!("{}/m1t_{s}.txt", a[0]));
+        let n = m.n();
+        let r: Vec<f64> = (0..n).map(|i| if i > 0 && m.real[i] && m.real[i - 1] { (m.c[i] / m.c[i - 1]).ln() } else { f64::NAN }).collect();
+        let (mut c2, mut cn) = (vec![0.0f64; n + 1], vec![0usize; n + 1]);
+        for i in 0..n { let ok = r[i].is_finite(); c2[i + 1] = c2[i] + if ok { r[i] * r[i] } else { 0.0 }; cn[i + 1] = cn[i] + ok as usize; }
+        let i0 = ((crate::zzentry::t0_of(s) - m.t0) / 60_000).max(1440) as usize;
+        let iend = ((END - m.t0) / 60_000) as usize; // c_j 는 [t0+j분, +1분) 봉 → 종가가 END 이전인 j < iend
+        let mut ev = vec![];
+        for i in i0..n.saturating_sub(62).min(iend.saturating_sub(62)) {
+            if !r[i].is_finite() || r[i] == 0.0 { continue }
+            let k = cn[i] - cn[i - 1440];
+            if k * 5 < 1440 * 4 { continue }
+            let sg = ((c2[i] - c2[i - 1440]) / k as f64).sqrt();
+            if sg <= 0.0 { continue }
+            let kk = r[i].abs() / sg;
+            if kk < 4.0 * 1.0 / 1.5 { continue } // 가장 낮은 보조 문턱(|z|≥1 ⇔ k≥2.67)
+            let b = m.c[i + 1];
+            let y = [15usize, 60, 5].map(|h| (m.c[i + 1 + h] / b).ln());
+            let t = m.t0 + (i as i64 + 2) * 60_000; // 결정 시각 = 분 i+1 종가
+            ev.push(Ev { day: t.div_euclid(86_400_000), z: r[i].signum() * kk * 1.5 / 4.0, y, hr: (t.rem_euclid(86_400_000) / HOUR) as u8 });
+        }
+        let main: Vec<&Ev> = ev.iter().filter(|e| e.z.abs() >= 1.5).collect();
+        let sd = [0, 1, 2].map(|q| { let v: Vec<f64> = main.iter().map(|e| e.y[q]).filter(|x| x.is_finite()).collect(); let mu = v.iter().sum::<f64>() / v.len().max(1) as f64; (v.iter().map(|x| (x - mu).powi(2)).sum::<f64>() / (v.len().max(2) - 1) as f64).sqrt() });
+        eprintln!("{s}: 사건 k≥2.67 {} · k≥4 {} · sd 15m {:.1}bp 60m {:.1}bp", ev.len(), main.len(), sd[0] * 1e4, sd[1] * 1e4);
+        ps.push(Pair { ev, sd });
+    }
+    let md = report(&ps, &["ETH", "BTC", "SOXL", "QQQ", "SPY"], "# 1분 점프 되돌림 결과 원표 (사전등록 docs/prereg/minute_jump_reversal_20261213.md) -- «4시간» = 15분 · «24시간» = 60분 · 보조 «1h» = 5분 · |z| 1/1.5/2 = k 2.67/4/5.33", 0x1a3b_0e7e_2026_1213, &[]);
+    std::fs::write(format!("{}/jumprev.md", a[0]), &md).unwrap();
+    println!("{md}");
+}
+
 fn need(k: usize) -> usize { if k >= 4 { (3 * k).div_ceil(4) } else { k } }
 /// 공용 채점 표: ① 영 중심 검정력 ② 주 판정(4h·24h · Holm 2 · 양수 단위 need · 앞뒤 반) ③ 보조(문턱·1h · extra = 같은 틀 비교 묶음)
 pub(crate) fn report(ps: &[Pair], names: &[&str], title: &str, seed: u64, extra: &[(String, Vec<Pair>)]) -> String {
