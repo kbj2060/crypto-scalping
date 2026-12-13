@@ -5897,6 +5897,28 @@ pub fn run_nfpday(a: &[String]) {
     println!("{md}");
 }
 
+/// VIX 기간구조 재현 (docs/prereg/vix_term_structure_replication_20261214.md)
+///   rtresearch vixts2 <fwd_mfe6 폴더(etfon_raw · opt)> <출력 폴더>
+pub fn run_vixts2(a: &[String]) {
+    const E: [&str; 7] = ["IWM", "DIA", "EFA", "EEM", "SMH", "SOXX", "XLK"];
+    let pd = |s: &str| -> i64 { let w: Vec<i64> = s.split('-').map(|v| v.parse().unwrap()).collect(); rtbase::days_from_civil(w[0], w[1], w[2]) };
+    let wk = |d: i64| (d + 3).div_euclid(7);
+    let cboe = |n: &str| -> BTreeMap<i64, f64> { std::fs::read_to_string(format!("{}/opt/{n}_cboe.csv", a[0])).unwrap().lines().skip(1).filter_map(|l| { let w: Vec<&str> = l.split(',').collect(); let m: Vec<i64> = w[0].split('/').map(|v| v.parse().unwrap()).collect(); Some((rtbase::days_from_civil(m[2], m[0], m[1]), w.get(4)?.parse::<f64>().ok()?)) }).collect() };
+    let (vix, v3) = (cboe("VIX"), cboe("VIX3M"));
+    let mut xw: BTreeMap<i64, f64> = BTreeMap::new();
+    for (&d, &c3) in &v3 { if let Some(&c) = vix.get(&d) { if c > 0.0 && c3 > 0.0 { xw.insert(wk(d), (c / c3).ln()); } } }
+    let ow: Vec<BTreeMap<i64, (f64, f64)>> = E.iter().map(|e| { let mut m: BTreeMap<i64, (f64, f64)> = BTreeMap::new(); for l in std::fs::read_to_string(format!("{}/etfon_raw/{e}.tsv", a[0])).unwrap().lines() { let w: Vec<&str> = l.split('\t').collect(); let (d, o, c) = (pd(w[0]), w[1].parse::<f64>().unwrap().ln(), w[2].parse::<f64>().unwrap().ln()); m.entry(wk(d)).and_modify(|v| v.1 = c).or_insert((o, c)); } m }).collect();
+    let (w0, w18, wend) = (wk(rtbase::days_from_civil(2009, 10, 1)), wk(rtbase::days_from_civil(2018, 1, 1)), wk(rtbase::days_from_civil(2026, 12, 4)));
+    let part = |lo: i64, hi: i64| -> Vec<Vec<(i64, f64, f64)>> { ow.iter().map(|m| xw.iter().filter(|(&w, _)| w >= lo.max(w0) && w < hi).filter_map(|(&w, &x)| { let (o, c) = m.get(&(w + 1))?; Some((w, x, (c - o) * 1e4)) }).collect()).collect() };
+    let f7 = |p: &[f64]| E.iter().zip(p).map(|(n, v)| format!("{n} {v:+.3}")).collect::<Vec<_>>().join(" · ");
+    let (de, _, dse, dper, _, _, dn) = day_pool(&part(0, w18), 0x7d_2026_1214);
+    let (e, p, se, per, h1, h2, n) = day_pool(&part(w18, wend), 0x7e_2026_1214);
+    let pass = p < 0.10 && per.iter().filter(|&&x| x > 0.0).count() >= 5;
+    let md = format!("# VIX 기간구조 재현 결과 원표 (사전등록 docs/prereg/vix_term_structure_replication_20261214.md)\n\n## 주 판정 — 확인 2018~ ({n}주)\n\nIC 평균 **{e:+.4}** · 단측 p {p:.4} · se {se:.4} · 반 {h1:+.4}/{h2:+.4} → **{}**\n\n{}\n\n## 보조 — 2009-10~2017 ({dn}주)\n\nIC 평균 {de:+.4} (se {dse:.4}) · {}\n", if pass { "통과" } else { "불통과" }, f7(&per), f7(&dper));
+    std::fs::write(format!("{}/vixts2.md", a[1]), &md).unwrap();
+    println!("{md}");
+}
+
 /// 날 단위 표본(종목별 (날, x, y)) 묶음 IC · 날 블록 부트스트랩 2000 → (E, 단측 p(≤0), se, 종목별, 앞 반, 뒤 반, 날 수)
 fn day_pool(cf: &[Vec<(i64, f64, f64)>], seed: u64) -> (f64, f64, f64, Vec<f64>, f64, f64, usize) {
     let ic = |v: &[(i64, f64, f64)]| spear(&v.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>());
