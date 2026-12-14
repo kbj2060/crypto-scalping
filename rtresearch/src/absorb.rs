@@ -18,7 +18,7 @@ const SYMS: [(&str, &str); 5] = [("ETH", "ethusdt"), ("BTC", "btcusdt"), ("SOXL"
 type Rows = Vec<(i64, i64, f64, f64)>;
 
 #[derive(Clone, Debug)]
-struct Ev { t: i64, ask: bool, v: f64, vol: f64, brk: [bool; 4], ttb: i64 }
+struct Ev { t: i64, h: i64, ask: bool, v: f64, vol: f64, brk: [bool; 4], ttb: i64 }
 
 fn load(lake: &str, coin: &str) -> Rows {
     let c = duckdb::Connection::open_in_memory().unwrap();
@@ -51,8 +51,8 @@ fn roll(x: &[f64], w: usize, max: bool, fwd: bool) -> Vec<f64> {
     out
 }
 
-/// 사건 후보(«버팀» 초 전부, 쪽별) -- 초 t 가 끝난 뒤 아는 것만 · 라벨 t+1..t+300.
-fn build(rows: &Rows, bucket: f64) -> Vec<Ev> {
+/// 사건 후보(«버팀» 초 전부, 쪽별) -- 초 t 가 끝난 뒤 아는 것만 · 라벨 t+1..t+300(fwd = 0 이면 라벨 없이 끝 초까지 = 실시간).
+fn build(rows: &Rows, bucket: f64, fwd: usize) -> Vec<Ev> {
     if rows.is_empty() { return vec![]; }
     let (t0, t1) = (rows[0].0, rows[rows.len() - 1].0);
     let n = (t1 - t0 + 1) as usize;
@@ -84,8 +84,8 @@ fn build(rows: &Rows, bucket: f64) -> Vec<Ev> {
     let (rhi, rlo) = (roll(&hi, W, true, false), roll(&lo, W, false, false));
     let (vhi, vlo) = (roll(&hi, H5, true, false), roll(&lo, H5, false, false));
     let mut out = vec![];
-    for i in W + 1..n.saturating_sub(H5 + 1) {
-        if cw[i] <= 0.0 || inside[i + H5 + 1] - inside[i - W] > 0 { continue; }
+    for i in W + 1..n.saturating_sub(fwd + 1).max(if fwd == 0 { n } else { 0 }) {
+        if cw[i] <= 0.0 || inside[i + fwd + 1] - inside[i - W] > 0 { continue; }
         let cpx = cs[i] / cw[i];
         let (s, e) = (start[i + 1 - W], end[i]);
         let vol = (vhi[i] - vlo[i]) / cpx * 1e4;
@@ -103,7 +103,7 @@ fn build(rows: &Rows, bucket: f64) -> Vec<Ev> {
             let v: f64 = rows[s..e].iter().filter(|r| zone(r)).map(q).sum();
             let mut brk = [false; 4];
             let mut ttb = -1;
-            for (o, off) in OFFS.iter().enumerate() {
+            for (o, off) in OFFS.iter().enumerate().take(if fwd == 0 { 0 } else { 4 }) {
                 // 위: 칸 하단 ≥ 라인 상단 × (1+off) · 아래: 칸 상단 ≤ 라인 하단 × (1−off)
                 let hit = |j: usize| if ask { hi[j] * bucket >= (h + 1.0) * bucket * (1.0 + off / 1e4) } else { (lo[j] + 1.0) * bucket <= h * bucket * (1.0 - off / 1e4) };
                 if let Some(j) = (i + 1..=i + H5).find(|&j| !hi[j].is_nan() && hit(j)) {
@@ -111,7 +111,7 @@ fn build(rows: &Rows, bucket: f64) -> Vec<Ev> {
                     if o == 0 { ttb = (j - i) as i64; }
                 } else { break; } // 더 먼 손절은 더 안 걸린다
             }
-            out.push(Ev { t: t0 + i as i64, ask, v, vol, brk, ttb });
+            out.push(Ev { t: t0 + i as i64, h: hb, ask, v, vol, brk, ttb });
         }
     }
     out
@@ -139,7 +139,7 @@ struct Sym { name: &'static str, a: Vec<Ev>, c: Vec<Ev>, base: Vec<Ev>, cut: [f6
 fn layer(cut: &[f64; 4], vol: f64) -> usize { cut.iter().filter(|&&c| vol > c).count() }
 
 fn prep(name: &'static str, rows: &Rows, bucket: f64) -> Option<Sym> {
-    let ev = build(rows, bucket);
+    let ev = build(rows, bucket, H5);
     let mut days: Vec<i64> = rows.iter().map(|r| r.0.div_euclid(86400)).collect();
     days.dedup();
     let ncal = 14.min(days.len() * 2 / 5);
@@ -263,7 +263,7 @@ pub fn selftest() {
         if (100..200).contains(&j) { rows.push((base + j, 19999, 0.5, 0.5)); rows.push((base + j, 20000, 2.0, 0.1)); }
         else { rows.push((base + j, if j < 100 { 19990 } else { 19985 }, 0.2, 0.2)); }
     }
-    let ev = build(&rows, 0.1);
+    let ev = build(&rows, 0.1, H5);
     let a: Vec<&Ev> = ev.iter().filter(|e| e.ask && (base + 100..base + 200).contains(&e.t)).collect();
     assert!(!a.is_empty() && a.iter().all(|e| e.t >= base + 100 + HOLD as i64), "버팀 20초");
     assert!(a.iter().all(|e| !e.brk[0]), "돌파 없음");
@@ -273,21 +273,44 @@ pub fn selftest() {
     let mut up = rows.clone();
     up.retain(|r| r.0 < base + 200);
     for j in 200..900i64 { up.push((base + j, 20060, 0.2, 0.2)); }
-    let ev = build(&up, 0.1);
+    let ev = build(&up, 0.1, H5);
     let e = ev.iter().find(|e| e.ask && e.t == base + 150).expect("150초 사건");
     assert!(e.brk[0] && e.brk[3] && e.ttb == 50, "{e:?}");
     // 빈 구간(20초 체결 없음)이 라벨 창 안이면 후보 아님
     let mut gap = rows.clone();
     gap.retain(|r| !(base + 300..base + 320).contains(&r.0));
-    assert!(build(&gap, 0.1).iter().all(|e| e.t >= base + 380), "빈 구간"); // [t−60, t+300] 이 300~319 와 겹치면 뺌
+    assert!(build(&gap, 0.1, H5).iter().all(|e| e.t >= base + 380), "빈 구간"); // [t−60, t+300] 이 300~319 와 겹치면 뺌
     // 미닫이 앞쪽 최댓값 = [i+1, i+w]
     let r = roll(&[1.0, 5.0, f64::NAN, 2.0, 0.0], 2, true, true);
     assert!(r[0] == 5.0 && r[1] == 2.0 && r[2] == 2.0 && r[3] == 0.0 && r[4].is_nan());
     println!("absorb selftest ok");
 }
 
+/// 화면 시안·서버 이식용: 최근 테이프 CSV(ts,bin,buy,sell) → 쪽별 마지막 격전 자리(15분 안) + 지금 변동성 층의 손절 거리별 5분 걸림률(lake 전체 버팀 기저).
+fn now(lake: &str, coin: &str, csv: &str) {
+    let sym = SYMS.iter().find(|s| s.0 == coin).unwrap().1;
+    let bucket = rtcollect::tape::bucket(sym);
+    let s = prep(SYMS.iter().find(|s| s.0 == coin).unwrap().0, &load(lake, coin), bucket).unwrap();
+    let rows: Rows = std::fs::read_to_string(csv).unwrap().lines().map(|l| { let f: Vec<&str> = l.split(',').collect(); (f[0].parse().unwrap(), f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap()) }).collect();
+    let ev = build(&rows, bucket, 0);
+    let end = rows.last().unwrap().0;
+    // 지금 변동성 = 마지막 300초 체결 칸 폭
+    let tail: Vec<&(i64, i64, f64, f64)> = rows.iter().filter(|r| r.0 > end - H5 as i64).collect();
+    let (hi, lo) = tail.iter().fold((i64::MIN, i64::MAX), |a, r| (a.0.max(r.1), a.1.min(r.1)));
+    let vol = (hi - lo) as f64 / lo as f64 * 1e4;
+    let k = layer(&s.cut, vol);
+    let base: Vec<&Ev> = s.base.iter().filter(|e| layer(&s.cut, e.vol) == k).collect();
+    let hit: Vec<String> = (0..4).map(|o| format!("{:.3}", rate(&base, o))).collect();
+    let spots: Vec<String> = [true, false].iter().filter_map(|&ask| ev.iter().rev().find(|e| e.ask == ask && e.t > end - 900).map(|e| {
+        let px = if ask { (e.h + 1) as f64 * bucket } else { e.h as f64 * bucket };
+        format!("{{\"side\":\"{}\",\"px\":{px:.4},\"t\":{},\"strong\":{}}}", if ask { "ask" } else { "bid" }, e.t, e.v >= s.q90[ask as usize])
+    })).collect();
+    println!("{{\"t\":{end},\"layer\":{},\"vol_bp\":{vol:.1},\"hit\":[{}],\"n\":{},\"spots\":[{}]}}", k + 1, hit.join(","), base.len(), spots.join(","));
+}
+
 pub fn run(a: &[String]) {
     match a.first().map(String::as_str) {
+        Some("now") => now(LAKE, &a[1], &a[2]),
         Some("ana") => ana(a.get(1).map_or(LAKE, String::as_str)),
         _ => selftest(),
     }
