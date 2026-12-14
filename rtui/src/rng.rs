@@ -1,6 +1,7 @@
 //! 구간 분석(12-05 사용자 «드래그 박스 안 시간 봉들만 체결/델타/CVD/OI 분석» · 시안 2a): 카드 머리 단추 또는 A 로 켜고, 플롯을 끌어 시간 구간을 고른다.
 //! 상자 안 왼쪽에서 자라는 매수/매도 프로파일(화면 행) · POC·HVN·LVN 이름표 · 상자 위 요약 표 · 아래 레인은 고른 구간 밖을 어둡게.
 //! 지우기 = Esc · 표의 × · 단추로 끄기. 원본 app.js 에 없는 기능(rtui 데스크톱 전용).
+//! 12-15 사용자 «구간분석도 이런 식으로»: 카드에 «매수 vs 매도 힘» 다섯 줄(force::rows_of -- 화면 봉으로 공격·격전·연료 · 호가 ±1%·방어는 서버가 든 기간만).
 use crate::fp::{Anchor, Clip, Col, Prim, Scene};
 use std::cell::Cell;
 
@@ -213,6 +214,20 @@ impl St {
         };
         let pc = 100.0 / st.op.max(1e-9);
         let ((head, hcol), lines) = judge((st.cl - st.op) * pc, (st.hi - st.lo) * pc, st.buy / st.vol.max(1e-9), oi_s, st.vol / st.n as f64 / st.vbar.max(1e-9), st.half);
+        // «매수 vs 매도 힘»(force.rs 와 같은 다섯 줄) -- 봉 = 화면 봉(λ 는 보이는 봉 전부로)
+        let m1: Vec<crate::force::M1> = (0..sc.candles.len()).map(|i| {
+            let (b, s) = sc.bar_rows[i].values().fold((0.0, 0.0), |a, c| (a.0 + c[0], a.1 + c[1]));
+            (sc.candles[i].time, sc.candles[i].open, sc.candles[i].close, b, s)
+        }).collect();
+        let lv: Vec<Option<f64>> = (0..sc.candles.len()).map(|i| sc.lane.get(i).and_then(|r| r.as_ref()).and_then(|r| r.lvl)).collect();
+        let n = st.n.max(1);
+        let ch: Vec<f64> = (n..lv.len()).filter_map(|i| Some(lv[i]? - lv[i - n]?)).collect();
+        let oi_in = match (st.d_oi, lv.get(i1).copied().flatten()) {
+            (Some(d), Some(last)) if ch.len() >= 3 => { let m = ch.iter().sum::<f64>() / ch.len() as f64; Some((d, last, (ch.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (ch.len() - 1) as f64).sqrt())) }
+            _ => None,
+        };
+        let (bd, def) = crate::force::range_extra(sc.candles[i0].time, sc.candles[i1].time + bar_s);
+        let fw = crate::force::rows_of(crate::force::In { all: &m1, win: &m1[i0..=i1], bd, oi: oi_in, def });
         let note = "이 구간에서 일어난 일 요약 · 다음 방향 예측 아님";
         let txt = |v: &mut Vec<Prim>, x: f64, y: f64, s: String, size: f64, wt: u16, c: Col, anchor: Anchor| v.push(Prim::Text { x, y, s, size, wt, c, a: 1.0, anchor, halo: false, clip: Clip::No });
         let frame = |v: &mut Vec<Prim>, x: f64, y: f64, w: f64, h: f64| {
@@ -240,6 +255,14 @@ impl St {
             for (k, s, c) in lines {
                 body.push((k.to_string(), 10.5, 400, Col::Muted, 9.0));
                 for l in wrap(&s, 11.0, 500) { body.push((l, 11.0, 500, c, 0.0)); }
+            }
+            if let Some(t) = fw.total {
+                let b = (50.0 + 50.0 * t).round();
+                body.push((format!("매수 vs 매도 힘 · 매수 {b:.0} : {:.0} 매도", 100.0 - b), 11.5, 800, crate::force::tone_of(t), 11.0));
+                for (r, c) in fw.rows.iter().enumerate() {
+                    let Some(c) = c else { continue };
+                    for (j, l) in wrap(&format!("{}  {}", crate::force::ROW_NAMES[r], c.long), 11.0, 500).into_iter().enumerate() { body.push((l, 11.0, 500, crate::force::tone_of(c.v), if j == 0 { 2.0 } else { 0.0 })); }
+                }
             }
             body.push((String::new(), 4.0, 400, Col::Muted, 6.0));
             for (k, s, c) in cells.iter() { body.push((format!("{k}  {s}"), 10.5, 500, *c, 0.0)); }

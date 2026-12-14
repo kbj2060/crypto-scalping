@@ -95,6 +95,7 @@ fn release(kind: &str) {
         "TickBars" => crate::tick::release(),
         "SgBook" | "SgTilt" => crate::sg::release(kind),
         "Fp1m" => crate::fp1m::on_get(None, ""),
+        "Force1m" | "ForceBook" | "ForceFight" => crate::force::release(kind),
         "BbmTape" | "BbmHeatF" | "BbmHeatC" => crate::bbm::on_get(kind, None),
         _ => {}
     }

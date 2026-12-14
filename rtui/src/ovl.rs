@@ -1240,7 +1240,7 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
         let read = crate::dirb::read_now(s.sit.as_ref(), asset, now);
         let tex = crate::dirb::tex_of(s.tex.as_ref(), asset, now);
         let g = &sc.g;
-        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) + crate::dirb::tex_h(tex.as_ref()) }]; // fpBoardBox(접힘 = 48)
+        let board = [g.ml + 6.0, g.mt + board_top(), crate::dirb::W, (if crate::dirb::fold() { 48.0 } else { 210.0 + crate::dirb::read_h(read.as_ref()) + crate::dirb::tex_h(tex.as_ref()) }) + crate::force::height().map_or(0.0, |h| h + 8.0)]; // fpBoardBox(접힘 = 48) + 아래 «매수 vs 매도 힘» 판(꼬리표가 피한다)
         let bars = live_bars(c5, &sc.candles, tf_k);
         let lv = levels(map, s.all.as_ref(), s.trend.as_ref(), price, cs, tf_k, asset, &sc.candles);
         let i = In { g, bars: &bars, c5, tf_k, asset, panned, price, dp: sc.dp, trend: s.trend.as_ref(), swing: s.swing.as_ref(), board, cur: Some(shown), lv: &lv, pre };
@@ -1255,8 +1255,10 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("ovl_veto", vt);
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
-    let b = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or(vec![], |(v, _)| crate::dirb::prims(&v));
+    let (b, bh) = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or((vec![], -8.0), |(v, h)| (crate::dirb::prims(&v), h));
     sc.add("board", if crate::quiet() { vec![] } else { b });
+    let fb = crate::force::board(sc.g.ml + 6.0, sc.g.mt + board_top() + bh + 8.0, m).map_or(vec![], |(v, _)| v); // «매수 vs 매도 힘» 판(12-15) -- 지표 방향 판 바로 아래 · 맨 위 층은 lib.rs(force::take)
+    crate::force::stash(if crate::quiet() { vec![] } else { fb });
     sc
 }
 /// 가격 꼬리표 칸(tags -- add 가 센 것) -- 현재가 알약(fp «pill» 묶음)도 겹침 회피한 자리로 옮긴다
