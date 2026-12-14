@@ -1,4 +1,4 @@
-//! 풋프린트 아래 레인(플롯 안 바닥 · 데스크톱 2단 LANE_IN): CVD 캔들(11-23 · 12-09 몸통 꽉 참/테두리 = OI↑/↓) · 거래대금 상위 15% 봉 띠·이름표 · 바닥 거래대금 막대 · 범례. 12-09 전까지는 app.js 11405-11478(색 줄 리본 · 거래대금 선)과 같았다.
+//! 풋프린트 아래 레인(플롯 안 바닥 · 데스크톱 2단 LANE_IN): CVD 캔들(11-23 · 12-09 몸통 꽉 참/테두리 = OI↑/↓) · 거래대금 상위 15% 봉 띠·이름표 · OBV 선(12-14 · 바닥 거래대금 막대 대신) · 범례. 12-09 전까지는 app.js 11405-11478(색 줄 리본 · 거래대금 선)과 같았다.
 //! 12-01 겹친 OI 선(사용자 시안 A · 원본 없음): OI 수준 주황 선(제 축) + 끝 값 «OI ±x.xx%» -- 있으면 거래대금 선은 흐리게.
 //! 캔들 몸통 = 델타 부호 색 · 신규(OI↑)·OI 모름 = 꽉 참 · 정리(OI↓) = 차트 바탕 + 둥근 테두리 -- 사분면 이름은 qname(띠 이름표·툴팁).
 //! DENSE(봉 칸 8px 밑): 델타 몸통 = 색·농도별 한 칠(정리 = 옅게)(cvUnion 8199) -- 여기선 같은 순서의 사각형 목록(겹치는 1px 밑 델타 몸통은 egui 가 겹쳐 칠해 조금 진하다: 1주일 창만).
@@ -6,18 +6,19 @@ use crate::data::{Candle, lv};
 use crate::fp::{Anchor, Clip, Col, Geo, Prim};
 use std::collections::HashMap;
 
-pub struct Row { pub turn: f64, pub delta: f64, pub dhl: Option<[f64; 3]>, /** 11392 oiByTs 에 그 봉이 있으면 ΔOI(없으면 모름) */ pub oi: Option<f64>, /** OI 수준(바이낸스+OKX 코인 수량 -- 겹친 OI 선) */ pub lvl: Option<f64> }
+pub struct Row { pub turn: f64, pub delta: f64, pub dhl: Option<[f64; 3]>, /** 11392 oiByTs 에 그 봉이 있으면 ΔOI(없으면 모름) */ pub oi: Option<f64>, /** OI 수준(바이낸스+OKX 코인 수량 -- 겹친 OI 선) */ pub lvl: Option<f64>, /** OBV(보이는 첫 봉 = 0 · 종가 오르면 +거래량 · 내리면 −) */ pub obv: f64 }
 
 /// laneBarsOf 11134-11147 + supplyFlowOfBar 6852 (더하는 순서까지 같게 -- 델타 = 고래 + 중형 + 리테일)
 /// by_t = fpBars 시각 → (칸, 봉 안 델타) -- 부르는 쪽이 같은 시각이면 먼저 온 것으로 만든다(11136)
 pub fn rows(by_t: &HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)>, oi: &HashMap<i64, [f64; 2]>, candles: &[Candle]) -> Vec<Option<Row>> {
-    candles.iter().map(|c| by_t.get(&c.time).map(|&(levels, dhl)| {
+    let (mut obv, mut pc) = (0.0, f64::NAN);
+    candles.iter().map(|c| { if c.close > pc { obv += c.volume } else if c.close < pc { obv -= c.volume } pc = c.close; (c, obv) }).collect::<Vec<_>>().into_iter().map(|(c, obv)| by_t.get(&c.time).map(|&(levels, dhl)| {
         let (mut buy, mut sell, mut wb, mut ws, mut rb, mut rs, mut turn) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         for l in levels { buy += lv(l, 1); sell += lv(l, 2); wb += lv(l, 3); ws += lv(l, 4); rb += lv(l, 5); rs += lv(l, 6); }
         for l in levels { turn += lv(l, 0) * (lv(l, 1) + lv(l, 2)); }
         let (whale, retail, mid) = (wb - ws, rb - rs, (buy - wb - rb) - (sell - ws - rs));
         let o = oi.get(&c.time);
-        Row { turn, delta: whale + mid + retail, dhl, oi: o.map(|v| v[0]), lvl: o.map(|v| v[1]).filter(|v| v.is_finite()) }
+        Row { turn, delta: whale + mid + retail, dhl, oi: o.map(|v| v[0]), lvl: o.map(|v| v[1]).filter(|v| v.is_finite()), obv }
     })).collect()
 }
 
@@ -76,14 +77,6 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure:
     let y0 = band_top + 4.0;
     let lh = bot - y0;
     let bwid = (g.slot * 0.62).min(g.slot - 2.0).max(1.0);
-    // 거래대금 = 바닥 옅은 막대(제 축 · 바닥 0 · 높이 26 상한) -- 캔들 뒤
-    let u_max = rows.iter().flatten().fold(1e-9f64, |m, r| m.max(r.turn));
-    let th = 26f64.min(lh * 0.3);
-    for (i, r) in rows.iter().enumerate() {
-        let Some(r) = r else { continue };
-        let h = (r.turn / u_max * th).max(1.0);
-        fg.push(rect(cx(i) - (g.slot * 0.32).max(0.5), y0 + lh - h, (g.slot * 0.64).max(1.0), h, Col::Turnover, 0.22, 0.0));
-    }
     let mut cum = 0.0;
     let dh: Vec<Option<[f64; 4]>> = rows.iter().map(|r| r.as_ref().map(|r| { // [시가, 종가, 최저, 최고]
         let (c, o) = (r.dhl.map_or(r.delta, |d| d[2]), cum);
@@ -108,6 +101,8 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure:
         } else { fg.push(rect(x - bwid / 2.0, yb, bwid, hb, col, 0.85, 1.5)); }
     }
     fg.extend(union(un, l));
+    // 12-14 사용자 «거래량 대신 OBV» 시안 A: 바닥 거래대금 막대를 빼고 OBV 선(레인 전체 높이 · 제 축)
+    let obv_tag = obv_line(g, rows, &cx, (y0, lh), &mut fg, &mut svg);
     let oi_tag = oi_line(g, rows, &cx, y0, lh, &mut fg, &mut svg);
     let (zr, s0) = zz;
     let zz = crate::zz::cur();
@@ -134,8 +129,8 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure:
     let (lx, ly) = (g.ml + 4.0, top + 9.0);
     let t1: &str = &match zz { Some([p, k, h]) => format!("▮ 지그재그 (가격 {p}%·ATR · 레인 = 지난 하루 봉 평균 변동 ×{k} · {h}봉 평균 · 곡선 · 점선 = 미확정)"), None if g.cw < 560.0 => "▮ CVD 캔들".into(), None => "▮ CVD 캔들 (창 시작부터 누적 · 꽉 참 = OI↑ 신규 · 테두리 = OI↓ 정리 · 띠 = 거래대금 상위 15% 봉)".into() }; // 좁은 플롯(휴대폰 세로)은 풀이를 뺀다
     svg.push(Prim::Text { x: lx, y: ly, s: t1.into(), size: 10.0, wt: 400, c: Col::Muted, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
-    svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400), y: ly, s: " ▮ 거래대금".into(), size: 10.0, wt: 400, c: Col::Turnover, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
-    if !oi_tag.is_empty() { svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400) + measure(" ▮ 거래대금", 10.0, 400), y: ly, s: oi_tag.into(), size: 10.0, wt: 700, c: Col::Amber, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
+    svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400), y: ly, s: obv_tag.into(), size: 10.0, wt: 400, c: Col::Turnover, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No });
+    if !oi_tag.is_empty() { svg.push(Prim::Text { x: lx + measure(t1, 10.0, 400) + measure(obv_tag, 10.0, 400), y: ly, s: oi_tag.into(), size: 10.0, wt: 700, c: Col::Amber, a: 1.0, anchor: Anchor::Start, halo: false, clip: Clip::No }); }
     (fg, svg)
 }
 
@@ -165,6 +160,24 @@ fn oi_line(g: &Geo, rows: &[Option<Row>], cx: &dyn Fn(usize) -> f64, y0: f64, lh
     " ─ OI 수준(제 축 · 끝 = 창 시작 대비)"
 }
 
+/// OBV 선(거래대금 색 · 제 축 = 보이는 최저~최고 · 0 수준 점선 · 끝 값 = 창 시작부터 순거래량) -- 범례 글
+fn obv_line(g: &Geo, rows: &[Option<Row>], cx: &dyn Fn(usize) -> f64, (y0, lh): (f64, f64), fg: &mut Vec<Prim>, svg: &mut Vec<Prim>) -> &'static str {
+    let v: Vec<Option<f64>> = rows.iter().map(|r| r.as_ref().map(|r| r.obv)).collect();
+    let (lo, hi) = v.iter().flatten().fold((0f64, 0f64), |m, v| (m.0.min(*v), m.1.max(*v))); // 0 을 늘 넣는다(창 시작 수준)
+    let sp = (hi - lo).max(1e-9);
+    let y = |x: f64| y0 + 2.0 + (hi - x) / sp * (lh - 4.0);
+    fg.push(Prim::Rect { x: g.ml, y: y(0.0) - 0.5, w: g.cw, h: 1.0, c: Col::Turnover, a: 0.35, rx: 0.0, clip: Clip::Lane });
+    for pts in runs(v.iter().enumerate().map(|(i, x)| x.map(|x| [cx(i), y(x)]))) {
+        if pts.len() > 1 { fg.push(Prim::Line { pts, c: Col::Turnover, a: 0.95, lw: 1.8, dash: None, clip: Clip::Lane }); }
+    }
+    if let Some(x) = v.iter().rev().find_map(|x| *x) {
+        let yy = y(x);
+        let s = format!("OBV {}{}", if x >= 0.0 { "+" } else { "−" }, crate::fp::tnum(&if x.abs() >= 1000.0 { format!("{:.1}k", x.abs() / 1000.0) } else { format!("{:.0}", x.abs()) }));
+        svg.push(Prim::Text { x: g.ml + g.cw - 4.0, y: if yy < y0 + 14.0 { yy + 13.0 } else { yy - 5.0 }, s, size: 11.0, wt: 700, c: Col::Turnover, a: 1.0, anchor: Anchor::End, halo: true, clip: Clip::No });
+    }
+    " ─ OBV(창 시작부터 · 종가↑ +거래량 · ↓ −)"
+}
+
 /// 둥근 사각형 테두리 길(캔버스 roundRect 와 같은 모양 · 모서리 4 마디) -- 닫힌 선
 fn round_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
     let mut v = vec![];
@@ -185,7 +198,7 @@ mod t {
         let g = Geo { w: 400.0, h: 300.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 400.0, ch: 300.0, plot_bottom: 300.0, quad_y: 100.0, lane_top: 92.0, y_min: 0.0, y_max: 1.0, y_span: 1.0,
             slot: 20.0, x0b: 0.0, bw: 14.0, row_size: 1.0, off: 0.0, row_px: 3.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 400.0 };
         // 거래대금 1..20 · 짝수 봉 = OI↓(정리) · 큰 셋 = 17·18·19 번(붙어 있어 이름표는 하나만 들어갈 폭)
-        let rows: Vec<Option<Row>> = (0..20).map(|i| Some(Row { turn: (i + 1) as f64, delta: if i % 3 == 0 { -1.0 } else { 1.0 }, dhl: None, oi: Some(if i % 2 == 0 { -1.0 } else { 1.0 }), lvl: None })).collect();
+        let rows: Vec<Option<Row>> = (0..20).map(|i| Some(Row { turn: (i + 1) as f64, delta: if i % 3 == 0 { -1.0 } else { 1.0 }, dhl: None, oi: Some(if i % 2 == 0 { -1.0 } else { 1.0 }), lvl: None, obv: 0.0 })).collect();
         let m = |s: &str, size: f64, _: u16| s.chars().count() as f64 * size * 0.6;
         let (fg, svg) = draw(&g, &rows, (&[], 0), &m);
         let bands = fg.iter().filter(|p| matches!(p, Prim::Rect { a, .. } if *a == 0.08)).count();
@@ -201,7 +214,7 @@ mod t {
     fn oi_line_breaks_and_tags() {
         let g = Geo { w: 400.0, h: 300.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 400.0, ch: 200.0, plot_bottom: 300.0, quad_y: 200.0, lane_top: 200.0, y_min: 0.0, y_max: 1.0, y_span: 1.0,
             slot: 10.0, x0b: 0.0, bw: 6.0, row_size: 1.0, off: 0.0, row_px: 3.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 400.0 };
-        let r = |lvl: Option<f64>| Some(Row { turn: 1.0, delta: 1.0, dhl: None, oi: Some(0.0), lvl });
+        let r = |lvl: Option<f64>| Some(Row { turn: 1.0, delta: 1.0, dhl: None, oi: Some(0.0), lvl, obv: 0.0 });
         let cx = |i: usize| i as f64 * 10.0;
         let (mut fg, mut svg) = (vec![], vec![]);
         let tag = oi_line(&g, &[r(Some(100.0)), r(Some(101.0)), r(None), r(Some(102.0))], &cx, 0.0, 100.0, &mut fg, &mut svg);
@@ -211,5 +224,22 @@ mod t {
         let (mut fg, mut svg) = (vec![], vec![]);
         assert_eq!(oi_line(&g, &[r(None), r(None)], &cx, 0.0, 100.0, &mut fg, &mut svg), "");
         assert!(fg.is_empty() && svg.is_empty());
+    }
+
+    /// OBV: 종가 오르면 +거래량 · 내리면 − · 같으면 그대로 · 보이는 첫 봉 = 0 · 끝 값 글
+    #[test]
+    fn obv_accumulates_and_tags() {
+        let c = |t: i64, close: f64, volume: f64| Candle { time: t, close, volume, ..Default::default() };
+        let cs = [c(1, 10.0, 5.0), c(2, 11.0, 3.0), c(3, 11.0, 7.0), c(4, 9.0, 2000.0)];
+        let lv: Vec<Vec<f64>> = vec![];
+        let by_t: HashMap<i64, (&Vec<Vec<f64>>, Option<[f64; 3]>)> = cs.iter().map(|c| (c.time, (&lv, None))).collect();
+        let obv: Vec<f64> = rows(&by_t, &HashMap::new(), &cs).into_iter().map(|r| r.unwrap().obv).collect();
+        assert_eq!(obv, vec![0.0, 3.0, 3.0, -1997.0]);
+        let g = Geo { w: 400.0, h: 300.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 400.0, ch: 200.0, plot_bottom: 300.0, quad_y: 200.0, lane_top: 200.0, y_min: 0.0, y_max: 1.0, y_span: 1.0,
+            slot: 10.0, x0b: 0.0, bw: 6.0, row_size: 1.0, off: 0.0, row_px: 3.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 400.0 };
+        let rs: Vec<Option<Row>> = obv.iter().map(|&obv| Some(Row { turn: 1.0, delta: 1.0, dhl: None, oi: None, lvl: None, obv })).collect();
+        let (mut fg, mut svg) = (vec![], vec![]);
+        assert!(!obv_line(&g, &rs, &|i| i as f64 * 10.0, (0.0, 100.0), &mut fg, &mut svg).is_empty());
+        assert!(matches!(&svg[0], Prim::Text { s, .. } if *s == format!("OBV −{}", crate::fp::tnum("2.0k"))), "{svg:?}");
     }
 }
