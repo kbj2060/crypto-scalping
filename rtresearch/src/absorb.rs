@@ -4,117 +4,15 @@
 //! 정의 원문 = scripts/research_eth_absorption_line_20260929.py(테이프 부분만 · 호가·빙산 B 뺌).
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use rtcollect::fight::{build, layer, roll, Ev, Rows, H5, HOLD};
 
-const W: usize = 60;
-const HOLD: usize = 20;
-const HITS: usize = 5;
-const H5: usize = 300;
-const GAP: i64 = 15;
-const OFFS: [f64; 4] = [2.0, 5.0, 10.0, 20.0];
 const LAKE: &str = "/home/kbj20/crypto-scalping/data/lake/binance/tape";
 const SYMS: [(&str, &str); 5] = [("ETH", "ethusdt"), ("BTC", "btcusdt"), ("SOXL", "soxlusdt"), ("QQQ", "qqqusdt"), ("SPY", "spyusdt")];
-
-/// 초 행: (ts_sec, price_bin, buy, sell) -- ts 오름차순.
-type Rows = Vec<(i64, i64, f64, f64)>;
-
-#[derive(Clone, Debug)]
-struct Ev { t: i64, h: i64, ask: bool, v: f64, vol: f64, brk: [bool; 4], ttb: i64 }
 
 fn load(lake: &str, coin: &str) -> Rows {
     let c = duckdb::Connection::open_in_memory().unwrap();
     let mut st = c.prepare(&format!("select ts_sec, price_bin, buy_qty, sell_qty from read_parquet('{lake}/coin={coin}/date=*/part.parquet') where buy_qty+sell_qty>0 order by 1, 2")).unwrap();
     st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(|r| r.unwrap()).collect()
-}
-
-/// 미닫이 최댓값(창 길이 w, 뒤쪽 = 지난 w 초 · 앞쪽 = 다음 w 초 [i+1, i+w]). NaN = 체결 없음.
-fn roll(x: &[f64], w: usize, max: bool, fwd: bool) -> Vec<f64> {
-    let n = x.len();
-    let mut out = vec![f64::NAN; n];
-    let mut dq: std::collections::VecDeque<usize> = Default::default();
-    let better = |a: f64, b: f64| if max { a >= b } else { a <= b };
-    let order: Box<dyn Iterator<Item = usize>> = if fwd { Box::new((0..n).rev()) } else { Box::new(0..n) };
-    for i in order {
-        // 앞쪽: i 의 답 = [i+1, i+w] 이므로 i 를 넣기 전에 낸다
-        if fwd {
-            while dq.front().is_some_and(|&j| j > i + w) { dq.pop_front(); }
-            out[i] = dq.front().map_or(f64::NAN, |&j| x[j]);
-        }
-        if !x[i].is_nan() {
-            while dq.back().is_some_and(|&j| better(x[i], x[j])) { dq.pop_back(); }
-            dq.push_back(i);
-        }
-        if !fwd {
-            while dq.front().is_some_and(|&j| j + w <= i) { dq.pop_front(); }
-            out[i] = dq.front().map_or(f64::NAN, |&j| x[j]);
-        }
-    }
-    out
-}
-
-/// 사건 후보(«버팀» 초 전부, 쪽별) -- 초 t 가 끝난 뒤 아는 것만 · 라벨 t+1..t+300(fwd = 0 이면 라벨 없이 끝 초까지 = 실시간).
-fn build(rows: &Rows, bucket: f64, fwd: usize) -> Vec<Ev> {
-    if rows.is_empty() { return vec![]; }
-    let (t0, t1) = (rows[0].0, rows[rows.len() - 1].0);
-    let n = (t1 - t0 + 1) as usize;
-    let (mut start, mut end) = (vec![0usize; n], vec![0usize; n]);
-    let (mut hi, mut lo, mut cs, mut cw) = (vec![f64::NAN; n], vec![f64::NAN; n], vec![0.0; n], vec![0.0; n]);
-    let mut k = 0;
-    for i in 0..n {
-        start[i] = k;
-        while k < rows.len() && rows[k].0 == t0 + i as i64 {
-            let (b, q) = (rows[k].1 as f64, rows[k].2 + rows[k].3);
-            hi[i] = if hi[i].is_nan() { b } else { hi[i].max(b) };
-            lo[i] = if lo[i].is_nan() { b } else { lo[i].min(b) };
-            cs[i] += b * q;
-            cw[i] += q;
-            k += 1;
-        }
-        end[i] = k;
-    }
-    // 빈 구간: 연속 체결 초 간격 > 15 의 안쪽 초 → 누적합
-    let mut inside = vec![0u32; n + 1];
-    let mut last: Option<usize> = None;
-    for i in 0..n {
-        if end[i] > start[i] {
-            if let Some(p) = last { if (i - p) as i64 > GAP { for j in p + 1..i { inside[j + 1] = 1; } } }
-            last = Some(i);
-        }
-    }
-    for i in 0..n { inside[i + 1] += inside[i]; }
-    let (rhi, rlo) = (roll(&hi, W, true, false), roll(&lo, W, false, false));
-    let (vhi, vlo) = (roll(&hi, H5, true, false), roll(&lo, H5, false, false));
-    let mut out = vec![];
-    for i in W + 1..n.saturating_sub(fwd + 1).max(if fwd == 0 { n } else { 0 }) {
-        if cw[i] <= 0.0 || inside[i + fwd + 1] - inside[i - W] > 0 { continue; }
-        let cpx = cs[i] / cw[i];
-        let (s, e) = (start[i + 1 - W], end[i]);
-        let vol = (vhi[i] - vlo[i]) / cpx * 1e4;
-        for ask in [true, false] {
-            let h = if ask { rhi[i] } else { rlo[i] };
-            if if ask { cpx < h - 2.0 } else { cpx > h + 2.0 } { continue; }
-            let hb = h as i64;
-            let first = rows[s..e].iter().find(|r| r.1 == hb).unwrap().0;
-            if t0 + i as i64 - first < HOLD as i64 { continue; }
-            let zone = |r: &(i64, i64, f64, f64)| if ask { r.1 >= hb - 1 } else { r.1 <= hb + 1 };
-            let q = |r: &(i64, i64, f64, f64)| if ask { r.2 } else { r.3 };
-            let mut secs: Vec<i64> = rows[s..e].iter().filter(|r| zone(r) && q(r) > 0.0).map(|r| r.0).collect();
-            secs.dedup();
-            if secs.len() < HITS { continue; }
-            let v: f64 = rows[s..e].iter().filter(|r| zone(r)).map(q).sum();
-            let mut brk = [false; 4];
-            let mut ttb = -1;
-            for (o, off) in OFFS.iter().enumerate().take(if fwd == 0 { 0 } else { 4 }) {
-                // 위: 칸 하단 ≥ 라인 상단 × (1+off) · 아래: 칸 상단 ≤ 라인 하단 × (1−off)
-                let hit = |j: usize| if ask { hi[j] * bucket >= (h + 1.0) * bucket * (1.0 + off / 1e4) } else { (lo[j] + 1.0) * bucket <= h * bucket * (1.0 - off / 1e4) };
-                if let Some(j) = (i + 1..=i + H5).find(|&j| !hi[j].is_nan() && hit(j)) {
-                    brk[o] = true;
-                    if o == 0 { ttb = (j - i) as i64; }
-                } else { break; } // 더 먼 손절은 더 안 걸린다
-            }
-            out.push(Ev { t: t0 + i as i64, h: hb, ask, v, vol, brk, ttb });
-        }
-    }
-    out
 }
 
 fn q(v: &mut [f64], p: f64) -> f64 {
@@ -136,7 +34,6 @@ fn dedup(ev: Vec<&Ev>) -> Vec<Ev> {
 
 struct Sym { name: &'static str, a: Vec<Ev>, c: Vec<Ev>, base: Vec<Ev>, cut: [f64; 4], mid_day: i64, ncal: usize, ntest: usize, q90: [f64; 2], q50: [f64; 2] }
 
-fn layer(cut: &[f64; 4], vol: f64) -> usize { cut.iter().filter(|&&c| vol > c).count() }
 
 fn prep(name: &'static str, rows: &Rows, bucket: f64) -> Option<Sym> {
     let ev = build(rows, bucket, H5);
@@ -308,9 +205,16 @@ fn now(lake: &str, coin: &str, csv: &str) {
     println!("{{\"t\":{end},\"layer\":{},\"vol_bp\":{vol:.1},\"hit\":[{}],\"n\":{},\"spots\":[{}]}}", k + 1, hit.join(","), base.len(), spots.join(","));
 }
 
-/// 공격 뒤 방어(10-07 «지정가 = 방어 · 시장가 = 공격» 정의 재구성 -- 원 스크립트 분실): 1초 순공격 |매수−매도| ≥ 직전 2주 99.5분위 = 큰 공격,
-/// 공격받은 쪽 ±10bp 지정가 순변화(t+1 → t+11 잔량 변화 + 그 사이 그쪽이 체결로 먹힌 양) < 0 = 물러남 · ≥ 0 = 보강 · 10초 뒤 공격 방향 mid 변화(bp).
-/// 띠 = t+1 의 mid 에 고정한 가격 칸(mid 따라 옮기면 이긴 공격 쪽 띠가 더 깊은 잔량으로 들어가 «보강»처럼 보인다 -- 12-15 하루 대조에서 부호 뒤집힘 확인).
+/// 큰 공격 문턱 = 지난 2주(12-01~) 1초 |매수 − 매도| 99.5분위
+fn burst_thr(coin: &str) -> f64 {
+    let c = duckdb::Connection::open_in_memory().unwrap();
+    let mut st = c.prepare(&format!("select abs(sum(buy_qty)-sum(sell_qty)) from read_parquet('{LAKE}/coin={coin}/date=*/part.parquet') where ts_sec >= 1796083200 group by ts_sec")).unwrap();
+    let mut nets: Vec<f64> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    q(&mut nets, 0.995)
+}
+
+/// 공격 뒤 방어(10-07 «지정가 = 방어 · 시장가 = 공격» 정의 재구성 -- 원 스크립트 분실 · 계산 = rtcollect::fight::Def):
+/// 테이프(CSV 또는 lake 하루 parquet) + 그 시간 depthdiff 파일들 → 큰 공격마다 물러남·보강 · 10초 공격 방향 mid 변화.
 fn defense(csv: &str, files: &[String]) {
     let rows: Rows = if csv.ends_with(".parquet") { // 대조용: lake 하루 parquet
         let c = duckdb::Connection::open_in_memory().unwrap();
@@ -319,49 +223,46 @@ fn defense(csv: &str, files: &[String]) {
     } else { std::fs::read_to_string(csv).unwrap().lines().map(|l| { let f: Vec<&str> = l.split(',').collect(); (f[0].parse().unwrap(), f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap()) }).collect() };
     let mut tape: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
     for r in &rows { let e = tape.entry(r.0).or_default(); e.0 += r.2; e.1 += r.3; }
-    let c = duckdb::Connection::open_in_memory().unwrap();
-    let mut st = c.prepare(&format!("select abs(sum(buy_qty)-sum(sell_qty)) from read_parquet('{LAKE}/coin=ETH/date=*/part.parquet') where ts_sec >= 1796083200 group by ts_sec")).unwrap();
-    let mut nets: Vec<f64> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
-    let thr = q(&mut nets, 0.995);
+    let thr = burst_thr("ETH");
     let (tick, _, ks, idx_max) = rtcollect::ob5m::coin("ETHUSDT").unwrap();
-    // 초 → (mid 칸, 첫 칸, ±30bp 안 칸별 매도 잔량, 매수 잔량) = 그 초 시작 북
-    let mut book: BTreeMap<i64, (f64, i64, Vec<f32>, Vec<f32>)> = BTreeMap::new();
+    let mut d = rtcollect::fight::Def::default();
+    let mut out = vec![];
+    let fills = |k: i64| tape.get(&k).copied().unwrap_or_default();
     for f in files {
         let mut lines = std::io::BufRead::split(std::io::BufReader::new(flate2::read::GzDecoder::new(std::fs::File::open(f).unwrap())), b'\n').map_while(Result::ok);
         rtcollect::ob5m::replay(&mut lines, tick, ks, idx_max, &mut |t, b, a, bb, ba| {
-            let mid = (bb + ba) as f64 / 2.0;
-            let w = (mid * 3e-3) as i64;
-            let (lo, hi) = ((mid as i64 - w).max(0), (mid as i64 + w).min(a.len() as i64 - 1));
-            let sl = |x: &[f64]| x[lo as usize..=hi as usize].iter().map(|&v| v as f32).collect::<Vec<f32>>();
-            book.insert(t.div_euclid(1000), (mid, lo, sl(a), sl(b)));
+            d.snap(t, b, a, bb, ba);
+            let s = t.div_euclid(1000) - 11;
+            if let Some(x) = tape.get(&s) { if let Some(r) = d.eval(s, x.0 - x.1, thr, &fills) { out.push(r); } }
         }, &mut |_| {});
     }
-    let mut out = vec![];
     let (mut nr, mut mv) = ([0usize; 2], [0.0f64; 2]);
-    for (&s, &(buy, sell)) in &tape {
-        let net = buy - sell;
-        if net.abs() < thr { continue; }
-        let (Some(b1), Some(b11)) = (book.get(&(s + 1)), book.get(&(s + 11))) else { continue };
-        let ask = net > 0.0;
-        let fills: f64 = (s + 1..=s + 10).filter_map(|k| tape.get(&k)).map(|x| if ask { x.0 } else { x.1 }).sum();
-        // 고정 띠: 매도 = [mid1, mid1·(1+10bp)] · 매수 = [mid1·(1−10bp), mid1]
-        let (m1, w) = (b1.0 as i64, (b1.0 * 1e-3) as i64);
-        let (x0, x1) = if ask { (m1, m1 + w) } else { (m1 - w, m1) };
-        let dep = |b: &(f64, i64, Vec<f32>, Vec<f32>)| { let v = if ask { &b.2 } else { &b.3 }; (x0..=x1).filter_map(|x| v.get((x - b.1) as usize)).map(|&q| q as f64).sum::<f64>() };
-        let dnet = dep(b11) - dep(b1) + fills;
-        let retreat = dnet < 0.0;
-        let m = net.signum() * (b11.0 / b1.0 - 1.0) * 1e4;
-        nr[retreat as usize] += 1;
-        mv[retreat as usize] += m;
-        out.push(format!("{{\"t\":{s},\"buy\":{},\"retreat\":{retreat},\"move_bp\":{m:.2}}}", net > 0.0));
+    for r in &out { nr[r.2 as usize] += 1; mv[r.2 as usize] += r.3; }
+    eprintln!("문턱 {thr:.1} · 큰 공격 {} · 보강 {} (10초 {:+.2}bp) · 물러남 {} (10초 {:+.2}bp)", out.len(), nr[0], mv[0] / nr[0].max(1) as f64, nr[1], mv[1] / nr[1].max(1) as f64);
+    let js: Vec<String> = out.iter().map(|r| format!("{{\"t\":{},\"buy\":{},\"retreat\":{},\"move_bp\":{:.2}}}", r.0, r.1, r.2, r.3)).collect();
+    println!("{{\"thr\":{thr:.1},\"bursts\":[{}]}}", js.join(","));
+}
+
+/// 화면 표(rtserve/src/fight_hits.json): 종목마다 칸 · 변동성 5분위 문턱 · 층별 손절 거리 2·5·10·20bp 5분 걸림률(시험 구간 버팀 전체) · 큰 공격 문턱
+fn hits(out: &str) {
+    let mut js = vec![];
+    for (coin, sym) in SYMS {
+        let bucket = rtcollect::tape::bucket(sym);
+        let Some(s) = prep(coin, &load(LAKE, coin), bucket) else { continue };
+        let hit: Vec<String> = (0..5).map(|k| {
+            let b: Vec<&Ev> = s.base.iter().filter(|e| layer(&s.cut, e.vol) == k).collect();
+            format!("[{}]", (0..4).map(|o| format!("{:.3}", rate(&b, o))).collect::<Vec<_>>().join(","))
+        }).collect();
+        js.push(format!("\"{}\":{{\"bucket\":{bucket},\"cut\":[{}],\"hit\":[{}],\"thr\":{:.1}}}", coin.to_lowercase(), s.cut.map(|c| format!("{c:.2}")).join(","), hit.join(","), burst_thr(coin)));
     }
-    eprintln!("문턱 {thr:.1} ETH/초 · 큰 공격 {} · 보강 {} (10초 {:+.2}bp) · 물러남 {} (10초 {:+.2}bp)", nr[0] + nr[1], nr[0], mv[0] / nr[0].max(1) as f64, nr[1], mv[1] / nr[1].max(1) as f64);
-    println!("{{\"thr\":{thr:.1},\"bursts\":[{}]}}", out.join(","));
+    std::fs::write(out, format!("{{{}}}\n", js.join(","))).unwrap();
+    println!("{out}");
 }
 
 pub fn run(a: &[String]) {
     match a.first().map(String::as_str) {
         Some("defense") => defense(&a[1], &a[2..]),
+        Some("hits") => hits(&a[1]),
         Some("now") => now(LAKE, &a[1], &a[2]),
         Some("ana") => ana(a.get(1).map_or(LAKE, String::as_str)),
         _ => selftest(),

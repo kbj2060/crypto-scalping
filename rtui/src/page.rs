@@ -526,6 +526,12 @@ impl Page {
                             if ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q)) { crate::shield(ui.ctx()); ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. }))); }
                         }
                         crate::dirb::fold_clear();
+                        if let Some(b) = crate::force::fold_btn() { // 12-15 «매수 vs 매도 힘» 판 접기(같은 틀)
+                            let r = Rect::from_min_size(ch.origin + vec2(b[0] as f32, b[1] as f32), vec2(b[2] as f32, b[3] as f32));
+                            if press(ui, r).is_some() { crate::force::fold_flip(); ch.feed.dirty = true; }
+                            if ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| r.contains(q)) { crate::shield(ui.ctx()); ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. }))); }
+                        }
+                        crate::force::fold_clear();
                         sc = ch.ui(ui, now);
                         crate::ordui::paint(ui, ch.origin, ch.geo, l.fpw.map_or(l.chart[2], |f| f[0]) as f32, Rect::from_min_max(pos2(0.0, if narrow || wide { 0.0 } else { APP_H as f32 }), pos2(fx.cut, sr.max.y)), now);
                     }

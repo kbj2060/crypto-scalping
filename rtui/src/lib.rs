@@ -18,6 +18,7 @@ pub mod feed;
 pub mod fp;
 pub mod fpd;
 pub mod fp1m;
+pub mod force;
 pub mod head;
 pub mod help;
 pub mod ice;
@@ -470,6 +471,7 @@ impl Chart {
         let sc = ovl::add_notes(sc); // 가격 꼬리표 칸(지지·저항·고통·추세 전환 · 선 이름 색 눈금·위 범례 · 현재가 알약 겹침 회피)
         let mut sc = sc;
         if brk::shown() && m1.is_none() && !self.cfg.phone { brk::add(&mut sc, &full, &c5, k, self.feed.fpl_maps[0].as_ref(), &measure); } // 12-11 층 계단(카드 머리 단추 · 데스크톱 · 1m 칸 보기엔 없음)
+        sc.add("force", force::take()); // 12-15 «매수 vs 매도 힘» 판 = 꼬리표·층 계단 알약 위(불투명 판 -- 뒤 알약은 가린다)
         sc.hide_in_lane(&["ovl_pills", "ovl_veto", "obfvg", "dirmk", "notes"]); // 12-03 펜 메모: 레인(CVD 판) 안으로 내려온 겹침 칩·꼬리표는 안 그린다
         if !self.cfg.phone { // (휴대폰 앱: 높이 15 단추는 손가락에 작다 -- 앱 도구 줄의 기간 칩이 대신한다) 청산 기간 단추(원본 HTML 층 = svg 위 · liqcol::win_btns) -- 누르면 막대 기간만 바꾼다(지도 1·7·30일은 이미 받는다)
             let (bv, hits) = liqcol::win_btns(&sc.g, &measure);
@@ -673,6 +675,7 @@ pub fn route(c: &mut Chart, kind: &str, body: Option<&str>, now: f64) {
         "News" | "NewsMc" | "NewsGex" | "NewsCal" => { crate::news::on_get(kind, body); c.feed.dirty = true; }
         "Ob5m" => { crate::ob5m::on_get(body, &c.feed.asset.clone()); c.feed.dirty = true; }
         "Fp1m" => { crate::fp1m::on_get(body, &c.feed.asset.clone()); c.feed.dirty = true; }
+        "Force1m" | "ForceBook" | "ForceFight" => { crate::force::on_get(kind, body); c.feed.dirty = true; }
         "FpdPp" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body, &api, &mut c.feed.out); c.feed.dirty = true; }
         "FpdDays" | "FpdCells" | "FpdHeat" | "FpdX" => { let api = c.feed.urls.api.clone(); crate::fpd::on_get(kind, body, &api, &mut c.feed.out); c.feed.dirty = true; }
         "BbmTape" | "BbmHeatF" | "BbmHeatC" => { crate::bbm::on_get(kind, body); c.feed.dirty = true; }

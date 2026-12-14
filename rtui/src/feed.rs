@@ -30,6 +30,7 @@ pub enum Kind { Footprint, History, Week, LiqSig, Liq, LiqTail, /** 5529 /api/oi
     /** 일봉 오른쪽 벽 «청산 대기»(fpd.rs): /api/position-profile */ FpdPp,
     /** 호가 띠 «지금» 저울(book.rs · 2026-11-29): /api/tilt */ Tilt, /** 연구 S 등급 칩(sg.rs · 12-14): /api/bookdepth · /api/tilt?asset=btc */ SgBook, SgTilt,
     /** 1분봉 풋프린트(fp1m.rs): /api/footprint?tf=1m */ Fp1m,
+    /** «매수 vs 매도 힘» 판(force.rs · 12-15): 1분 풋프린트 · 호가 깊이 */ Force1m, ForceBook, ForceFight,
     /** 5분 호가 요약 덧그림(ob5m.rs): /api/ob5m */ Ob5m,
     /** 차트 겹침(ovl.rs): /api/trend · /api/swing-lines · /api/situation · /api/trend-tex(하락의 결) */ OvlTrend, OvlSwing, OvlSit, OvlTex,
     /** 체결 버블(bbm.rs): /api/bubble-tape · /api/flow/heatmap 1초판·2초판 */ BbmTape, BbmHeatF, BbmHeatC,
@@ -269,6 +270,7 @@ impl Feed {
         self.maybe_fpl(now);
         crate::book::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out);
         crate::sg::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); // 연구 S 등급 칩(12-14)
+        crate::force::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out, self.oi.as_deref()); // «매수 vs 매도 힘» 판(12-15)
         crate::ovl::tick(now, hidden, &self.asset, &self.urls.api, &mut self.out); // 차트 겹침(SMA50·스윙·지표 방향 판)
         crate::ob5m::tick(now, &self.asset, &self.urls.api, &mut self.out); // 11832 refreshOb5m(호가벽 점선 · ▲▼◆)
     }

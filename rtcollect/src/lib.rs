@@ -39,6 +39,7 @@ pub mod rest;
 pub mod rest_venue;
 pub mod soxl_weekend;
 pub mod store;
+pub mod fight;
 pub mod tape;
 pub mod xyz;
 
