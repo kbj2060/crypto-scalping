@@ -308,8 +308,60 @@ fn now(lake: &str, coin: &str, csv: &str) {
     println!("{{\"t\":{end},\"layer\":{},\"vol_bp\":{vol:.1},\"hit\":[{}],\"n\":{},\"spots\":[{}]}}", k + 1, hit.join(","), base.len(), spots.join(","));
 }
 
+/// 공격 뒤 방어(10-07 «지정가 = 방어 · 시장가 = 공격» 정의 재구성 -- 원 스크립트 분실): 1초 순공격 |매수−매도| ≥ 직전 2주 99.5분위 = 큰 공격,
+/// 공격받은 쪽 ±10bp 지정가 순변화(t+1 → t+11 잔량 변화 + 그 사이 그쪽이 체결로 먹힌 양) < 0 = 물러남 · ≥ 0 = 보강 · 10초 뒤 공격 방향 mid 변화(bp).
+/// 띠 = t+1 의 mid 에 고정한 가격 칸(mid 따라 옮기면 이긴 공격 쪽 띠가 더 깊은 잔량으로 들어가 «보강»처럼 보인다 -- 12-15 하루 대조에서 부호 뒤집힘 확인).
+fn defense(csv: &str, files: &[String]) {
+    let rows: Rows = if csv.ends_with(".parquet") { // 대조용: lake 하루 parquet
+        let c = duckdb::Connection::open_in_memory().unwrap();
+        let mut st = c.prepare(&format!("select ts_sec, price_bin, buy_qty, sell_qty from read_parquet('{csv}') order by 1")).unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(|r| r.unwrap()).collect()
+    } else { std::fs::read_to_string(csv).unwrap().lines().map(|l| { let f: Vec<&str> = l.split(',').collect(); (f[0].parse().unwrap(), f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap()) }).collect() };
+    let mut tape: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for r in &rows { let e = tape.entry(r.0).or_default(); e.0 += r.2; e.1 += r.3; }
+    let c = duckdb::Connection::open_in_memory().unwrap();
+    let mut st = c.prepare(&format!("select abs(sum(buy_qty)-sum(sell_qty)) from read_parquet('{LAKE}/coin=ETH/date=*/part.parquet') where ts_sec >= 1796083200 group by ts_sec")).unwrap();
+    let mut nets: Vec<f64> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    let thr = q(&mut nets, 0.995);
+    let (tick, _, ks, idx_max) = rtcollect::ob5m::coin("ETHUSDT").unwrap();
+    // 초 → (mid 칸, 첫 칸, ±30bp 안 칸별 매도 잔량, 매수 잔량) = 그 초 시작 북
+    let mut book: BTreeMap<i64, (f64, i64, Vec<f32>, Vec<f32>)> = BTreeMap::new();
+    for f in files {
+        let mut lines = std::io::BufRead::split(std::io::BufReader::new(flate2::read::GzDecoder::new(std::fs::File::open(f).unwrap())), b'\n').map_while(Result::ok);
+        rtcollect::ob5m::replay(&mut lines, tick, ks, idx_max, &mut |t, b, a, bb, ba| {
+            let mid = (bb + ba) as f64 / 2.0;
+            let w = (mid * 3e-3) as i64;
+            let (lo, hi) = ((mid as i64 - w).max(0), (mid as i64 + w).min(a.len() as i64 - 1));
+            let sl = |x: &[f64]| x[lo as usize..=hi as usize].iter().map(|&v| v as f32).collect::<Vec<f32>>();
+            book.insert(t.div_euclid(1000), (mid, lo, sl(a), sl(b)));
+        }, &mut |_| {});
+    }
+    let mut out = vec![];
+    let (mut nr, mut mv) = ([0usize; 2], [0.0f64; 2]);
+    for (&s, &(buy, sell)) in &tape {
+        let net = buy - sell;
+        if net.abs() < thr { continue; }
+        let (Some(b1), Some(b11)) = (book.get(&(s + 1)), book.get(&(s + 11))) else { continue };
+        let ask = net > 0.0;
+        let fills: f64 = (s + 1..=s + 10).filter_map(|k| tape.get(&k)).map(|x| if ask { x.0 } else { x.1 }).sum();
+        // 고정 띠: 매도 = [mid1, mid1·(1+10bp)] · 매수 = [mid1·(1−10bp), mid1]
+        let (m1, w) = (b1.0 as i64, (b1.0 * 1e-3) as i64);
+        let (x0, x1) = if ask { (m1, m1 + w) } else { (m1 - w, m1) };
+        let dep = |b: &(f64, i64, Vec<f32>, Vec<f32>)| { let v = if ask { &b.2 } else { &b.3 }; (x0..=x1).filter_map(|x| v.get((x - b.1) as usize)).map(|&q| q as f64).sum::<f64>() };
+        let dnet = dep(b11) - dep(b1) + fills;
+        let retreat = dnet < 0.0;
+        let m = net.signum() * (b11.0 / b1.0 - 1.0) * 1e4;
+        nr[retreat as usize] += 1;
+        mv[retreat as usize] += m;
+        out.push(format!("{{\"t\":{s},\"buy\":{},\"retreat\":{retreat},\"move_bp\":{m:.2}}}", net > 0.0));
+    }
+    eprintln!("문턱 {thr:.1} ETH/초 · 큰 공격 {} · 보강 {} (10초 {:+.2}bp) · 물러남 {} (10초 {:+.2}bp)", nr[0] + nr[1], nr[0], mv[0] / nr[0].max(1) as f64, nr[1], mv[1] / nr[1].max(1) as f64);
+    println!("{{\"thr\":{thr:.1},\"bursts\":[{}]}}", out.join(","));
+}
+
 pub fn run(a: &[String]) {
     match a.first().map(String::as_str) {
+        Some("defense") => defense(&a[1], &a[2..]),
         Some("now") => now(LAKE, &a[1], &a[2]),
         Some("ana") => ana(a.get(1).map_or(LAKE, String::as_str)),
         _ => selftest(),
