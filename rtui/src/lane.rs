@@ -102,7 +102,7 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure:
     }
     fg.extend(union(un, l));
     // 12-14 사용자 «거래량 대신 OBV» 시안 A: 바닥 거래대금 막대를 빼고 OBV 선(레인 전체 높이 · 제 축)
-    let obv_tag = obv_line(g, rows, &cx, (y0, lh), &mut fg, &mut svg);
+    let obv_tag = match obv_line(g, rows, &cx, (y0, lh), &mut fg, &mut svg) { t if g.cw < 560.0 && !t.is_empty() => " ─ OBV", t => t }; // 좁은 플롯(휴대폰 세로)은 풀이를 뺀다
     let oi_tag = oi_line(g, rows, &cx, y0, lh, &mut fg, &mut svg);
     let (zr, s0) = zz;
     let zz = crate::zz::cur();
