@@ -336,13 +336,13 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
     let ok = s.geo.is_some_and(|g| g.ok()) && !s.alt && s.coin_ok();
     // 폰: 차트 위 줄은 안 그린다(아래 도구 줄에 LONG·SHORT·청산·관리가 있다 -- 같은 단추가 차트를 가린다) · 관리 판만
     if !s.alt { if dock().is_none() { line_row(pen, s, g, &fr); } else if s.pop.is_some() { pen.over(|q| pop(q, s, Rect::NOTHING, s.price)); } }
-    if !ok { status(pen, s, fr.e0 + svg_w / 2.0, fr.f0 + 10.0, now); return; }
+    if !ok { status(pen, s, Rect::from_min_max(pos2(fr.l, fr.top), pos2(fr.r, fr.bot)), now); return; }
     parked(pen, s, &fr);
     if let Some(o) = s.peg.as_ref().filter(|_| s.peg_shown()) { peg_tag(pen, s, &fr, o); }
     if let Some(a) = s.armed() { armed(pen, s, &fr, a); }
     if let Some(d) = s.draft.as_ref().filter(|_| s.draft_shown()) { draft(pen, s, &fr, d); }
     if let Some(t) = s.tool.as_ref().filter(|_| s.tool_shown()) { line_tool(pen, s, &fr, t, now); }
-    status(pen, s, fr.e0 + svg_w / 2.0, fr.f0 + 10.0, now);
+    status(pen, s, Rect::from_min_max(pos2(fr.l, fr.top), pos2(fr.r, fr.bot)), now);
 }
 
 /// 차트 위 줄 [LONG | SHORT | MANAGE] -- 체결 버블·일봉이 덮으면 숨김(.fp-line-btn · fp-alt-on)
@@ -587,29 +587,19 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     if !(t.placed && s.fold) { pen.over(|q| if ph { tool_sheet(q, s, t, now) } else { tool_box(q, s, t, l, fr.top, fr.bot, yt, ys, now) }); }
 }
 
-/// 넘어간 손절 확인 상자(.lt-cfm 236 · 꼬리표 오른쪽 · 안 들어가면 왼쪽)
+/// 넘어간 손절 확인 상자(.lt-cfm · 꼬리표 오른쪽 · 안 들어가면 왼쪽 · 폰 = 아래 판) -- 12-14 공통 알림창 틀(alert)
 fn cfm(pen: &mut Pen, side: &str, level: f64, tag: Rect, top: f32, bot: f32, right: f32) {
-    let p = pen.p;
     let lg = side == "SHORT";
-    let w = 236.0; let h = 118.0;
-    let x = if tag.right() + 12.0 + 248.0 <= right { tag.right() + 12.0 } else { (tag.left() - 12.0 - w).max(8.0) };
-    let y = (tag.center().y - 20.0).max(top).min(bot - h);
-    // 폰 = 아래 판(단추 높이 40)
-    let (rr, bh) = sheet_at(126.0).map_or((Rect::from_min_size(pos2(x, y), vec2(w, h)), 28.0), |r| (r, 40.0));
-    let (x, y, w, h) = (rr.left(), rr.top(), rr.width(), rr.height());
-    p.rect(rr, 10.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Amber, 0.6)), StrokeKind::Inside);
-    pen.t(pos2(x + 11.0, y + 16.0), Align2::LEFT_CENTER, &format!("손절이 현재가 {}입니다", if lg { "아래" } else { "위" }), fid(12.5, 800), rgba(Col::Amber, 1.0));
-    let body = format!("이대로 걸면 {}까지 {} 청산하는 감시 손절이 됩니다. {} 때는 이 선이 지켜 주지 않습니다.", line_fmt(level), if lg { "내려와야" } else { "올라와야" }, if lg { "위로 오를" } else { "아래로 빠질" });
-    let g = p.layout(body, fid(11.5, 500), rgba(Col::Text, 1.0), w - 22.0);
-    p.galley(pos2(x + 11.0, y + 28.0), g, Color32::WHITE);
-    let bw = (w - 22.0 - 8.0) / 2.0;
-    for (k, (lab, go)) in [("제자리로", false), ("감시 손절로 걸기", true)].into_iter().enumerate() {
-        let b = Rect::from_min_size(pos2(x + 11.0 + k as f32 * (bw + 8.0), y + h - bh - 10.0), vec2(bw, bh));
-        p.rect(b, 7.0, if go { rgba(Col::Amber, 0.18) } else { Color32::TRANSPARENT }, Stroke::new(1.0, if go { rgba(Col::Amber, 1.0) } else { rgba(Col::Line, 1.0) }), StrokeKind::Inside);
-        pen.t(b.center(), Align2::CENTER_CENTER, lab, fid(11.5, 700), if go { rgba(Col::Amber, 1.0) } else { rgba(Col::Text, 1.0) });
-        pen.hit(b, A::Cf(go));
-    }
-    pen.hit(rr, A::Box);
+    let al = Al { tone: Tone::Warn, title: format!("손절이 현재가 {}입니다", if lg { "아래" } else { "위" }),
+        lines: vec![(format!("이대로 걸면 {}까지 {} 청산하는 감시 손절이 됩니다. {} 때는 이 선이 지켜 주지 않습니다.", line_fmt(level), if lg { "내려와야" } else { "올라와야" }, if lg { "위로 오를" } else { "아래로 빠질" }), false)],
+        btns: vec![("제자리로".into(), A::Cf(false), Bk::Plain), ("감시 손절로 걸기".into(), A::Cf(true), Bk::Primary)], close: false };
+    let w = CFM_W;
+    let h = alert(pen, pos2(0.0, 0.0), w, &al, true);
+    let at = sheet_at(alert(pen, pos2(0.0, 0.0), dock().map_or(w, |d| d.width() - 16.0), &al, true)).map_or_else(|| {
+        let x = if tag.right() + 12.0 + w + 12.0 <= right { tag.right() + 12.0 } else { (tag.left() - 12.0 - w).max(8.0) };
+        (pos2(x, (tag.center().y - 20.0).max(top).min(bot - h)), w)
+    }, |r| (r.min, r.width()));
+    alert(pen, at.0, at.1, &al, false);
 }
 
 /// 선 주문 상자(.lt-tk 252)
@@ -854,44 +844,114 @@ fn pop(pen: &mut Pen, s: &St, tab: Rect, price: f64) {
     }
 }
 
-/// 차트 위 상태 줄(#ordStat · 위 10 · 가운데 · 폭 ≤ 520 · 오른쪽 ✕)
-fn status(pen: &mut Pen, s: &St, cx: f32, top: f32, _now: f64) {
+/// 차트 위 상태 알림(#ordStat · 결과·대기·한 줄) -- 12-14 사용자 «SL/TP 알림창 디자인» · 알림마다 따로 뜬 카드(공통 틀 alert) · ✕ = 전부 닫기(stat_x)
+/// area = 차트 상자(화면) -- 자리는 시안마다(A 가운데 위 · B 오른쪽 위 · C 가운데 위 넓은 띠)
+fn status(pen: &mut Pen, s: &St, area: Rect, _now: f64) {
     let notes: Vec<&ord::Note> = [&s.wait, &s.res, &s.say].into_iter().filter(|n| !n.hidden).collect();
     if notes.is_empty() { return; }
-    let p = pen.p;
-    let f = fid(12.0, 600);
-    let maxw = dock().map_or(520.0, |d| (d.width() - 16.0).min(520.0)) - 44.0 - 20.0; // 폰 = 화면 폭 안
-    let mut blocks = vec![];
-    for n in &notes {
-        let c = match n.tone.as_str() { "bad" => rgba(Col::Bad, 1.0), "live" => rgba(Col::Amber, 1.0), _ => rgba(Col::Text, 1.0) };
-        let g = p.layout(n.text.replace('✅', "✓").replace('🔴', "● "), f.clone(), c, maxw); // ponytail: 부분집합 글꼴에 그림 글자(✅·🔴)가 없다 -- 그릴 때만 바꾼다(상태 글은 원본 그대로 · 시험이 맞대는 것)
-        blocks.push((g, c, n.btn.clone()));
+    let w = dock().map_or(340.0, |d| (d.width() - 16.0).min(340.0)); // 폰 = 화면 폭 안
+    let x = (area.right() - w - 14.0).max(area.left() + 8.0);
+    let mut y = area.top() + 10.0;
+    for (k, n) in notes.iter().enumerate() {
+        let mut al = note_al(&n.text, &n.tone, n.btn.as_ref());
+        al.close = k == 0;
+        y += alert(pen, pos2(x, y), w, &al, false) + 8.0;
     }
-    let iw = blocks.iter().map(|b| b.0.size().x).fold(0.0f32, f32::max) + 20.0;
-    let h: f32 = blocks.iter().map(|b| b.0.size().y + 16.0 + if b.2.is_some() { 34.0 } else { 0.0 } + 6.0).sum::<f32>() - 6.0 + 16.0;
-    let w = iw + 44.0;
-    let bx = Rect::from_min_size(pos2(cx - w / 2.0, top), vec2(w, h));
-    p.rect(bx, 10.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
-    pen.hit(bx, A::Box);
-    let mut y = top + 8.0;
-    for (g, c, btn) in blocks {
-        let nh = g.size().y + 16.0;
-        let nr = Rect::from_min_size(pos2(bx.left() + 8.0, y), vec2(iw, nh));
-        p.rect(nr, 8.0, c.gamma_multiply(0.06), Stroke::new(1.0, c.gamma_multiply(0.35)), StrokeKind::Inside);
-        p.galley(pos2(nr.left() + 10.0, y + 8.0), g, Color32::WHITE);
-        y += nh + 6.0;
-        if let Some((lab, dis, arm)) = btn {
-            let bw = pen.w(&lab, &fid(12.0, 700)) + 24.0;
-            let b = Rect::from_min_size(pos2(bx.left() + 8.0, y - 2.0), vec2(bw, 28.0));
-            p.rect(b, 8.0, if arm { rgba(Col::Bad, 0.9) } else { Color32::TRANSPARENT }, Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
-            pen.t(b.center(), Align2::CENTER_CENTER, &lab, fid(12.0, 700), if arm { rgba(Col::OnFill, 1.0) } else if dis { rgba(Col::Muted, 0.6) } else { rgba(Col::Text, 1.0) });
-            if !dis { pen.hit(b, A::ECancel); }
-            y += 34.0;
+}
+
+// ── 공통 알림창 틀(12-14 사용자 시안 B: 상태 머리 띠 카드) ──
+const CFM_W: f32 = 300.0;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tone { Ok, Bad, Live, Info, Warn }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Bk { Plain, Primary, Armed, Off }
+/// 알림 하나: 제목 · 세부 줄들(글, 빨강?) · 단추들 · ✕
+#[derive(Debug)]
+struct Al { tone: Tone, title: String, lines: Vec<(String, bool)>, btns: Vec<(String, A, Bk)>, close: bool }
+/// 상태 글 → 알림: « ｜ » 로 덩이 · 첫 덩이의 « — »(실패면 «: » 도) 앞 = 제목 · 🔴·⚠ 가 든 덩이 = 빨강 줄(그림 글자는 뺀다 -- 부분집합 글꼴에 없다)
+fn note_al(text: &str, tone: &str, btn: Option<&(String, bool, bool)>) -> Al {
+    let bad = tone == "bad" || text.contains('🔴') || text.contains('⚠') || btn.is_some_and(|b| b.0.contains('🔴') || b.0.contains('⚠'));
+    let clean = |x: &str| x.replace(['✅', '🔴', '⚠'], "").trim().to_string();
+    let mut segs = text.split(" ｜ ");
+    let first = segs.next().unwrap_or("");
+    let cut = first.find(" — ").map(|i| (i, 5)).or_else(|| if bad { first.find(": ").map(|i| (i, 2)) } else { None });
+    let (title, rest) = cut.map_or((first, ""), |(i, n)| (&first[..i], &first[i + n..]));
+    let mut lines: Vec<(String, bool)> = vec![];
+    if !rest.is_empty() { lines.push((clean(rest), rest.contains('🔴') || rest.contains('⚠'))); }
+    for g in segs { lines.push((clean(g), g.contains('🔴') || g.contains('⚠'))); }
+    let tone = if bad { Tone::Bad } else if tone == "live" { Tone::Live } else if text.contains("취소") { Tone::Info } else { Tone::Ok };
+    let btns = btn.map(|(l, dis, arm)| (clean(l), A::ECancel, if *arm { Bk::Armed } else if *dis { Bk::Off } else { Bk::Plain })).into_iter().collect();
+    Al { tone, title: clean(title), lines, btns, close: false }
+}
+fn tone_col(t: Tone) -> Color32 { rgba(match t { Tone::Ok => Col::Good, Tone::Bad => Col::Bad, Tone::Live | Tone::Warn => Col::Amber, Tone::Info => Col::Muted }, 1.0) }
+fn tone_word(t: Tone) -> &'static str { match t { Tone::Ok => "완료", Tone::Bad => "실패", Tone::Live => "진행 중", Tone::Info => "알림", Tone::Warn => "확인 필요" } }
+/// 상태 그림(글자 그림 대신 선으로): 완료 = 체크 · 실패 = ✕ · 진행 = 고리 + 점 · 알림 = i · 확인 = !
+fn icon(p: &Painter, c: Pos2, r: f32, t: Tone, col: Color32) {
+    let st = Stroke::new((r * 0.2).max(1.6), col);
+    let q = |dx: f32, dy: f32| pos2(c.x + dx * r, c.y + dy * r);
+    match t {
+        Tone::Ok => { p.line_segment([q(-0.45, 0.02), q(-0.12, 0.35)], st); p.line_segment([q(-0.12, 0.35), q(0.48, -0.3)], st); }
+        Tone::Bad => { p.line_segment([q(-0.36, -0.36), q(0.36, 0.36)], st); p.line_segment([q(-0.36, 0.36), q(0.36, -0.36)], st); }
+        Tone::Live => { p.circle_stroke(c, r * 0.48, st); p.circle_filled(c, r * 0.18, col); }
+        Tone::Info | Tone::Warn => {
+            let (a, b, d) = if t == Tone::Warn { (-0.5, 0.12, 0.42) } else { (-0.08, 0.5, -0.38) };
+            p.line_segment([q(0.0, a), q(0.0, b)], st); p.circle_filled(q(0.0, d), st.width * 0.62, col);
         }
     }
-    let xr = Rect::from_min_size(pos2(bx.right() - 32.0, top + 6.0), vec2(26.0, 26.0));
-    pen.t(xr.center(), Align2::CENTER_CENTER, "✕", fid(12.0, 600), rgba(Col::Muted, 1.0));
-    pen.hit(xr, A::StatX);
+}
+/// 단추(알약 · 높이 = 폰 36 / 데스크톱 28) -- 반환 = 폭
+fn abtn(pen: &mut Pen, r: Rect, lab: &str, a: &A, k: Bk, tone: Color32) {
+    let (fill, edge, tc) = match k {
+        Bk::Plain => (Color32::TRANSPARENT, rgba(Col::HoverLine, 1.0), rgba(Col::Text, 1.0)),
+        Bk::Primary => (tone.gamma_multiply(0.18), tone, tone),
+        Bk::Armed => (rgba(Col::Bad, 0.9), rgba(Col::Bad, 1.0), rgba(Col::OnFill, 1.0)),
+        Bk::Off => (Color32::TRANSPARENT, rgba(Col::Line, 1.0), rgba(Col::Muted, 0.6)),
+    };
+    pen.p.rect(r, r.height() / 2.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    pen.t(r.center(), Align2::CENTER_CENTER, lab, fid(12.0, 700), tc);
+    if k != Bk::Off { pen.hit(r, a.clone()); }
+}
+fn shadow(p: &Painter, r: Rect, rad: f32) { p.add(egui::epaint::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_rgba_unmultiplied(0, 0, 0, 92) }.as_shape(r, rad)); }
+/// 알림 하나 그리기(dry = 높이만 잰다): 머리 띠(상태 그림·상태 말·✕ · 상태색 옅은 바탕) + 제목 + 세부 줄 + 단추 줄(같은 폭) -- 반환 = 높이
+fn alert(pen: &mut Pen, o: Pos2, w: f32, al: &Al, dry: bool) -> f32 {
+    let (p, tc) = (pen.p, tone_col(al.tone));
+    let bh = if dock().is_some() { 36.0 } else { 28.0 };
+    let (tf, df) = (fid(14.0, 800), fid(11.5, 500));
+    let line_c = |bad: bool| if bad { rgba(Col::Bad, 1.0) } else { rgba(Col::Muted, 1.0) };
+    let iw = w - 28.0;
+    let tg = p.layout(al.title.clone(), tf, rgba(Col::Text, 1.0), iw);
+    let lg: Vec<_> = al.lines.iter().map(|(l, bad)| p.layout(l.clone(), df.clone(), line_c(*bad), iw)).collect();
+    let hh = 30.0;
+    let body = 12.0 + tg.size().y + lg.iter().map(|g| g.size().y + 6.0).sum::<f32>() + if al.btns.is_empty() { 12.0 } else { 12.0 + bh + 12.0 };
+    let h = hh + body;
+    if dry { return h; }
+    let r = Rect::from_min_size(o, vec2(w, h));
+    shadow(p, r, 12.0);
+    p.rect(r, 12.0, crate::draw::cover(0.98), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
+    p.rect_filled(Rect::from_min_size(o + vec2(1.0, 1.0), vec2(w - 2.0, hh - 1.0)), egui::CornerRadius { nw: 11, ne: 11, sw: 0, se: 0 }, tc.gamma_multiply(0.1));
+    p.line_segment([pos2(o.x + 1.0, o.y + hh), pos2(o.x + w - 1.0, o.y + hh)], Stroke::new(1.0, rgba(Col::SoftLine, 1.0)));
+    pen.hit(r, A::Box);
+    icon(p, pos2(o.x + 21.0, o.y + hh / 2.0), 7.0, al.tone, tc);
+    pen.t(pos2(o.x + 34.0, o.y + hh / 2.0), Align2::LEFT_CENTER, tone_word(al.tone), fid(11.5, 800), tc);
+    if al.close { close_x(pen, pos2(o.x + w - 18.0, o.y + hh / 2.0)); }
+    let mut y = o.y + hh + 12.0;
+    let th = tg.size().y;
+    p.galley(pos2(o.x + 14.0, y), tg, Color32::WHITE);
+    y += th + 6.0;
+    for g in lg { let gh = g.size().y; p.galley(pos2(o.x + 14.0, y), g, Color32::WHITE); y += gh + 6.0; }
+    if !al.btns.is_empty() {
+        let n = al.btns.len() as f32;
+        let bw = (iw - 8.0 * (n - 1.0)) / n;
+        for (k, (lab, a, kind)) in al.btns.iter().enumerate() { abtn(pen, Rect::from_min_size(pos2(o.x + 14.0 + k as f32 * (bw + 8.0), y + 6.0), vec2(bw, bh)), lab, a, *kind, tc); }
+    }
+    h
+}
+/// ✕(선으로 · 누름 자리 28) = 상태 알림 전부 닫기
+fn close_x(pen: &mut Pen, c: Pos2) {
+    let st = Stroke::new(1.5, rgba(Col::Muted, 1.0));
+    pen.p.line_segment([c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)], st);
+    pen.p.line_segment([c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)], st);
+    pen.hit(Rect::from_center_size(c, vec2(28.0, 28.0)), A::StatX);
 }
 
 /// 하네스(compare/ord_e2e.py): 이름 붙은 단추 자리(화면 px · 지난 장) -- [이름, x, y, w, h]
@@ -906,6 +966,20 @@ pub fn test_hits() -> String {
 mod t {
     use super::*;
     /// 대기 꼬리표(가운데 정렬): PEG·TAKER 바쁨(«…») 전후로 꼬리표 폭·✕ 자리가 그대로(12-01 -- 전엔 TAKER 바쁨에 27.2px 줄어 ✕ 가 13.6px 왼쪽으로 와 손 밑에 놓였다)
+    /// 12-14 알림창 틀: « — » 앞 = 제목 · « ｜ » 덩이 = 줄 · 🔴 줄 = 빨강(그림 글자 뺌) · 실패면 «: » 도 제목 끝 · 상태 = 실패 > 진행 > 취소 알림 > 완료 · 무장 단추 = Armed
+    #[test]
+    fn note_splits_title_lines_tone() {
+        let a = note_al("손절선 걸림 1,466.10", "", None);
+        assert_eq!((a.tone, a.title.as_str(), a.lines.len()), (Tone::Ok, "손절선 걸림 1,466.10", 0));
+        let a = note_al("지정가 대기 끝 — 체결 0.3 ｜ 끝난 대기 — 감시 · 🔴정리 실패: x", "live", Some(&("대기 취소".into(), false, true)));
+        assert_eq!((a.tone, a.title.as_str()), (Tone::Bad, "지정가 대기 끝")); // 🔴 = 실패가 진행보다 먼저
+        assert_eq!(a.lines, vec![("체결 0.3".to_string(), false), ("끝난 대기 — 감시 · 정리 실패: x".to_string(), true)]);
+        assert_eq!(a.btns[0].2, Bk::Armed);
+        let a = note_al("익절 나눔 못 바꿈: 시간 초과", "bad", None);
+        assert_eq!((a.title.as_str(), a.lines[0].0.as_str()), ("익절 나눔 못 바꿈", "시간 초과"));
+        assert_eq!(note_al("대기 취소 — 남은 수량 안 삼", "", None).tone, Tone::Info);
+        assert_eq!(note_al("x: y", "", None).title, "x: y"); // 실패 아니면 «: » 로 안 가른다
+    }
     #[test]
     /// 폰 청산 두 번 확인: 첫 누름 = 무장만 · 같은 단추 다시 = 통과 · 다른 단추 = 그쪽으로 다시 무장
     fn close_needs_two() {
