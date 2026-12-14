@@ -106,7 +106,7 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure:
     let oi_tag = oi_line(g, rows, &cx, y0, lh, &mut fg, &mut svg);
     let (zr, s0) = zz;
     let zz = crate::zz::cur();
-    if let Some([_, zk, h]) = zz { // 지표 팝업 «지그재그»(zz.rs): 원래 선·캔들은 흐리게 · CVD·OI 를 지난 h 봉 평균 위에서 꼭지 찾기(문턱 = 봉마다 지난 하루 평균 변동 × 레인 배수) · 거래대금 자체 지그재그는 뺌(12-08 사용자)
+    if let Some([_, zk, h]) = zz { // 지표 팝업 «지그재그»(zz.rs): 원래 선·캔들은 흐리게 · CVD·OBV·OI 를 지난 h 봉 평균 위에서 꼭지 찾기(문턱 = 봉마다 지난 하루 평균 변동 × 레인 배수) · 거래대금 자체 지그재그는 뺌(12-08 사용자) · OBV 는 12-14 사용자 «OBV 도 지그재그»
         crate::zz::fade(&mut fg[raw0..], 0.25);
         // CVD 누적은 받은 첫 봉부터 · 화면 축(보이는 첫 봉 앞까지 = 0)에 맞춰 보이는 첫 봉 앞 누적(base)을 뺀다
         let (mut cum, mut base, mut cvd) = (0.0, 0.0, vec![]);
@@ -116,10 +116,15 @@ pub fn draw(g: &Geo, rows: &[Option<Row>], zz: (&[Option<Row>], usize), measure:
         }
         let cvd: Vec<Option<f64>> = cvd.into_iter().map(|v| v.map(|v| v - base)).collect();
         let lv: Vec<Option<f64>> = zr.iter().map(|r| r.as_ref().and_then(|r| r.lvl)).collect();
+        // OBV 도 받은 첫 봉부터 누적 → 보이는 행과 같은 봉에서 차이(= 보이는 첫 봉 앞 누적)를 뺀다 · 축 = obv_line 과 같은 축(0 포함)
+        let ob = rows.iter().enumerate().find_map(|(j, r)| Some(zr.get(s0 + j)?.as_ref()?.obv - r.as_ref()?.obv)).unwrap_or(0.0);
+        let obv: Vec<Option<f64>> = zr.iter().map(|r| r.as_ref().map(|r| r.obv - ob)).collect();
+        let (olo, ohi) = rows.iter().flatten().fold((0f64, 0f64), |m, r| (m.0.min(r.obv), m.1.max(r.obv)));
+        let yo = |v: f64| y0 + 2.0 + (ohi - v) / (ohi - olo).max(1e-9) * (lh - 4.0);
         let fx = |i: usize| g.ml + (i as f64 - s0 as f64 + g.x0b) * g.slot + g.bw / 2.0; // = cx(i − s0)
         let (lo, hi) = rows.iter().flatten().filter_map(|r| r.lvl).fold((f64::INFINITY, f64::NEG_INFINITY), |m, v| (m.0.min(v), m.1.max(v))); // oi_line 과 같은 축
         let ya = |v: f64| y0 + 3.0 + (hi - v) / (hi - lo).max(1e-9) * (lh - 6.0);
-        for (v, c, y) in [(&cvd, Col::Ink, &yd as &dyn Fn(f64) -> f64), (&lv, Col::Amber, &ya)] {
+        for (v, c, y) in [(&cvd, Col::Ink, &yd as &dyn Fn(f64) -> f64), (&obv, Col::Turnover, &yo), (&lv, Col::Amber, &ya)] {
             let k = crate::zz::lane_thr(v, zk, crate::zz::LANE_N); // 봉마다 지난 하루 원래 값의 봉 평균 변동 -- 평균 낸 값으로 재면 문턱도 같이 줄어 평균이 꼭지를 못 줄인다
             let s = crate::zz::smooth(v, h as usize);
             fg.extend(crate::zz::lines(v, &s, h as usize, |i, _| k[i], |i, x| [fx(i), y(x)], c, 1.8, l));
@@ -241,5 +246,22 @@ mod t {
         let (mut fg, mut svg) = (vec![], vec![]);
         assert!(!obv_line(&g, &rs, &|i| i as f64 * 10.0, (0.0, 100.0), &mut fg, &mut svg).is_empty());
         assert!(matches!(&svg[0], Prim::Text { s, .. } if *s == format!("OBV −{}", crate::fp::tnum("2.0k"))), "{svg:?}");
+    }
+    /// 12-14 «OBV 도 지그재그»: 지그재그 켜면 OBV 선(흐림) 위에 진한 OBV 지그재그 · 받은 봉 전체 누적을 보이는 첫 봉 수준으로 옮겨 레인 축 안에 놓인다(옮기지 않으면 +100 이라 축 밖)
+    #[test]
+    fn obv_zigzag_on_lane_axis() {
+        let g = Geo { w: 400.0, h: 300.0, ml: 0.0, mr: 0.0, mt: 0.0, mb: 0.0, cw: 400.0, ch: 300.0, plot_bottom: 300.0, quad_y: 100.0, lane_top: 92.0, y_min: 0.0, y_max: 1.0, y_span: 1.0,
+            slot: 10.0, x0b: 0.0, bw: 6.0, row_size: 1.0, off: 0.0, row_px: 3.0, current: 0.0, draw_cells: false, trade_x0: 0.0, trade_w: 0.0, dt_w: 0.0, c_tpo: 0.0, c_del: 0.0, t_anc: 0.0, x_rr: 400.0 };
+        let row = |obv: f64| Some(Row { turn: 1.0, delta: 0.0, dhl: None, oi: None, lvl: None, obv });
+        let full: Vec<Option<Row>> = (0..30).map(|i| row(100.0 + if i % 4 < 2 { 0.0 } else { 10.0 })).collect(); // 받은 봉 전체 = 100 위에서 0·10 물결
+        let vis: Vec<Option<Row>> = full[10..].iter().map(|r| row(r.as_ref().unwrap().obv - 100.0)).collect(); // 보이는 첫 봉 = 0 기준
+        let m = |s: &str, size: f64, _: u16| s.chars().count() as f64 * size * 0.6;
+        crate::zz::set(Some([1.0, 1.0, 1.0]));
+        let (fg, _) = draw(&g, &vis, (&full, 10), &m);
+        crate::zz::set(None);
+        let zz: Vec<_> = fg.iter().filter_map(|p| match p { Prim::Line { c: Col::Turnover, a, pts, .. } if *a > 0.5 => Some(pts), _ => None }).collect();
+        assert!(!zz.is_empty(), "OBV 지그재그 없음");
+        assert!(zz.iter().all(|pts| pts.iter().all(|p| (100.0..=300.0).contains(&p[1]))), "축 밖: {zz:?}");
+        assert!(fg.iter().any(|p| matches!(p, Prim::Line { c: Col::Turnover, a, .. } if *a < 0.5)), "원래 OBV 선은 흐리게");
     }
 }
