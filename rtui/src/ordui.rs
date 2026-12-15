@@ -17,6 +17,11 @@ enum A { Toggle(&'static str), Pm, LtTag(&'static str), Go, X, Tx, Rr(f64), Slid
 #[derive(Default)]
 struct Ui { hits: Vec<(Rect, A)>, press: Option<(A, Pos2)>, drag: u8, focus: Option<A>, down: Option<Pos2>, touch: bool, cfm: bool }
 thread_local! { static U: RefCell<Ui> = RefCell::new(Ui::default()); }
+/// 12-15 사용자 «SLTP 주문창은 드래그로 위치 · 기본은 매수 vs 매도 힘 판 아래»: 선 주문 상자(데스크톱) -- 그린 자리 · 플롯 왼쪽 위 · 끌어 옮긴 자리(플롯 왼쪽 위 기준) · 잡은 점
+#[derive(Clone, Copy, Default)]
+struct Tb { rect: Option<Rect>, org: Pos2, user: Option<egui::Vec2>, grab: egui::Vec2 }
+thread_local! { static TB: std::cell::Cell<Tb> = std::cell::Cell::new(Tb::default()); }
+fn tb_on(q: Pos2) -> bool { TB.with(|c| c.get().rect.is_some_and(|r| r.contains(q))) }
 /// 접착(index.html): 창 pointerdown(잡기 단계 -- 캔버스보다 먼저)의 pointerType(원본 linePt · entryPop touched 가 보는 것)
 pub fn set_pt(pt: &str) { U.with(|u| u.borrow_mut().touch = pt == "touch"); }
 /// 키보드로 누를 수 있는 것(원본 button·input · tabindex 0 span 도 초점은 받는다) -- 상자 바탕 빼고 전부
@@ -89,7 +94,7 @@ pub fn input(ui: &egui::Ui, now: f64) {
     if esc { ord::with(|s| s.esc()); }
     if eat { ui.ctx().input_mut(|i| i.events.retain(|e| !matches!(e, Event::PointerButton { .. } | Event::PointerMoved(_)))); ui.ctx().request_repaint(); }
     let hov = ui.input(|i| i.pointer.hover_pos());
-    if let Some(a) = hov.and_then(at) { crate::shield(ui.ctx()); ui.ctx().set_cursor_icon(match a { A::LtTag(_) | A::AmTag(..) | A::DraftTag => egui::CursorIcon::ResizeVertical, A::Box => egui::CursorIcon::Default, _ => egui::CursorIcon::PointingHand }); }
+    if let Some(a) = hov.and_then(at) { crate::shield(ui.ctx()); ui.ctx().set_cursor_icon(match a { A::LtTag(_) | A::AmTag(..) | A::DraftTag => egui::CursorIcon::ResizeVertical, A::Box => if tb_on(hov.unwrap()) { egui::CursorIcon::Grab } else { egui::CursorIcon::Default }, _ => egui::CursorIcon::PointingHand }); }
 }
 /// 키보드: Tab·Shift+Tab = 다음·앞 단추 · Enter·Space = 누름(click detail 0) · 슬라이더 = 화살표 한 눈금·Home·End -- 다른 입력칸(egui 글칸)에 초점이 있으면 손대지 않는다
 fn keys(ui: &egui::Ui, now: f64) {
@@ -145,6 +150,7 @@ fn down(s: &mut St, h: Option<A>, q: Pos2, touch: bool, now: f64) {
         Some(A::Ep(..) | A::EpLeg(..)) => s.pop_down(touch, None, now),
         Some(A::DraftX) => s.draft_x(),
         Some(A::Slider(pct, r)) => { slide(s, pct, r, q.x, now); d = if pct { 4 } else { 5 }; U.with(|u| u.borrow_mut().press = None); }
+        Some(A::Box) if tb_on(q) => { TB.with(|c| { let mut t = c.get(); t.grab = q - t.rect.unwrap().min; c.set(t); }); d = 6; }
         _ => {}
     }
     U.with(|u| u.borrow_mut().drag = d);
@@ -152,6 +158,7 @@ fn down(s: &mut St, h: Option<A>, q: Pos2, touch: bool, now: f64) {
 fn moved(s: &mut St, d: u8, q: Pos2, now: f64) {
     match d {
         1 => s.tag_move(q.y as f64, now), 2 => s.armed_move(q.y as f64, now), 3 => s.draft_move(q.y as f64),
+        6 => TB.with(|c| { let mut t = c.get(); t.user = Some(q - t.grab - t.org); c.set(t); }),
         4 | 5 => if let Some(r) = U.with(|u| u.borrow().hits.iter().find_map(|(_, a)| match a { A::Slider(p, r) if *p == (d == 4) => Some(*r), _ => None })) { slide(s, d == 4, r, q.x, now) },
         _ => {}
     }
@@ -296,10 +303,12 @@ pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip
     let p = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::unique("rtui_ord"))).with_clip_rect(clip);
     let tp = ui.ctx().layer_painter(LayerId::new(Order::Foreground, Id::unique("rtui_ord_top"))).with_clip_rect(dock().unwrap_or(clip));
     if let Some(d) = dock() { DOCK_Y.with(|c| c.set(d.bottom() - 8.0)); SHEET.with(|c| c.set(None)); }
+    TB.with(|c| { let mut t = c.get(); t.rect = None; c.set(t); }); // 이번 장에 상자를 안 그리면 끌 것도 없다
     let mut pen = Pen { p: &p, hits: vec![], top: Some(&tp), top_hits: vec![] };
     let (tf, alt) = (crate::tick::frame(), crate::tabs::alt()); // 틱 보기 = 주문 칸 자리(ordFrame) · 체결 버블·청산·일봉 = 층 숨김(ordAltOn)
     ord::with(|s| {
         (s.alt, s.tick) = (alt > 0, tf.is_some());
+        s.hide_ms = if dock().is_some() { 10000.0 } else { 1000.0 }; // 알림 자동 접힘: 데스크톱 1초(12-15 사용자) · 폰 앱은 그대로 10초
         if let Some((fg, px)) = tf { s.geo = Some(fg); if px > 0.0 { s.price = px; } }
         else if let Some(g) = g { s.geo = Some(ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 }); if g.cur > 0.0 { s.price = g.cur; } }
         s.tick(now);
@@ -584,7 +593,7 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
     for (b, a) in xs.into_iter().zip(acts) { pen.hit(if ph { b.expand2(vec2(2.0, 9.0)) } else { b }, a); }
     if s.drag.as_ref().is_some_and(|d| d.k == "en") && lim { pen.pill(pos2(r + 8.0 + 40.0, yp), &line_fmt(rf), acc, false, false); }
     // 상자(.lt-tk · 플롯 왼쪽 · 두 꼬리표 띠를 피한 빈 칸)
-    if !(t.placed && s.fold) { pen.over(|q| if ph { tool_sheet(q, s, t, now) } else { tool_box(q, s, t, l, fr.top, fr.bot, yt, ys, now) }); }
+    if !(t.placed && s.fold) { pen.over(|q| if ph { tool_sheet(q, s, t, now) } else { tool_box(q, s, t, fr, now) }); }
 }
 
 /// 넘어간 손절 확인 상자(.lt-cfm · 꼬리표 오른쪽 · 안 들어가면 왼쪽 · 폰 = 아래 판) -- 12-14 공통 알림창 틀(alert)
@@ -602,17 +611,19 @@ fn cfm(pen: &mut Pen, side: &str, level: f64, tag: Rect, top: f32, bot: f32, rig
     alert(pen, at.0, at.1, &al, false);
 }
 
-/// 선 주문 상자(.lt-tk 252)
-#[allow(clippy::too_many_arguments)]
-fn tool_box(pen: &mut Pen, s: &St, t: &ord::Lt, l: f32, top: f32, bot: f32, yt: f32, ys: f32, now: f64) {
+/// 선 주문 상자(.lt-tk 252) -- 자리: 끌어 옮긴 자리(플롯 왼쪽 위 기준) · 아니면 왼쪽 위 판(지표 방향 + 매수 vs 매도 힘) 바로 아래 · 플롯 안으로 자른다
+fn tool_box(pen: &mut Pen, s: &St, t: &ord::Lt, fr: &Fr, now: f64) {
     let p = pen.p;
     let (w, h) = (252.0f32, 290.0f32);
-    let th = h + 8.0;
-    let (a, b) = if yt < ys { (yt, ys) } else { (ys, yt) };
-    let gaps = [(top + 8.0, a - 22.0), (a + 22.0, b - 22.0), (b + 22.0, bot - 8.0)];
-    let gp = gaps.iter().find(|g| g.1 - g.0 >= th).copied().unwrap_or_else(|| gaps.iter().copied().fold(gaps[0], |x, y| if y.1 - y.0 > x.1 - x.0 { y } else { x }));
-    let y0 = (gp.0.min(bot - th)).max(top + 8.0);
-    let x0 = l + 8.0;
+    let (l, top, bot) = (fr.l, fr.top, fr.bot);
+    let org = pos2(l, top);
+    let mut tb = TB.with(|c| c.get());
+    let def = pos2(l + 6.0, crate::ovl::board_bottom().filter(|_| !s.tick).map_or(top + 8.0, |b| fr.f0 + b as f32 + 8.0));
+    let at = tb.user.map_or(def, |u| org + u);
+    let (x0, y0) = (at.x.min(fr.r - w).max(l), at.y.min(bot - h).max(top));
+    tb.rect = Some(Rect::from_min_size(pos2(x0, y0), vec2(w, h)));
+    tb.org = org;
+    TB.with(|c| c.set(tb));
     let bx = Rect::from_min_size(pos2(x0, y0), vec2(w, h));
     p.rect(bx, 12.0, crate::draw::cover(0.97), Stroke::new(1.0, rgba(Col::Line, 1.0)), StrokeKind::Inside);
     pen.hit(bx, A::Box);

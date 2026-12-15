@@ -176,6 +176,7 @@ fn ord_parity() {
         let now = nz(&scn["now"]);
         let store = json!(sc["store"]);
         let mut st = St::new("eth", "", now, &store);
+        st.hide_ms = 10000.0; // 원본 ordAutoHide 10초(rtui 데스크톱만 1초)
         let g = if sc["geo"].is_object() { &sc["geo"] } else { g };
         st.geo = Some(Geo { ymax: nz(&g["ymax"]), ymin: nz(&g["ymin"]), ..geo }); st.price = nz(&sc["price"]); st.acct = sc["acct"].clone();
         let resp = sc["resp"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_array().unwrap().clone())).collect();
