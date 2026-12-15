@@ -299,7 +299,7 @@ pub struct Ext { pub pain: Option<f64>, pub hl: Vec<(f64, f64, bool)>, /** 주�
 pub fn set_ext(e: Ext) { EXT.with(|x| *x.borrow_mut() = e); }
 /// 전체화면(page.rs) -- 지표 방향 판 위 16(8666 fpBoard top FPW ? 16 : 6 · 떠 있는 도구 줄 아래)
 pub fn set_wide(on: bool) { WIDE.with(|w| w.set(on)); }
-fn board_top() -> f64 { if WIDE.with(|w| w.get()) { 16.0 } else { 6.0 } }
+pub fn board_top() -> f64 { if WIDE.with(|w| w.get()) { 16.0 } else { 6.0 } }
 pub struct In<'a> {
     pub g: &'a Geo,
     /// 보이는 봉(G.bars · 지금 tf) · chartFull(5분봉) · chartTfK 1·6·12
@@ -1258,11 +1258,10 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("obfvg", prims(&o.ob_body, Clip::Plot).into_iter().chain(prims(&o.ob_marks, Clip::No)).collect());
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
     let (b, bh) = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or((vec![], -8.0), |(v, h)| (crate::dirb::prims(&v), h));
-    sc.add("board", if crate::quiet() { vec![] } else { b });
     let fy = sc.g.mt + board_top() + bh + 8.0;
-    let fb = crate::force::board(sc.g.ml + 6.0, fy, m).map_or(vec![], |(v, _)| v); // «매수 vs 매도 힘» 판(12-15) -- 지표 방향 판 바로 아래 · 맨 위 층은 lib.rs(force::take)
+    let fb = crate::force::board(sc.g.ml + 6.0, fy, m).map_or(vec![], |(v, _)| v); // «매수 vs 매도 힘» 판(12-15) -- 지표 방향 판 바로 아래
     BOT.with(|c| c.set((!crate::quiet()).then(|| fy + crate::force::height().unwrap_or(-8.0)))); // 판 둘 아래 끝 -- 선 주문 상자 기본 자리(ordui tool_box)
-    crate::force::stash(if crate::quiet() { vec![] } else { fb });
+    crate::force::stash(if crate::quiet() { vec![] } else { b.into_iter().chain(fb).collect() }); // 두 판 = 맨 위 층(lib.rs force::take) -- 지지·저항선(notes)·층 계단이 판 위로 안 지나간다(12-15 사용자)
     sc
 }
 /// 가격 꼬리표 칸(tags -- add 가 센 것) -- 현재가 알약(fp «pill» 묶음)도 겹침 회피한 자리로 옮긴다
