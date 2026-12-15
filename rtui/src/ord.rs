@@ -113,6 +113,8 @@ pub struct St {
     pub asset: String, pub price: f64, pub geo: Option<Geo>, pub acct: Value,
     pub tool: Option<Lt>, pub parked: Vec<Lt>, pub pct: f64, pub drag: Option<Drag>, prev_t: u64, prev_seq: u64, pub fold: bool,
     pub lev_auto: bool, pub lev: f64, pub lev_max: f64, pub busy: bool,
+    /// 상태 알림 자동 접힘(ms) -- 12-15 데스크톱 1초 · 원본 app.js(폰) 10초 = 대조 시험(ord_parity)은 10000 으로 맞댄다
+    pub hide_ms: f64,
     pub peg: Option<Peg>, pub cancel_armed: bool, cancel_t: u64, cancel_live: bool,
     pub res: Note, pub wait: Note, pub say: Note, wait_hid: String,
     wait_timer: u64, wait_live: bool, pub wait_asset: String, pub wait_wid: i64,
@@ -133,7 +135,7 @@ impl St {
         let r = (lp / 5.0).round() * 5.0;
         let pct = (if r.is_nan() || r == 0.0 { 10.0 } else { r }).clamp(5.0, 100.0);
         let mut s = Self { asset: asset.into(), price: 0.0, geo: None, acct: Value::Null, tool: None, parked: vec![], pct, drag: None, prev_t: 0, prev_seq: 0, fold: store["ltFold"].as_str() == Some("1"),
-            lev_auto: true, lev: 10.0, lev_max: 50.0, busy: false, peg: None, cancel_armed: false, cancel_t: 0, cancel_live: false,
+            lev_auto: true, lev: 10.0, lev_max: 50.0, busy: false, hide_ms: 1000.0, peg: None, cancel_armed: false, cancel_t: 0, cancel_live: false,
             res: Note { hidden: true, ..Default::default() }, wait: Note { hidden: true, ..Default::default() }, say: Note { hidden: true, ..Default::default() }, wait_hid: String::new(),
             wait_timer: 0, wait_live: false, wait_asset: "eth".into(), wait_wid: 1, edit: None, adrag: false, draft: None, ep_arm: String::new(), ep_arm_t: 0, ep_busy: false, pop: None, anote: Default::default(), px_by: Default::default(),
             timers: vec![], tseq: 0, conts: vec![], cseq: 0, ids: 0, out: vec![], api: api.into(), pt: String::new(), pop_touch: false,
@@ -184,12 +186,12 @@ impl St {
         }
     }
     fn note(&mut self, w: u8) -> &mut Note { match w { 0 => &mut self.res, 1 => &mut self.wait, _ => &mut self.say } }
-    /// 12490 ordAutoHide -- 실패(빨강·🔴·⚠)는 ✕ 까지 남는다 · 10초 뒤 글이 그대로면 접는다
+    /// 12490 ordAutoHide -- 실패(빨강·🔴·⚠)는 ✕ 까지 남는다 · 1초 뒤 글이 그대로면 접는다(12-15 사용자 «알림창은 1초 뒤 자동으로» · 전엔 10초)
     fn auto_hide(&mut self, w: u8, now: f64) {
         let h = self.note(w).ah; self.clear(h);
         let n = self.note(w).clone();
         if n.hidden || n.bad() { return; }
-        let id = self.set_timeout(now, 10000.0, Tm::Hide(w, n.key()));
+        let id = self.set_timeout(now, self.hide_ms, Tm::Hide(w, n.key()));
         self.note(w).ah = id;
     }
     fn say(&mut self, text: String, tone: &str, now: f64) { self.say.tone = tone.into(); self.say.text = text; self.say.hidden = false; self.say.gn += 1; self.auto_hide(2, now); }

@@ -71,6 +71,9 @@ fn set(p: &mut Par, k: &str, v: &[f64]) {
 }
 fn owned(p: &Par, slot: &str) -> bool { TUNE.iter().position(|t| t.1 == slot).is_some_and(|j| p.own & (1 << j) != 0) }
 thread_local! { static USER: RefCell<Value> = RefCell::new(Value::Null); }
+thread_local! { static BOT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) }; }
+/// 왼쪽 위 판(지표 방향 + 매수 vs 매도 힘) 아래 끝(차트 svg y) -- 판을 숨기면 None
+pub fn board_bottom() -> Option<f64> { BOT.with(|c| c.get()) }
 /// inp.rs 가 rtInd 를 읽거나 바꿀 때 -- 일봉 SMA 길이가 바뀌면 /api/trend 를 바로 다시 묻는다
 pub fn set_user(v: &Value) {
     let old = USER.with(|u| std::mem::replace(&mut *u.borrow_mut(), v.clone()));
@@ -1257,7 +1260,9 @@ pub fn add(mut sc: crate::fp::Scene, c5: &[Candle], tf_k: i64, panned: bool, pri
     sc.add("dirmk", prims(&o.body, Clip::Plot).into_iter().chain(prims(&o.marks, Clip::No)).collect());
     let (b, bh) = crate::dirb::board(&o.rows, &o.cond, read.as_ref(), tex.as_ref(), crate::dirb::fold(), sc.g.ml + 6.0, sc.g.mt + board_top(), m).map_or((vec![], -8.0), |(v, h)| (crate::dirb::prims(&v), h));
     sc.add("board", if crate::quiet() { vec![] } else { b });
-    let fb = crate::force::board(sc.g.ml + 6.0, sc.g.mt + board_top() + bh + 8.0, m).map_or(vec![], |(v, _)| v); // «매수 vs 매도 힘» 판(12-15) -- 지표 방향 판 바로 아래 · 맨 위 층은 lib.rs(force::take)
+    let fy = sc.g.mt + board_top() + bh + 8.0;
+    let fb = crate::force::board(sc.g.ml + 6.0, fy, m).map_or(vec![], |(v, _)| v); // «매수 vs 매도 힘» 판(12-15) -- 지표 방향 판 바로 아래 · 맨 위 층은 lib.rs(force::take)
+    BOT.with(|c| c.set((!crate::quiet()).then(|| fy + crate::force::height().unwrap_or(-8.0)))); // 판 둘 아래 끝 -- 선 주문 상자 기본 자리(ordui tool_box)
     crate::force::stash(if crate::quiet() { vec![] } else { fb });
     sc
 }
