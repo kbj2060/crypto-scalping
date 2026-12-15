@@ -462,7 +462,6 @@ fn sg_rows(i: &In, o: &mut Out, m: Measure) {
     if on("wkrev") && i.c5.len() >= 60 { let ev = wkrev(i, o); sg_marks(i, o, &mut placed, &ev, "주말 4h 되돌림", m); }
     if i.asset != "eth" { return; }
     if on("bd5") { sg_marks(i, o, &mut placed, &crate::sg::book_flips(), "호가 깊이", m); }
-    if on("btcob") { sg_marks(i, o, &mut placed, &crate::sg::btc_flips(), "BTC 호가 기울기", m); }
     if on("bd5") { if let Some([d1, _, d5]) = crate::sg::book() { if d1 * d5 > 0.0 {
         o.rows.push(Row { d: d1.signum() as i8, name: "호가 깊이".into(), sub: format!("±1% {:+.0}% · ±5% {:+.0}%", d1 * 100.0, d5 * 100.0) });
     } } }
