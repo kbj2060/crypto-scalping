@@ -327,10 +327,12 @@ pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip
 }
 
 /// 층 그리기 자리: 5분 차트 상자 왼쪽 위(e0·f0 · 틱 보기여도 그 자리)·폭 · 층 자리(ordFrame: 5분 차트 또는 틱 주문 칸) 위·아래 · 플롯 왼·오른쪽 · 띠 오른쪽 끝 · 꼬리표 칸 왼쪽·가운데 · 색
-struct Fr { e0: f32, f0: f32, svg_w: f32, gy: ord::Geo, top: f32, bot: f32, l: f32, r: f32, rp: f32, x0: f32, cx: f32, good: Color32, bad: Color32, acc: Color32, amb: Color32, mu: Color32, tx: Color32 }
+struct Fr { pan: Option<Rect>, e0: f32, f0: f32, svg_w: f32, gy: ord::Geo, top: f32, bot: f32, l: f32, r: f32, rp: f32, x0: f32, cx: f32, good: Color32, bad: Color32, acc: Color32, amb: Color32, mu: Color32, tx: Color32 }
 impl Fr {
     /// 값 → 화면 y(층 자리 안으로)
     fn cy(&self, v: f64) -> f32 { (self.gy.y_of(v) as f32).clamp(self.top, self.bot) }
+    /// 플롯 폭 선의 왼쪽 시작 -- 왼쪽 위 판 둘(불투명)에 걸리는 높이면 판 오른쪽부터(12-15 사용자 «2개 창을 제일 위 레이어로» · 주문 층은 차트보다 위 층이라 선을 판 뒤에서 끊는다)
+    fn lx(&self, y: f32) -> f32 { self.pan.filter(|q| y > q.top() && y < q.bottom()).map_or(self.l, |q| q.right()) }
 }
 
 fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64) {
@@ -338,7 +340,8 @@ fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64)
     let (e, f) = (gy.e as f32, gy.f as f32);
     let (l, r) = (e + gy.ml as f32, e + (gy.ml + gy.cw) as f32);
     let x0 = l + (r - l) * 0.58;
-    let fr = Fr { e0: o.x, f0: o.y, svg_w, gy, top: f + gy.mt as f32, bot: f + gy.pb as f32, l, r,
+    let pan = crate::ovl::board_bottom().filter(|_| !s.tick).map(|b| Rect::from_min_max(pos2(l + 6.0, f + (gy.mt + crate::ovl::board_top()) as f32), pos2(l + 6.0 + crate::dirb::W as f32, f + b as f32)));
+    let fr = Fr { pan, e0: o.x, f0: o.y, svg_w, gy, top: f + gy.mt as f32, bot: f + gy.pb as f32, l, r,
                   rp: if s.tick { r } else { r.max(o.x + g.side_x as f32) }, // 틱 칸엔 5분 프로파일 띠가 없다
                   x0, cx: x0 + (r - x0) / 2.0,
                   good: rgba(Col::Good, 1.0), bad: rgba(Col::Bad, 1.0), acc: rgba(Col::Accent, 1.0), amb: rgba(Col::Amber, 1.0), mu: rgba(Col::Muted, 1.0), tx: rgba(Col::Text, 1.0) };
@@ -436,7 +439,7 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
     let sgn = if side == "SHORT" { -1.0 } else { 1.0 };
     let adding = s.tool.as_ref().is_some_and(|t| t.add && !t.placed);
     let ye = fr.cy(en);
-    hline(p, l, rp, ye, 1.0, fr.acc.gamma_multiply(0.8), false);
+    hline(p, fr.lx(ye), rp, ye, 1.0, fr.acc.gamma_multiply(0.8), false);
     if !adding {
         // 선·띠(제자리) → 꼬리표(겹침 정리 뒤 자리 · 1338)
         let at = s.armed_tags();
@@ -446,7 +449,7 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
             let mine: Vec<&ord::ATag> = at.iter().filter(|t| t.k == k).collect();
             let far = if (k == "tp") == (sgn > 0.0) { mine.iter().map(|t| t.v).fold(f64::MIN, f64::max) } else { mine.iter().map(|t| t.v).fold(f64::MAX, f64::min) };
             if !mine.is_empty() && !ph { let y1 = fr.cy(far); p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7)); }
-            for t in &mine { hline(p, l, rp, fr.cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
+            for t in &mine { hline(p, fr.lx(fr.cy(t.v)), rp, fr.cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
         }
         let acts_on = !s.acts_hidden();
         let tags: Vec<(Rect, &'static str, Option<usize>, Color32)> = at.iter().map(|t| {
@@ -528,7 +531,7 @@ fn draft(pen: &mut Pen, s: &St, fr: &Fr, d: &ord::Draft) {
     let price = s.price;
     let y = fr.cy(d.level);
     let col = if d.cfm { fr.amb } else if d.leg == "sl" { fr.bad } else { fr.good };
-    hline(p, l, r, y, 1.5, col.gamma_multiply(0.7), true);
+    hline(p, fr.lx(y), r, y, 1.5, col.gamma_multiply(0.7), true);
     let name = if d.leg == "sl" { "손절" } else { "익절" };
     let dp = if price > 0.0 { (d.level / price - 1.0) * 100.0 } else { 0.0 };
     let dcx = l + (r - l) * 0.58 + (r - l) * 0.21;
@@ -563,7 +566,7 @@ fn line_tool(pen: &mut Pen, s: &St, fr: &Fr, t: &ord::Lt, now: f64) {
         }
         for (k, v, c) in [("tp", t.tp, good), ("sl", t.sl, bad)] {
             let off = s.off_arrow(v);
-            if off.is_empty() { hline(p, l, rp, fr.cy(v), 1.5, c, true); }
+            if off.is_empty() { hline(p, fr.lx(fr.cy(v)), rp, fr.cy(v), 1.5, c, true); }
             let rs = if ph { String::new() } else { reach_long(&s.reach_span(v)) };
             let ms: Vec<&str> = if rs.is_empty() { vec![] } else { vec![rs.as_str()] };
             let main = format!("{off}{}", s.tag_amt(v));
