@@ -8,9 +8,9 @@ use std::cell::RefCell;
 /// [bd5, btcob] 묻기 간격(ms) · 낡음 문턱(ms -- 봉 시작 + 5분 봉 + 쓰기 지연 / 기울기 센 초)
 const GAP: [f64; 2] = [60e3, 2e3];
 const STALE: [f64; 2] = [20.0 * 60e3, 10e3];
-/// hist = 호가 깊이 5분 봉(시작 초, ±1%·±5% 같은 쪽이면 그 부호 아니면 0) · bars = BTC 기울기 5분 봉별 마지막 |OBI| ≥ .1 부호(이 화면이 켜진 뒤부터만 -- 서버에 역사 없음)
-struct St { now: f64, at: [f64; 2], busy: [bool; 2], bd: Option<(f64, [f64; 3])>, btc: Option<(f64, f64)>, hist: Vec<(i64, i8)>, bars: std::collections::BTreeMap<i64, i8> }
-thread_local! { static ST: RefCell<St> = const { RefCell::new(St { now: 0.0, at: [f64::NEG_INFINITY; 2], busy: [false; 2], bd: None, btc: None, hist: Vec::new(), bars: std::collections::BTreeMap::new() }) }; }
+/// hist = 호가 깊이 5분 봉(시작 초, ±1%·±5% 같은 쪽이면 그 부호 아니면 0) · BTC 기울기는 5분 표식 없음(12-15 사용자 «5분 표식 빼기» -- 봉마다 47% 뒤집혀 동전 수준 · 1~60초 신호)
+struct St { now: f64, at: [f64; 2], busy: [bool; 2], bd: Option<(f64, [f64; 3])>, btc: Option<(f64, f64)>, hist: Vec<(i64, i8)> }
+thread_local! { static ST: RefCell<St> = const { RefCell::new(St { now: 0.0, at: [f64::NEG_INFINITY; 2], busy: [false; 2], bd: None, btc: None, hist: Vec::new() }) }; }
 /// 같은 쪽이면 그 부호
 fn same(a: f64, b: f64) -> i8 { if a * b > 0.0 { a.signum() as i8 } else { 0 } }
 
@@ -41,10 +41,6 @@ pub fn on_get(kind: &str, body: Option<&str>) {
             _ => {
                 s.busy[1] = false;
                 s.btc = j.and_then(|j| Some((j["ts"].as_f64()? * 1000.0, j["obi25"].as_f64()?)));
-                if let Some((ts, x)) = s.btc.filter(|b| b.1.abs() >= 0.1) {
-                    s.bars.insert((ts / 1000.0) as i64 / 300 * 300, x.signum() as i8);
-                    while s.bars.len() > 288 { s.bars.pop_first(); }
-                }
             }
         }
     });
@@ -59,9 +55,8 @@ pub fn flips(v: impl IntoIterator<Item = (i64, i8)>) -> Vec<(i64, i8)> {
     let mut last = 0;
     v.into_iter().filter(|&(_, d)| d != 0 && std::mem::replace(&mut last, d) != d).map(|(t, d)| (t + 300, d)).collect()
 }
-/// 호가 깊이 · BTC 기울기 뒤집힌 봉
+/// 호가 깊이 뒤집힌 봉
 pub fn book_flips() -> Vec<(i64, i8)> { ST.with(|t| flips(t.borrow().hist.iter().copied())) }
-pub fn btc_flips() -> Vec<(i64, i8)> { ST.with(|t| flips(t.borrow().bars.iter().map(|(k, v)| (*k, *v)))) }
 #[cfg(test)]
 pub fn set(now: f64, bd: Option<(f64, [f64; 3])>, btc: Option<(f64, f64)>) { ST.with(|t| { let mut s = t.borrow_mut(); (s.now, s.bd, s.btc) = (now, bd, btc); }) }
 
