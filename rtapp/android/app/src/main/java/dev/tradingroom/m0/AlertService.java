@@ -19,7 +19,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 // 12-14 지지·저항 알림(텔레그램 대신): 상주 서비스가 서버 /api/app-alerts 를 긴 대기(25초)로 이어 물어 새 줄마다 휴대폰 알림.
-// 주소·머리(접속 토큰)는 Rust 가 실행 때 넘긴다(MainActivity.startAlerts) → 앱 저장에 적어 두고 서비스가 다시 살아날 때 읽는다.
+// 주소·머리(접속 토큰)는 Rust 가 실행 때 넘긴다(MainActivity.startAlerts) → 서비스가 앱 저장에 적어 두고 다시 살아날 때 읽는다.
 // 처음 붙을 때는 마지막 번호만 받아 둔다(지난 알림을 쏟지 않음). 실패 = 15초 쉬고 다시.
 // ponytail: 깨우기 잠금(wake lock) 없음 -- 화면이 꺼진 깊은 절전(Doze)에서는 답이 늦게 올 수 있다(FCM 으로 가면 해결). 휴대폰 재부팅 뒤엔 앱을 한 번 열어야 다시 돈다.
 public class AlertService extends Service {
@@ -27,8 +27,7 @@ public class AlertService extends Service {
     private volatile boolean stop;
 
     static void start(Context c, String api, String hdr) {
-        c.getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("api", api).putString("hdr", hdr).apply();
-        c.startForegroundService(new Intent(c, AlertService.class));
+        c.startForegroundService(new Intent(c, AlertService.class).putExtra("api", api).putExtra("hdr", hdr));
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -44,7 +43,11 @@ public class AlertService extends Service {
         new Thread(this::loop, "alerts").start();
     }
 
-    @Override public int onStartCommand(Intent i, int f, int id) { return START_STICKY; }
+    @Override public int onStartCommand(Intent i, int f, int id) {
+        if (i != null && i.hasExtra("api")) // 저장은 이 프로세스만 읽고 쓴다(두 프로세스가 같은 파일을 쓰면 since 를 덮는다)
+            getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("api", i.getStringExtra("api")).putString("hdr", i.getStringExtra("hdr")).apply();
+        return START_STICKY;
+    }
     @Override public void onDestroy() { stop = true; super.onDestroy(); }
 
     private PendingIntent open() {
