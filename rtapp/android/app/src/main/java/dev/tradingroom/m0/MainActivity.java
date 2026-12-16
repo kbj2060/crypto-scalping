@@ -50,4 +50,11 @@ public class MainActivity extends GameActivity {
             return WindowInsetsCompat.CONSUMED;
         });
     }
+
+    // 12-16 «앱이 안 열림»: winit 은 화면이 닫혀도(Destroy) 루프를 안 끝내 super.onDestroy 가 메인 스레드를 영원히 세우고, 루프는 프로세스당 한 번만 만들 수 있다
+    // → 화면이 닫히면 이 프로세스를 끝낸다(다음에 열면 새로 시작). 알림은 :alerts 프로세스라 계속 돈다. super 를 부르면 거기서 멈추므로 부르지 않는다
+    @Override
+    protected void onDestroy() {
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
 }

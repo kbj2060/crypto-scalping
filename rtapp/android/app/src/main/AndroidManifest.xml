@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 주문 잠금: 지문·화면 잠금 확인 창(MainActivity.unlock) -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- 12-14 지지·저항 알림 상주 서비스(AlertService) -->
+    <!-- 12-14 지지·저항 알림 상주 서비스(AlertService) · 12-16 화면과 다른 프로세스(:alerts) · 화면 쪽은 닫힐 때 프로세스째 끝낸다(MainActivity.onDestroy) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -21,13 +21,14 @@
         </provider>
         <service
             android:name=".AlertService"
+            android:process=":alerts"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="서버 지지·저항 알림 긴 대기 수신(개인 앱 · 푸시 서비스 없음)" />
         </service>
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|locale|layoutDirection|keyboard|keyboardHidden|navigation"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
