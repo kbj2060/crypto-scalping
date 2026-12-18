@@ -287,8 +287,15 @@ impl Phone {
                     rtui::ordui::input(ui, t); // 주문 층(켜져 있을 때만) -- 그 단추·꼬리표 위 누르기는 차트가 안 받는다(page.rs 와 같은 순서)
                     ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
                 }
-                if let Some(g) = if alt { rtui::fpd::geo() } else { c.geo } { entry_lines(&ui.painter().with_clip_rect(r.intersect(view)), r.min, &g, &rtui::acct::entries(c.feed.acct.as_ref(), &c.feed.asset)); }
                 rtui::ordui::paint(ui, c.origin, if alt { None } else { c.geo }, w, r.intersect(view), t); // 덮는 보기 = 주문 층 숨김(웹 ordAltOn)
+                // 걸린 손절·익절 선은 늘 보인다(12-18 펜 메모): 주문 층이 이번 장에 그렸으면 그것(끌기·«+ ✕»), 아니면(잠금 · 추가 진입 선을 여는 중 · 일봉) 읽기 전용
+                let g = if alt { rtui::fpd::geo() } else { c.geo };
+                let drawn = !alt && rtui::ord::with(|s| s.armed_shown() && !s.tool.as_ref().is_some_and(|t| t.add && !t.placed)) == Some(true);
+                if let Some(g) = g {
+                    let p = ui.painter().with_clip_rect(r.intersect(view));
+                    if let Some(a) = c.feed.acct.as_ref().filter(|_| !drawn) { rtui::ordui::armed_view(&p, r.min, g, w, a, &c.feed.asset); }
+                    entry_lines(&p, r.min, &g, &rtui::acct::entries(c.feed.acct.as_ref(), &c.feed.asset)); // 손익절 점선 위(왼쪽 꼬리표 글을 점선이 가로지르지 않게)
+                }
                 if full { return; }
                 if !land { // 손잡이: 아래에 더 있다는 표시 · 누르면 한 화면 내려간다
                     let g = Rect::from_min_max(pos2(r.min.x, r.min.y + view.height() - GRIP), pos2(r.max.x, r.min.y + view.height()));
@@ -471,7 +478,7 @@ impl Phone {
         let own = |q: Pos2| panel.contains(q) || q.y < l.bar.max.y;
         if ui.input(|i| i.pointer.any_click()) && !ui.input(|i| i.pointer.interact_pos()).is_some_and(own) { self.sheet = false; }
     }
-    /// 보유 종목 줄: 종목·방향 · 진입 비율(증거금 ÷ 잔고) · 수익률 · 손익 -- 웹 앱바 전광판(rtui acct::chips)과 같은 값 · 많으면 옆으로 민다 · 누르면 그 종목으로
+    /// 보유 종목 줄: 종목·방향 · 진입 비율(증거금 ÷ 잔고) · 손익 -- 웹 앱바 전광판(rtui acct::chips)과 같은 값 · 많으면 옆으로 민다 · 누르면 그 종목으로
     fn held(&mut self, ui: &mut egui::Ui, row: Rect, cs: &[rtui::acct::Chip]) {
         ui.painter().rect_filled(row, 0.0, NIGHT);
         // 줄 앞: 연결 문제(끊김 · 인증 실패 …) · 새 판 칩
@@ -485,7 +492,7 @@ impl Phone {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for c in cs {
                     let (col, m) = (rgba(c.c, 1.0), rtui::draw::mono(12.0, 700));
-                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (Some(c.val.clone()), m, col)]; // 12-09 진단 M3: 종목·손익만(비중·% 는 계좌 탭 -- 칩 둘이 한 줄에 들어가게)
+                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (c.ratio.clone(), m.clone(), rgba(Col::Muted, 1.0)), (Some(c.val.clone()), m, col)]; // 종목 · 진입 비율(12-18 펜 메모 -- 흐리게: 손익이 먼저 읽히게) · 손익. 수익률 % 는 계좌 탭(12-09 진단 M3 -- 칩 둘이 한 줄에)
                     let gs: Vec<_> = parts.into_iter().filter_map(|(s, f, k)| Some(ui.painter().layout_no_wrap(s?, f, k))).collect();
                     let w = gs.iter().map(|g| g.size().x + 8.0).sum::<f32>() + 12.0;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, row.height()), Sense::click());

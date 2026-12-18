@@ -196,11 +196,12 @@ fn click(s: &mut St, a: A, now: f64) {
 
 // ── 그리기 ──
 /// top = 팝업 층(12-03 사용자 «팝업·드롭다운이 SLTP 선 뒤로 가린다»: MANAGE 막대·손절 확인·선 주문 상자는 선·꼬리표 위 Foreground 층 · 누르기도 먼저) · top_hits = 그 층 누르기 자리
-struct Pen<'a> { p: &'a Painter, hits: Vec<(Rect, A)>, top: Option<&'a Painter>, top_hits: Vec<(Rect, A)> }
+/// ro = 읽기 전용(armed_view · 폰 잠금 중): 손잡이 점·«+ ✕» 없음
+struct Pen<'a> { p: &'a Painter, hits: Vec<(Rect, A)>, top: Option<&'a Painter>, top_hits: Vec<(Rect, A)>, ro: bool }
 impl<'a> Pen<'a> {
     /// 팝업 하나를 위 층에 그린다(누르기 자리도 위 층 몫으로)
     fn over(&mut self, f: impl FnOnce(&mut Pen<'a>)) {
-        let mut q = Pen { p: self.top.unwrap_or(self.p), hits: std::mem::take(&mut self.top_hits), top: None, top_hits: vec![] };
+        let mut q = Pen { p: self.top.unwrap_or(self.p), hits: std::mem::take(&mut self.top_hits), top: None, top_hits: vec![], ro: self.ro };
         f(&mut q);
         self.top_hits = q.hits;
     }
@@ -215,7 +216,7 @@ impl<'a> Pen<'a> {
     fn atag_w(&self, main: &str, ms: &[&str]) -> f32 {
         let (f, fm) = (mono(11.5, 700), mono(11.5, 600));
         let dw = self.w("·", &fm);
-        ms.iter().fold(1.0 + 5.0 + 4.0 + 3.0 + self.w(main, &f), |w, m| w + (3.0 + dw + 3.0 + self.w(m, &fm))) + (7.0 + 1.0)
+        ms.iter().fold(1.0 + 5.0 + if self.ro { 2.0 } else { 4.0 + 3.0 } + self.w(main, &f), |w, m| w + (3.0 + dw + 3.0 + self.w(m, &fm))) + (7.0 + 1.0)
     }
     /// dashed = 초안(.lt-draft .lt-tag 끊긴 테 border-style dashed)
     fn atag_d(&self, c: Pos2, main: &str, ms: &[&str], col: Color32, acts: bool, dashed: bool) -> Rect {
@@ -227,8 +228,8 @@ impl<'a> Pen<'a> {
         if dashed { self.p.rect_filled(r, cr, crate::draw::cover(0.9)); dash_rrect(self.p, r, 10.0, col, 3.0, 3.0); }
         else { self.p.rect(r, cr, crate::draw::cover(0.9), Stroke::new(1.0, col), StrokeKind::Inside); }
         let gx = r.left() + 6.0 + 1.5;
-        for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, r.center().y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); }
-        let mut x = r.left() + 13.0;
+        if !self.ro { for dy in [1.85f32, 5.55] { self.p.circle_filled(pos2(gx, r.center().y - 4.0 + dy), 1.1, col.gamma_multiply(0.75)); } }
+        let mut x = r.left() + if self.ro { 8.0 } else { 13.0 };
         self.t(pos2(x, r.center().y), Align2::LEFT_CENTER, main, f.clone(), col);
         x += self.w(main, &f);
         let dim = col.gamma_multiply(0.72);
@@ -304,13 +305,13 @@ pub fn paint(ui: &egui::Ui, o: Pos2, g: Option<crate::LastGeo>, svg_w: f32, clip
     let tp = ui.ctx().layer_painter(LayerId::new(Order::Foreground, Id::unique("rtui_ord_top"))).with_clip_rect(dock().unwrap_or(clip));
     if let Some(d) = dock() { DOCK_Y.with(|c| c.set(d.bottom() - 8.0)); SHEET.with(|c| c.set(None)); }
     TB.with(|c| { let mut t = c.get(); t.rect = None; c.set(t); }); // 이번 장에 상자를 안 그리면 끌 것도 없다
-    let mut pen = Pen { p: &p, hits: vec![], top: Some(&tp), top_hits: vec![] };
+    let mut pen = Pen { p: &p, hits: vec![], top: Some(&tp), top_hits: vec![], ro: false };
     let (tf, alt) = (crate::tick::frame(), crate::tabs::alt()); // 틱 보기 = 주문 칸 자리(ordFrame) · 체결 버블·청산·일봉 = 층 숨김(ordAltOn)
     ord::with(|s| {
         (s.alt, s.tick) = (alt > 0, tf.is_some());
         s.hide_ms = if dock().is_some() { 10000.0 } else { 1000.0 }; // 알림 자동 접힘: 데스크톱 1초(12-15 사용자) · 폰 앱은 그대로 10초
         if let Some((fg, px)) = tf { s.geo = Some(fg); if px > 0.0 { s.price = px; } }
-        else if let Some(g) = g { s.geo = Some(ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 }); if g.cur > 0.0 { s.price = g.cur; } }
+        else if let Some(g) = g { s.geo = Some(geo_of(&g, o)); if g.cur > 0.0 { s.price = g.cur; } }
         s.tick(now);
         if let Some(g) = g.filter(|_| alt < 2) { draw(&mut pen, s, g, o, svg_w, now); } // 청산 보기 = 차트 상자째 숨김(#fpCard.lq-on)
         if let Some(r) = U.with(|u| u.borrow().focus.as_ref().map(fkey)).and_then(|f| pen.hits.iter().chain(&pen.top_hits).find(|h| fkey(&h.1) == f).map(|h| h.0)) { // :focus-visible(2px 강조색 · 2px 밖)
@@ -335,16 +336,33 @@ impl Fr {
     fn lx(&self, y: f32) -> f32 { self.pan.filter(|q| y > q.top() && y < q.bottom()).map_or(self.l, |q| q.right()) }
 }
 
-fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64) {
+/// 걸린 손절·익절 선 읽기 전용(12-18 펜 메모 «manage 를 눌러야 보이는 sltp 라인을 상시»): 주문 층은 지문을 풀어야 켜지므로, 꺼져 있는 동안 폰 앱이 계좌 응답만으로 그린다.
+/// 금액·분할·겹침 정리 = 주문 층과 같은 셈(St::armed_tags) · 누르기 자리·요청 없음(여기서 만든 St 의 할 일은 보내지 않고 버린다) · 화면 밖 값은 선 없이 ↑↓ 꼬리표만(진입가 선과 같은 규칙)
+pub fn armed_view(p: &Painter, o: Pos2, g: crate::LastGeo, svg_w: f32, acct: &serde_json::Value, asset: &str) {
+    let mut s = St::new(asset, "", 0.0, &serde_json::Value::Null);
+    s.acct = serde_json::json!({ "positions": acct["positions"], "bracket_armed": acct["bracket_armed"], "exec_symbols": acct["exec_symbols"], "exec_symbol": acct["exec_symbol"] }); // 체결·원장까지 장마다 베끼지 않게
+    (s.price, s.geo) = (g.cur, Some(geo_of(&g, o)));
+    if !s.armed_shown() { return; }
+    let mut pen = Pen { p, hits: vec![], top: None, top_hits: vec![], ro: true };
+    let fr = frame(&s, g, o, svg_w);
+    if let Some(a) = s.armed() { armed(&mut pen, &s, &fr, a); }
+}
+fn geo_of(g: &crate::LastGeo, o: Pos2) -> ord::Geo { ord::Geo { ymax: g.ymax, ymin: g.ymin, mt: g.mt, pb: g.pb, ml: g.ml, cw: g.cw, e: o.x as f64, f: o.y as f64 } }
+
+fn frame(s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32) -> Fr {
     let gy = s.geo.unwrap();
     let (e, f) = (gy.e as f32, gy.f as f32);
     let (l, r) = (e + gy.ml as f32, e + (gy.ml + gy.cw) as f32);
     let x0 = l + (r - l) * 0.58;
     let pan = crate::ovl::board_bottom().filter(|_| !s.tick).map(|b| Rect::from_min_max(pos2(l + 6.0, f + (gy.mt + crate::ovl::board_top()) as f32), pos2(l + 6.0 + crate::dirb::W as f32, f + b as f32)));
-    let fr = Fr { pan, e0: o.x, f0: o.y, svg_w, gy, top: f + gy.mt as f32, bot: f + gy.pb as f32, l, r,
+    Fr { pan, e0: o.x, f0: o.y, svg_w, gy, top: f + gy.mt as f32, bot: f + gy.pb as f32, l, r,
                   rp: if s.tick { r } else { r.max(o.x + g.side_x as f32) }, // 틱 칸엔 5분 프로파일 띠가 없다
                   x0, cx: x0 + (r - x0) / 2.0,
-                  good: rgba(Col::Good, 1.0), bad: rgba(Col::Bad, 1.0), acc: rgba(Col::Accent, 1.0), amb: rgba(Col::Amber, 1.0), mu: rgba(Col::Muted, 1.0), tx: rgba(Col::Text, 1.0) };
+                  good: rgba(Col::Good, 1.0), bad: rgba(Col::Bad, 1.0), acc: rgba(Col::Accent, 1.0), amb: rgba(Col::Amber, 1.0), mu: rgba(Col::Muted, 1.0), tx: rgba(Col::Text, 1.0) }
+}
+
+fn draw(pen: &mut Pen, s: &St, g: crate::LastGeo, o: Pos2, svg_w: f32, now: f64) {
+    let fr = frame(s, g, o, svg_w);
     let ok = s.geo.is_some_and(|g| g.ok()) && !s.alt && s.coin_ok();
     // 폰: 차트 위 줄은 안 그린다(아래 도구 줄에 LONG·SHORT·청산·관리가 있다 -- 같은 단추가 차트를 가린다) · 관리 판만
     if !s.alt { if dock().is_none() { line_row(pen, s, g, &fr); } else if s.pop.is_some() { pen.over(|q| pop(q, s, Rect::NOTHING, s.price)); } }
@@ -439,7 +457,7 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
     let sgn = if side == "SHORT" { -1.0 } else { 1.0 };
     let adding = s.tool.as_ref().is_some_and(|t| t.add && !t.placed);
     let ye = fr.cy(en);
-    hline(p, fr.lx(ye), rp, ye, 1.0, fr.acc.gamma_multiply(0.8), false);
+    if !pen.ro { hline(p, fr.lx(ye), rp, ye, 1.0, fr.acc.gamma_multiply(0.8), false); } // 읽기 전용 = 앱이 진입가 선을 따로 긋는다
     if !adding {
         // 선·띠(제자리) → 꼬리표(겹침 정리 뒤 자리 · 1338)
         let at = s.armed_tags();
@@ -449,9 +467,9 @@ fn armed(pen: &mut Pen, s: &St, fr: &Fr, (key, pos, b, side): (String, serde_jso
             let mine: Vec<&ord::ATag> = at.iter().filter(|t| t.k == k).collect();
             let far = if (k == "tp") == (sgn > 0.0) { mine.iter().map(|t| t.v).fold(f64::MIN, f64::max) } else { mine.iter().map(|t| t.v).fold(f64::MAX, f64::min) };
             if !mine.is_empty() && !ph { let y1 = fr.cy(far); p.rect_filled(Rect::from_min_max(pos2(r - 7.0, y1.min(ye)), pos2(r, y1.max(ye))), 0.0, col.gamma_multiply(0.7)); }
-            for t in &mine { hline(p, fr.lx(fr.cy(t.v)), rp, fr.cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
+            for t in mine.iter().filter(|t| !pen.ro || t.off.is_empty()) { hline(p, fr.lx(fr.cy(t.v)), rp, fr.cy(t.v), 1.5, if t.cross { amb } else { col }, true); }
         }
-        let acts_on = !s.acts_hidden();
+        let acts_on = !pen.ro && !s.acts_hidden();
         let tags: Vec<(Rect, &'static str, Option<usize>, Color32)> = at.iter().map(|t| {
             let col = if t.cross { amb } else if t.k == "tp" { good } else { bad };
             let rl = if ph { String::new() } else { reach_long(&t.reach) }; // 폰: 닿을 확률 덧말은 뺀다(칩 + «+ ✕» 가 플롯 안에 들어가게)
@@ -1008,7 +1026,7 @@ mod t {
         let ctx = crate::new_ctx();
         let mut got = vec![];
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let pen = Pen { p: ui.painter(), hits: vec![], top: None, top_hits: vec![] };
+            let pen = Pen { p: ui.painter(), hits: vec![], top: None, top_hits: vec![], ro: false };
             let c = Color32::WHITE;
             for (pk, tk) in [(0, 0), (0, 3), (3, 0)] {
                 let ex = [("PEG".to_string(), pk, c, false), ("TAKER".to_string(), tk, c, false), ("✕".to_string(), 2, c, false)];
@@ -1020,13 +1038,33 @@ mod t {
         for g in &got[1..] { assert_eq!((g.0.left(), g.0.width(), g.1.left()), (got[0].0.left(), got[0].0.width(), got[0].1.left()), "바쁨 전후 ✕ x"); }
         eprintln!("✕ x = {} (바쁨 전후 차이 0.0px)", got[0].1.left());
     }
+    /// 읽기 전용 손익절 선(폰 잠금 중): 금액 꼬리표 둘 · 화면 밖 = 화살표 · 주문 층은 꺼진 채 · 누르기 자리는 안 생긴다 · 걸린 선이 없거나 지운 선이면 안 그린다
+    #[test]
+    fn armed_view_is_read_only() {
+        let g = crate::LastGeo { ml: 0.0, cw: 400.0, mt: 10.0, pb: 510.0, ymin: 2900.0, ymax: 3100.0, cur: 3001.0, ..Default::default() };
+        let acct = |b: serde_json::Value| serde_json::json!({"exec_symbols": {"eth": "ETHUSDC"}, "positions": [{"symbol": "ETHUSDC", "side": "LONG", "qty": 0.5, "entry_price": 3000.0}], "bracket_armed": {"ETHUSDC:LONG": b}});
+        let draw = |a: serde_json::Value| {
+            let ctx = crate::new_ctx();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| armed_view(ui.painter(), Pos2::ZERO, g, 400.0, &a, "eth"));
+            out.textures_delta.clear();
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>()
+        };
+        let b = serde_json::json!({"lines": true, "tp_level": 3080.0, "sl_level": 2950.0, "sl_up": false, "tp_resting": true});
+        assert_eq!(draw(acct(b.clone())), ["+$40.0", "−$25.0"]);
+        let mut far = b.clone(); far["sl_level"] = 2800.0.into();
+        assert_eq!(draw(acct(far)), ["+$40.0", "↓ −$100.0"]);
+        let mut off = b.clone(); off["sl_off"] = serde_json::json!({"at": 1});
+        assert_eq!(draw(acct(off)), ["+$40.0"]);
+        assert!(draw(acct(serde_json::Value::Null)).is_empty());
+        assert!(!ord::on() && U.with(|u| u.borrow().hits.is_empty()));
+    }
     /// 닿을 확률 덧말(kind 4): 꼬리표는 그만큼 넓어지고, 누름 상자 수·순서는 그대로(✕ 가 마지막 상자)
     #[test]
     fn reach_note() {
         let ctx = crate::new_ctx();
         let mut got = vec![];
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let pen = Pen { p: ui.painter(), hits: vec![], top: None, top_hits: vec![] };
+            let pen = Pen { p: ui.painter(), hits: vec![], top: None, top_hits: vec![], ro: false };
             let c = Color32::WHITE;
             let x = ("✕".to_string(), 2, c, false);
             let a = pen.etag(100.0, false, 300.0, "LONG 3,010.00", &[x.clone()], c, true);
