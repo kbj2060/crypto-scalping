@@ -496,6 +496,48 @@ fn manage_button_closes_on_second_tap() {
     assert_eq!(n, 1, "청산 올리기는 한 번");
 }
 
+/// 잠긴 화면(12-18 펜 메모): 걸린 손절·익절 꼬리표와 보유 칩의 진입 비율이 처음부터 보인다 · 꼬리표를 눌러도 주문 층은 안 켜지고 주문 요청도 없다 · 추가 진입 선을 여는 동안에도 남는다
+#[test]
+fn armed_lines_and_ratio_while_locked() {
+    let mut r = Rig::live(PORT, 0);
+    r.until("계좌", 8.0, |r| r.app.ph.chart.feed.acct.is_some());
+    r.frames(3);
+    let arm = |r: &mut Rig| {
+        let f = &mut r.app.ph.chart.feed;
+        let px = f.candles.last().expect("봉").close;
+        let a = f.acct.as_mut().unwrap();
+        a["positions"][0]["entry_price"] = px.into();
+        a["bracket_armed"] = serde_json::json!({"ETHUSDC:LONG": {"lines": true, "tp_level": px + 2.0, "sl_level": px - 2.0, "sl_up": false, "tp_resting": true}});
+        a.to_string()
+    };
+    fn texts(r: &mut Rig) -> Vec<(String, Pos2)> {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, r.size)), time: Some(r.t), focused: true, ..Default::default() };
+        let app = &mut r.app;
+        let mut out = r.ctx.run_ui(raw, |ui| app.frame(ui, None));
+        out.textures_delta.clear();
+        out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.pos + t.galley.size() / 2.0)) } else { None }).collect()
+    }
+    let has = |t: &[(String, Pos2)], s: &str| t.iter().find(|x| x.0 == s).map(|x| x.1);
+    arm(&mut r);
+    let t = texts(&mut r);
+    assert!(has(&t, "28%").is_some() && has(&t, "91%").is_some(), "진입 비율 {t:?}"); // 2701 ÷ 5 ÷ 1903.9 · 1707.3 ÷ 3 ÷ 628.5
+    let (tp, sl) = (has(&t, "+$1.7").expect("익절"), has(&t, "−$1.7").expect("손절"));
+    assert!(tp.y < sl.y, "롱 = 익절이 위");
+    r.tap(sl);
+    r.frames(5);
+    assert!(!rtui::ord::on() && r.app.ask.is_none() && !r.asked("/api/manual-"), "꼬리표는 읽기 전용");
+    // 풀린 뒤 추가 진입 선을 열어도 걸린 선은 그대로
+    r.app.pc_ord = true;
+    let l = r.lay().tools.expect("도구 줄").center();
+    r.tap(l);
+    r.until("추가 진입 선", 8.0, |_| rtui::ord::with(|s| s.tool.as_ref().is_some_and(|t| t.add)) == Some(true));
+    let a = arm(&mut r);
+    rtui::ord::with(|s| s.on_acct(Some(&a)));
+    let t = texts(&mut r);
+    assert!(has(&t, "+$1.7").is_some() && has(&t, "−$1.7").is_some(), "추가 진입 중 {t:?}");
+    rtui::ord::disable();
+}
+
 /// 주문: 잠긴 채 LONG 을 눌러도 주문 주소는 하나도 안 간다 → 풀리면(시험 = 지문 대신 깃발) 주문 층이 켜져 선 도구가 열리고 미리보기를 묻는다 → «진입» = 올리기 한 번 · 앱이 뒤로 가면 층이 꺼진다
 /// 가짜 서버로만(127.0.0.1) -- 진짜 주문 서버에는 닿지 않는다
 #[test]
