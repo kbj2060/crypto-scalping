@@ -40,6 +40,36 @@ pub fn entries(acct: Option<&Value>, asset: &str) -> Vec<(bool, f64)> {
         (coin(s).eq_ignore_ascii_case(asset) && or(num(&p["qty"]), 0.0) != 0.0 && en > 0.0 && v.is_finite()).then(|| (up(p) != "SHORT", v))
     }).collect()
 }
+/// 그 코인에 걸린 손익절 선마다 (익절인가, 차트 가격, 닿으면 손익 $, 분할 몫) -- 폰 차트 «읽기 전용» 손익절 선(12-18 펜 메모 «MANAGE 안 눌러도 상시») ·
+///   고르는 규칙 = ord.rs armed(lines · 두 선 값 또는 꺼짐) + armed_tags(꺼진 선 뺌 · 분할이면 조각마다 · 합친 조각 뺌)
+pub fn brackets(acct: Option<&Value>, asset: &str) -> Vec<(bool, f64, f64, Option<f64>)> {
+    use crate::data::truthy;
+    let Some(a) = acct else { return vec![] };
+    let mut out = vec![];
+    for p in a["positions"].as_array().into_iter().flatten() {
+        let (s, side) = (p["symbol"].as_str().unwrap_or(""), up(p));
+        let b = &a["bracket_armed"][format!("{s}:{side}")];
+        let qty = or(num(&p["qty"]), 0.0).abs();
+        let on = |k: &str| !truthy(&b[format!("{k}_off")]) && num(&b[format!("{k}_level")]) > 0.0;
+        let ok = |k: &str| on(k) || truthy(&b[format!("{k}_off")]);
+        if !coin(s).eq_ignore_ascii_case(asset) || qty == 0.0 || !truthy(&b["lines"]) || !ok("tp") || !ok("sl") { continue; }
+        let en = num(&p["entry_price"]) / armed_basis(b, 1.0);
+        let sgn = if side == "SHORT" { -1.0 } else { 1.0 };
+        for k in ["tp", "sl"].into_iter().filter(|k| on(k)) {
+            let legs = b[format!("{k}_legs")].as_array().filter(|l| l.len() > 1);
+            let lv: Vec<(f64, Option<f64>)> = match legs {
+                None => vec![(num(&b[format!("{k}_level")]), None)],
+                Some(gs) => {
+                    let w = |q: &Value| if truthy(&q["merged"]) { 0.0 } else { or(num(&q["w"]), 1.0) };
+                    let tw = or(gs.iter().map(w).sum(), 1.0);
+                    gs.iter().filter(|q| !truthy(&q["merged"])).map(|q| (num(&q["level"]), Some(w(q) / tw))).collect()
+                }
+            };
+            for (v, sh) in lv.into_iter().filter(|(v, _)| *v > 0.0) { out.push((k == "tp", v, (v - en) * qty * sgn * sh.unwrap_or(1.0), sh)); }
+        }
+    }
+    out
+}
 /// 3887 tickerPnl -- 그 코인 1초 가격이 있으면 (지금 − 진입) × 수량 · 없으면 거래소 미실현
 fn pnl(a: &Value, p: &Value, prices: &HashMap<String, f64>) -> f64 {
     let cur = prices.get(&coin(p["symbol"].as_str().unwrap_or("")).to_lowercase()).copied().unwrap_or(0.0);
@@ -121,6 +151,24 @@ mod t {
         let v = entries(Some(&a), "eth");
         assert_eq!(v.iter().map(|e| (e.0, e.1.round())).collect::<Vec<_>>(), [(true, 3000.0), (false, 3100.0)]);
         assert!(entries(None, "eth").is_empty() && entries(Some(&a), "soxl").is_empty());
+    }
+
+    /// 읽기 전용 손익절 선: 한 줄 · 분할(합친 조각 뺌) · 꺼진 선 · lines 없음 · 숏 손익 부호 · USDC 환산(sl_price ÷ sl_level)
+    #[test]
+    fn brackets_of_coin() {
+        let a = serde_json::json!({"positions": [
+            {"symbol": "ETHUSDC", "side": "LONG", "qty": 2, "entry_price": 3003.0},
+            {"symbol": "SOXLUSDT", "side": "SHORT", "qty": -10, "entry_price": 40.0},
+            {"symbol": "BTCUSDT", "side": "LONG", "qty": 1, "entry_price": 9.0}],
+            "bracket_armed": {
+                "ETHUSDC:LONG": {"lines": true, "sl_price": 2952.95, "sl_level": 2950.0, "tp_level": 3100.0, "tp_legs": [{"level": 3050.0, "w": 1}, {"level": 3100.0, "w": 3}, {"level": 3200.0, "merged": true}]},
+                "SOXLUSDT:SHORT": {"lines": true, "tp_level": 38.0, "sl_off": true, "sl_level": 42.0},
+                "BTCUSDT:LONG": {"tp_level": 10.0, "sl_level": 8.0}}});
+        let r = |v: Vec<(bool, f64, f64, Option<f64>)>| v.into_iter().map(|(t, l, p, s)| (t, l, (p * 100.0).round() / 100.0, s)).collect::<Vec<_>>();
+        assert_eq!(r(brackets(Some(&a), "eth")), [(true, 3050.0, 25.0, Some(0.25)), (true, 3100.0, 150.0, Some(0.75)), (false, 2950.0, -100.0, None)]);
+        assert_eq!(r(brackets(Some(&a), "soxl")), [(true, 38.0, 20.0, None)], "꺼진 손절 뺌 · 숏 = 내려가면 +");
+        assert!(brackets(Some(&a), "btc").is_empty(), "lines 없음 = 주문 층과 같이 안 그림");
+        assert!(brackets(None, "eth").is_empty());
     }
 
     /// 지금 화면의 실제 함수로 만든 정답지(compare/acct_js.mjs → fixture/acct_js.json · 같은 입력 acct_in.json)

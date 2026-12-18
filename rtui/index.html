@@ -71,7 +71,7 @@ if (q.get("mode") === "bench") {
         try {
           const u = r.WsOpen.startsWith("/") ? `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${r.WsOpen}` : r.WsOpen;
           const w = new WebSocket(u); wss[at] = w;
-          w.onmessage = (e) => m.on_ws(e.data, at);
+          w.onmessage = (e) => { if (wss[at] === w) m.on_ws(e.data, at); };   // 12-18 닫은 옛 소켓 글은 버린다(폰 접착 glue.rs 의 소켓 id 대조와 같은 일): 얼었다 풀린 탭이 쌓아 둔 옛 코인 체결이 코인 바꾼 뒤 배달돼 새 코인 봉에 섞였다(SOXL 차트에 ETH 가격 → 세로축 −673~1625)
           w.onclose = () => { if (wss[at] === w) { wss[at] = null; m.on_ws_close(at); } };
           w.onerror = () => { try { w.close(); } catch (e) {} };
         } catch (e) { wss[at] = null; m.on_ws_close(at); }
