@@ -181,6 +181,32 @@ fn entry_lines(p: &Painter, o: Pos2, g: &rtui::LastGeo, es: &[(bool, f64)]) {
     }
 }
 
+/// 손익절 선(12-18 펜 메모 «MANAGE 를 눌러야 보이는데 상시로»): 주문 층이 잠긴 동안만 읽기 전용으로 -- 풀리면 주문 층이 같은 선을 끌 수 있게 그린다.
+///   모양 = 주문 층 선과 같게(점선 · 익절 초록 · 손절 빨강 · 닿으면 손익 알약) · 알약은 플롯 45% 자리(왼쪽 진입가 꼬리표 · 오른쪽 지지·저항 꼬리표·현재가 알약과 안 겹치게) · 보이는 가격 밖이면 그쪽 끝에 ↑↓ 알약만
+fn bracket_lines(p: &Painter, o: Pos2, g: &rtui::LastGeo, bs: &[(bool, f64, f64, Option<f64>)]) {
+    let (l, top, bot) = (o.x + g.ml as f32, o.y + g.mt as f32, o.y + g.pb as f32);
+    let mut tags = vec![];
+    for (tp, v, pnl, share) in bs {
+        let c = rgba(if *tp { Col::Good } else { Col::Bad }, 1.0);
+        let y = top + ((g.ymax - v) / (g.ymax - g.ymin)) as f32 * (bot - top);
+        if !y.is_finite() { continue; }
+        let off = if y < top { "↑ " } else if y > bot { "↓ " } else { "" };
+        if off.is_empty() { p.extend(egui::Shape::dashed_line(&[pos2(l, y), pos2(l + g.cw as f32, y)], Stroke::new(1.5, c), 6.0, 5.0)); }
+        let sh = share.map_or(String::new(), |s| format!(" · {}%", (s * 100.0).round()));
+        tags.push((y.clamp(top + 10.0, bot - 10.0), y, c, format!("{off}{}${}{sh}", if *pnl >= 0.0 { "+" } else { "−" }, rtui::data::to_fixed(pnl.abs(), 1))));
+    }
+    // 겹침 정리(ord.rs armed_tags 와 같은 꼴): 위→아래 한 번 · 아래→위 한 번 -- 화면 밖 분할 조각이 한 자리에 포개지지 않게
+    tags.sort_by(|a, b| a.1.total_cmp(&b.1)); // 화면 밖 조각도 실제 가격 차례(먼 익절이 더 바깥)
+    for k in 1..tags.len() { tags[k].0 = tags[k].0.max(tags[k - 1].0 + 24.0); }
+    for k in (0..tags.len()).rev() { let hi = if k + 1 < tags.len() { tags[k + 1].0 - 24.0 } else { bot - 10.0 }; tags[k].0 = tags[k].0.min(hi); }
+    for (y, _, c, s) in tags {
+        let gal = p.layout_no_wrap(s, rtui::draw::mono(11.5, 700), c);
+        let b = Rect::from_center_size(pos2(l + g.cw as f32 * 0.45, y), vec2(gal.size().x + 16.0, 20.0));
+        p.rect(b, CornerRadius::same(10), rtui::draw::cover(0.9), Stroke::new(1.0, c), StrokeKind::Inside);
+        p.galley(b.center() - gal.size() / 2.0, gal, c);
+    }
+}
+
 impl Phone {
     pub fn ui(&mut self, ui: &mut egui::Ui, top: f32, bottom: f32, cpu_ms: Option<f32>) {
         let full = ui.ctx().content_rect();
@@ -287,7 +313,11 @@ impl Phone {
                     rtui::ordui::input(ui, t); // 주문 층(켜져 있을 때만) -- 그 단추·꼬리표 위 누르기는 차트가 안 받는다(page.rs 와 같은 순서)
                     ui.scope(|ui| { ui.set_clip_rect(r.intersect(view)); c.ui(ui, t); });
                 }
-                if let Some(g) = if alt { rtui::fpd::geo() } else { c.geo } { entry_lines(&ui.painter().with_clip_rect(r.intersect(view)), r.min, &g, &rtui::acct::entries(c.feed.acct.as_ref(), &c.feed.asset)); }
+                if let Some(g) = if alt { rtui::fpd::geo() } else { c.geo } {
+                    let p = ui.painter().with_clip_rect(r.intersect(view));
+                    if !rtui::ord::on() { bracket_lines(&p, r.min, &g, &rtui::acct::brackets(c.feed.acct.as_ref(), &c.feed.asset)); }
+                    entry_lines(&p, r.min, &g, &rtui::acct::entries(c.feed.acct.as_ref(), &c.feed.asset));
+                }
                 rtui::ordui::paint(ui, c.origin, if alt { None } else { c.geo }, w, r.intersect(view), t); // 덮는 보기 = 주문 층 숨김(웹 ordAltOn)
                 if full { return; }
                 if !land { // 손잡이: 아래에 더 있다는 표시 · 누르면 한 화면 내려간다
@@ -485,7 +515,7 @@ impl Phone {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for c in cs {
                     let (col, m) = (rgba(c.c, 1.0), rtui::draw::mono(12.0, 700));
-                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (Some(c.val.clone()), m, col)]; // 12-09 진단 M3: 종목·손익만(비중·% 는 계좌 탭 -- 칩 둘이 한 줄에 들어가게)
+                    let parts = [(Some(c.label.clone()), fid(12.5, 700), rgba(Col::Text, 1.0)), (c.ratio.clone(), rtui::draw::mono(12.0, 600), rgba(Col::Muted, 1.0)), (Some(c.val.clone()), m, col)]; // 종목 · 진입 비율(증거금 ÷ 잔고 -- 12-18 펜 메모 «진입비율도» · 손익보다 옅게) · 손익
                     let gs: Vec<_> = parts.into_iter().filter_map(|(s, f, k)| Some(ui.painter().layout_no_wrap(s?, f, k))).collect();
                     let w = gs.iter().map(|g| g.size().x + 8.0).sum::<f32>() + 12.0;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, row.height()), Sense::click());
